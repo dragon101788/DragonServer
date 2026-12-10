@@ -32,3 +32,4 @@ traffic_data.json
 src/templates/index.html
 leftDesc/*
 rightDesc/*
+.venv/

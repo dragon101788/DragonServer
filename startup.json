@@ -1,10 +1,10 @@
 [
     {
-        "name": "DragonServer25110317.exe",
-        "path": "D:/IMPORTANT/python/DragonServer/dist/DragonServer25110317.exe",
-        "cwd": "D:/IMPORTANT/python/DragonServer/dist",
+        "name": "DragonServer.exe",
+        "path": "D:/DragonServer/DragonServer.exe",
+        "cwd": "D:/DragonServer",
         "args": "",
-        "startup_with_windows": false,
-        "try_admin": false
+        "startup_with_windows": true,
+        "try_admin": true
     }
 ]
