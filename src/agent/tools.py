@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import re
+import socket
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
@@ -25,7 +27,52 @@ def _service_snapshot(process_manager, name):
             result.update(getter(name) or {})
         except Exception:
             pass
+    # 环境变量可能包含密钥，不作为工具结果返回给模型
+    result.pop("env", None)
     return result
+
+
+def _resolve_service_dir(cfg, risk, raw):
+    """校验目录存在、位于允许的根目录内且不属于敏感目录。"""
+    if not raw or not str(raw).strip():
+        raise ValueError("directory 不能为空")
+    path = cfg.resolve(str(raw))
+    if not os.path.isdir(path):
+        raise ValueError(f"目录不存在: {path}")
+    real = os.path.normcase(os.path.realpath(path))
+    roots = [os.path.normcase(os.path.realpath(r)) for r in cfg.allowed_roots]
+    if not any(real == root or real.startswith(root + os.sep) for root in roots):
+        raise ValueError("项目目录必须在项目根目录或 workspace 内")
+    reason = risk.sensitive_reason(path)
+    if reason:
+        raise ValueError(f"不允许从敏感目录启动服务: {reason}")
+    return path
+
+
+def _validate_service_port(process_manager, cfg, port):
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        raise ValueError("port 必须是整数")
+    if not 1 <= port <= 65535:
+        raise ValueError("port 必须在 1-65535 之间")
+    if port in cfg.reserved_ports:
+        raise ValueError(f"端口 {port} 已被保留，不能使用")
+    for name, program in list(process_manager.programs.items()):
+        try:
+            existing = int((program or {}).get("port"))
+        except (TypeError, ValueError):
+            continue
+        if existing == port:
+            raise ValueError(f"端口 {port} 已被服务 {name} 使用")
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.3)
+            if sock.connect_ex(("127.0.0.1", port)) == 0:
+                raise ValueError(f"端口 {port} 已被其他程序占用")
+    except OSError:
+        pass
+    return port
 
 
 def build_launcher_mcp(service, conversation_id, username):
@@ -185,10 +232,122 @@ def build_launcher_mcp(service, conversation_id, username):
     async def restart_service(args):
         return await _control("restart")(args)
 
+    @tool(
+        "add_service",
+        "把本地项目目录/启动命令注册为托管服务，并指定端口。"
+        "适用于用户给出本地目录和明确端口（例如 8803）的部署需求。"
+        "调用前先用 Read/Glob/Grep 研究项目启动方式；需要安装依赖时先用 Bash 安装。",
+        {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "服务名称，必须唯一，例如 SillyTavern"},
+                "directory": {"type": "string", "description": "项目目录，绝对路径或相对项目根目录"},
+                "port": {"type": "integer", "description": "监听端口，不能与现有服务/保留端口冲突"},
+                "command": {"type": "string", "description": "启动命令（由 cmd /c 执行），与 argv 二选一"},
+                "argv": {"type": "array", "items": {"type": "string"},
+                         "description": "启动参数数组，与 command 二选一"},
+                "env": {"type": "object", "description": "额外环境变量"},
+                "url": {"type": "string", "description": "访问地址，默认 http://127.0.0.1:<port>"},
+                "health_type": {"type": "string", "enum": ["tcp", "http", "none"],
+                                "description": "健康检查方式，默认 tcp"},
+                "health_path": {"type": "string", "description": "HTTP 健康检查路径，默认 /"},
+                "display_name": {"type": "string", "description": "界面显示名称，默认同 name"},
+                "start": {"type": "boolean", "description": "注册后是否立即启动，默认 true"},
+                "startup_with_windows": {"type": "boolean", "description": "是否随启动器开机自启，默认 false"},
+            },
+            "required": ["name", "directory", "port"],
+        },
+    )
+    async def add_service(args):
+        try:
+            name = str(args.get("name") or "").strip()
+            if not name or len(name) > 60:
+                raise ValueError("name 不能为空且不超过 60 个字符")
+            if name in process_manager.programs:
+                raise ValueError(f"服务已存在: {name}，请换一个名称或先调用 remove_service")
+
+            cwd = _resolve_service_dir(cfg, service.risk, args.get("directory"))
+            port = _validate_service_port(process_manager, cfg, args.get("port"))
+
+            argv = args.get("argv")
+            command = str(args.get("command") or "").strip()
+            if argv and command:
+                raise ValueError("command 和 argv 只能提供一个")
+            if argv:
+                if not isinstance(argv, list) or not argv or \
+                        not all(isinstance(item, str) and item for item in argv):
+                    raise ValueError("argv 必须是非空字符串数组")
+                launch_argv = [str(item) for item in argv]
+            elif command:
+                launch_argv = ["cmd", "/d", "/s", "/c", command]
+            else:
+                raise ValueError("必须提供 command 或 argv")
+
+            health_type = str(args.get("health_type") or "tcp").lower()
+            if health_type not in ("tcp", "http", "none"):
+                raise ValueError("health_type 只能是 tcp/http/none")
+            health = {"type": health_type, "timeout": 30}
+            if health_type == "http":
+                health["path"] = str(args.get("health_path") or "/")
+
+            safe_name = re.sub(r"[^0-9A-Za-z_.-]+", "-", name).strip("-") or "service"
+            entry = {
+                "name": name,
+                "display_name": str(args.get("display_name") or name),
+                "kind": "command",
+                "path": launch_argv[0],
+                "argv": launch_argv,
+                "args": "",
+                "cwd": cwd,
+                "env": {str(k): str(v) for k, v in (args.get("env") or {}).items()},
+                "port": port,
+                "health": health,
+                "url": str(args.get("url") or f"http://127.0.0.1:{port}"),
+                "log_file": f"log/services/{safe_name}.log",
+                "startup_with_windows": bool(args.get("startup_with_windows", False)),
+            }
+            process_manager.add_program(entry)
+
+            started = False
+            if args.get("start", True):
+                started = await asyncio.to_thread(process_manager.start_process_by_name, name)
+
+            service.storage.audit(
+                "service_add", username, conversation_id, target=name,
+                detail={"port": port, "directory": cwd, "argv": launch_argv},
+                result="started" if started else "registered",
+            )
+            return _text({
+                "name": name,
+                "port": port,
+                "directory": cwd,
+                "started": started,
+                "url": entry["url"],
+                "note": "" if started else "服务已注册但未成功启动，请用 get_service_logs 查看日志",
+            }, cfg.max_tool_output)
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    @tool("remove_service", "从托管列表中移除服务（只删除配置项，不会删除项目文件）",
+          {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]})
+    async def remove_service(args):
+        name = args.get("name", "")
+        if name not in process_manager.programs:
+            return _text({"error": f"服务不存在: {name}"})
+        try:
+            if process_manager.is_program_running(name):
+                await asyncio.to_thread(process_manager.stop_process_by_name, name, 3)
+            process_manager.remove_program(name)
+            service.storage.audit("service_remove", username, conversation_id,
+                                  target=name, result="ok")
+            return _text({"name": name, "removed": True})
+        except Exception as e:
+            return _text({"error": str(e)})
+
     tools = [
         list_services, get_service, get_service_logs, get_workspace_info,
         get_runtime_status, host_from_zip, host_from_git, detect_project,
         install_dependencies, create_service, start_service, stop_service,
-        restart_service,
+        restart_service, add_service, remove_service,
     ]
     return create_sdk_mcp_server(name="launcher", version="1.0.0", tools=tools)

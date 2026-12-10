@@ -4,7 +4,9 @@
 """
 
 import collections
+import copy
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -13,11 +15,29 @@ import threading
 import time
 import urllib.request
 from typing import Any, Dict
+from urllib.parse import urlparse, urlunparse
 
 import psutil
 
 import Resource
 from src.config import PythonConfig
+
+
+def _rewrite_port_tokens(tokens, new_port):
+    """把 --port N / --port=N / -pN 里的端口替换成 new_port。"""
+    result = [str(token) for token in tokens]
+    changed = False
+    for index, token in enumerate(result):
+        if token in ("--port", "-p", "-P") and index + 1 < len(result):
+            result[index + 1] = str(new_port)
+            changed = True
+        elif token.startswith("--port="):
+            result[index] = "--port=" + str(new_port)
+            changed = True
+        elif re.match(r"^-p\d+$", token):
+            result[index] = "-p" + str(new_port)
+            changed = True
+    return result, changed
 
 
 class ProcessManager:
@@ -608,9 +628,14 @@ class ProcessManager:
             "kind": self.infer_kind(program),
             "path": program.get("path"),
             "args": program.get("args"),
+            "argv": program.get("argv"),
+            "command": program.get("command"),
             "cwd": program.get("cwd"),
+            "env": program.get("env") or {},
             "port": self.infer_port(program),
             "url": self.service_url(program),
+            "health": program.get("health") or {},
+            "startup_with_windows": bool(program.get("startup_with_windows", False)),
             "log_file": self._log_path(name, program),
             "running": self.is_program_running(name),
         })
@@ -675,14 +700,140 @@ class ProcessManager:
         except Exception as e:
             self.log(f"删除程序时出错: {e}")
 
+    def _port_taken(self, port, exclude_name=None):
+        """端口是否已被其他托管服务或本机进程占用。"""
+        for name, program in list(self.programs.items()):
+            if name == exclude_name:
+                continue
+            try:
+                if self.infer_port(program) == int(port):
+                    return name
+            except (TypeError, ValueError):
+                continue
+        try:
+            listener = self._find_listener_pid(int(port))
+        except Exception:
+            listener = None
+        if listener is not None:
+            # 如果是这个服务自己的进程（例如端口只写在项目配置里），不算冲突
+            if exclude_name:
+                own = self.find_process_by_name(exclude_name)
+                if own is not None:
+                    try:
+                        own_pids = {own.pid} | {
+                            child.pid for child in own.children(recursive=True)
+                        }
+                    except Exception:
+                        own_pids = {own.pid}
+                    if listener.pid in own_pids:
+                        return None
+            return "本机其他进程"
+        return None
+
+    def _apply_port_change(self, program, new_port, rewrite_url=True):
+        """更新 program 的端口，并尽量同步启动参数、环境变量和 URL。"""
+        old_port = self.infer_port(program)
+        rewritten = False
+
+        argv = program.get("argv")
+        if isinstance(argv, list) and argv:
+            new_argv, changed = _rewrite_port_tokens(argv, new_port)
+            if changed:
+                program["argv"] = new_argv
+                rewritten = True
+
+        args = program.get("args")
+        if isinstance(args, str) and args.strip():
+            tokens, changed = _rewrite_port_tokens(args.split(), new_port)
+            if changed:
+                program["args"] = " ".join(tokens)
+                rewritten = True
+
+        command = program.get("command")
+        if isinstance(command, str) and command.strip():
+            tokens, changed = _rewrite_port_tokens(command.split(), new_port)
+            if changed:
+                program["command"] = " ".join(tokens)
+                rewritten = True
+
+        env = program.get("env")
+        if isinstance(env, dict):
+            for key in list(env.keys()):
+                if str(key).upper() == "PORT":
+                    env[key] = str(new_port)
+                    rewritten = True
+
+        program["port"] = int(new_port)
+
+        if rewrite_url:
+            url = program.get("url")
+            if isinstance(url, str) and url:
+                try:
+                    parsed = urlparse(url)
+                    if parsed.hostname in ("127.0.0.1", "localhost", "0.0.0.0") and \
+                            (parsed.port == old_port or parsed.port is None):
+                        program["url"] = urlunparse(
+                            parsed._replace(netloc=f"{parsed.hostname}:{new_port}")
+                        )
+                except ValueError:
+                    pass
+        return rewritten
+
     def update_program(self, program_name: str, updates: Dict[str, Any]):
-        if program_name in self.programs:
-            if 'name' in updates and updates['name'] != program_name:
-                new_name = updates['name']
-                program_copy = self.programs[program_name].copy()
-                program_copy.update(updates)
-                del self.programs[program_name]
-                self.programs[new_name] = program_copy
-            else:
-                self.programs[program_name].update(updates)
-            self.notify_status(status="updated", name=program_name)
+        """更新托管服务配置；端口变化会同步改写启动参数并返回是否成功改写。"""
+        if program_name not in self.programs:
+            raise ValueError("程序不存在")
+        updates = dict(updates or {})
+        original = copy.deepcopy(dict(self.programs[program_name]))
+        program = copy.deepcopy(original)
+        was_running = self.is_program_running(program_name)
+
+        new_name = str(updates.get("name") or program_name).strip()
+        if not new_name:
+            raise ValueError("程序名称不能为空")
+        if new_name != program_name and new_name in self.programs:
+            raise ValueError(f"程序名称已存在: {new_name}")
+
+        new_port = None
+        if "port" in updates:
+            try:
+                new_port = int(updates["port"])
+            except (TypeError, ValueError):
+                raise ValueError("端口必须是整数")
+            if not 1 <= new_port <= 65535:
+                raise ValueError("端口必须在 1-65535 之间")
+            if new_port != self.infer_port(program):
+                taken = self._port_taken(new_port, exclude_name=program_name)
+                if taken:
+                    raise ValueError(f"端口 {new_port} 已被占用: {taken}")
+
+        for key, value in updates.items():
+            if key == "port":
+                continue
+            program[key] = value
+
+        port_rewritten = True
+        if new_port is not None:
+            port_rewritten = self._apply_port_change(
+                program, new_port, rewrite_url=("url" not in updates)
+            )
+
+        # 只有真正影响启动的字段变化才需要重启
+        launch_changed = False
+        if new_port is not None and new_port != self.infer_port(original):
+            launch_changed = True
+        for key in ("name", "kind", "path", "args", "argv", "command", "cwd", "env"):
+            if key in updates and updates[key] != original.get(key):
+                launch_changed = True
+
+        program["name"] = new_name
+        if new_name != program_name:
+            del self.programs[program_name]
+        # 通过 __setitem__ 写入，触发 PythonConfig 持久化
+        self.programs[new_name] = program
+        self.notify_status(status="updated", name=new_name)
+        return {
+            "name": new_name,
+            "port_rewritten": port_rewritten,
+            "restart_required": was_running and launch_changed,
+        }

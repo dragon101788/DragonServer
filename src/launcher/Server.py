@@ -74,9 +74,17 @@ class ProgramAction(BaseModel):
 class ProgramUpdate(BaseModel):
     """程序更新数据模型"""
     name: Optional[str] = None
+    display_name: Optional[str] = None
+    kind: Optional[str] = None
     path: Optional[str] = None
     args: Optional[str] = None
+    argv: Optional[List[str]] = None
+    command: Optional[str] = None
     cwd: Optional[str] = None
+    env: Optional[Dict[str, str]] = None
+    port: Optional[int] = None
+    url: Optional[str] = None
+    health: Optional[Dict[str, Any]] = None
     startup_with_windows: Optional[bool] = None
 
 
@@ -275,27 +283,35 @@ class LauncherServer:
             except Exception as e:
                 return {"status": "error", "message": f"删除程序失败: {str(e)}"}
         
-        # 更新程序
+        # 更新程序（含端口、启动参数、环境变量等）
         @self.fastapi_app.post("/api/programs/update/{program_name}")
         async def update_program(request: Request, program_name: str, updates: ProgramUpdate):
             await verfiy_by_request(request)
-                
+
+            if program_name not in self.process_manager.programs:
+                raise HTTPException(status_code=404, detail=f"程序 '{program_name}' 不存在")
+
+            updates_dict = {k: v for k, v in updates.model_dump().items() if v is not None}
+            if "argv" in updates_dict:
+                argv = updates_dict["argv"]
+                if not isinstance(argv, list) or not argv or \
+                        not all(isinstance(item, str) and item for item in argv):
+                    raise HTTPException(status_code=400, detail="argv 必须是非空字符串数组")
+
             try:
-                # 检查程序是否存在
-                if program_name not in self.process_manager.programs:
-                    return {"status": "error", "message": f"程序 '{program_name}' 不存在"}
-                
-                # 将ProgramUpdate转换为字典格式，并过滤掉None值
-                updates_dict = {k: v for k, v in updates.dict().items() if v is not None}
-                
-                # 调用process_manager的update_program方法
-                self.process_manager.update_program(program_name, updates_dict)
-                
-                # 确定返回的消息中使用的名称
-                new_name = updates_dict.get('name', program_name)
-                return {"status": "success", "message": f"程序 '{program_name}' 更新成功"}
+                result = self.process_manager.update_program(program_name, updates_dict)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
             except Exception as e:
-                return {"status": "error", "message": f"更新程序失败: {str(e)}"}
+                raise HTTPException(status_code=500, detail=f"更新程序失败: {e}")
+
+            return {
+                "status": "success",
+                "message": f"程序 '{result['name']}' 更新成功",
+                "name": result["name"],
+                "port_rewritten": result.get("port_rewritten", True),
+                "restart_required": result.get("restart_required", False),
+            }
         
         def backup_program(program_name: str):
             program = self.process_manager.programs[program_name];

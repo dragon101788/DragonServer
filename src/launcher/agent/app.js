@@ -21,6 +21,7 @@ const state = {
     activeService: null,
     socketOpen: false,
     serviceLogs: [],
+    editService: null,
 };
 
 const dom = {};
@@ -29,13 +30,16 @@ let searchTerm = '';
 
 function cacheDom() {
     const ids = [
-        'new-chat-btn', 'host-btn', 'conversation-search', 'conversation-list',
+        'new-chat-btn', 'conversation-search', 'conversation-list',
         'service-list', 'service-count', 'status-dot', 'status-text', 'agent-meta',
         'agent-user', 'chat-title', 'chat-subtitle', 'cancel-btn', 'message-scroll',
         'message-list', 'empty-state', 'composer', 'send-btn', 'composer-hint',
-        'service-panel', 'svc-dot', 'svc-title', 'svc-close', 'svc-start', 'svc-stop',
+        'service-panel', 'svc-dot', 'svc-title', 'svc-close', 'svc-edit', 'svc-start', 'svc-stop',
         'svc-restart', 'svc-status', 'svc-kind', 'svc-port', 'svc-url', 'svc-path',
-        'svc-logs', 'svc-log-refresh', 'zip-input',
+        'svc-logs', 'svc-log-refresh',
+        'edit-modal', 'edit-close', 'edit-cancel', 'edit-save', 'edit-name-label',
+        'edit-display-name', 'edit-port', 'edit-args', 'edit-args-hint', 'edit-cwd',
+        'edit-env', 'edit-startup', 'edit-hint',
     ];
     for (const id of ids) dom[id] = document.getElementById(id);
 }
@@ -674,55 +678,113 @@ function appendServiceLog(line) {
     renderServiceLogs();
 }
 
-/* ---------------- host project ---------------- */
-async function hostProject() {
-    const url = prompt('输入公开 Git 仓库地址（留空则选择本地 zip 文件）');
-    if (url === null) return;
-    if (url.trim()) {
-        await runHost({ type: 'git', url: url.trim() });
-    } else {
-        dom['zip-input'].click();
-    }
-}
-
-async function onZipSelected(file) {
-    if (!file) return;
+/* ---------------- edit service ---------------- */
+async function openEditModal() {
+    const name = state.activeService;
+    if (!name) return;
     try {
-        dom['composer-hint'].textContent = '正在上传 zip…';
-        const uploaded = await AgentAPI.workspaceUpload(file);
-        await runHost({ type: 'zip', path: uploaded.path, name: file.name.replace(/\.zip$/i, '') });
+        const detail = await fetchService(name);
+        if (!detail) throw new Error('服务不存在');
+        state.editService = detail;
+        dom['edit-name-label'].textContent = `服务：${detail.name}`;
+        dom['edit-display-name'].value = detail.display_name || detail.name || '';
+        dom['edit-port'].value = detail.port || '';
+        dom['edit-cwd'].value = detail.cwd || '';
+        const env = detail.env || {};
+        dom['edit-env'].value = Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n');
+        dom['edit-startup'].checked = !!detail.startup_with_windows;
+        if (Array.isArray(detail.argv)) {
+            dom['edit-args'].value = detail.argv.join('\n');
+            dom['edit-args-hint'].textContent = '每行一个参数（argv）。';
+        } else if (detail.command) {
+            dom['edit-args'].value = detail.command;
+            dom['edit-args-hint'].textContent = '启动命令，由 cmd /c 执行。';
+        } else {
+            dom['edit-args'].value = detail.args || '';
+            dom['edit-args-hint'].textContent = '启动参数（args），空格分隔。';
+        }
+        dom['edit-hint'].textContent = '';
+        dom['edit-modal'].classList.remove('hidden');
+        dom['edit-modal'].classList.add('flex');
+        dom['edit-display-name'].focus();
     } catch (error) {
         toast(error.message, 'error');
-    } finally {
-        dom['composer-hint'].textContent = '';
     }
 }
 
-async function runHost(body) {
+function closeEditModal() {
+    state.editService = null;
+    dom['edit-modal'].classList.add('hidden');
+    dom['edit-modal'].classList.remove('flex');
+}
+
+function parseEnvLines(text) {
+    const env = {};
+    for (const line of String(text || '').split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const index = trimmed.indexOf('=');
+        if (index <= 0) throw new Error(`环境变量格式错误: ${trimmed}`);
+        env[trimmed.slice(0, index).trim()] = trimmed.slice(index + 1).trim();
+    }
+    return env;
+}
+
+async function saveEdit() {
+    const detail = state.editService;
+    if (!detail) return;
     try {
-        toast('正在准备项目…', 'info');
-        const result = await AgentAPI.workspaceHost(body);
-        const detection = result.detection || {};
-        const typeLabel = {
-            node: 'Node 项目', python: 'Python 项目', bat: '批处理项目', exe: '可执行程序', unknown: '未识别项目',
-        }[detection.type] || detection.type;
-        toast(`已放到 workspace/${result.slug}（${typeLabel}）`, 'success');
-        const install = confirm(`项目已就绪：${result.slug}（${typeLabel}）\n是否现在安装依赖？\nPython 会创建独立 .venv，Node 使用项目内 node_modules。`);
-        if (!install) return;
-        dom['composer-hint'].textContent = '正在安装依赖，可能需要几分钟…';
-        await AgentAPI.workspaceInstall(result.slug);
-        dom['composer-hint'].textContent = '';
-        const create = confirm('依赖安装完成。是否创建托管服务并启动？');
-        if (!create) return;
-        const entry = await AgentAPI.workspaceCreateService(result.slug);
-        await AgentAPI.serviceAction(entry.name, 'start');
-        toast(`服务 ${entry.name} 已启动：${entry.url}`, 'success');
+        const updates = {
+            display_name: dom['edit-display-name'].value.trim(),
+            cwd: dom['edit-cwd'].value.trim(),
+            env: parseEnvLines(dom['edit-env'].value),
+            startup_with_windows: dom['edit-startup'].checked,
+        };
+        const portText = dom['edit-port'].value.trim();
+        if (portText) {
+            const port = Number(portText);
+            if (!Number.isInteger(port) || port < 1 || port > 65535) {
+                throw new Error('端口必须是 1-65535 的整数');
+            }
+            updates.port = port;
+        }
+
+        const argsText = dom['edit-args'].value;
+        if (Array.isArray(detail.argv)) {
+            const argv = argsText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+            if (!argv.length) throw new Error('启动参数不能为空');
+            updates.argv = argv;
+        } else if (detail.command) {
+            if (!argsText.trim()) throw new Error('启动命令不能为空');
+            updates.command = argsText.trim();
+        } else {
+            updates.args = argsText.trim();
+        }
+
+        dom['edit-save'].disabled = true;
+        const result = await AgentAPI.updateProgram(detail.name, updates);
+        toast('配置已保存', 'success');
+        if (result.port_rewritten === false) {
+            toast('启动命令里没有找到端口参数，请手动检查启动参数或项目配置', 'warning');
+        }
+        const needRestart = result.restart_required;
+        closeEditModal();
         await loadServices();
-        openServicePanel(entry.name);
+        if (state.activeService === detail.name) {
+            if (needRestart) {
+                try {
+                    await AgentAPI.serviceAction(detail.name, 'restart');
+                    toast('服务已按新配置重启', 'success');
+                } catch (error) {
+                    toast(`重启失败：${error.message}`, 'error');
+                }
+            }
+            await refreshServicePanel(detail.name);
+        }
     } catch (error) {
-        toast(error.message, 'error');
+        dom['edit-hint'].textContent = error.message;
     } finally {
-        dom['composer-hint'].textContent = '';
+        dom['edit-save'].disabled = false;
     }
 }
 
@@ -770,7 +832,6 @@ function scrollToBottom(force = false) {
 /* ---------------- UI events ---------------- */
 function bindUi() {
     dom['new-chat-btn'].addEventListener('click', newConversation);
-    dom['host-btn'].addEventListener('click', hostProject);
     dom['conversation-search'].addEventListener('input', (event) => {
         searchTerm = event.target.value.trim();
         renderConversations();
@@ -787,16 +848,18 @@ function bindUi() {
         if (state.currentId) socket.send('agent_cancel', { conversation_id: state.currentId });
     });
     dom['svc-close'].addEventListener('click', closeServicePanel);
+    dom['svc-edit'].addEventListener('click', openEditModal);
+    dom['edit-close'].addEventListener('click', closeEditModal);
+    dom['edit-cancel'].addEventListener('click', closeEditModal);
+    dom['edit-save'].addEventListener('click', saveEdit);
+    dom['edit-modal'].addEventListener('click', (event) => {
+        if (event.target === dom['edit-modal']) closeEditModal();
+    });
     dom['svc-start'].addEventListener('click', () => servicePanelAction('start'));
     dom['svc-stop'].addEventListener('click', () => servicePanelAction('stop'));
     dom['svc-restart'].addEventListener('click', () => servicePanelAction('restart'));
     dom['svc-log-refresh'].addEventListener('click', () => {
         if (state.activeService) refreshServicePanel(state.activeService);
-    });
-    dom['zip-input'].addEventListener('change', (event) => {
-        const file = event.target.files && event.target.files[0];
-        event.target.value = '';
-        onZipSelected(file);
     });
     document.querySelectorAll('.suggestion-chip').forEach((chip) => {
         chip.addEventListener('click', () => {

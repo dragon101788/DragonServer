@@ -27,6 +27,7 @@ MUTATING_MCP = {
     "mcp__launcher__detect_project",
     "mcp__launcher__install_dependencies",
     "mcp__launcher__create_service",
+    "mcp__launcher__add_service",
     "mcp__launcher__start_service",
     "mcp__launcher__stop_service",
     "mcp__launcher__restart_service",
@@ -112,7 +113,11 @@ class RiskPolicy:
         elif tool_name == "Bash":
             paths = []
         else:
-            paths = [v for k, v in input_data.items() if "path" in k.lower() and isinstance(v, str)]
+            path_keys = ("path", "directory", "dir", "cwd")
+            paths = [
+                v for k, v in input_data.items()
+                if isinstance(v, str) and ("path" in k.lower() or k.lower() in path_keys)
+            ]
         result = []
         for p in paths:
             try:

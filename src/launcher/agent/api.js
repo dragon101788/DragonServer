@@ -41,6 +41,7 @@ export const AgentAPI = {
     services: () => get('/api/services'),
     serviceAction: (name, action) => post(`/api/services/${encodeURIComponent(name)}/action`, { action }),
     serviceLogs: (name, lines = 200) => get(`/api/services/${encodeURIComponent(name)}/logs?lines=${lines}`),
+    updateProgram: (name, body) => post(`/api/programs/update/${encodeURIComponent(name)}`, body),
     workspaceUpload: (file) => upload('/api/workspace/upload', file),
     workspaceHost: (body) => post('/api/workspace/host', body),
     workspaceInstall: (slug) => post(`/api/workspace/${encodeURIComponent(slug)}/install`, {}),
