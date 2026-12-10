@@ -245,12 +245,15 @@
             <section id="set-account-section" class="border-t border-gray-200 pt-4">
                 <div class="text-[11px] font-medium text-gray-400 uppercase tracking-wide mb-2">账号与会话</div>
                 <div class="text-gray-600 mb-3">当前用户：<span id="set-username" class="font-medium text-gray-800"></span></div>
-                <div class="space-y-2">
+                <div id="set-password-block" class="space-y-2">
                     <input id="set-new-password" type="password" placeholder="新密码"
                         class="w-full rounded-md border border-gray-300 px-3 py-1.5 focus:outline-none focus:border-primary/60">
                     <input id="set-confirm-password" type="password" placeholder="再次输入新密码"
                         class="w-full rounded-md border border-gray-300 px-3 py-1.5 focus:outline-none focus:border-primary/60">
                     <button id="set-change-password" class="w-full py-1.5 rounded-md bg-primary text-white hover:bg-blue-600">修改密码</button>
+                </div>
+                <div id="set-user-admin" class="hidden">
+                    <button id="set-open-users" class="w-full py-1.5 rounded-md bg-primary text-white hover:bg-blue-600">用户管理</button>
                 </div>
                 <div class="flex gap-2 mt-3">
                     <button id="set-export" class="flex-1 py-1.5 rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100">导出全部对话</button>
@@ -265,6 +268,49 @@
             </section>
 
             <div id="settings-hint" class="text-xs text-amber-600 min-h-[16px]"></div>
+        </div>
+    </div>
+</div>
+
+<!-- 用户管理 -->
+<div id="user-modal" class="hidden fixed inset-0 z-[60] bg-black/40 items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col">
+        <div class="flex items-center justify-between px-5 py-3 border-b border-gray-200">
+            <div class="font-semibold text-gray-800">用户管理</div>
+            <button id="user-close" class="w-8 h-8 rounded-md hover:bg-gray-100 text-gray-500"><i class="fa fa-times"></i></button>
+        </div>
+        <div class="flex min-h-0 flex-1">
+            <div id="user-list" class="w-48 shrink-0 border-r border-gray-200 overflow-y-auto scroll-thin p-2 text-sm"></div>
+            <div class="flex-1 min-w-0 overflow-y-auto scroll-thin p-4 space-y-3 text-sm">
+                <div id="user-hint" class="text-xs text-amber-600 min-h-[16px]"></div>
+                <div class="text-gray-600">用户：<span id="user-name" class="font-medium text-gray-800"></span></div>
+                <label class="block">
+                    <span class="text-gray-600">昵称</span>
+                    <input id="user-nickname" class="mt-1 w-full rounded-md border border-gray-300 px-3 py-1.5 focus:outline-none focus:border-primary/60">
+                </label>
+                <label class="block">
+                    <span class="text-gray-600">描述</span>
+                    <textarea id="user-description" rows="2"
+                        class="mt-1 w-full rounded-md border border-gray-300 px-3 py-1.5 focus:outline-none focus:border-primary/60"></textarea>
+                </label>
+                <div class="text-gray-600">角色</div>
+                <div class="flex flex-wrap gap-4">
+                    <label class="flex items-center gap-1"><input id="role-SuperAdmin" type="checkbox" value="SuperAdmin"> SuperAdmin</label>
+                    <label class="flex items-center gap-1"><input id="role-Admin" type="checkbox" value="Admin"> Admin</label>
+                    <label class="flex items-center gap-1"><input id="role-User" type="checkbox" value="User"> User</label>
+                </div>
+                <button id="user-save" class="w-full py-1.5 rounded-md bg-primary text-white hover:bg-blue-600">保存资料与角色</button>
+                <div class="border-t border-gray-200 pt-3 space-y-2">
+                    <input id="user-new-password" type="password" placeholder="为该用户设置新密码"
+                        class="w-full rounded-md border border-gray-300 px-3 py-1.5 focus:outline-none focus:border-primary/60">
+                    <button id="user-reset-password" class="w-full py-1.5 rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100">重置密码</button>
+                </div>
+                <div class="flex gap-2 pt-1">
+                    <button id="user-token" class="flex-1 py-1.5 rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100">获取令牌</button>
+                    <button id="user-delete" class="flex-1 py-1.5 rounded-md border border-red-200 text-danger hover:bg-red-50">删除用户</button>
+                </div>
+                <div class="text-[11px] text-gray-400">WebDAV 路径/配额/虚拟目录仍在 8800 的“系统设置 → 用户配置”中编辑。</div>
+            </div>
         </div>
     </div>
 </div>

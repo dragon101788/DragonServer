@@ -23,6 +23,8 @@ const state = {
     socketOpen: false,
     serviceLogs: [],
     editService: null,
+    userList: [],
+    selectedUser: null,
 };
 
 const dom = {};
@@ -47,6 +49,10 @@ function cacheDom() {
         'set-close-action', 'set-reset-layout', 'set-username', 'set-new-password',
         'set-confirm-password', 'set-change-password', 'set-export', 'set-clear',
         'set-clear-box', 'set-clear-text', 'set-clear-do', 'set-logout', 'settings-hint',
+        'set-password-block', 'set-user-admin', 'set-open-users',
+        'user-modal', 'user-close', 'user-list', 'user-hint', 'user-name',
+        'user-nickname', 'user-description', 'role-SuperAdmin', 'role-Admin', 'role-User',
+        'user-save', 'user-new-password', 'user-reset-password', 'user-token', 'user-delete',
     ];
     for (const id of ids) dom[id] = document.getElementById(id);
 }
@@ -121,6 +127,13 @@ function applyRolePermissions() {
         accountSection.classList.toggle('border-t', admin);
         accountSection.classList.toggle('pt-4', admin);
     }
+    if (dom['set-password-block']) {
+        dom['set-password-block'].classList.toggle('hidden', admin);
+    }
+    if (dom['set-user-admin']) {
+        dom['set-user-admin'].classList.toggle('hidden', !admin);
+    }
+    if (!admin) closeUserModal();
     if (!admin) {
         state.services = [];
         renderServices();
@@ -861,6 +874,7 @@ async function openSettings() {
 }
 
 function closeSettings() {
+    closeUserModal();
     dom['settings-modal'].classList.add('hidden');
     dom['settings-modal'].classList.remove('flex');
 }
@@ -972,6 +986,160 @@ async function clearConversations() {
     } catch (error) {
         dom['settings-hint'].textContent = error.message;
         button.disabled = false;
+    }
+}
+
+/* ---------------- user management ---------------- */
+function closeUserModal() {
+    if (!dom['user-modal']) return;
+    dom['user-modal'].classList.add('hidden');
+    dom['user-modal'].classList.remove('flex');
+}
+
+function renderUserList() {
+    const list = dom['user-list'];
+    list.innerHTML = '';
+    if (!state.userList.length) {
+        const empty = document.createElement('div');
+        empty.className = 'px-2 py-2 text-xs text-gray-400';
+        empty.textContent = '暂无用户';
+        list.appendChild(empty);
+        return;
+    }
+    for (const name of state.userList) {
+        const button = document.createElement('button');
+        button.className = `w-full text-left px-2 py-1.5 rounded-md truncate ${
+            state.selectedUser === name ? 'bg-primary text-white' : 'hover:bg-gray-100 text-gray-600'
+        }`;
+        button.textContent = name;
+        button.addEventListener('click', () => {
+            state.selectedUser = name;
+            renderUserList();
+            loadUserProfile(name);
+        });
+        list.appendChild(button);
+    }
+}
+
+async function openUserModal() {
+    dom['user-modal'].classList.remove('hidden');
+    dom['user-modal'].classList.add('flex');
+    dom['user-hint'].textContent = '';
+    dom['user-list'].innerHTML = '<div class="px-2 py-2 text-xs text-gray-400">加载中…</div>';
+    try {
+        const users = await AgentAPI.users();
+        state.userList = Array.isArray(users) ? users : [];
+        if (!state.selectedUser || !state.userList.includes(state.selectedUser)) {
+            state.selectedUser = state.userList.includes(state.username)
+                ? state.username
+                : (state.userList[0] || null);
+        }
+        renderUserList();
+        if (state.selectedUser) {
+            await loadUserProfile(state.selectedUser);
+        } else {
+            dom['user-name'].textContent = '';
+        }
+    } catch (error) {
+        dom['user-hint'].textContent = error.message;
+    }
+}
+
+async function loadUserProfile(username) {
+    dom['user-hint'].textContent = '';
+    try {
+        const profile = await AgentAPI.userProfile(username);
+        dom['user-name'].textContent = username;
+        dom['user-nickname'].value = profile.nickname || '';
+        dom['user-description'].value = profile.description || '';
+        const roles = Array.isArray(profile.role)
+            ? profile.role
+            : (profile.role ? [profile.role] : []);
+        for (const role of ['SuperAdmin', 'Admin', 'User']) {
+            dom[`role-${role}`].checked = roles.includes(role);
+        }
+        dom['user-new-password'].value = '';
+        dom['user-delete'].disabled = username === state.username;
+        dom['user-delete'].classList.toggle('opacity-40', username === state.username);
+    } catch (error) {
+        dom['user-hint'].textContent = error.message;
+    }
+}
+
+async function saveUser() {
+    const username = state.selectedUser;
+    if (!username) return;
+    const roles = ['SuperAdmin', 'Admin', 'User'].filter((role) => dom[`role-${role}`].checked);
+    if (!roles.length) {
+        dom['user-hint'].textContent = '至少选择一个角色';
+        return;
+    }
+    try {
+        await AgentAPI.updateUserProfile(username, {
+            nickname: dom['user-nickname'].value.trim(),
+            description: dom['user-description'].value.trim(),
+            role: roles,
+        });
+        dom['user-hint'].textContent = '已保存';
+        toast('用户资料已更新', 'success');
+        await loadUserProfile(username);
+        if (username === state.username) await loadHealth();
+    } catch (error) {
+        dom['user-hint'].textContent = error.message;
+    }
+}
+
+async function resetUserPassword() {
+    const username = state.selectedUser;
+    if (!username) return;
+    const password = dom['user-new-password'].value;
+    if (password.length < 6) {
+        dom['user-hint'].textContent = '密码至少 6 位';
+        return;
+    }
+    try {
+        await AgentAPI.resetUserPassword(username, password);
+        dom['user-new-password'].value = '';
+        dom['user-hint'].textContent = `已重置 ${username} 的密码`;
+        toast('密码已重置', 'success');
+    } catch (error) {
+        dom['user-hint'].textContent = error.message;
+    }
+}
+
+async function copyUserToken() {
+    const username = state.selectedUser;
+    if (!username) return;
+    try {
+        const data = await AgentAPI.getUserToken(username);
+        const token = data && (data.access_token || data.token);
+        if (!token) throw new Error('未返回令牌');
+        try {
+            await navigator.clipboard.writeText(token);
+            toast('令牌已复制到剪贴板', 'success');
+        } catch (_) {
+            window.prompt('令牌（手动复制）', token);
+        }
+    } catch (error) {
+        dom['user-hint'].textContent = error.message;
+    }
+}
+
+async function deleteSelectedUser() {
+    const username = state.selectedUser;
+    if (!username) return;
+    if (username === state.username) {
+        dom['user-hint'].textContent = '不能删除当前登录用户';
+        return;
+    }
+    if (!confirm(`删除用户 ${username}？\n会连同账户目录及其中 WebDAV 文件一起删除，不可恢复。`)) return;
+    try {
+        await AgentAPI.deleteUser(username);
+        toast('用户已删除', 'success');
+        state.selectedUser = null;
+        await openUserModal();
+    } catch (error) {
+        dom['user-hint'].textContent = error.message;
     }
 }
 
@@ -1207,6 +1375,15 @@ function bindUi() {
     });
     dom['set-clear-do'].addEventListener('click', clearConversations);
     dom['set-logout'].addEventListener('click', logout);
+    dom['set-open-users'].addEventListener('click', openUserModal);
+    dom['user-close'].addEventListener('click', closeUserModal);
+    dom['user-modal'].addEventListener('click', (event) => {
+        if (event.target === dom['user-modal']) closeUserModal();
+    });
+    dom['user-save'].addEventListener('click', saveUser);
+    dom['user-reset-password'].addEventListener('click', resetUserPassword);
+    dom['user-token'].addEventListener('click', copyUserToken);
+    dom['user-delete'].addEventListener('click', deleteSelectedUser);
     dom['svc-start'].addEventListener('click', () => servicePanelAction('start'));
     dom['svc-stop'].addEventListener('click', () => servicePanelAction('stop'));
     dom['svc-restart'].addEventListener('click', () => servicePanelAction('restart'));

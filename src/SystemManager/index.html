@@ -3,9 +3,6 @@
 import '/TabContainerComponent.js'
 
 import '/SystemManager/UserConfig.js'
-import '/SystemManager/ExtraStaticConfig.js'
-import '/SystemManager/SystemPanel.js'
-import '/SystemManager/SystemLog.js'
 
 const protocol = window.location.protocol;
 //获取当前域名
@@ -44,18 +41,8 @@ document.body.innerHTML = /*html*/`
     <div id="container">
         <tab-container active-tab="用户配置">
             <user-config title="用户配置"></user-config>
-            <extra-static-config title="额外静态配置"></extra-static-config>
-            <div title="系统监控">
-                <system-panel></system-panel>
-            </div>
-            <div title="日志管理">
-                <system-log></system-log>
-            </div>
             <div title="启动器管理">
                 <iframe src="${url}" frameborder="0" width="100%" height="100%"></iframe>
-            </div>
-            <div title="AI配置">
-                <iframe src="/AI/SystemConfigAI.html" frameborder="0" width="100%" height="100%"></iframe>
             </div>
         </tab-container>
     </div>

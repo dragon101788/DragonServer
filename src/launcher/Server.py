@@ -21,6 +21,7 @@ import json
 import shutil
 
 from src.account import account_router ,verfiy_by_request ,send_to_all_clients ,is_superadmin
+from src.webdav.ServerAPI import router as webdav_api_router
 import Resource
 class ProgramInfo(BaseModel):
     """程序信息数据模型"""
@@ -59,12 +60,11 @@ def responseFile(file_path: str):
             headers={
                 "Content-Disposition": f"inline; filename={os.path.basename(file_path)}",
                 "Content-Length": str(file_size),
-                "Cache-Control": "no-cache",
             }
         )
     else:
-        # 小文件仍然使用普通的FileResponse；no-cache 保证前端改动后刷新即可生效
-        return FileResponse(file_path, headers={"Cache-Control": "no-cache"})
+        # 小文件仍然使用普通的FileResponse
+        return FileResponse(file_path)
 
 class ProgramAction(BaseModel):
     """程序操作数据模型"""
@@ -164,6 +164,8 @@ class LauncherServer:
         )
 
         self.fastapi_app.include_router(account_router)
+        # 用户/WebDAV 配置接口也暴露在 8804，供新管理台与 AI 使用
+        self.fastapi_app.include_router(webdav_api_router)
 
         if self.agent_service is not None:
             from src.agent.api import create_agent_router

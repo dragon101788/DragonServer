@@ -49,7 +49,7 @@ export class SystemManagerAdapter extends HTMLElement {
             });
         }
         
-        const url = "/SystemManager/index.html";
+        const url = "/SystemManager/index.html?v=2";
         this.shadowRoot.innerHTML  = `
             <iframe id="html-frame" src="${url}" style="width: 100%; height: 100%; border: none; "></iframe>
         `;

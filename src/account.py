@@ -1046,34 +1046,3 @@ if not os.path.exists(ACCOUNT_DIR):
 if not os.path.exists(os.path.join(ACCOUNT_DIR, DEFALUT_ADMIN,"profile.json")):
     create_user(DEFALUT_ADMIN,DEFALUT_ADMIN_PASSWORD,role=["Admin","SuperAdmin"])
 
-
-from src.redirect_stdout import redirect_stdout
-
-log_uwss = []
-history_log = []
-
-def account_log(msg):
-    if msg.strip() == "":
-        return
-    if msg == "\n":
-        return
-    history_log.append(msg)
-    for uws in log_uwss:
-        if uws.is_connected():
-            uws.put(json.dumps({"tag":uws.callbackId,"body":msg.split("\n")}))
-        else:
-            if uws in log_uwss:
-                log_uwss.remove(uws)
-            
-
-redirect_stdout.register_callback(account_log)
-
-@recv_messages("deal_with_log")
-async def deal_with_log(uws :UserWebsocket,body :dict):
-    callbackId = body.get("callbackId","deal_with_log")
-    
-    uws.put(json.dumps({"tag":callbackId,"body":history_log}))
-
-    if uws not in log_uwss:
-        uws.callbackId = callbackId
-        log_uwss.append(uws)

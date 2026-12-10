@@ -31,8 +31,28 @@ async function upload(path, file) {
     }));
 }
 
+async function userRequest(path, { method = 'GET', body = null, username = null } = {}) {
+    const headers = {};
+    if (body !== null) headers['Content-Type'] = 'application/json';
+    if (username) headers['username'] = username;
+    return parseResponse(await fetch(path, {
+        method,
+        credentials: 'same-origin',
+        headers,
+        body: body !== null ? JSON.stringify(body) : undefined,
+    }));
+}
+
 export const AgentAPI = {
     settings: () => get('/api/settings'),
+    users: () => get('/api/get_dav_users'),
+    userProfile: (username) => get(`/api/profile/${encodeURIComponent(username)}`),
+    updateUserProfile: (username, body) => userRequest('/api/update_profile', { method: 'POST', body, username }),
+    resetUserPassword: (username, new_password) => userRequest('/api/change_password', {
+        method: 'POST', body: { new_password }, username,
+    }),
+    getUserToken: (username) => userRequest('/api/get-user-token', { method: 'POST', body: {}, username }),
+    deleteUser: (username) => post('/api/delete_user', { username }),
     updateSettings: (body) => post('/api/settings', body),
     changePassword: (body) => post('/api/change_password', body),
     health: () => get('/api/agent/health'),

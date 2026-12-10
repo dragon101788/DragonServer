@@ -10,15 +10,13 @@ import src.config as config
 import os
 import time
 import io
-from src.server_config import *    
-import timestamp   
-from src.AI.Server import router as chat_router
-import mimetypes    
+from src.server_config import *
+import timestamp
+import mimetypes
 import aiofiles
 from src.webdav.Thumb import ResponseThumb ,remove_cache
 
 from src.account import account_router
-import  src.SystemManager  as SystemManager
 
 import src.webdav.WebdavService as WebdavService
 import src.webdav.ServerAPI as WebdavServiceAPI
@@ -44,11 +42,9 @@ templates = Jinja2Templates(Resource.path.templates)
 
 # 设置WebDAV服务器的根目录
 
-app.include_router(chat_router)
 app.include_router(account_router)
 app.include_router(WebdavServiceAPI.router)
 app.mount("/WEBDAV", WebdavService.app)
-app.include_router(SystemManager.router)
 
 
 @app.get("/api/version")
@@ -190,9 +186,7 @@ async def list_files(path: str = ""):
     
     file_list.extend(scan_dir(path,Resource.path.src,"src"))
     file_list.extend(scan_dir(path,Resource.path.executable,"exec"))
-    for extra_static in server_config["extra_static"]:
-        file_list.extend(scan_dir(path,extra_static,"extraStatic"))
-    
+
     return JSONResponse(file_list)
 
 
@@ -200,9 +194,6 @@ async def list_files(path: str = ""):
 @app.get("/api/check_path/{path:path}")
 async def check_path(path: str = ""):
     try:
-        for extra_static in server_config["extra_static"]:
-            if os.path.exists(os.path.join(extra_static, path)):
-                return JSONResponse({"exists": True})
         if os.path.exists(os.path.join(Resource.path.templates, path)):
             return JSONResponse({"exists": True})
         elif os.path.exists(os.path.join(Resource.path.executable, path)):
@@ -223,9 +214,6 @@ async def AccessFiles(request: Request, path: str = ""):
         try:
             return await WebdavService.do_GET(request, path);
         except HTTPException as e:
-            for extra_static in server_config["extra_static"]:
-                if os.path.exists(os.path.join(extra_static, path)):
-                    return responseFile(request, os.path.join(extra_static, path))
             if os.path.exists(os.path.join(Resource.path.executable, path)):
                 return responseFile(request, os.path.join(Resource.path.executable, path))
             elif os.path.exists(os.path.join(Resource.path.src, path)):
