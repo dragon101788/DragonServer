@@ -166,6 +166,51 @@ class AgentStorage:
         )
         self._conn.commit()
 
+    def migrate_legacy(self, central_path, username):
+        """把旧的中心库中该用户的历史对话复制到当前用户库（只执行一次）。"""
+        if not central_path or os.path.abspath(central_path) == os.path.abspath(self.db_path):
+            return
+        if not os.path.exists(central_path):
+            return
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM meta WHERE key='legacy_migrated'"
+            ).fetchone()
+            if row and row[0] == "1":
+                return
+            try:
+                self._conn.execute("ATTACH DATABASE ? AS legacy", (central_path,))
+                self._conn.execute("BEGIN")
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO conversations "
+                    "SELECT * FROM legacy.conversations WHERE username=?",
+                    (username,),
+                )
+                ids = [r[0] for r in self._conn.execute(
+                    "SELECT id FROM legacy.conversations WHERE username=?", (username,)
+                )]
+                for table in ("messages", "tool_calls", "approvals", "approval_rules"):
+                    for conversation_id in ids:
+                        self._conn.execute(
+                            f"INSERT OR IGNORE INTO {table} "
+                            f"SELECT * FROM legacy.{table} WHERE conversation_id=?",
+                            (conversation_id,),
+                        )
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES('legacy_migrated', '1')"
+                )
+                self._conn.commit()
+            except Exception:
+                try:
+                    self._conn.rollback()
+                except Exception:
+                    pass
+            finally:
+                try:
+                    self._conn.execute("DETACH DATABASE legacy")
+                except Exception:
+                    pass
+
     # ---------- conversations ----------
     def create_conversation(self, username, title="", cwd=None, model=None):
         conv_id = uuid.uuid4().hex[:12]

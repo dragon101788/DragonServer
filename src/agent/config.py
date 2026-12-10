@@ -15,8 +15,9 @@ DEFAULT_CONFIG = {
     "cli_path": "",
     "model": "",
     "workspace_dir": "workspace",
-    "data_dir": "data/agent",
-    "db_path": "data/agent/agent.db",
+    "data_dir": "workspace/.agent",
+    "db_path": "log/agent/audit.db",
+    "legacy_db_path": "data/agent/agent.db",
     "max_turns": 30,
     "max_concurrent_turns": 2,
     "idle_timeout_min": 30,
@@ -40,8 +41,11 @@ class AgentConfig:
         self.cfg = PythonConfig("config/agent.py", default_config=DEFAULT_CONFIG)
         self.project_root = os.path.abspath(Resource.get_executable_path())
         self.workspace_root = self._resolve(self.cfg.get("workspace_dir") or "workspace")
-        self.data_dir = self._resolve(self.cfg.get("data_dir") or "data/agent")
-        self.db_path = self._resolve(self.cfg.get("db_path") or "data/agent/agent.db")
+        self.data_dir = self._resolve(self.cfg.get("data_dir") or "workspace/.agent")
+        self.db_path = self._resolve(self.cfg.get("db_path") or "log/agent/audit.db")
+        self.legacy_db_path = self._resolve(
+            self.cfg.get("legacy_db_path") or "data/agent/agent.db"
+        )
         self.cli_path = self._detect_cli()
         self.cli_version = self._probe_cli()
 
@@ -106,6 +110,13 @@ class AgentConfig:
         """用户的 WebDAV 主目录。"""
         roots = self.user_roots(username)
         return roots[0][1] if roots else self.project_root
+
+    def user_db_path(self, username):
+        """每个用户的历史对话数据库，放在 account/<用户名>/ 下，与 profile.json 同级。"""
+        name = str(username or "")
+        if not name or name in (".", "..") or os.path.basename(name) != name:
+            raise ValueError("非法用户名")
+        return os.path.normpath(os.path.join(self.project_root, "account", name, "agent.db"))
 
     # ---------- 普通用户隔离运行环境 ----------
     @staticmethod

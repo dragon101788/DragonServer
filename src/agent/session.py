@@ -42,7 +42,7 @@ class AgentSession:
     def __init__(self, service, conversation):
         self.service = service
         self.config = service.config
-        self.storage = service.storage
+        self.storage = service.storage_for(conversation["username"])
         self.broker = service.broker
         self.conversation_id = conversation["id"]
         self.username = conversation["username"]

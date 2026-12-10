@@ -1,6 +1,10 @@
 """AgentService：会话管理、事件分发与工具编排。"""
 
 import asyncio
+import os
+import shutil
+import sqlite3
+import threading
 import time
 import uuid
 
@@ -28,6 +32,11 @@ class AgentService:
         self.config = AgentConfig()
         ensure_dirs(self.config)
         self.storage = AgentStorage(self.config.db_path)
+        self._storages = {}
+        self._storage_lock = threading.RLock()
+        self._conversation_users = {}
+        self._load_conversation_index()
+        self._migrate_all_legacy()
         self.risk = RiskPolicy(self.config)
         self.workspace = WorkspaceManager(self.config, self.storage, process_manager)
         self.broker = None
@@ -69,6 +78,12 @@ class AgentService:
                 self.approvals.deny_all(conversation_id)
         if self._reaper:
             self._reaper.cancel()
+        for storage in list(self._storages.values()):
+            try:
+                storage.close()
+            except Exception:
+                pass
+        self._storages.clear()
         try:
             self.storage.close()
         except Exception:
@@ -84,6 +99,131 @@ class AgentService:
         except Exception:
             pass
         self.started = False
+
+    # ---------- per-user storage ----------
+    def _load_conversation_index(self):
+        paths = [self.config.db_path]
+        if self.config.legacy_db_path and os.path.exists(self.config.legacy_db_path):
+            paths.append(self.config.legacy_db_path)
+        account_dir = os.path.join(self.config.project_root, "account")
+        try:
+            for name in os.listdir(account_dir):
+                path = os.path.join(account_dir, name, "agent.db")
+                if os.path.isfile(path):
+                    paths.append(path)
+        except OSError:
+            pass
+        for path in paths:
+            try:
+                conn = sqlite3.connect(path)
+                try:
+                    for conversation_id, username in conn.execute(
+                            "SELECT id, username FROM conversations"):
+                        if username:
+                            self._conversation_users[conversation_id] = username
+                finally:
+                    conn.close()
+            except Exception:
+                continue
+
+    def _migrate_all_legacy(self):
+        legacy = self.config.legacy_db_path
+        if not legacy or not os.path.exists(legacy):
+            return
+        account_dir = os.path.join(self.config.project_root, "account")
+        usernames = set()
+        try:
+            conn = sqlite3.connect(legacy)
+            try:
+                for (name,) in conn.execute(
+                        "SELECT DISTINCT username FROM conversations"):
+                    if name:
+                        usernames.add(name)
+            finally:
+                conn.close()
+        except Exception:
+            return
+
+        migrated = True
+        for name in usernames:
+            if not os.path.isdir(os.path.join(account_dir, name)):
+                continue
+            try:
+                self.storage_for(name)
+            except Exception:
+                migrated = False
+        if not migrated:
+            return
+
+        archive_dir = os.path.dirname(self.config.db_path)
+        try:
+            os.makedirs(archive_dir, exist_ok=True)
+            target = os.path.join(archive_dir, "legacy-agent.db")
+            if not os.path.exists(target):
+                for suffix in ("", "-wal", "-shm"):
+                    source = legacy + suffix
+                    if os.path.exists(source):
+                        shutil.move(source, target + suffix)
+            for path in (os.path.dirname(legacy),
+                         os.path.dirname(os.path.dirname(legacy))):
+                try:
+                    os.rmdir(path)
+                except OSError:
+                    pass
+        except Exception:
+            pass
+
+    def _known_usernames(self):
+        account_dir = os.path.join(self.config.project_root, "account")
+        result = []
+        try:
+            for name in os.listdir(account_dir):
+                path = os.path.join(account_dir, name)
+                if os.path.isdir(path) and name not in (".", "..") \
+                        and os.path.basename(name) == name:
+                    result.append(name)
+        except OSError:
+            pass
+        return result
+
+    def storage_for(self, username):
+        name = str(username)
+        with self._storage_lock:
+            storage = self._storages.get(name)
+            if storage is not None:
+                return storage
+            path = self.config.user_db_path(name)
+            storage = AgentStorage(path)
+            try:
+                storage.migrate_legacy(self.config.legacy_db_path, name)
+            except Exception:
+                pass
+            self._storages[name] = storage
+            try:
+                conn = sqlite3.connect(path)
+                try:
+                    for (conversation_id,) in conn.execute(
+                            "SELECT id FROM conversations WHERE username=?", (name,)):
+                        self._conversation_users[conversation_id] = name
+                finally:
+                    conn.close()
+            except Exception:
+                pass
+            return storage
+
+    def storage_for_conversation(self, conversation_id):
+        username = self._conversation_users.get(conversation_id)
+        if username:
+            return self.storage_for(username)
+        for name in self._known_usernames():
+            try:
+                storage = self.storage_for(name)
+            except Exception:
+                continue
+            if storage.get_conversation(conversation_id) is not None:
+                self._conversation_users[conversation_id] = name
+                return storage
+        return self.storage
 
     async def _reap_sessions(self):
         while True:
@@ -160,35 +300,41 @@ class AgentService:
 
     # ---------- conversations ----------
     def create_conversation(self, username, title=None):
-        return self.storage.create_conversation(
+        storage = self.storage_for(username)
+        conv = storage.create_conversation(
             username, title or "新对话", cwd=self.config.project_root,
             model=self.config.model,
         )
+        self._conversation_users[conv["id"]] = username
+        return conv
 
     def list_conversations(self, username):
-        return self.storage.list_conversations(username)
+        return self.storage_for(username).list_conversations(username)
 
     def get_history(self, username, conversation_id):
-        conv = self.storage.get_conversation(conversation_id, username)
+        storage = self.storage_for(username)
+        conv = storage.get_conversation(conversation_id, username)
         if conv is None:
             raise ValueError("会话不存在")
         return {
             "conversation": conv,
-            "messages": self.storage.get_messages(conversation_id),
-            "tool_calls": self.storage.get_tool_calls(conversation_id),
-            "pending_approvals": self.storage.get_pending_approvals(conversation_id),
+            "messages": storage.get_messages(conversation_id),
+            "tool_calls": storage.get_tool_calls(conversation_id),
+            "pending_approvals": storage.get_pending_approvals(conversation_id),
         }
 
     def rename_conversation(self, username, conversation_id, title):
-        conv = self.storage.get_conversation(conversation_id, username)
+        storage = self.storage_for(username)
+        conv = storage.get_conversation(conversation_id, username)
         if conv is None:
             raise ValueError("会话不存在")
         title = (title or "").strip()[:120] or "新对话"
-        self.storage.update_conversation(conversation_id, title=title)
-        return self.storage.get_conversation(conversation_id)
+        storage.update_conversation(conversation_id, title=title)
+        return storage.get_conversation(conversation_id)
 
     def delete_conversation(self, username, conversation_id):
-        conv = self.storage.get_conversation(conversation_id, username)
+        storage = self.storage_for(username)
+        conv = storage.get_conversation(conversation_id, username)
         if conv is None:
             raise ValueError("会话不存在")
         task = self.active_turns.get(conversation_id)
@@ -199,7 +345,8 @@ class AgentService:
             asyncio.create_task(session.close())
         if self.approvals:
             self.approvals.deny_all(conversation_id)
-        self.storage.delete_conversation(conversation_id)
+        storage.delete_conversation(conversation_id)
+        self._conversation_users.pop(conversation_id, None)
 
     # ---------- turns ----------
     def _get_session(self, conversation):
@@ -214,7 +361,8 @@ class AgentService:
         text = (text or "").strip()
         if not text:
             raise ValueError("消息为空")
-        conv = self.storage.get_conversation(conversation_id, username)
+        storage = self.storage_for(username)
+        conv = storage.get_conversation(conversation_id, username)
         if conv is None:
             raise ValueError("会话不存在")
         current = self.active_turns.get(conversation_id)
@@ -222,16 +370,16 @@ class AgentService:
             raise RuntimeError("上一条消息仍在处理中")
 
         turn_id = uuid.uuid4().hex[:8]
-        message = self.storage.add_message(
+        message = storage.add_message(
             conversation_id, "user", "text", {"text": text},
             turn_id=turn_id, complete=1,
         )
         if not conv.get("title") or conv["title"] == "新对话":
             title = text.replace("\n", " ").strip()[:30] or "新对话"
-            self.storage.update_conversation(conversation_id, title=title)
+            storage.update_conversation(conversation_id, title=title)
             self.broker.publish_all(
                 events.EV_CONVERSATION_UPDATED,
-                self.storage.get_conversation(conversation_id),
+                storage.get_conversation(conversation_id),
             )
         self.broker.publish(conversation_id, events.EV_TURN_STARTED, {
             "turn_id": turn_id, "message_id": message["id"],
@@ -259,7 +407,7 @@ class AgentService:
                 status = result.get("status") or "completed"
                 if status == "error":
                     self._publish_result_error(conversation_id, result)
-                    self.storage.update_conversation(
+                    session.storage.update_conversation(
                         conversation_id,
                         last_error=(result.get("result") or result.get("subtype") or "error")[:500],
                     )
@@ -267,7 +415,7 @@ class AgentService:
                 status = "canceled"
             except Exception as e:
                 status = "error"
-                self.storage.update_conversation(conversation_id, last_error=str(e)[:500])
+                session.storage.update_conversation(conversation_id, last_error=str(e)[:500])
                 self.broker.publish(conversation_id, events.EV_ERROR, {
                     "code": "AGENT_ERROR", "message": str(e), "retryable": True,
                 })
@@ -297,7 +445,8 @@ class AgentService:
         })
 
     async def cancel_turn(self, username, conversation_id):
-        conv = self.storage.get_conversation(conversation_id, username)
+        storage = self.storage_for(username)
+        conv = storage.get_conversation(conversation_id, username)
         if conv is None:
             raise ValueError("会话不存在")
         session = self.sessions.get(conversation_id)

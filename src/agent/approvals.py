@@ -12,19 +12,22 @@ class ApprovalBroker:
     def __init__(self, service):
         self.service = service
         self.config = service.config
-        self.storage = service.storage
         self.broker = service.broker
         self.risk = service.risk
         self.pending = {}  # approval_id -> future
 
+    def _storage(self, conversation_id):
+        return self.service.storage_for_conversation(conversation_id)
+
     async def can_use_tool(self, conversation_id, tool_name, input_data, context=None,
                            admin=False):
+        storage = self._storage(conversation_id)
         assessment = (self.risk.assess_admin(tool_name, input_data)
                       if admin else self.risk.assess(tool_name, input_data))
         tool_use_id = getattr(context, "tool_use_id", None) if context else None
 
         if assessment.deny:
-            self.storage.audit(
+            storage.audit(
                 action="tool_denied", conversation_id=conversation_id,
                 target=tool_name, risk_level=assessment.level,
                 detail={"input": input_data, "reason": assessment.reason},
@@ -36,10 +39,10 @@ class ApprovalBroker:
         if assessment.auto_allow:
             return PermissionResultAllow()
 
-        if self.storage.match_rule(conversation_id, tool_name, matcher) == "allow":
+        if storage.match_rule(conversation_id, tool_name, matcher) == "allow":
             return PermissionResultAllow()
 
-        approval_id = self.storage.add_approval(
+        approval_id = storage.add_approval(
             conversation_id=conversation_id,
             tool_call_id=tool_use_id,
             tool_name=tool_name,
@@ -67,7 +70,7 @@ class ApprovalBroker:
                 future, timeout=self.config.approval_timeout_sec
             )
         except asyncio.TimeoutError:
-            self.storage.resolve_approval(approval_id, "expired", note="timeout")
+            storage.resolve_approval(approval_id, "expired", note="timeout")
             self.pending.pop(approval_id, None)
             self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
                 "approval_id": approval_id, "status": "expired",
@@ -76,11 +79,11 @@ class ApprovalBroker:
 
         self.pending.pop(approval_id, None)
         if decision == DECISION_ALLOW_ALWAYS:
-            self.storage.add_rule(conversation_id, tool_name, matcher, "allow")
+            storage.add_rule(conversation_id, tool_name, matcher, "allow")
 
         if decision in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS):
-            self.storage.resolve_approval(approval_id, "allowed", username, note)
-            self.storage.audit(
+            storage.resolve_approval(approval_id, "allowed", username, note)
+            storage.audit(
                 action="tool_allowed", username=username, conversation_id=conversation_id,
                 target=tool_name, risk_level=assessment.level,
                 detail={"input": input_data, "decision": decision}, result="allowed",
@@ -91,8 +94,8 @@ class ApprovalBroker:
             })
             return PermissionResultAllow()
 
-        self.storage.resolve_approval(approval_id, "denied", username, note)
-        self.storage.audit(
+        storage.resolve_approval(approval_id, "denied", username, note)
+        storage.audit(
             action="tool_denied", username=username, conversation_id=conversation_id,
             target=tool_name, risk_level=assessment.level,
             detail={"input": input_data, "decision": decision, "note": note}, result="denied",
@@ -110,10 +113,11 @@ class ApprovalBroker:
         if decision not in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS, DECISION_DENY):
             return False
         # 只能审批自己会话里的请求，防止跨用户审批
-        approval = self.storage.get_approval(approval_id)
+        storage = self.service.storage_for(username)
+        approval = storage.get_approval(approval_id)
         if approval is None:
             return False
-        conversation = self.storage.get_conversation(
+        conversation = storage.get_conversation(
             approval.get("conversation_id"), username
         )
         if conversation is None:
@@ -122,10 +126,11 @@ class ApprovalBroker:
         return True
 
     def deny_all(self, conversation_id):
-        for approval in self.storage.get_pending_approvals(conversation_id):
+        storage = self._storage(conversation_id)
+        for approval in storage.get_pending_approvals(conversation_id):
             approval_id = approval["id"]
             future = self.pending.get(approval_id)
-            self.storage.resolve_approval(approval_id, "denied", note="conversation canceled")
+            storage.resolve_approval(approval_id, "denied", note="conversation canceled")
             if future and not future.done():
                 future.set_result((DECISION_DENY, "system", "会话已取消"))
             self.pending.pop(approval_id, None)
