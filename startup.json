@@ -1,9 +1,0 @@
-[
-    {
-        "name": "DragonServer.exe",
-        "path": "D:/DragonServer/DragonServer.exe",
-        "cwd": "D:/DragonServer",
-        "args": "",
-        "startup_with_windows": true
-    }
-]
