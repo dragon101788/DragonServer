@@ -75,7 +75,7 @@ class LauncherService:
 
     def start(self):
         self.server.start()
-        print(f"启动器服务已启动: http://127.0.0.1:{self.port}/")
+        print(f"启动器服务已启动: http://127.0.0.1:{self.port}/（监听 {self.server.host}）")
         print(f"API 文档: http://127.0.0.1:{self.port}/docs")
 
         # 启动设置为开机自启的受管程序

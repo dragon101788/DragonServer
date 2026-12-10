@@ -209,20 +209,44 @@ export class AccountManager {
             "localStorage": AccountManager.VerifyByLocalStorage,
             "userPassword": AccountManager.VerfiyByUserPassword,
         }
-        while(!AccountManager.token){
-            for (const [key, value] of Object.entries(maths)){
-                if(AccountManager.forbidden.includes(key)){
-                    continue;
-                }
-                const token = await value();
-                if(token !== undefined){
-                    break;
+        let reloginTried = false;
+
+        while (true) {
+            while(!AccountManager.token){
+                for (const [key, value] of Object.entries(maths)){
+                    if(AccountManager.forbidden.includes(key)){
+                        continue;
+                    }
+                    const token = await value();
+                    if(token !== undefined){
+                        break;
+                    }
                 }
             }
-        }
 
-        await this.connectWebsocket();
-        return this.token;
+            try {
+                await this.connectWebsocket();
+                return this.token;
+            } catch (error) {
+                AccountManager.ws_connection = undefined;
+                if (reloginTried) {
+                    AccountManager.logout();
+                    throw error;
+                }
+                // 本地缓存的 token 可能已失效（例如服务器更换了 JWT 密钥）：
+                // 清掉本地登录态和 URL 里的 token，回到密码登录重试一次。
+                reloginTried = true;
+                console.warn('WebSocket 鉴权失败，清除本地登录缓存后重新登录', error);
+                AccountManager.logout();
+                try {
+                    const url = new URL(window.location.href);
+                    if (url.searchParams.has('token')) {
+                        url.searchParams.delete('token');
+                        window.history.replaceState(null, '', url.toString());
+                    }
+                } catch (_) { /* ignore */ }
+            }
+        }
     }
     static async onmessage(event) {
         try{

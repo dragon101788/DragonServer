@@ -58,12 +58,13 @@ def responseFile(file_path: str):
             media_type=content_type,
             headers={
                 "Content-Disposition": f"inline; filename={os.path.basename(file_path)}",
-                "Content-Length": str(file_size)
+                "Content-Length": str(file_size),
+                "Cache-Control": "no-cache",
             }
         )
     else:
-        # 小文件仍然使用普通的FileResponse
-        return FileResponse(file_path)
+        # 小文件仍然使用普通的FileResponse；no-cache 保证前端改动后刷新即可生效
+        return FileResponse(file_path, headers={"Cache-Control": "no-cache"})
 
 class ProgramAction(BaseModel):
     """程序操作数据模型"""
@@ -83,19 +84,21 @@ class LauncherServer:
     """启动器FastAPI服务类"""
     
     def __init__(self, app_instance, process_manager, port: int = 8804,
-                 shutdown_callback=None, agent_service=None):
+                 host: str = None, shutdown_callback=None, agent_service=None):
         """初始化FastAPI服务
 
         Args:
             app_instance: 保留参数（原 PyQt 应用实例），当前未使用
             process_manager: 进程管理器实例
             port: 服务监听端口
+            host: 监听地址，默认 0.0.0.0（局域网可访问）；设为 127.0.0.1 仅本机
             shutdown_callback: 收到关闭请求时调用的回调（用于退出整个服务）
             agent_service: AI Agent 服务（可选）
         """
         self.app = app_instance
         self.process_manager = process_manager
         self.port = port
+        self.host = host or os.environ.get("LAUNCHER_HOST", "0.0.0.0")
         self.shutdown_callback = shutdown_callback
         self.agent_service = agent_service
         self.process_manager.register_notify(self.notify_status)
@@ -417,7 +420,7 @@ class LauncherServer:
             # 在指定端口上运行服务（默认 8804）
             config = uvicorn.Config(
                 app=self.fastapi_app,
-                host="127.0.0.1",
+                host=self.host,
                 port=self.port,
                 log_level="info",
                 log_config=None,  # 禁用默认日志配置，避免formatter错误
@@ -428,7 +431,7 @@ class LauncherServer:
             server = uvicorn.Server(config)
             self.log(f"FastAPI服务器: {server}")
 
-            self.log(f"FastAPI服务已启动，监听端口: {self.port}")
+            self.log(f"FastAPI服务已启动，监听: {self.host}:{self.port}")
             self.log(f"API文档地址: http://localhost:{self.port}/docs")
             self.log(f"WebSocket日志端点: ws://localhost:{self.port}/api/account_websocket")
             

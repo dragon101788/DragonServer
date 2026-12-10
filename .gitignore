@@ -55,3 +55,15 @@ data/
 workspace/
 log/services/
 log/agent/
+
+# Electron 运行文件（目录版直接放在项目根目录）
+/resources/
+/locales/
+/*.pak
+/icudtl.dat
+/snapshot_blob.bin
+/v8_context_snapshot.bin
+/*.dll
+/vk_swiftshader_icd.json
+/LICENSE.electron.txt
+/LICENSES.chromium.html

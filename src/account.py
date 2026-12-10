@@ -58,8 +58,61 @@ account_router = APIRouter()
 # 定义账户目录
 ACCOUNT_DIR = "account"
 
-# JWT 密钥，实际应用中应使用更安全的方式存储
-SECRET_KEY = "881017"
+
+def _read_secret_key(secret_path, retries=20):
+    import time
+    for index in range(retries):
+        try:
+            with open(secret_path, "r", encoding="utf-8") as f:
+                value = f.read().strip()
+            if len(value) >= 32:
+                return value
+        except OSError:
+            pass
+        if index + 1 < retries:
+            time.sleep(0.05)
+    return None
+
+
+def _load_secret_key():
+    """读取/生成 JWT 密钥。
+
+    优先使用环境变量 DRAGON_JWT_SECRET，其次读取 account/.jwt_secret，
+    首次运行时生成一个随机密钥并持久化。account/ 已被 .gitignore 忽略。
+    多个服务进程可能同时启动，因此用 O_EXCL 原子创建，避免各进程拿到不同的密钥。
+    """
+    import secrets
+
+    env_secret = os.environ.get("DRAGON_JWT_SECRET")
+    if env_secret:
+        return env_secret
+
+    secret_path = os.path.join(ACCOUNT_DIR, ".jwt_secret")
+    value = _read_secret_key(secret_path, retries=1)
+    if value:
+        return value
+
+    value = secrets.token_urlsafe(48)
+    try:
+        os.makedirs(ACCOUNT_DIR, exist_ok=True)
+        fd = os.open(secret_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, value.encode("utf-8"))
+        finally:
+            os.close(fd)
+        return value
+    except FileExistsError:
+        # 其他进程刚创建了密钥文件，读取它而不是另生成一个
+        existing = _read_secret_key(secret_path)
+        if existing:
+            return existing
+        return value
+    except OSError:
+        return value
+
+
+# JWT 密钥：随机生成并持久化，避免使用硬编码弱密钥
+SECRET_KEY = _load_secret_key()
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE = 60*24 # 24小时
 ACCESS_TOKEN_EXPIRE_ONEDAY = 60*24

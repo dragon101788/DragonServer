@@ -10,11 +10,17 @@ const PORT = Number(process.env.LAUNCHER_PORT || 8804);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 const ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
 
+// 开机自启/远程桌面会话里 GPU 初始化可能失败，导致窗口白屏；改用软件渲染更稳定
+app.disableHardwareAcceleration();
+
 let mainWindow = null;
 let tray = null;
 let serviceProcess = null;
 let serviceOwned = false;
 let quitting = false;
+let bootstrapPromise = null;
+let pageRetry = 0;
+let cacheCleared = false;
 
 if (process.argv.includes('--set-autostart')) {
   // 供安装/配置脚本调用：注册开机自启后立即退出
@@ -31,14 +37,20 @@ if (process.argv.includes('--set-autostart')) {
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', (event, commandLine) => {
+    // 开机自启的隐藏实例不应抢着弹窗；只有用户手动打开时才显示窗口
+    if (!commandLine.includes('--hidden')) showWindow();
+  });
   app.on('window-all-closed', () => {
     // 常驻托盘，关闭窗口不退出
   });
   app.on('before-quit', () => {
     quitting = true;
   });
-  app.whenReady().then(bootstrap);
+  app.whenReady().then(() => {
+    bootstrapPromise = bootstrap();
+    bootstrapPromise.catch((err) => log(`启动流程出错: ${err && err.stack ? err.stack : err}`));
+  });
 }
 
 async function bootstrap() {
@@ -82,6 +94,7 @@ function createWindow() {
     return mainWindow;
   }
 
+  pageRetry = 0;
   mainWindow = new BrowserWindow({
     width: 1100,
     height: 720,
@@ -98,7 +111,8 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadURL(`${BASE_URL}/`);
+  bindPageLoad(mainWindow);
+  loadPage(mainWindow);
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('close', (event) => {
     if (!quitting) {
@@ -119,12 +133,67 @@ function createWindow() {
   return mainWindow;
 }
 
-function showWindow() {
+async function showWindow() {
+  // 开机自启时启动流程可能还没跑完（服务尚未监听），必须等它完成再开窗口，
+  // 否则 loadURL 会失败并且页面永久空白。
+  await app.whenReady();
+  if (bootstrapPromise) {
+    try {
+      await bootstrapPromise;
+    } catch (_) { /* bootstrap 已记录错误 */ }
+  }
+  if (quitting) return;
+
   const win = mainWindow || createWindow();
   if (!win) return;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+}
+
+function loadPage(win) {
+  if (!win || win.isDestroyed() || quitting) return;
+  // 加载失败由 did-fail-load 统一重试；这里只吞掉 Promise 拒绝，避免未捕获异常
+  const load = () => win.loadURL(`${BASE_URL}/`).catch(() => {});
+  if (cacheCleared) {
+    load();
+    return;
+  }
+  // 每次启动清一次 HTTP 缓存：服务端静态文件更新后（如 AccountManager.js），
+  // 避免继续使用缓存里的旧前端代码。
+  cacheCleared = true;
+  win.webContents.session.clearCache().catch(() => {}).then(load);
+}
+
+function bindPageLoad(win) {
+  win.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || quitting || win.isDestroyed()) return;
+    if (errorCode === -3) return; // ERR_ABORTED：被新的导航取消，不算失败
+    pageRetry += 1;
+    const delay = Math.min(500 * pageRetry, 5000);
+    log(`页面加载失败(${errorCode} ${errorDescription})，${delay}ms 后第 ${pageRetry} 次重试`);
+    setTimeout(() => loadPage(win), delay);
+  });
+  win.webContents.on('did-finish-load', () => {
+    pageRetry = 0;
+    log('界面加载完成');
+  });
+  win.webContents.on('render-process-gone', (event, details) => {
+    log(`渲染进程退出: ${details && details.reason}`);
+    if (!quitting && !win.isDestroyed()) {
+      setTimeout(() => loadPage(win), 1000);
+    }
+  });
+}
+
+function log(message) {
+  const line = `[${new Date().toISOString()}] ${message}\n`;
+  console.log(line.trim());
+  try {
+    const dir = path.join(resolveProjectRoot(), 'log');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'launcher-ui.log'), line);
+  } catch (_) { /* 写日志失败不影响功能 */ }
 }
 
 function createTray() {

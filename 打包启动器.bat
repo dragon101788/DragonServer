@@ -4,7 +4,7 @@ chcp 936 >nul
 cd /d "%~dp0"
 
 echo ==========================================
-echo    DragonServer 启动器打包（目录版）
+echo    DragonServer 启动器打包（目录版 - 项目根目录）
 echo ==========================================
 echo.
 
@@ -24,62 +24,61 @@ if not exist "launcher-ui\package.json" (
     goto :end_fail
 )
 
-rem 国内网络使用镜像下载 Electron 相关资源
+rem 使用国内镜像，避免下载 Electron 时卡住
 set "ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/"
 set "ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/"
 
 cd /d "%~dp0launcher-ui"
 
 if not exist "node_modules" (
-    echo [1/4] 安装依赖，首次需要几分钟...
+    echo [1/5] 安装依赖（首次需要几分钟）...
     call npm install
     if errorlevel 1 goto :end_fail
 ) else (
-    echo [1/4] 依赖已存在，跳过安装。
+    echo [1/5] 依赖已存在，跳过安装。
 )
 
 if not exist "node_modules\electron\dist\electron.exe" (
-    echo [1/4] 下载 Electron 运行时...
+    echo [1/5] 下载 Electron 运行时...
     call node "node_modules\electron\install.js"
     if errorlevel 1 goto :end_fail
 )
 
-echo [2/4] 清理旧输出...
+echo [2/5] 清理旧构建...
 if exist "dist" rmdir /s /q "dist"
 
-echo [3/4] 打包 Electron 应用（目录版）...
+echo [3/5] 构建 Electron 应用（目录版）...
 call npm run dist
 if errorlevel 1 goto :end_fail
 
 if not exist "dist\win-unpacked\launcher.exe" (
-    echo [错误] 打包结束但没有生成 dist\win-unpacked\launcher.exe。
+    echo [错误] 构建产物中没有 dist\win-unpacked\launcher.exe。
     goto :end_fail
 )
 
-echo [4/4] 同步到 launcher-app 并注册开机自启...
+echo [4/5] 同步到项目根目录 %~dp0 ...
 tasklist /fi "imagename eq launcher.exe" 2>nul | find /i "launcher.exe" >nul
 if not errorlevel 1 (
     echo.
-    echo [警告] 检测到 launcher.exe 正在运行，请先在系统托盘右键退出，然后重新运行本脚本。
-    echo        已生成的目录版位于: %~dp0launcher-ui\dist\win-unpacked
+    echo [错误] 检测到 launcher.exe 正在运行，请先从系统托盘右键退出，再重新运行本脚本。
     goto :end_fail
 )
 
-if not exist "..\launcher-app" mkdir "..\launcher-app"
-robocopy "dist\win-unpacked" "..\launcher-app" /MIR /NFL /NDL /NJH /NJS /NP >nul
+rem 整套 Electron 运行文件复制到项目根目录；不用 /MIR，避免删除项目文件
+robocopy "dist\win-unpacked" "%~dp0" /E /NFL /NDL /NJH /NJS /NP >nul
 if %ERRORLEVEL% GEQ 8 (
-    echo [错误] 复制到 launcher-app 失败，错误码 %ERRORLEVEL%。
+    echo [错误] 复制运行文件到项目根目录失败，错误码 %ERRORLEVEL%。
     goto :end_fail
 )
 
-call "..\launcher-app\launcher.exe" --set-autostart
+echo [5/5] 注册开机自启...
+call "%~dp0launcher.exe" --set-autostart
 
 echo.
 echo ==========================================
-echo   打包完成: %~dp0launcher-app\launcher.exe
+echo   打包完成: %~dp0launcher.exe
+echo   双击它即可手动启动；开机自启也已指向它。
 echo ==========================================
-echo   开机自启已指向该文件；移动目录后请重新执行:
-echo       launcher-app\launcher.exe --set-autostart
 echo.
 pause
 exit /b 0

@@ -12,18 +12,11 @@ from src.account import verfiy_by_request
 
 from . import events
 
-LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 MAX_UPLOAD = 200 * 1024 * 1024
 
 
-def _require_local(request):
-    host = request.client.host if request.client else ""
-    if host not in LOCAL_HOSTS:
-        raise HTTPException(status_code=403, detail="仅允许本机访问")
-
-
 async def _auth(request):
-    _require_local(request)
+    # 允许局域网访问，但必须通过账号鉴权（guest 不算），由 verfiy_by_request 校验。
     await verfiy_by_request(request)
     username = getattr(request, "username", None)
     if not username or username == "guest":
@@ -233,10 +226,7 @@ def create_agent_router(service):
     # ---------- WebSocket ----------
     @router.websocket("/api/agent_ws")
     async def agent_websocket(websocket: WebSocket):
-        host = websocket.client.host if websocket.client else ""
-        if host not in LOCAL_HOSTS:
-            await websocket.close(code=1008)
-            return
+        # 局域网同样允许，但必须通过账号鉴权（guest 不算）
         try:
             await verfiy_by_request(websocket)
             username = getattr(websocket, "username", None)
