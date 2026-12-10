@@ -29,7 +29,6 @@ class ProgramInfo(BaseModel):
     args: str = ""
     cwd: str = ""
     startup_with_windows: bool = False
-    try_admin: bool = False
     running: bool = False
 
 
@@ -78,21 +77,24 @@ class ProgramUpdate(BaseModel):
     args: Optional[str] = None
     cwd: Optional[str] = None
     startup_with_windows: Optional[bool] = None
-    try_admin: Optional[bool] = None
 
 
 class LauncherServer:
     """启动器FastAPI服务类"""
     
-    def __init__(self, app_instance, process_manager):
+    def __init__(self, app_instance, process_manager, port: int = 8804, shutdown_callback=None):
         """初始化FastAPI服务
-        
+
         Args:
-            app_instance: PyQt应用实例
+            app_instance: 保留参数（原 PyQt 应用实例），当前未使用
             process_manager: 进程管理器实例
+            port: 服务监听端口
+            shutdown_callback: 收到关闭请求时调用的回调（用于退出整个服务）
         """
         self.app = app_instance
         self.process_manager = process_manager
+        self.port = port
+        self.shutdown_callback = shutdown_callback
         self.process_manager.register_notify(self.notify_status)
         self.fastapi_app = None
         self.server_thread = None
@@ -126,7 +128,27 @@ class LauncherServer:
         
         
         self.fastapi_app.include_router(account_router)
-       
+
+        # 服务信息（供 Electron 等客户端做健康检查，无需鉴权）
+        @self.fastapi_app.get("/api/service/info")
+        async def get_service_info():
+            return {
+                "service": "launcher",
+                "pid": os.getpid(),
+                "port": self.port,
+            }
+
+        # 关闭服务（仅允许本机调用）
+        @self.fastapi_app.post("/api/service/shutdown")
+        async def shutdown_service(request: Request):
+            client_host = request.client.host if request.client else ""
+            if client_host not in ("127.0.0.1", "::1", "localhost"):
+                raise HTTPException(status_code=403, detail="仅允许本机调用")
+            if self.shutdown_callback is None:
+                raise HTTPException(status_code=501, detail="未配置关闭回调")
+            threading.Thread(target=self.shutdown_callback, daemon=True).start()
+            return {"status": "success", "message": "服务正在关闭"}
+
         # 获取所有程序列表
         @self.fastapi_app.get("/api/programs", response_model=List[ProgramInfo])
         async def get_programs(request: Request):
@@ -140,7 +162,6 @@ class LauncherServer:
                     args=program.get('args', ''),
                     cwd=program.get('cwd', ''),
                     startup_with_windows=program.get('startup_with_windows', False),
-                    try_admin=program.get('try_admin', False),
                     running=self.process_manager.is_program_running(name)
                 )
                 programs.append(program_info)
@@ -159,7 +180,6 @@ class LauncherServer:
                     args=program.get('args', ''),
                     cwd=program.get('cwd', ''),
                     startup_with_windows=program.get('startup_with_windows', False),
-                    try_admin=program.get('try_admin', False),
                     running=self.process_manager.is_program_running(name)
                 )
             raise HTTPException(status_code=404, detail="程序未找到")
@@ -255,7 +275,7 @@ class LauncherServer:
         
         def backup_program(program_name: str):
             program = self.process_manager.programs[program_name];
-            program_path = program.get("path")
+            program_path = self.process_manager.resolve_path(program.get("path"))
             print(f"备份程序路径: {program_path}")
 
             try:
@@ -279,8 +299,11 @@ class LauncherServer:
                     return {"status": "error", "message": f"程序 '{program_name}' 不存在"}
                 
                 program = self.process_manager.programs[program_name];
-                program_path = program.get("path")
+                program_path = self.process_manager.resolve_path(program.get("path"))
                 print(f"升级程序路径: {program_path}")
+
+                if self.process_manager.is_python_script(program_path):
+                    return {"status": "error", "message": "Python 脚本程序不支持直接上传升级，请更新项目文件"}
 
                 backup_program(program_name)
 
@@ -338,14 +361,11 @@ class LauncherServer:
                 elif os.path.exists(os.path.join(Resource.path.src, path)):
                     return responseFile(os.path.join(Resource.path.src, path))
                 elif os.path.exists(os.path.join(Resource.path.templates, path)):
-                    return templates.TemplateResponse(request, path)
-                    
-                
+                    return responseFile(os.path.join(Resource.path.templates, path))
+
                 raise Exception("文件%s不存在"%path)
             except Exception as e:
-                
                 return {"status": "error", "message": f"文件访问失败: {str(e)}"}
-                return templates.TemplateResponse(request, "error.html", {"reason" : str(e), "status_code" : "404"}, status_code=404)
 
 
     def run_fastapi_server(self):
@@ -357,23 +377,23 @@ class LauncherServer:
             self.init_fastapi()
             self.log(f"FastAPI应用: {self.fastapi_app}")
             
-            # 在8804端口上运行服务
+            # 在指定端口上运行服务（默认 8804）
             config = uvicorn.Config(
                 app=self.fastapi_app,
                 host="0.0.0.0",
-                port=8804,
+                port=self.port,
                 log_level="info",
                 log_config=None,  # 禁用默认日志配置，避免formatter错误
                 access_log=True
             )
             self.log(f"FastAPI配置: {config}")
-            
+
             server = uvicorn.Server(config)
             self.log(f"FastAPI服务器: {server}")
-            
-            self.log("FastAPI服务已启动，监听端口: 8804")
-            self.log("API文档地址: http://localhost:8804/docs")
-            self.log("WebSocket日志端点: ws://localhost:8804/ws/logs")
+
+            self.log(f"FastAPI服务已启动，监听端口: {self.port}")
+            self.log(f"API文档地址: http://localhost:{self.port}/docs")
+            self.log(f"WebSocket日志端点: ws://localhost:{self.port}/api/account_websocket")
             
             # 运行服务器
             server.run()

@@ -1,0 +1,298 @@
+'use strict';
+
+const { app, BrowserWindow, Tray, Menu, nativeImage, dialog, shell } = require('electron');
+const { spawn } = require('child_process');
+const http = require('http');
+const path = require('path');
+const fs = require('fs');
+
+const PORT = Number(process.env.LAUNCHER_PORT || 8804);
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+const ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
+
+let mainWindow = null;
+let tray = null;
+let serviceProcess = null;
+let serviceOwned = false;
+let quitting = false;
+
+if (process.argv.includes('--set-autostart')) {
+  // 供安装/配置脚本调用：注册开机自启后立即退出
+  app.whenReady().then(() => {
+    const exePath = process.execPath;
+    app.setLoginItemSettings({
+      openAtLogin: true,
+      path: exePath,
+      args: ['--hidden'],
+    });
+    console.log(`[launcher-ui] 已设置开机自启: ${exePath}`);
+    app.quit();
+  });
+} else if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+  app.on('window-all-closed', () => {
+    // 常驻托盘，关闭窗口不退出
+  });
+  app.on('before-quit', () => {
+    quitting = true;
+  });
+  app.whenReady().then(bootstrap);
+}
+
+async function bootstrap() {
+  Menu.setApplicationMenu(null);
+  app.setAppUserModelId('com.dragon.dragonserver.launcher');
+
+  if (!(await isServiceUp())) {
+    const root = resolveProjectRoot();
+    if (!fs.existsSync(path.join(root, 'LauncherApp.py'))) {
+      dialog.showErrorBox(
+        '找不到启动器服务脚本',
+        `未找到 ${path.join(root, 'LauncherApp.py')}。\n`
+        + '请把界面目录（launcher-app）放在 DragonServer 项目目录下，'
+        + '或设置环境变量 LAUNCHER_ROOT 指向项目根目录。',
+      );
+      quitting = true;
+      app.quit();
+      return;
+    }
+
+    spawnService();
+    const ready = await waitForService(30000);
+    if (!ready) {
+      dialog.showErrorBox('启动失败', `无法连接启动器服务（端口 ${PORT}），请检查 .venv 和 LauncherApp.py 是否正常。`);
+      quitting = true;
+      killService();
+      app.quit();
+      return;
+    }
+  }
+
+  createTray();
+  if (!process.argv.includes('--hidden')) {
+    createWindow();
+  }
+}
+
+function createWindow() {
+  if (mainWindow) {
+    showWindow();
+    return mainWindow;
+  }
+
+  mainWindow = new BrowserWindow({
+    width: 1100,
+    height: 720,
+    minWidth: 860,
+    minHeight: 560,
+    icon: ICON_PATH,
+    autoHideMenuBar: true,
+    backgroundColor: '#f2f3f5',
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.loadURL(`${BASE_URL}/`);
+  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.on('close', (event) => {
+    if (!quitting) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  return mainWindow;
+}
+
+function showWindow() {
+  const win = mainWindow || createWindow();
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function createTray() {
+  let image = nativeImage.createFromPath(ICON_PATH);
+  if (image.isEmpty()) {
+    image = nativeImage.createEmpty();
+  }
+  tray = new Tray(image);
+  tray.setToolTip('DragonServer 启动器');
+  tray.on('click', () => showWindow());
+  tray.on('double-click', () => showWindow());
+  rebuildTrayMenu();
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return;
+  const openAtLogin = app.getLoginItemSettings().openAtLogin;
+
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '显示启动器', click: () => showWindow() },
+    { label: '在浏览器中打开', click: () => shell.openExternal(`${BASE_URL}/`) },
+    { type: 'separator' },
+    {
+      label: '随 Windows 启动',
+      type: 'checkbox',
+      checked: openAtLogin,
+      click: (item) => setAutoStart(item.checked),
+    },
+    { label: `端口: ${PORT}`, enabled: false },
+    { type: 'separator' },
+    { label: '退出', click: () => quitApp() },
+  ]));
+}
+
+function setAutoStart(enabled) {
+  app.setLoginItemSettings({
+    openAtLogin: enabled,
+    path: process.execPath,
+    args: ['--hidden'],
+  });
+  rebuildTrayMenu();
+}
+
+function requestService(reqPath, { method = 'GET', timeout = 1500 } = {}) {
+  return new Promise((resolve) => {
+    const req = http.request(
+      { host: '127.0.0.1', port: PORT, path: reqPath, method, timeout },
+      (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.on('error', () => resolve(null));
+    req.end();
+  });
+}
+
+async function isServiceUp() {
+  return (await requestService('/api/service/info')) === 200;
+}
+
+async function waitForService(timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await isServiceUp()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return false;
+}
+
+function resolveProjectRoot() {
+  // 1. 显式指定优先
+  if (process.env.LAUNCHER_ROOT) {
+    return path.resolve(process.env.LAUNCHER_ROOT);
+  }
+  // 2. 目录版：exe 可能在项目根目录，也可能在 launcher-app 这类子目录里
+  if (app.isPackaged) {
+    const exeDir = path.dirname(process.execPath);
+    for (const dir of [exeDir, path.dirname(exeDir)]) {
+      if (fs.existsSync(path.join(dir, 'LauncherApp.py'))) {
+        return dir;
+      }
+    }
+    return exeDir;
+  }
+  // 3. 开发模式：launcher-ui 的上一级目录
+  return path.join(__dirname, '..');
+}
+
+function resolveServiceCommand() {
+  const root = resolveProjectRoot();
+  const script = path.join(root, 'LauncherApp.py');
+  const venvPython = path.join(root, '.venv', 'Scripts', process.platform === 'win32' ? 'python.exe' : 'bin/python');
+  const python = process.env.LAUNCHER_PYTHON
+    || (fs.existsSync(venvPython) ? venvPython : (process.platform === 'win32' ? 'python' : 'python3'));
+
+  const args = [
+    '-u', script,
+    '--no-tray',
+    '--port', String(PORT),
+    '--parent-pid', String(process.pid),
+  ];
+
+  return { command: python, args, cwd: root };
+}
+
+function spawnService() {
+  const { command, args, cwd } = resolveServiceCommand();
+  console.log(`[launcher-ui] 启动服务: ${command} ${args.join(' ')}`);
+
+  serviceProcess = spawn(command, args, {
+    cwd,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  serviceOwned = true;
+
+  serviceProcess.on('error', (err) => {
+    serviceProcess = null;
+    if (quitting) return;
+    dialog.showErrorBox('服务启动失败', String(err));
+    quitting = true;
+    app.quit();
+  });
+
+  serviceProcess.on('exit', (code, signal) => {
+    serviceProcess = null;
+    if (quitting) return;
+    dialog.showErrorBox('启动器服务已退出', `服务进程意外退出（code=${code}, signal=${signal}）。`);
+    quitApp();
+  });
+}
+
+function killService() {
+  if (!serviceProcess) return;
+  const pid = serviceProcess.pid;
+  serviceProcess = null;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    } else {
+      process.kill(pid, 'SIGTERM');
+    }
+  } catch (err) {
+    console.error('[launcher-ui] 结束服务失败:', err);
+  }
+}
+
+async function quitApp() {
+  if (quitting) return;
+  quitting = true;
+
+  if (serviceOwned) {
+    // 通知服务先停止受管程序，再退出
+    await requestService('/api/service/shutdown', { method: 'POST', timeout: 3000 });
+    for (let i = 0; i < 30 && serviceProcess; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    killService();
+  }
+
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+  app.quit();
+}

@@ -1,17 +1,10 @@
-from nt import mkdir
 import src.webdav.WebdavService as WebdavService
 import src.WebServer as WebServer
 import uvicorn
 import Resource
-import logging
-import asyncio
-import sys
 import os
 import time
 import argparse
-import pystray
-import threading
-import random
 from src.redirect_stdout import redirect_stdout
 
 from datetime import datetime
@@ -80,37 +73,6 @@ class UvicornServer:
 
 
 
-def setup_tray(name,icon,menu):
-
-        tray_menu = []
-        for k,item in menu.items():
-            meit = pystray.MenuItem(k,item)
-            tray_menu.append(meit)
-        
-        systray = pystray.Icon(
-            name,
-            icon,
-            name,
-            menu=pystray.Menu( *tray_menu),
-        )
-        
-        # 立即在独立线程中启动托盘图标
-        threading.Thread(target=systray.run, daemon=True).start()
-
-
-
 if __name__ == "__main__":
-    
     uvicorn_server = UvicornServer()
-
-
-    hue = random.randint(0,360)
-    setup_tray(f"DragonServer{str(uvicorn_server.config.port)}",
-        Resource.DragonImg(hue=hue),{
-        f"端口:{uvicorn_server.config.port}":lambda: print(f"端口:{uvicorn_server.config.port}"),
-        f"SSL:{'开启' if uvicorn_server.config.ssl_certfile and uvicorn_server.config.ssl_keyfile else '关闭'}" :lambda: print("SSL"),
-        f"版本:{Resource.version.version}":lambda: print(f"版本:{Resource.version.version}"),
-        f"构建日期:{Resource.version.build_date}":lambda: print(f"构建日期:{Resource.version.build_date}"),
-        "退出": lambda: os._exit(0),
-    })
     uvicorn_server.run()

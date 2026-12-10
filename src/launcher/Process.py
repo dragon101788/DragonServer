@@ -4,10 +4,12 @@
 """
 
 import os
+import sys
 import psutil
 import ctypes
 import time
 import json
+import subprocess
 import threading
 from src.config import PythonConfig
 from typing import Dict, Any, Optional
@@ -25,6 +27,7 @@ class ProcessManager:
         self.monitor_thread = None
         self.monitor_interval = 5  # 监控间隔（秒）
         self.running = False
+        self.child_processes: Dict[str, subprocess.Popen] = {}
         self.programs = PythonConfig("config/launcher.py",default_config={})
         self.start_process_monitor()
 
@@ -98,101 +101,183 @@ class ProcessManager:
         self.running = False
         if self.monitor_thread and self.monitor_thread.is_alive():
             self.monitor_thread.join(timeout=2)
-    def is_program_running(self, name: str) -> bool:
+    @staticmethod
+    def is_python_script(path: str) -> bool:
+        """判断配置项指向的是否为 Python 脚本"""
+        return str(path).lower().endswith(".py")
+
+    @staticmethod
+    def resolve_path(path: str) -> str:
+        """相对路径按启动器所在目录解析，避免在配置里写死盘符。"""
+        if not path:
+            return path
+        if os.path.isabs(path):
+            return os.path.normpath(path)
+        return os.path.normpath(os.path.join(Resource.get_executable_path(), path))
+
+    def get_python_executable(self) -> str:
+        """获取运行 Python 脚本用的解释器，优先项目 .venv。"""
+        base = Resource.get_executable_path()
+        candidates = [
+            os.environ.get("LAUNCHER_PROGRAM_PYTHON"),
+            os.path.join(base, ".venv", "Scripts", "python.exe"),
+            os.path.join(base, "venv", "Scripts", "python.exe"),
+        ]
+        for candidate in candidates:
+            if candidate and os.path.exists(candidate):
+                return candidate
+        return sys.executable
+
+    def is_program_running(self, name) -> bool:
         """检查程序是否正在运行
-        
+
         Args:
-            name: 程序名称
-            
+            name: 程序名称（配置字典的键），也兼容传入程序配置字典
+
         Returns:
             bool: 程序是否在运行
         """
-        executable_name = os.path.basename(name)
-        proc = self.find_process_by_name(executable_name)
-        if proc:
-            return True
-        else:
+        if isinstance(name, dict):
+            name = name.get("name")
+        if name not in self.programs:
             return False
-    
+        return self.find_process_by_name(name) is not None
+
     def start_process_by_name(self, name: str) -> bool:
-        """使用ShellExecuteW启动指定的程序
-        
+        """启动指定的程序
+
+        - path 以 .py 结尾时，用项目 .venv 的 python 执行该脚本
+        - 其它情况仍按原来的 ShellExecuteW 方式启动
+
         Args:
             name: 程序名称
-            
+
         Returns:
             bool: 启动是否成功
         """
         try:
+            path = self.resolve_path(self.programs[name]['path'])
+
             # 检查程序文件是否存在
-            if not os.path.exists(self.programs[name]['path']):
-                self.log(f"程序文件不存在: {self.programs[name]['path']}")
+            if not os.path.exists(path):
+                self.log(f"程序文件不存在: {path}")
                 return False
-            
+
             # 检查程序是否已经在运行
             if self.is_program_running(name):
                 self.log(f"程序 '{name}' 已经在运行")
                 return False
-            
-            cmd = self.programs[name]['path']
+
             cwd = self.programs[name].get('cwd', None)
+            if cwd:
+                cwd = self.resolve_path(cwd)
             args = self.programs[name].get('args', '')
-            run_as_admin = self.programs[name].get('try_admin', False)
-            
-            self.log(f"启动程序: {cmd}")
-            
+
+            if self.is_python_script(path):
+                return self._start_python_script(name, path, args, cwd)
+
+            self.log(f"启动程序: {path}")
+
             # 使用ShellExecuteW启动程序
             SW_SHOW = 5
-            lpOperation = "runas" if run_as_admin else "open"
-            lpFile = cmd
-            lpParameters = args
-            lpDirectory = cwd if cwd else None
-            nShowCmd = SW_SHOW
-            
-            # 调用ShellExecute
             result = ctypes.windll.shell32.ShellExecuteW(
                 None,          # 父窗口句柄
-                lpOperation,   # 操作类型
-                lpFile,        # 程序路径
-                lpParameters,  # 命令行参数
-                lpDirectory,   # 工作目录
-                nShowCmd       # 显示方式
+                "open",        # 操作类型
+                path,          # 程序路径
+                args,          # 命令行参数
+                cwd if cwd else None,  # 工作目录
+                SW_SHOW        # 显示方式
             )
-            
+
             # 检查结果
             if result <= 32:
                 self.log(f"ShellExecute失败，错误代码: {result}")
                 return False
-            
-            # 等待程序启动
-            admin_text = "(管理员权限)" if run_as_admin else ""
-            self.log(f"程序 '{name}' 已启动{admin_text}")
-            self.notify_status(status="running", name=name, admin_text=admin_text)
+
+            self.log(f"程序 '{name}' 已启动")
+            self.notify_status(status="running", name=name)
             return True
         except Exception as e:
             self.log(f"启动程序 '{name}' 失败: {str(e)}")
             return False
-    
-    def find_process_by_name(self,name):
+
+    def _start_python_script(self, name: str, script: str, args: str, cwd: str) -> bool:
+        """用 venv 里的 python 启动 .py 程序"""
+        python = self.get_python_executable()
+        work_dir = cwd or os.path.dirname(os.path.abspath(script))
+        self.log(f"启动Python脚本: {python} {script} {args}")
+
+        try:
+            cmd = [python, "-u", script] + args.split()
+            creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            self.child_processes[name] = subprocess.Popen(
+                cmd,
+                cwd=work_dir,
+                creationflags=creationflags,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception as e:
+            self.log(f"启动Python脚本 '{name}' 失败: {str(e)}")
+            return False
+
+        self.log(f"程序 '{name}' 已启动")
+        self.notify_status(status="running", name=name)
+        return True
+
+    def find_process_by_name(self, name):
         if name not in self.programs:
             return None
-        path = self.programs[name]['path']
-        name = self.programs[name]['name']
+        path = self.resolve_path(self.programs[name]['path'])
         args = self.programs[name].get('args', '')
-        cmdline = f"{os.path.normpath(path)} {args}".strip()
-        cmdline = cmdline.split()
+
+        if self.is_python_script(path):
+            return self._find_python_process(path, args)
+
+        path_norm = os.path.normcase(os.path.normpath(path))
+        arg_tokens = args.split()
         for proc in psutil.process_iter(['name', 'exe', 'cmdline']):
             try:
                 proc_info = proc.info
-                if (str.lower(proc_info['name']) == str.lower(name) or 
-                    (proc_info['exe'] and os.path.normpath(proc_info['exe']) == os.path.normpath(path))):
-                    #return proc
-                    proc_info_cmdline = proc_info['cmdline']
-                    if proc_info_cmdline and proc_info_cmdline == cmdline:
-                        return proc
+                exe = proc_info['exe']
+                if not exe or os.path.normcase(os.path.normpath(exe)) != path_norm:
+                    continue
+                proc_cmdline = proc_info['cmdline'] or []
+                if all(token in proc_cmdline for token in arg_tokens):
+                    return proc
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-        
+
+        return None
+
+    def _find_python_process(self, script_path: str, args: str):
+        """按 'python 脚本路径 参数' 匹配正在运行的 Python 进程"""
+        script_abs = os.path.normcase(os.path.abspath(script_path))
+        arg_tokens = args.split()
+
+        for proc in psutil.process_iter(['name', 'exe', 'cmdline']):
+            try:
+                proc_cmdline = proc.info['cmdline'] or []
+                if len(proc_cmdline) < 2:
+                    continue
+                if 'python' not in os.path.basename(proc_cmdline[0]).lower():
+                    continue
+
+                script_matched = False
+                for arg in proc_cmdline[1:]:
+                    if arg.startswith('-'):
+                        continue
+                    if os.path.normcase(os.path.abspath(arg)) == script_abs:
+                        script_matched = True
+                        break
+                if not script_matched:
+                    continue
+                if all(token in proc_cmdline for token in arg_tokens):
+                    return proc
+            except (psutil.NoSuchProcess, psutil.AccessDenied, ValueError, OSError):
+                continue
+
         return None
     def stop_process_by_name(self, name: str, retry: int = 1) -> bool:
         """通过进程名终止程序
@@ -205,59 +290,45 @@ class ProcessManager:
             bool: 是否成功终止进程
         """
         try:
+            self.child_processes.pop(name, None)
             proc = self.find_process_by_name(name)
             if proc is None:
                 self.log(f"未找到进程: {name}")
                 self.notify_status(status="stopped", name=name)
                 return True
-            
-            proc_info = proc.info
-            
-            # 尝试正常终止进程
+
+            # conda 的 venv python 会再拉起一个真实解释器子进程，
+            # 所以这里连同子进程一起结束，避免只杀掉外壳。
             try:
-                proc.terminate()
+                procs = [proc] + proc.children(recursive=True)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                procs = [proc]
+
+            self.log(f"终止进程: {', '.join(str(p.pid) for p in procs)}")
+            for p in procs:
                 try:
-                    proc.wait(timeout=3)
-                    self.log(f"已终止进程: {proc_info['name']}")
-                    self.notify_status(status="stopped", name=name)
-                    return True
-                except psutil.TimeoutExpired:
-                    self.log(f"进程 '{proc_info['name']}' 超时，尝试强制终止")
-                    # 超时后尝试强制终止
+                    p.terminate()
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+
+            _, alive = psutil.wait_procs(procs, timeout=3)
+            if alive:
+                self.log(f"{len(alive)} 个进程超时未退出，尝试强制终止")
+                for p in alive:
                     try:
-                        proc.kill()
-                        # 再等待一段时间确认进程是否终止
-                        time.sleep(1)
-                        # 再次检查进程是否存在
-                        if not psutil.pid_exists(proc.pid):
-                            self.log(f"强制终止进程成功: {proc_info['name']}")
-                            self.notify_status(status="stopped", name=name)
-                            return True
-                        else:
-                            self.log(f"强制终止进程后仍然存在: {proc_info['name']}")
-                    except psutil.AccessDenied:
-                        self.log(f"强制终止进程时遇到访问拒绝: {proc_info['name']}")
-                    except psutil.NoSuchProcess:
-                        self.log(f"进程 '{proc_info['name']}' 在强制终止前已不存在")
-                        self.notify_status(status="stopped", name=name)
-                        return True
-            except psutil.AccessDenied:
-                self.log(f"终止进程时遇到访问拒绝: {proc_info['name']}")
-            except psutil.NoSuchProcess:
-                self.log(f"进程 '{proc_info['name']}' 在终止前已不存在")
-                self.notify_status(status="stopped", name=name)
-                return True
-            
-            # 如果第一次失败且还有重试次数，等待一小段时间后重试
-            if retry > 0:
-                self.log(f"尝试再次终止进程: {proc_info['name']}")
-                time.sleep(0.5)  # 短暂延迟后重试
-                return self.stop_process_by_name(name, retry - 1)
-                
-            self.log(f"无法终止进程: {proc_info['name']}")
+                        p.kill()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
+                _, alive = psutil.wait_procs(alive, timeout=2)
+                if alive:
+                    self.log(f"无法终止进程: {name}")
+                    self.notify_status(status="stopped", name=name)
+                    return False
+
+            self.log(f"已终止程序: {name}")
             self.notify_status(status="stopped", name=name)
-            return False
-            
+            return True
+
         except Exception as e:
             self.log(f"终止程序 '{name}' 时出错: {str(e)}")
             # 如果发生其他异常且还有重试次数，也进行重试
@@ -265,7 +336,7 @@ class ProcessManager:
                 self.log(f"发生异常，尝试再次终止进程: {name}")
                 time.sleep(0.5)
                 return self.stop_process_by_name(name, retry - 1)
-            
+
             self.notify_status(status="stopped", name=name)
             return False
         
@@ -344,7 +415,6 @@ class ProcessManager:
                 "running": self.is_program_running(program),
                 "path": program.get('path', ''),
                 "startup": program.get('startup_with_windows', False),
-                "admin": program.get('try_admin', False)
             })
         return status_list
         

@@ -85,7 +85,8 @@ class PackageTool:
         # 构建图标参数
         icon_param = f'--icon="{icon_path}"' if icon_path else ''
 
-        pyinstaller_path = 'E:/AI/python/conda_python311/Scripts/pyinstaller'
+        # 使用当前环境的 PyInstaller，避免写死解释器路径
+        pyinstaller_path = f'"{sys.executable}" -m PyInstaller'
         options=[];
         options.append("--noconfirm");
         options.append("--onefile");

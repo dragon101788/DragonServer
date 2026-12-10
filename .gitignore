@@ -33,3 +33,18 @@ src/templates/index.html
 leftDesc/*
 rightDesc/*
 .venv/
+exterStatic/
+HostedService/
+
+# launcher-ui (Electron 界面)
+launcher-ui/node_modules/
+launcher-ui/dist/
+launcher-ui/devtools.log
+
+# 目录版启动器（electron-builder dir 输出）
+launcher-app/
+
+# 证书/私钥（不入库）
+*.key
+*.crt
+*.zip
