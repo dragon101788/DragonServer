@@ -1,5 +1,6 @@
 #account.py
 import os
+import re
 import json
 from fastapi import APIRouter,Request , HTTPException, Depends, UploadFile  
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
@@ -57,6 +58,16 @@ account_router = APIRouter()
 
 # 定义账户目录
 ACCOUNT_DIR = "account"
+
+USERNAME_RE = re.compile(r"^[\w.\-]{1,64}$", re.UNICODE)
+
+
+def validate_username(username):
+    """用户名必须是单个路径组件，禁止 ..、路径分隔符和盘符。"""
+    username = str(username or "")
+    if not username or username in (".", "..") or not USERNAME_RE.match(username):
+        raise ValueError("非法用户名")
+    return username
 
 
 def _read_secret_key(secret_path, retries=20):
@@ -166,6 +177,10 @@ def create_user(username :str,password :str,nickname :str = None,role :list = No
     # 检查用户名和密码是否合法
     if not username or not password:
         raise HTTPException(status_code=400, detail="用户名和密码不能为空")
+    try:
+        username = validate_username(username)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="用户名包含非法字符")
 
     # 如果没有提供昵称，使用用户名作为昵称
     if not nickname:
@@ -203,6 +218,10 @@ def verfiy_by_userpassword(username :str ,password :str):
      # 检查用户名和密码是否合法
     if not username or not password:
         raise HTTPException(status_code=400, detail="用户名和密码不能为空")
+    try:
+        username = validate_username(username)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
 
     # 构建用户目录路径
     user_dir = os.path.join(ACCOUNT_DIR, username)
@@ -320,6 +339,11 @@ async def register(data: dict):
     password = data.get("password")
     nickname = data.get("nickname")
 
+    try:
+        username = validate_username(username)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="用户名包含非法字符")
+
     # 构建用户目录路径
     user_dir = os.path.join(ACCOUNT_DIR, username)
 
@@ -328,12 +352,13 @@ async def register(data: dict):
         raise HTTPException(status_code=409, detail="用户名已存在")
 
 
-    return await create_user(username,password,nickname)
+    return create_user(username,password,nickname)
     
 
 
 
 def get_profile(username):
+    username = validate_username(username)
     profile_path = os.path.join(ACCOUNT_DIR, username, "profile.json")
     profile_data = {}
     if os.path.exists(profile_path):
@@ -358,9 +383,24 @@ def get_profile(username):
 
     profile_data.update(overlay_profile.instance())
     return profile_data
-        
-        
+
+
+def get_roles(username):
+    try:
+        roles = (get_profile(username) or {}).get("role") or []
+    except Exception:
+        return []
+    if isinstance(roles, str):
+        roles = [roles]
+    return [str(role) for role in roles]
+
+
+def is_superadmin(username):
+    return "SuperAdmin" in get_roles(username)
+
+
 def save_profile(username, profile_data):
+    username = validate_username(username)
     profile_path = os.path.join(ACCOUNT_DIR, username, "profile.json")
     if not os.path.exists(profile_path):
         raise Exception("用户资料不存在")
@@ -381,6 +421,7 @@ def save_profile(username, profile_data):
         json.dump(current_profile, f,ensure_ascii=False)
 
 def change_password(username, new_password):
+    username = validate_username(username)
     profile_path = os.path.join(ACCOUNT_DIR, username, "profile.json")
     if not os.path.exists(profile_path):
         raise Exception("用户资料不存在")
@@ -401,10 +442,41 @@ async def api_get_profile(request :Request,username: str):
 
 @account_router.post("/api/update_profile")
 async def api_update_profile(request :Request,data: dict):
-    
-    await verfiy_by_request(request);
+    await verfiy_by_request(request)
+    current_user = getattr(request, "username", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="未登录")
+
+    target_user = request.headers.get("username") or current_user
     try:
-        save_profile(request.headers.get("username"), data)
+        target_user = validate_username(target_user)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="用户名包含非法字符")
+
+    current_roles = get_roles(current_user)
+    if target_user != current_user and \
+            not any(role in ("Admin", "SuperAdmin") for role in current_roles):
+        raise HTTPException(status_code=403, detail="只有管理员可以修改其他用户资料")
+
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="请求格式错误")
+
+    # 用户名和密码不能通过资料接口修改；role/type 只有 SuperAdmin 能改
+    updates = {k: v for k, v in data.items() if k not in ("username", "password")}
+    if "SuperAdmin" not in current_roles:
+        try:
+            existing = get_profile(target_user)
+        except Exception:
+            existing = {}
+        if "role" in updates and updates.get("role") != existing.get("role"):
+            raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以修改角色")
+        if "type" in updates and updates.get("type") != existing.get("type"):
+            raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以修改用户类型")
+        updates.pop("role", None)
+        updates.pop("type", None)
+
+    try:
+        save_profile(target_user, updates)
         return {"message": "更新成功"}
     except Exception as e:
         raise HTTPException(status_code=404, detail=f"无法更新用户资料:{e}")
@@ -413,15 +485,27 @@ async def api_update_profile(request :Request,data: dict):
 
 @account_router.post("/api/change_password")
 async def api_change_password(request :Request,data: dict):
-    await verfiy_by_request(request);
+    await verfiy_by_request(request)
+    current_user = getattr(request, "username", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="未登录")
     new_password = data.get("new_password")
-    
+
     if not new_password:
         raise HTTPException(status_code=400, detail="新密码不能为空")
 
-    # 保存更新后的配置
+    # 默认修改自己的密码；管理员可以通过 username 头修改他人密码
+    target_user = request.headers.get("username") or current_user
+    if target_user != current_user:
+        try:
+            roles = (get_profile(current_user) or {}).get("role") or []
+        except Exception:
+            roles = []
+        if "SuperAdmin" not in roles:
+            raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以修改其他用户的密码")
+
     try:
-        change_password(request.headers.get("username"), new_password)
+        change_password(target_user, new_password)
     except Exception as e:
         raise HTTPException(status_code=500, detail="保存新密码失败")
 
@@ -431,7 +515,8 @@ async def api_change_password(request :Request,data: dict):
 @account_router.get("/api/get_avatar/{username}")  # 修改为GET请求并使用路径参数
 async def get_avatar(request :Request,username: str):
     try:
-        await verfiy_by_request(request);
+        await verfiy_by_request(request)
+        username = validate_username(username)
         avatar_path = os.path.join(ACCOUNT_DIR, username, "avatar.png")
 
         if not os.path.exists(avatar_path):
@@ -443,6 +528,7 @@ async def get_avatar(request :Request,username: str):
         raise HTTPException(status_code=500, detail=str(e))# 上传头像
     
 def save_avatar(image :Image,username :str):
+    username = validate_username(username)
     # 调整图片大小
     image.thumbnail((256, 256))
 
@@ -456,12 +542,23 @@ def save_avatar(image :Image,username :str):
     image.save(avatar_path)
 @account_router.post("/api/upload_avatar")
 async def upload_avatar(request :Request,avatar: UploadFile = File(...)):
-    await verfiy_by_request(request);
+    await verfiy_by_request(request)
+    current_user = getattr(request, "username", None)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="未登录")
+    target_user = request.headers.get("username") or current_user
+    try:
+        target_user = validate_username(target_user)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="用户名包含非法字符")
+    if target_user != current_user and \
+            not any(role in ("Admin", "SuperAdmin") for role in get_roles(current_user)):
+        raise HTTPException(status_code=403, detail="只有管理员可以修改其他用户头像")
     try:
         # 读取并处理图片
         contents = await avatar.read()
         image = Image.open(io.BytesIO(contents))
-        save_avatar(image,request.headers.get("username"));
+        save_avatar(image, target_user)
         return {"message": "头像上传成功"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -488,17 +585,20 @@ async def verify(data: dict):
     
 @account_router.post("/api/get-user-token")
 async def get_user_token(request: Request, data: dict):
-    await verfiy_by_request(request);
-    
+    await verfiy_by_request(request)
+
     username = request.headers.get("username")
-    if username != request.username:
-        profile = get_profile(request.username);
-        if "Admin" not in profile.get("role",[]):
-            raise HTTPException(status_code=403, detail="只有超级管理员可以获取其他用户的令牌")
-        
     if not username:
         raise HTTPException(status_code=400, detail="用户名不能为空")
-    
+    try:
+        username = validate_username(username)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="用户名包含非法字符")
+
+    if username != request.username and \
+            "SuperAdmin" not in get_roles(request.username):
+        raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以获取其他用户的令牌")
+
     # 检查用户是否存在
     user_dir = os.path.join(ACCOUNT_DIR, username)
     if not os.path.exists(user_dir):
@@ -523,14 +623,18 @@ async def get_user_token(request: Request, data: dict):
 @account_router.post("/api/delete_user")
 async def delete_user(request :Request, data: dict):
     await verfiy_by_request(request)
-    profile = get_profile(request.username)
-    #判断SuperAdmin 和Admin
-    if "Admin" not in profile.get("role",[]):
-        raise HTTPException(status_code=403, detail="只有超级管理员可以删除用户")
+    if "SuperAdmin" not in get_roles(request.username):
+        raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以删除用户")
     # 从请求数据中获取要删除的用户名
     username = data.get("username")
     if not username:
         raise HTTPException(status_code=400, detail="用户名不能为空")
+    try:
+        username = validate_username(username)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="用户名包含非法字符")
+    if username == request.username:
+        raise HTTPException(status_code=400, detail="不能删除当前登录用户")
 
     # 检查用户是否存在
     user_dir = os.path.join(ACCOUNT_DIR, username)

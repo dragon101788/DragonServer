@@ -106,6 +106,11 @@ def path_attribute(request: Request, webpath: str,math :str,default = False) -> 
     return ret
 
 def get_user_config(username):
+    if username is not None:
+        try:
+            username = account.validate_username(username)
+        except ValueError:
+            raise HTTPException(status_code=403, detail="非法用户名")
     try:
         if username is not None:
             config = userconfig.get(username);

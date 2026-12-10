@@ -67,3 +67,9 @@ log/agent/
 /vk_swiftshader_icd.json
 /LICENSE.electron.txt
 /LICENSES.chromium.html
+
+# 启动器 UI 设置（本机）
+config/ui_settings.json
+
+# 普通用户个人目录
+/users/

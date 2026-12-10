@@ -8,7 +8,8 @@ import uuid
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 
-from src.account import verfiy_by_request
+from src.account import is_superadmin, verfiy_by_request
+from src.launcher import settings as launcher_settings
 
 from . import events
 
@@ -21,6 +22,13 @@ async def _auth(request):
     username = getattr(request, "username", None)
     if not username or username == "guest":
         raise HTTPException(status_code=401, detail="需要登录用户")
+    return username
+
+
+async def _require_superadmin(request):
+    username = await _auth(request)
+    if not is_superadmin(username):
+        raise HTTPException(status_code=403, detail="仅 SuperAdmin 可管理主机与托管服务")
     return username
 
 
@@ -43,14 +51,53 @@ def create_agent_router(service):
     # ---------- REST ----------
     @router.get("/api/agent/health")
     async def agent_health(request: Request):
-        await _auth(request)
+        username = await _auth(request)
         info = service.config.public_info()
+        info["is_superadmin"] = is_superadmin(username)
         try:
             info["sdk_version"] = importlib.metadata.version("claude-agent-sdk")
         except Exception:
             info["sdk_version"] = ""
         info["started"] = service.started
         return info
+
+    # ---------- settings ----------
+    @router.get("/api/settings")
+    async def get_settings(request: Request):
+        username = await _require_superadmin(request)
+        ui = launcher_settings.read_ui_settings()
+        return {
+            "username": username,
+            "autostart": launcher_settings.get_autostart(),
+            "close_action": ui["close_action"],
+        }
+
+    @router.post("/api/settings")
+    async def update_settings(request: Request):
+        username = await _require_superadmin(request)
+        body = await request.json() if await request.body() else {}
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="请求格式错误")
+
+        if "close_action" in body:
+            if body["close_action"] not in ("tray", "quit"):
+                raise HTTPException(status_code=400, detail="close_action 只能是 tray 或 quit")
+            launcher_settings.write_ui_settings({"close_action": body["close_action"]})
+
+        if "autostart" in body:
+            try:
+                launcher_settings.set_autostart(bool(body["autostart"]))
+            except Exception as e:
+                raise HTTPException(status_code=500, detail=f"设置开机自启失败: {e}")
+
+        service.storage.audit("settings_update", username,
+                              detail={"keys": sorted(body.keys())})
+        ui = launcher_settings.read_ui_settings()
+        return {
+            "ok": True,
+            "autostart": launcher_settings.get_autostart(),
+            "close_action": ui["close_action"],
+        }
 
     @router.get("/api/agent/conversations")
     async def list_conversations(request: Request):
@@ -98,12 +145,12 @@ def create_agent_router(service):
     # ---------- services ----------
     @router.get("/api/services")
     async def services(request: Request):
-        await _auth(request)
+        await _require_superadmin(request)
         return {"services": service.service_list()}
 
     @router.get("/api/services/{name}")
     async def service_detail(request: Request, name: str):
-        await _auth(request)
+        await _require_superadmin(request)
         snapshot = service.process_manager.get_service_snapshot(name)
         if snapshot is None:
             raise HTTPException(status_code=404, detail="服务不存在")
@@ -111,12 +158,12 @@ def create_agent_router(service):
 
     @router.get("/api/services/{name}/logs")
     async def service_logs(request: Request, name: str, lines: int = 100):
-        await _auth(request)
+        await _require_superadmin(request)
         return service.process_manager.get_service_logs(name, lines)
 
     @router.post("/api/services/{name}/action")
     async def service_action(request: Request, name: str):
-        username = await _auth(request)
+        username = await _require_superadmin(request)
         body = await request.json()
         try:
             result = await service.service_action(username, name, body.get("action"))
@@ -127,7 +174,7 @@ def create_agent_router(service):
 
     @router.post("/api/services/{name}/restart")
     async def service_restart(request: Request, name: str):
-        username = await _auth(request)
+        username = await _require_superadmin(request)
         try:
             result = await service.service_action(username, name, "restart")
         except ValueError as e:
@@ -138,12 +185,12 @@ def create_agent_router(service):
     # ---------- workspace ----------
     @router.get("/api/workspace/list")
     async def workspace_list(request: Request):
-        await _auth(request)
+        await _require_superadmin(request)
         return {"workspace": service.workspace.list_workspace()}
 
     @router.post("/api/workspace/upload")
     async def workspace_upload(request: Request, file: UploadFile = File(...)):
-        await _auth(request)
+        await _require_superadmin(request)
         folder = os.path.join(service.config.data_dir, "uploads")
         os.makedirs(folder, exist_ok=True)
         suffix = os.path.splitext(os.path.basename(file.filename or "upload.zip"))[1] or ".zip"
@@ -169,7 +216,7 @@ def create_agent_router(service):
 
     @router.post("/api/workspace/host")
     async def workspace_host(request: Request):
-        username = await _auth(request)
+        username = await _require_superadmin(request)
         body = await request.json()
         kind = body.get("type")
         try:
@@ -193,7 +240,7 @@ def create_agent_router(service):
 
     @router.post("/api/workspace/{slug}/install")
     async def workspace_install(request: Request, slug: str):
-        username = await _auth(request)
+        username = await _require_superadmin(request)
         try:
             result = await asyncio.to_thread(service.install_workspace, slug)
         except Exception as e:
@@ -203,7 +250,7 @@ def create_agent_router(service):
 
     @router.post("/api/workspace/{slug}/create-service")
     async def workspace_create_service(request: Request, slug: str):
-        username = await _auth(request)
+        username = await _require_superadmin(request)
         try:
             entry = service.create_workspace_service(slug)
         except Exception as e:
@@ -214,7 +261,7 @@ def create_agent_router(service):
 
     @router.post("/api/workspace/{slug}/remove")
     async def workspace_remove(request: Request, slug: str):
-        username = await _auth(request)
+        username = await _require_superadmin(request)
         name = f"WS-{slug}"
         if name in service.process_manager.programs:
             await asyncio.to_thread(service.process_manager.stop_process_by_name, name, 3)
@@ -243,7 +290,8 @@ def create_agent_router(service):
         _push(conn, events.EV_HELLO, {
             "username": username,
             "session_id": conn.session_id,
-            "info": service.config.public_info(),
+            "info": {**service.config.public_info(),
+                     "is_superadmin": is_superadmin(username)},
             "active_conversation": None,
         })
         try:
@@ -273,6 +321,14 @@ def create_agent_router(service):
 
 async def _dispatch(service, conn, tag, body):
     username = conn.username
+
+    if tag in (events.CMD_SERVICE_LIST, events.CMD_SERVICE_ACTION) and \
+            not is_superadmin(username):
+        _push(conn, events.EV_ERROR, {
+            "code": "FORBIDDEN",
+            "message": "仅 SuperAdmin 可管理托管服务",
+        })
+        return
 
     if tag == events.CMD_SUBSCRIBE:
         conversation_id = body.get("conversation_id")

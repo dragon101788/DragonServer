@@ -17,8 +17,10 @@ class ApprovalBroker:
         self.risk = service.risk
         self.pending = {}  # approval_id -> future
 
-    async def can_use_tool(self, conversation_id, tool_name, input_data, context=None):
-        assessment = self.risk.assess(tool_name, input_data)
+    async def can_use_tool(self, conversation_id, tool_name, input_data, context=None,
+                           admin=False):
+        assessment = (self.risk.assess_admin(tool_name, input_data)
+                      if admin else self.risk.assess(tool_name, input_data))
         tool_use_id = getattr(context, "tool_use_id", None) if context else None
 
         if assessment.deny:
@@ -106,6 +108,15 @@ class ApprovalBroker:
         if future is None or future.done():
             return False
         if decision not in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS, DECISION_DENY):
+            return False
+        # 只能审批自己会话里的请求，防止跨用户审批
+        approval = self.storage.get_approval(approval_id)
+        if approval is None:
+            return False
+        conversation = self.storage.get_conversation(
+            approval.get("conversation_id"), username
+        )
+        if conversation is None:
             return False
         future.set_result((decision, username, note))
         return True

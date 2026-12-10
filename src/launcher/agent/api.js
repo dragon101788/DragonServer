@@ -32,6 +32,9 @@ async function upload(path, file) {
 }
 
 export const AgentAPI = {
+    settings: () => get('/api/settings'),
+    updateSettings: (body) => post('/api/settings', body),
+    changePassword: (body) => post('/api/change_password', body),
     health: () => get('/api/agent/health'),
     conversations: () => get('/api/agent/conversations'),
     createConversation: (title) => post('/api/agent/conversations', { title }),

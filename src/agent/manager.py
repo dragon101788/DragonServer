@@ -4,17 +4,22 @@ import asyncio
 import time
 import uuid
 
-from claude_agent_sdk import HookMatcher
+from claude_agent_sdk import HookMatcher, PermissionResultDeny
+
+from src.account import is_superadmin
 
 from . import events
 from .approvals import ApprovalBroker
 from .broker import AgentBroker
 from .config import AgentConfig, ensure_dirs
+from .file_proxy import FILE_PROXY_TOOLS
 from .risk import RiskPolicy
 from .session import AgentSession
 from .storage import AgentStorage
 from .tools import build_launcher_mcp
 from .workspace import WorkspaceManager
+
+SAFE_INTERNAL_TOOLS = {"ToolSearch"}
 
 
 class AgentService:
@@ -106,35 +111,50 @@ class AgentService:
     def build_mcp_server(self, conversation_id, username):
         return build_launcher_mcp(self, conversation_id, username)
 
-    def make_can_use_tool(self, conversation_id):
+    def make_can_use_tool(self, conversation_id, username=None):
         async def callback(tool_name, input_data, context=None):
+            try:
+                admin = is_superadmin(username) if username is not None else True
+            except Exception:
+                admin = username is None
+            if not admin:
+                return PermissionResultDeny(
+                    message="当前用户没有主机管理权限，只能对话和读取 WebDAV 目录"
+                )
             return await self.approvals.can_use_tool(
-                conversation_id, tool_name, input_data, context
+                conversation_id, tool_name, input_data, context, admin=True
             )
         return callback
 
-    def make_pre_tool_hook(self, conversation_id):
+    def make_pre_tool_hook(self, conversation_id, username=None):
+        def decision(value, reason):
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": value,
+                    "permissionDecisionReason": reason,
+                }
+            }
+
         async def hook(input_data, tool_use_id=None, context=None):
             tool_name = (input_data or {}).get("tool_name") or ""
             tool_input = (input_data or {}).get("tool_input") or {}
-            assessment = self.risk.assess(tool_name, tool_input)
-            if assessment.deny:
-                return {
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": assessment.reason,
-                    }
-                }
-            paths = self.risk._extract_paths(tool_name, tool_input)
-            if paths and any(not self.risk.inside_roots(p) for p in paths):
-                return {
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "ask",
-                        "permissionDecisionReason": "访问项目/workspace 之外的路径",
-                    }
-                }
+            try:
+                current_admin = is_superadmin(username) if username is not None else True
+            except Exception:
+                current_admin = username is None
+
+            if not current_admin:
+                # 普通用户只能使用只读 WebDAV 文件代理；真实路径由代理内部解析
+                if tool_name in FILE_PROXY_TOOLS or tool_name in SAFE_INTERNAL_TOOLS:
+                    return {}
+                return decision("deny", "普通用户只能使用只读 WebDAV 文件工具，请新建对话")
+
+            # SuperAdmin：整机访问；写操作/命令走审批，这里只硬拦高危命令
+            if tool_name == "Bash":
+                assessment = self.risk.assess_admin(tool_name, tool_input)
+                if assessment.deny:
+                    return decision("deny", assessment.reason)
             return {}
         return HookMatcher(matcher=None, hooks=[hook])
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import time
 import uuid
 
@@ -20,7 +21,10 @@ from claude_agent_sdk import (
     UserMessage,
 )
 
+from src.account import is_superadmin
+
 from . import events
+from .file_proxy import FILE_PROXY_TOOLS, build_user_file_mcp
 from .prompts import build_agent_system_prompt
 from .risk import AUTO_TOOLS
 
@@ -53,20 +57,51 @@ class AgentSession:
     # ---------- client ----------
     def _options(self):
         service = self.service
+        admin = is_superadmin(self.username)
+        virtual_labels = []
+        isolated = {}
+
+        if admin:
+            cwd = self.config.project_root
+            add_dirs = [self.config.workspace_root]
+            allowed = ["Read", "Glob", "Grep", *READ_ONLY_MCP]
+            mcp_servers = {
+                "launcher": service.build_mcp_server(self.conversation_id, self.username)
+            }
+            disallowed = list(self.config.disallowed_tools)
+            service_names = [name for name in service.process_manager.programs.keys()]
+            setting_sources = ["user"]
+        else:
+            roots = self.config.user_roots(self.username)
+            virtual_labels = [label for label, _ in roots[1:]]
+            cwd = self.config.agent_sandbox(self.username)
+            add_dirs = []
+            allowed = list(FILE_PROXY_TOOLS)
+            mcp_servers = {"files": build_user_file_mcp(service, self.username)}
+            disallowed = list(dict.fromkeys(list(self.config.disallowed_tools) + [
+                "Read", "Glob", "Grep", "Bash", "Write", "Edit", "MultiEdit",
+                "NotebookEdit", "WebFetch", "WebSearch", "Task", "BashOutput",
+                "KillShell", "Skill",
+            ]))
+            service_names = []
+            setting_sources = []
+            env = dict(self.config.claude_env())
+            env["CLAUDE_CONFIG_DIR"] = self.config.agent_config_dir(self.username)
+            isolated = {"env": env, "plugins": [], "skills": []}
+
         append = build_agent_system_prompt(
-            self.config,
-            [name for name in service.process_manager.programs.keys()],
+            self.config, service_names, is_admin=admin,
+            virtual_labels=virtual_labels,
         )
-        allowed = ["Read", "Glob", "Grep", *READ_ONLY_MCP]
         options = ClaudeAgentOptions(
-            cwd=self.config.project_root,
-            add_dirs=[self.config.workspace_root],
-            setting_sources=["user"],
+            cwd=cwd,
+            add_dirs=add_dirs,
+            setting_sources=setting_sources,
             strict_mcp_config=True,
             permission_mode="default",
             allowed_tools=allowed,
-            disallowed_tools=self.config.disallowed_tools,
-            mcp_servers={"launcher": service.build_mcp_server(self.conversation_id, self.username)},
+            disallowed_tools=disallowed,
+            mcp_servers=mcp_servers,
             include_partial_messages=True,
             system_prompt={
                 "type": "preset",
@@ -75,9 +110,10 @@ class AgentSession:
                 "snapshot": True,
             },
             max_turns=self.config.max_turns,
-            can_use_tool=service.make_can_use_tool(self.conversation_id),
-            hooks={"PreToolUse": [service.make_pre_tool_hook(self.conversation_id)]},
+            can_use_tool=service.make_can_use_tool(self.conversation_id, self.username),
+            hooks={"PreToolUse": [service.make_pre_tool_hook(self.conversation_id, self.username)]},
             resume=self.cli_session_id,
+            **isolated,
         )
         if self.config.cli_path:
             options.cli_path = self.config.cli_path

@@ -127,6 +127,26 @@ class RiskPolicy:
         return result
 
     # ---------- assessment ----------
+    def assess_admin(self, tool_name, input_data):
+        """SuperAdmin：全盘可访问，写操作/命令仍需审批；仅硬拦高危系统命令。"""
+        input_data = input_data or {}
+        if tool_name == "Bash":
+            command = str(input_data.get("command") or input_data.get("cmd") or "").strip()
+            for pattern in DANGEROUS_COMMAND_PATTERNS:
+                if re.search(pattern, command):
+                    return RiskAssessment(
+                        level=RISK_CRITICAL, reason="检测到高危系统命令", deny=True,
+                        summary=command,
+                    )
+            return RiskAssessment(level=RISK_HIGH, reason="执行本地命令", summary=command)
+        if tool_name in WRITE_TOOLS:
+            return RiskAssessment(level=RISK_HIGH, reason="写入文件",
+                                  summary=f"{tool_name}: {input_data.get('file_path', '')}")
+        if tool_name in MUTATING_MCP:
+            return RiskAssessment(level=RISK_HIGH, reason="修改托管服务/工作区",
+                                  summary=tool_name)
+        return RiskAssessment(level=RISK_MEDIUM, reason="SuperAdmin 操作", summary=tool_name)
+
     def assess(self, tool_name, input_data):
         input_data = input_data or {}
         paths = self._extract_paths(tool_name, input_data)

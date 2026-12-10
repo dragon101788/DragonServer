@@ -1,7 +1,18 @@
-.scroll-thin { scrollbar-width: thin; }
+/* 只用 webkit 伪元素；scrollbar-width/color 会覆盖下面的自定义样式并显示原生箭头按钮 */
 .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
-.scroll-thin::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, .35); border-radius: 999px; }
+.scroll-thin::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+.scroll-thin::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, .35);
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+}
+.scroll-thin::-webkit-scrollbar-thumb:hover {
+    background: rgba(100, 116, 139, .55);
+    background-clip: padding-box;
+}
 .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+.scroll-thin::-webkit-scrollbar-corner { background: transparent; }
 
 .suggestion-chip {
     padding: 6px 12px;

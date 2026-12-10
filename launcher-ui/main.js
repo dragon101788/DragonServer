@@ -115,8 +115,11 @@ function createWindow() {
   loadPage(mainWindow);
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('close', (event) => {
-    if (!quitting) {
-      event.preventDefault();
+    if (quitting) return;
+    event.preventDefault();
+    if (readUiSettings().close_action === 'quit') {
+      quitApp();
+    } else {
       mainWindow.hide();
     }
   });
@@ -194,6 +197,16 @@ function log(message) {
     fs.mkdirSync(dir, { recursive: true });
     fs.appendFileSync(path.join(dir, 'launcher-ui.log'), line);
   } catch (_) { /* 写日志失败不影响功能 */ }
+}
+
+function readUiSettings() {
+  try {
+    const file = path.join(resolveProjectRoot(), 'config', 'ui_settings.json');
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return data && typeof data === 'object' ? data : {};
+  } catch (_) {
+    return {};
+  }
 }
 
 function createTray() {

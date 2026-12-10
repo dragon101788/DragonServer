@@ -1,9 +1,12 @@
 """Agent 配置与本地环境探测。"""
 
+import ast
 import json
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 
 from src.config import PythonConfig
 import Resource
@@ -51,6 +54,107 @@ class AgentConfig:
 
     def resolve(self, path):
         return self._resolve(path)
+
+    def _webdav_config(self, username):
+        username = str(username or "")
+        if not username or username in (".", "..") or os.path.basename(username) != username:
+            return {}
+        config_path = os.path.join(self.project_root, "account", username, "webdav.py")
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+        except (OSError, SyntaxError, ValueError):
+            return {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and \
+                    any(isinstance(target, ast.Name) and target.id == "config"
+                        for target in node.targets):
+                try:
+                    data = ast.literal_eval(node.value)
+                except (ValueError, SyntaxError):
+                    return {}
+                return data if isinstance(data, dict) else {}
+        return {}
+
+    def user_roots(self, username):
+        """返回用户 WebDAV 命名空间的根目录列表 [(显示名, 绝对路径)]。
+
+        主目录来自 account/<username>/webdav.py 的 path，虚拟目录来自 virtual_paths。
+        """
+        safe_name = str(username or "")
+        if not safe_name or safe_name in (".", "..") or os.path.basename(safe_name) != safe_name:
+            safe_name = "_invalid"
+        cfg = self._webdav_config(safe_name)
+        primary = cfg.get("path") or os.path.join("account", safe_name, "webdav")
+        roots = [("WebDAV 根目录", self._resolve(primary))]
+        seen = {os.path.normcase(roots[0][1])}
+        virtuals = cfg.get("virtual_paths") or {}
+        if isinstance(virtuals, dict):
+            for name, item in virtuals.items():
+                path = item.get("path") if isinstance(item, dict) else None
+                if not path:
+                    continue
+                resolved = self._resolve(path)
+                key = os.path.normcase(resolved)
+                if key in seen:
+                    continue
+                seen.add(key)
+                roots.append((str(name), resolved))
+        return roots
+
+    def user_home(self, username):
+        """用户的 WebDAV 主目录。"""
+        roots = self.user_roots(username)
+        return roots[0][1] if roots else self.project_root
+
+    # ---------- 普通用户隔离运行环境 ----------
+    @staticmethod
+    def _safe_name(username):
+        name = str(username or "guest")
+        if not name or name in (".", "..") or os.path.basename(name) != name:
+            return "_invalid"
+        return re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+
+    def agent_runtime_dir(self):
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("TEMP") or tempfile.gettempdir()
+        return os.path.normpath(os.path.join(base, "DragonAgent"))
+
+    def agent_sandbox(self, username):
+        """普通用户 CLI 的中立工作目录，不含任何 WebDAV 文件。"""
+        path = os.path.join(self.agent_runtime_dir(), "sandbox", self._safe_name(username))
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def agent_config_dir(self, username):
+        """每个用户独立的 Claude CLI 配置目录，避免共享宿主会话/记忆。"""
+        path = os.path.join(self.agent_runtime_dir(), "claude-config", self._safe_name(username))
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def claude_env(self):
+        """只提取 CLI 需要的鉴权/模型环境变量，不把整个 settings.json 暴露给会话。"""
+        keys = (
+            "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+        )
+        result = {}
+        for key in keys:
+            value = os.environ.get(key)
+            if value:
+                result[key] = value
+        settings = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
+        try:
+            with open(settings, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            env = data.get("env") or {}
+            for key in keys:
+                value = env.get(key)
+                if value and key not in result:
+                    result[key] = value
+        except Exception:
+            pass
+        return result
 
     @property
     def max_turns(self):

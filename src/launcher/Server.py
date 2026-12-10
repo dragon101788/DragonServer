@@ -20,7 +20,7 @@ import base64
 import json
 import shutil
 
-from src.account import account_router ,verfiy_by_request ,send_to_all_clients
+from src.account import account_router ,verfiy_by_request ,send_to_all_clients ,is_superadmin
 import Resource
 class ProgramInfo(BaseModel):
     """程序信息数据模型"""
@@ -86,6 +86,15 @@ class ProgramUpdate(BaseModel):
     url: Optional[str] = None
     health: Optional[Dict[str, Any]] = None
     startup_with_windows: Optional[bool] = None
+
+
+async def require_superadmin(request: Request):
+    """主机/托管服务接口只允许 SuperAdmin 访问。"""
+    await verfiy_by_request(request)
+    username = getattr(request, "username", None)
+    if not username or not is_superadmin(username):
+        raise HTTPException(status_code=403, detail="仅 SuperAdmin 可管理主机与托管服务")
+    return username
 
 
 class LauncherServer:
@@ -184,7 +193,7 @@ class LauncherServer:
         # 获取所有程序列表
         @self.fastapi_app.get("/api/programs", response_model=List[ProgramInfo])
         async def get_programs(request: Request):
-            await verfiy_by_request(request)
+            await require_superadmin(request)
                 
             programs = []
             for name, program in self.process_manager.programs.items():
@@ -202,7 +211,7 @@ class LauncherServer:
         # 获取单个程序信息
         @self.fastapi_app.get("/api/programs/{program_name}", response_model=ProgramInfo)
         async def get_program(request: Request, program_name: str):
-            await verfiy_by_request(request)
+            await require_superadmin(request)
                 
             if(program_name in self.process_manager.programs):
                 program = self.process_manager.programs[program_name]
@@ -219,7 +228,7 @@ class LauncherServer:
         # 启动程序
         @self.fastapi_app.post("/api/programs/start")
         async def start_program(request: Request, action: ProgramAction):
-            await verfiy_by_request(request)
+            await require_superadmin(request)
             
             result = self.process_manager.start_process_by_name(action.name)
             if result:
@@ -230,7 +239,7 @@ class LauncherServer:
         # 停止程序
         @self.fastapi_app.post("/api/programs/stop")
         async def stop_program(request: Request, action: ProgramAction):
-            await verfiy_by_request(request)
+            await require_superadmin(request)
             
             result = self.process_manager.stop_process_by_name(action.name,3)
             if result:
@@ -243,7 +252,7 @@ class LauncherServer:
         # 获取服务状态
         @self.fastapi_app.get("/api/status")
         async def get_status(request: Request):
-            await verfiy_by_request(request)
+            await require_superadmin(request)
                 
             status = {
                 "service": "running",
@@ -255,7 +264,7 @@ class LauncherServer:
         # 添加程序
         @self.fastapi_app.post("/api/programs/add")
         async def add_program(request: Request, program: ProgramInfo):
-            await verfiy_by_request(request)
+            await require_superadmin(request)
                 
             try:
                 # 将ProgramInfo转换为字典格式
@@ -271,7 +280,7 @@ class LauncherServer:
         # 删除程序
         @self.fastapi_app.post("/api/programs/remove")
         async def remove_program(request: Request, action: ProgramAction):
-            await verfiy_by_request(request)
+            await require_superadmin(request)
                 
             try:
                 # 检查程序是否存在
@@ -286,7 +295,7 @@ class LauncherServer:
         # 更新程序（含端口、启动参数、环境变量等）
         @self.fastapi_app.post("/api/programs/update/{program_name}")
         async def update_program(request: Request, program_name: str, updates: ProgramUpdate):
-            await verfiy_by_request(request)
+            await require_superadmin(request)
 
             if program_name not in self.process_manager.programs:
                 raise HTTPException(status_code=404, detail=f"程序 '{program_name}' 不存在")
@@ -331,7 +340,7 @@ class LauncherServer:
         # 升级程序 - 上传文件
         @self.fastapi_app.post("/api/programs/upgrade")
         async def upgrade_program(request: Request, file: UploadFile = File(...), program_name: str = Form(...)):
-            await verfiy_by_request(request)
+            await require_superadmin(request)
                 
             try:
                 # 检查程序是否存在

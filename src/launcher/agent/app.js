@@ -7,6 +7,7 @@ import {
 
 const state = {
     username: '',
+    isSuperadmin: null,
     conversations: [],
     services: [],
     currentId: null,
@@ -31,6 +32,8 @@ let searchTerm = '';
 function cacheDom() {
     const ids = [
         'new-chat-btn', 'conversation-search', 'conversation-list',
+        'sidebar', 'sidebar-width-resizer',
+        'conv-count', 'sidebar-split', 'conv-section', 'service-section', 'sidebar-resizer',
         'service-list', 'service-count', 'status-dot', 'status-text', 'agent-meta',
         'agent-user', 'chat-title', 'chat-subtitle', 'cancel-btn', 'message-scroll',
         'message-list', 'empty-state', 'composer', 'send-btn', 'composer-hint',
@@ -40,6 +43,10 @@ function cacheDom() {
         'edit-modal', 'edit-close', 'edit-cancel', 'edit-save', 'edit-name-label',
         'edit-display-name', 'edit-port', 'edit-args', 'edit-args-hint', 'edit-cwd',
         'edit-env', 'edit-startup', 'edit-hint',
+        'settings-btn', 'settings-modal', 'settings-close', 'set-autostart',
+        'set-close-action', 'set-reset-layout', 'set-username', 'set-new-password',
+        'set-confirm-password', 'set-change-password', 'set-export', 'set-clear',
+        'set-clear-box', 'set-clear-text', 'set-clear-do', 'set-logout', 'settings-hint',
     ];
     for (const id of ids) dom[id] = document.getElementById(id);
 }
@@ -75,6 +82,10 @@ async function loadHealth() {
 
 function updateAgentMeta(info) {
     if (!info) return;
+    if (typeof info.is_superadmin === 'boolean') {
+        state.isSuperadmin = info.is_superadmin;
+        applyRolePermissions();
+    }
     const parts = [];
     if (info.cli_version) parts.push(info.cli_version.replace('Claude Code', 'CC').trim());
     if (info.model) parts.push(info.model);
@@ -82,6 +93,38 @@ function updateAgentMeta(info) {
     dom['agent-meta'].textContent = parts.join(' · ');
     if (info.auth_configured === false) {
         dom['status-text'].textContent = '未配置 Claude Code 鉴权（ccSwitch）';
+    }
+}
+
+/* ---------------- role permissions ---------------- */
+function applyRolePermissions() {
+    const admin = state.isSuperadmin === true;
+    dom['service-section'].classList.toggle('hidden', !admin);
+    dom['sidebar-resizer'].classList.toggle('hidden', !admin);
+    const startup = document.getElementById('set-startup-section');
+    if (startup) startup.classList.toggle('hidden', !admin);
+    const chips = document.getElementById('suggestion-chips');
+    if (chips) chips.classList.toggle('hidden', !admin);
+    const desc = document.getElementById('empty-desc');
+    if (desc) {
+        desc.textContent = admin
+            ? '我可以对话、读写项目文件、管理已托管服务，也能把 zip 或 GitHub 项目托管到本机端口。'
+            : '我可以陪你聊天，也能查看你 WebDAV 目录里的文件。';
+    }
+    if (dom['composer']) {
+        dom['composer'].placeholder = admin
+            ? '描述你想让 AI 做的事，例如：把 workspace 里的项目托管到 9000 端口'
+            : '说点什么吧，我可以陪你聊天，也能阅读你 WebDAV 目录里的文件';
+    }
+    const accountSection = document.getElementById('set-account-section');
+    if (accountSection) {
+        accountSection.classList.toggle('border-t', admin);
+        accountSection.classList.toggle('pt-4', admin);
+    }
+    if (!admin) {
+        state.services = [];
+        renderServices();
+        if (state.activeService) closeServicePanel();
     }
 }
 
@@ -217,6 +260,7 @@ function upsertConversation(conv) {
 function renderConversations() {
     const list = dom['conversation-list'];
     list.innerHTML = '';
+    dom['conv-count'].textContent = state.conversations.length ? String(state.conversations.length) : '';
     const filtered = state.conversations.filter((c) =>
         !searchTerm || String(c.title || '').toLowerCase().includes(searchTerm.toLowerCase()));
     if (filtered.length === 0) {
@@ -575,6 +619,11 @@ function setBusy(busy) {
 
 /* ---------------- services ---------------- */
 async function loadServices() {
+    if (state.isSuperadmin === false) {
+        state.services = [];
+        renderServices();
+        return;
+    }
     try {
         const data = await AgentAPI.services();
         state.services = data.services || [];
@@ -788,6 +837,144 @@ async function saveEdit() {
     }
 }
 
+/* ---------------- settings ---------------- */
+async function openSettings() {
+    dom['settings-hint'].textContent = '';
+    dom['set-username'].textContent = state.username || '-';
+    dom['set-new-password'].value = '';
+    dom['set-confirm-password'].value = '';
+    dom['set-clear-box'].classList.add('hidden');
+    dom['set-clear-box'].classList.remove('flex');
+    dom['set-clear-text'].value = '';
+    dom['set-clear-do'].disabled = true;
+    dom['settings-modal'].classList.remove('hidden');
+    dom['settings-modal'].classList.add('flex');
+    if (state.isSuperadmin === false) return;
+    try {
+        const data = await AgentAPI.settings();
+        dom['set-autostart'].checked = !!data.autostart;
+        dom['set-close-action'].value = data.close_action || 'tray';
+        if (data.username) dom['set-username'].textContent = data.username;
+    } catch (error) {
+        dom['settings-hint'].textContent = error.message;
+    }
+}
+
+function closeSettings() {
+    dom['settings-modal'].classList.add('hidden');
+    dom['settings-modal'].classList.remove('flex');
+}
+
+async function saveStartupSetting(body) {
+    try {
+        const data = await AgentAPI.updateSettings(body);
+        dom['set-autostart'].checked = !!data.autostart;
+        dom['set-close-action'].value = data.close_action || 'tray';
+        dom['settings-hint'].textContent = '';
+        toast('设置已保存', 'success');
+    } catch (error) {
+        dom['settings-hint'].textContent = error.message;
+        openSettings();
+    }
+}
+
+function resetLayout() {
+    localStorage.removeItem('launcher.sidebarWidth');
+    localStorage.removeItem('launcher.sidebarSplit');
+    toast('已恢复默认布局', 'success');
+    closeSettings();
+    setTimeout(() => window.location.reload(), 400);
+}
+
+async function changePassword() {
+    const password = dom['set-new-password'].value;
+    const confirmPassword = dom['set-confirm-password'].value;
+    if (password.length < 6) {
+        dom['settings-hint'].textContent = '密码至少 6 位';
+        return;
+    }
+    if (password !== confirmPassword) {
+        dom['settings-hint'].textContent = '两次输入的密码不一致';
+        return;
+    }
+    try {
+        await AgentAPI.changePassword({ new_password: password });
+        dom['set-new-password'].value = '';
+        dom['set-confirm-password'].value = '';
+        dom['settings-hint'].textContent = '';
+        toast('密码已修改', 'success');
+    } catch (error) {
+        dom['settings-hint'].textContent = error.message;
+    }
+}
+
+function logout() {
+    AccountManager.logout();
+    window.location.href = '/';
+}
+
+async function exportConversations() {
+    try {
+        dom['settings-hint'].textContent = '正在导出对话…';
+        const data = await AgentAPI.conversations();
+        const list = data.conversations || [];
+        const items = [];
+        for (const conv of list) {
+            try {
+                const history = await AgentAPI.history(conv.id);
+                items.push({ ...history, conversation: conv });
+            } catch (error) {
+                items.push({ conversation: conv, error: error.message });
+            }
+        }
+        const payload = {
+            exported_at: new Date().toISOString(),
+            username: state.username,
+            conversations: items,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `dragon-conversations-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        dom['settings-hint'].textContent = '';
+        toast(`已导出 ${list.length} 个对话`, 'success');
+    } catch (error) {
+        dom['settings-hint'].textContent = error.message;
+    }
+}
+
+function showClearBox() {
+    dom['set-clear-box'].classList.remove('hidden');
+    dom['set-clear-box'].classList.add('flex');
+    dom['set-clear-text'].focus();
+}
+
+async function clearConversations() {
+    if (dom['set-clear-text'].value.trim() !== '清空') return;
+    const button = dom['set-clear-do'];
+    button.disabled = true;
+    try {
+        dom['settings-hint'].textContent = '正在清空对话…';
+        const data = await AgentAPI.conversations();
+        const list = data.conversations || [];
+        for (const conv of list) {
+            await AgentAPI.remove(conv.id);
+        }
+        dom['settings-hint'].textContent = '';
+        toast(`已清空 ${list.length} 个对话`, 'success');
+        closeSettings();
+        setTimeout(() => window.location.reload(), 600);
+    } catch (error) {
+        dom['settings-hint'].textContent = error.message;
+        button.disabled = false;
+    }
+}
+
 /* ---------------- composer ---------------- */
 function autoGrow() {
     const el = dom['composer'];
@@ -829,8 +1016,153 @@ function scrollToBottom(force = false) {
     if (force || isNearBottom()) el.scrollTop = el.scrollHeight;
 }
 
+/* ---------------- sidebar splitter ---------------- */
+const SIDEBAR_SPLIT_KEY = 'launcher.sidebarSplit';
+
+function initSidebarSplit() {
+    const split = dom['sidebar-split'];
+    const section = dom['service-section'];
+    const resizer = dom['sidebar-resizer'];
+    if (!split || !section || !resizer) return;
+
+    const MIN_SERVICE = 110;
+    const MIN_HISTORY = 150;
+    let ratio = Number(localStorage.getItem(SIDEBAR_SPLIT_KEY));
+    if (!Number.isFinite(ratio) || ratio <= 0.1 || ratio >= 0.9) ratio = 0.38;
+
+    const totalHeight = () => split.clientHeight - resizer.offsetHeight;
+    const clampService = (value) => {
+        const total = totalHeight();
+        const max = Math.max(MIN_SERVICE, total - MIN_HISTORY);
+        return Math.max(MIN_SERVICE, Math.min(value, max));
+    };
+    const applyRatio = () => {
+        const total = totalHeight();
+        if (total <= 0) return;
+        section.style.flex = `0 0 ${Math.round(clampService(total * ratio))}px`;
+    };
+
+    applyRatio();
+
+    let dragging = false;
+    let startY = 0;
+    let startHeight = 0;
+
+    const onMove = (event) => {
+        if (!dragging) return;
+        event.preventDefault();
+        const height = clampService(startHeight - (event.clientY - startY));
+        section.style.flex = `0 0 ${Math.round(height)}px`;
+    };
+
+    const stopDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', stopDrag);
+        window.removeEventListener('pointercancel', stopDrag);
+        window.removeEventListener('blur', stopDrag);
+        const total = totalHeight();
+        if (total > 0) {
+            ratio = section.getBoundingClientRect().height / total;
+            localStorage.setItem(SIDEBAR_SPLIT_KEY, String(ratio));
+        }
+    };
+
+    resizer.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        dragging = true;
+        startY = event.clientY;
+        startHeight = section.getBoundingClientRect().height;
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'row-resize';
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', stopDrag);
+        window.addEventListener('pointercancel', stopDrag);
+        window.addEventListener('blur', stopDrag);
+        event.preventDefault();
+    });
+
+    window.addEventListener('resize', applyRatio);
+    if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(() => {
+            if (!dragging) applyRatio();
+        }).observe(split);
+    }
+}
+
+/* ---------------- sidebar width ---------------- */
+const SIDEBAR_WIDTH_KEY = 'launcher.sidebarWidth';
+
+function initSidebarWidth() {
+    const sidebar = dom['sidebar'];
+    const resizer = dom['sidebar-width-resizer'];
+    if (!sidebar || !resizer || !sidebar.parentElement) return;
+    const container = sidebar.parentElement;
+
+    const MIN_WIDTH = 220;
+    const MIN_MAIN = 480;
+
+    const clampWidth = (value) => {
+        const max = Math.max(MIN_WIDTH, container.clientWidth - resizer.offsetWidth - MIN_MAIN);
+        return Math.max(MIN_WIDTH, Math.min(value, max));
+    };
+
+    let width = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (!Number.isFinite(width) || width < MIN_WIDTH) width = 292;
+    width = clampWidth(width);
+    sidebar.style.width = `${Math.round(width)}px`;
+
+    let dragging = false;
+    let startX = 0;
+    let startWidth = 0;
+
+    const onMove = (event) => {
+        if (!dragging) return;
+        event.preventDefault();
+        const next = clampWidth(startWidth + (event.clientX - startX));
+        sidebar.style.width = `${Math.round(next)}px`;
+    };
+
+    const stopDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', stopDrag);
+        window.removeEventListener('pointercancel', stopDrag);
+        window.removeEventListener('blur', stopDrag);
+        width = sidebar.getBoundingClientRect().width;
+        localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
+    };
+
+    resizer.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        dragging = true;
+        startX = event.clientX;
+        startWidth = sidebar.getBoundingClientRect().width;
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'col-resize';
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', stopDrag);
+        window.addEventListener('pointercancel', stopDrag);
+        window.addEventListener('blur', stopDrag);
+        event.preventDefault();
+    });
+
+    window.addEventListener('resize', () => {
+        width = clampWidth(width);
+        sidebar.style.width = `${Math.round(width)}px`;
+    });
+}
+
 /* ---------------- UI events ---------------- */
 function bindUi() {
+    initSidebarSplit();
+    initSidebarWidth();
     dom['new-chat-btn'].addEventListener('click', newConversation);
     dom['conversation-search'].addEventListener('input', (event) => {
         searchTerm = event.target.value.trim();
@@ -855,6 +1187,26 @@ function bindUi() {
     dom['edit-modal'].addEventListener('click', (event) => {
         if (event.target === dom['edit-modal']) closeEditModal();
     });
+    dom['settings-btn'].addEventListener('click', openSettings);
+    dom['settings-close'].addEventListener('click', closeSettings);
+    dom['settings-modal'].addEventListener('click', (event) => {
+        if (event.target === dom['settings-modal']) closeSettings();
+    });
+    dom['set-autostart'].addEventListener('change', () => {
+        saveStartupSetting({ autostart: dom['set-autostart'].checked });
+    });
+    dom['set-close-action'].addEventListener('change', () => {
+        saveStartupSetting({ close_action: dom['set-close-action'].value });
+    });
+    dom['set-reset-layout'].addEventListener('click', resetLayout);
+    dom['set-change-password'].addEventListener('click', changePassword);
+    dom['set-export'].addEventListener('click', exportConversations);
+    dom['set-clear'].addEventListener('click', showClearBox);
+    dom['set-clear-text'].addEventListener('input', () => {
+        dom['set-clear-do'].disabled = dom['set-clear-text'].value.trim() !== '清空';
+    });
+    dom['set-clear-do'].addEventListener('click', clearConversations);
+    dom['set-logout'].addEventListener('click', logout);
     dom['svc-start'].addEventListener('click', () => servicePanelAction('start'));
     dom['svc-stop'].addEventListener('click', () => servicePanelAction('stop'));
     dom['svc-restart'].addEventListener('click', () => servicePanelAction('restart'));
