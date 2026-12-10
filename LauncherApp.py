@@ -20,6 +20,7 @@ import webbrowser
 
 from src.launcher.Process import ProcessManager
 from src.launcher.Server import LauncherServer
+from src.agent.manager import AgentService
 from src.redirect_stdout import redirect_stdout
 import Resource
 
@@ -63,11 +64,13 @@ class LauncherService:
         self._shutting_down = False
 
         self.process_manager = ProcessManager()
+        self.agent_service = AgentService(self.process_manager)
         self.server = LauncherServer(
             None,
             self.process_manager,
             port=self.port,
             shutdown_callback=self.shutdown,
+            agent_service=self.agent_service,
         )
 
     def start(self):
@@ -95,6 +98,10 @@ class LauncherService:
         self._shutting_down = True
         print("正在关闭启动器服务...")
 
+        try:
+            self.agent_service.shutdown_sync()
+        except Exception as e:
+            print(f"关闭 Agent 服务时出错: {e}")
         try:
             self.process_manager.stop_all_running_programs()
         except Exception as e:

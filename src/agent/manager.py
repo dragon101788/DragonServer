@@ -1,0 +1,338 @@
+"""AgentService：会话管理、事件分发与工具编排。"""
+
+import asyncio
+import time
+import uuid
+
+from claude_agent_sdk import HookMatcher
+
+from . import events
+from .approvals import ApprovalBroker
+from .broker import AgentBroker
+from .config import AgentConfig, ensure_dirs
+from .risk import RiskPolicy
+from .session import AgentSession
+from .storage import AgentStorage
+from .tools import build_launcher_mcp
+from .workspace import WorkspaceManager
+
+
+class AgentService:
+    def __init__(self, process_manager):
+        self.process_manager = process_manager
+        self.config = AgentConfig()
+        ensure_dirs(self.config)
+        self.storage = AgentStorage(self.config.db_path)
+        self.risk = RiskPolicy(self.config)
+        self.workspace = WorkspaceManager(self.config, self.storage, process_manager)
+        self.broker = None
+        self.approvals = None
+        self.semaphore = None
+        self.sessions = {}
+        self.active_turns = {}
+        self._reaper = None
+        self.started = False
+        self.loop = None
+
+    # ---------- lifecycle ----------
+    async def start(self):
+        if self.started:
+            return
+        loop = asyncio.get_running_loop()
+        self.loop = loop
+        self.broker = AgentBroker(loop)
+        self.approvals = ApprovalBroker(self)
+        self.workspace.broker = self.broker
+        self.semaphore = asyncio.Semaphore(max(1, self.config.max_concurrent_turns))
+        self.process_manager.register_notify(self._on_service_status)
+        self.process_manager.register_log_callback(self._on_service_log)
+        self._reaper = asyncio.create_task(self._reap_sessions())
+        self.started = True
+
+    async def shutdown(self):
+        for task in list(self.active_turns.values()):
+            if not task.done():
+                task.cancel()
+        for session in list(self.sessions.values()):
+            try:
+                await session.close()
+            except Exception:
+                pass
+        self.sessions.clear()
+        if self.approvals:
+            for conversation_id in list(self.active_turns.keys()):
+                self.approvals.deny_all(conversation_id)
+        if self._reaper:
+            self._reaper.cancel()
+        try:
+            self.storage.close()
+        except Exception:
+            pass
+        self.started = False
+
+    def shutdown_sync(self):
+        if not self.started or self.loop is None:
+            return
+        try:
+            future = asyncio.run_coroutine_threadsafe(self.shutdown(), self.loop)
+            future.result(timeout=5)
+        except Exception:
+            pass
+        self.started = False
+
+    async def _reap_sessions(self):
+        while True:
+            await asyncio.sleep(60)
+            now = time.time()
+            for conversation_id, session in list(self.sessions.items()):
+                if conversation_id in self.active_turns:
+                    continue
+                if now - session.last_used > self.config.idle_timeout_sec:
+                    await session.close()
+                    self.sessions.pop(conversation_id, None)
+
+    # ---------- bridges ----------
+    def _on_service_status(self, **kwargs):
+        if self.broker:
+            self.broker.publish_all_threadsafe(events.EV_SERVICE_UPDATED, kwargs)
+
+    def _on_service_log(self, name, line):
+        if self.broker:
+            self.broker.publish_all_threadsafe(events.EV_SERVICE_LOG, {
+                "service": name, "line": line,
+            })
+
+    # ---------- factories ----------
+    def build_mcp_server(self, conversation_id, username):
+        return build_launcher_mcp(self, conversation_id, username)
+
+    def make_can_use_tool(self, conversation_id):
+        async def callback(tool_name, input_data, context=None):
+            return await self.approvals.can_use_tool(
+                conversation_id, tool_name, input_data, context
+            )
+        return callback
+
+    def make_pre_tool_hook(self, conversation_id):
+        async def hook(input_data, tool_use_id=None, context=None):
+            tool_name = (input_data or {}).get("tool_name") or ""
+            tool_input = (input_data or {}).get("tool_input") or {}
+            assessment = self.risk.assess(tool_name, tool_input)
+            if assessment.deny:
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": assessment.reason,
+                    }
+                }
+            paths = self.risk._extract_paths(tool_name, tool_input)
+            if paths and any(not self.risk.inside_roots(p) for p in paths):
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "ask",
+                        "permissionDecisionReason": "访问项目/workspace 之外的路径",
+                    }
+                }
+            return {}
+        return HookMatcher(matcher=None, hooks=[hook])
+
+    # ---------- conversations ----------
+    def create_conversation(self, username, title=None):
+        return self.storage.create_conversation(
+            username, title or "新对话", cwd=self.config.project_root,
+            model=self.config.model,
+        )
+
+    def list_conversations(self, username):
+        return self.storage.list_conversations(username)
+
+    def get_history(self, username, conversation_id):
+        conv = self.storage.get_conversation(conversation_id, username)
+        if conv is None:
+            raise ValueError("会话不存在")
+        return {
+            "conversation": conv,
+            "messages": self.storage.get_messages(conversation_id),
+            "tool_calls": self.storage.get_tool_calls(conversation_id),
+            "pending_approvals": self.storage.get_pending_approvals(conversation_id),
+        }
+
+    def rename_conversation(self, username, conversation_id, title):
+        conv = self.storage.get_conversation(conversation_id, username)
+        if conv is None:
+            raise ValueError("会话不存在")
+        title = (title or "").strip()[:120] or "新对话"
+        self.storage.update_conversation(conversation_id, title=title)
+        return self.storage.get_conversation(conversation_id)
+
+    def delete_conversation(self, username, conversation_id):
+        conv = self.storage.get_conversation(conversation_id, username)
+        if conv is None:
+            raise ValueError("会话不存在")
+        task = self.active_turns.get(conversation_id)
+        if task and not task.done():
+            task.cancel()
+        session = self.sessions.pop(conversation_id, None)
+        if session is not None:
+            asyncio.create_task(session.close())
+        if self.approvals:
+            self.approvals.deny_all(conversation_id)
+        self.storage.delete_conversation(conversation_id)
+
+    # ---------- turns ----------
+    def _get_session(self, conversation):
+        conversation_id = conversation["id"]
+        session = self.sessions.get(conversation_id)
+        if session is None:
+            session = AgentSession(self, conversation)
+            self.sessions[conversation_id] = session
+        return session
+
+    async def send_message(self, username, conversation_id, text):
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("消息为空")
+        conv = self.storage.get_conversation(conversation_id, username)
+        if conv is None:
+            raise ValueError("会话不存在")
+        current = self.active_turns.get(conversation_id)
+        if current is not None and not current.done():
+            raise RuntimeError("上一条消息仍在处理中")
+
+        turn_id = uuid.uuid4().hex[:8]
+        message = self.storage.add_message(
+            conversation_id, "user", "text", {"text": text},
+            turn_id=turn_id, complete=1,
+        )
+        if not conv.get("title") or conv["title"] == "新对话":
+            title = text.replace("\n", " ").strip()[:30] or "新对话"
+            self.storage.update_conversation(conversation_id, title=title)
+            self.broker.publish_all(
+                events.EV_CONVERSATION_UPDATED,
+                self.storage.get_conversation(conversation_id),
+            )
+        self.broker.publish(conversation_id, events.EV_TURN_STARTED, {
+            "turn_id": turn_id, "message_id": message["id"],
+        })
+        self.broker.publish(conversation_id, events.EV_MESSAGE, message)
+
+        session = self._get_session(conv)
+        task = asyncio.create_task(self._run_turn(session, text, turn_id))
+        self.active_turns[conversation_id] = task
+
+        def _cleanup(finished):
+            if self.active_turns.get(conversation_id) is finished:
+                self.active_turns.pop(conversation_id, None)
+                session.last_used = time.time()
+
+        task.add_done_callback(_cleanup)
+        return {"turn_id": turn_id, "message": message}
+
+    async def _run_turn(self, session, text, turn_id):
+        status = "completed"
+        conversation_id = session.conversation_id
+        async with self.semaphore:
+            try:
+                result = await session.run_turn(text, turn_id)
+                status = result.get("status") or "completed"
+                if status == "error":
+                    self._publish_result_error(conversation_id, result)
+                    self.storage.update_conversation(
+                        conversation_id,
+                        last_error=(result.get("result") or result.get("subtype") or "error")[:500],
+                    )
+            except asyncio.CancelledError:
+                status = "canceled"
+            except Exception as e:
+                status = "error"
+                self.storage.update_conversation(conversation_id, last_error=str(e)[:500])
+                self.broker.publish(conversation_id, events.EV_ERROR, {
+                    "code": "AGENT_ERROR", "message": str(e), "retryable": True,
+                })
+            finally:
+                self.broker.publish(conversation_id, events.EV_TURN_COMPLETE, {
+                    "turn_id": turn_id, "status": status,
+                })
+                self.broker.publish(conversation_id, events.EV_STATUS, {"status": "idle"})
+
+    def _publish_result_error(self, conversation_id, result):
+        api_status = result.get("api_error_status")
+        if api_status in (401, 403):
+            code = "AUTH_FAILED"
+            message = "Claude Code 鉴权失败，请检查 ccSwitch 里的 API Key / Base URL"
+        elif api_status == 429:
+            code = "RATE_LIMITED"
+            message = "模型限流，请稍后再试"
+        elif api_status:
+            code = "API_ERROR"
+            message = f"模型接口错误 (HTTP {api_status})"
+        else:
+            code = "AGENT_ERROR"
+            message = result.get("subtype") or "本轮执行失败"
+        self.broker.publish(conversation_id, events.EV_ERROR, {
+            "code": code, "message": message, "retryable": code in ("RATE_LIMITED", "API_ERROR"),
+            "details": result.get("errors"),
+        })
+
+    async def cancel_turn(self, username, conversation_id):
+        conv = self.storage.get_conversation(conversation_id, username)
+        if conv is None:
+            raise ValueError("会话不存在")
+        session = self.sessions.get(conversation_id)
+        if session is not None:
+            await session.cancel()
+        task = self.active_turns.get(conversation_id)
+        if task and not task.done():
+            task.cancel()
+        if self.approvals:
+            self.approvals.deny_all(conversation_id)
+        return True
+
+    # ---------- services ----------
+    async def service_action(self, username, name, action):
+        if name not in self.process_manager.programs:
+            raise ValueError("服务不存在")
+        if action == "start":
+            ok = await asyncio.to_thread(self.process_manager.start_process_by_name, name)
+        elif action == "stop":
+            ok = await asyncio.to_thread(self.process_manager.stop_process_by_name, name, 3)
+        elif action == "restart":
+            ok = await asyncio.to_thread(self.process_manager.restart_process_by_name, name)
+        else:
+            raise ValueError("未知操作")
+        self.storage.audit(f"service_{action}", username, target=name,
+                           result="ok" if ok else "failed")
+        return {"name": name, "action": action, "ok": bool(ok)}
+
+    def service_list(self):
+        return [
+            self.process_manager.get_service_snapshot(name)
+            for name in list(self.process_manager.programs)
+        ]
+
+    # ---------- workspace ----------
+    def host_zip(self, zip_path, name=None):
+        return self.workspace.host_from_zip(zip_path, name)
+
+    def host_git(self, url, name=None, branch=None):
+        return self.workspace.clone_repo(url, name, branch)
+
+    def install_workspace(self, slug):
+        path = self.workspace.path_for(slug)
+        detection = self.workspace.detect_project(path)
+        return self.workspace.install_dependencies(path, detection)
+
+    def create_workspace_service(self, slug):
+        path = self.workspace.path_for(slug)
+        detection = self.workspace.detect_project(path)
+        port = self.workspace.allocate_port()
+        entry = self.workspace.build_service_entry(slug, path, detection, port)
+        if entry["name"] in self.process_manager.programs:
+            raise ValueError(f"服务已存在: {entry['name']}")
+        self.process_manager.add_program(entry)
+        return entry
+
+    def remove_workspace(self, slug):
+        return self.workspace.remove_workspace(slug)

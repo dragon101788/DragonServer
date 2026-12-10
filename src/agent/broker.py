@@ -1,0 +1,90 @@
+"""WebSocket 订阅与事件分发（按会话隔离）。"""
+
+import asyncio
+import collections
+
+from . import events
+
+
+class AgentConnection:
+    def __init__(self, websocket, username, session_id):
+        self.websocket = websocket
+        self.username = username
+        self.session_id = session_id
+        self.queue = asyncio.Queue(maxsize=1000)
+        self.subscriptions = set()
+        self.alive = True
+        self.last_seq = {}
+
+    def push(self, message):
+        if not self.alive:
+            return
+        try:
+            self.queue.put_nowait(message)
+        except asyncio.QueueFull:
+            self.alive = False
+
+
+class AgentBroker:
+    """把事件分发给订阅了对应会话的连接，并保留短期重放缓冲。"""
+
+    def __init__(self, loop):
+        self.loop = loop
+        self.connections = set()
+        self._seq = {}
+        self._ring = collections.defaultdict(lambda: collections.deque(maxlen=2000))
+
+    # ---------- connection lifecycle ----------
+    def register(self, websocket, username, session_id):
+        conn = AgentConnection(websocket, username, session_id)
+        self.connections.add(conn)
+        return conn
+
+    def unregister(self, conn):
+        conn.alive = False
+        self.connections.discard(conn)
+
+    def subscribe(self, conn, conversation_id):
+        conn.subscriptions.add(conversation_id)
+
+    def unsubscribe(self, conn, conversation_id):
+        conn.subscriptions.discard(conversation_id)
+
+    def subscribers(self, conversation_id):
+        return [c for c in self.connections if c.alive and conversation_id in c.subscriptions]
+
+    # ---------- publishing ----------
+    def _next_seq(self, conversation_id):
+        seq = self._seq.get(conversation_id, 0) + 1
+        self._seq[conversation_id] = seq
+        return seq
+
+    def publish(self, conversation_id, tag, body):
+        seq = self._next_seq(conversation_id)
+        payload = dict(body or {})
+        payload.setdefault("conversation_id", conversation_id)
+        payload["seq"] = seq
+        payload.setdefault("ts", events.now_ms())
+        message = {"tag": tag, "body": events.redact_obj(payload)}
+        self._ring[conversation_id].append(message)
+        for conn in self.subscribers(conversation_id):
+            conn.push(message)
+        return message
+
+    def publish_all(self, tag, body):
+        payload = dict(body or {})
+        payload.setdefault("ts", events.now_ms())
+        message = {"tag": tag, "body": events.redact_obj(payload)}
+        for conn in list(self.connections):
+            if conn.alive:
+                conn.push(message)
+        return message
+
+    def publish_threadsafe(self, conversation_id, tag, body):
+        self.loop.call_soon_threadsafe(self.publish, conversation_id, tag, body)
+
+    def publish_all_threadsafe(self, tag, body):
+        self.loop.call_soon_threadsafe(self.publish_all, tag, body)
+
+    def replay(self, conversation_id, after_seq=0):
+        return [m for m in self._ring.get(conversation_id, []) if m["body"].get("seq", 0) > after_seq]

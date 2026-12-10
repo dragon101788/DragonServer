@@ -1,0 +1,124 @@
+"""审批代理：把 Claude Code 的权限请求转成 UI 审批卡片。"""
+
+import asyncio
+
+from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
+
+from . import events
+from .models import DECISION_ALLOW_ALWAYS, DECISION_ALLOW_ONCE, DECISION_DENY
+
+
+class ApprovalBroker:
+    def __init__(self, service):
+        self.service = service
+        self.config = service.config
+        self.storage = service.storage
+        self.broker = service.broker
+        self.risk = service.risk
+        self.pending = {}  # approval_id -> future
+
+    async def can_use_tool(self, conversation_id, tool_name, input_data, context=None):
+        assessment = self.risk.assess(tool_name, input_data)
+        tool_use_id = getattr(context, "tool_use_id", None) if context else None
+
+        if assessment.deny:
+            self.storage.audit(
+                action="tool_denied", conversation_id=conversation_id,
+                target=tool_name, risk_level=assessment.level,
+                detail={"input": input_data, "reason": assessment.reason},
+                result="denied",
+            )
+            return PermissionResultDeny(message=f"操作被安全策略拒绝：{assessment.reason}")
+
+        matcher = self.risk.matcher_for(tool_name, input_data)
+        if assessment.auto_allow:
+            return PermissionResultAllow()
+
+        if self.storage.match_rule(conversation_id, tool_name, matcher) == "allow":
+            return PermissionResultAllow()
+
+        approval_id = self.storage.add_approval(
+            conversation_id=conversation_id,
+            tool_call_id=tool_use_id,
+            tool_name=tool_name,
+            input_data=input_data,
+            summary=assessment.summary,
+            risk_level=assessment.level,
+        )
+        future = asyncio.get_running_loop().create_future()
+        self.pending[approval_id] = future
+
+        self.broker.publish(conversation_id, events.EV_APPROVAL_REQUEST, {
+            "approval_id": approval_id,
+            "tool_use_id": tool_use_id,
+            "tool_name": tool_name,
+            "input": input_data,
+            "summary": assessment.summary,
+            "risk_level": assessment.level,
+            "reason": assessment.reason,
+            "can_always_allow": assessment.level in ("low", "medium"),
+            "expires_at": events.now_ms() + self.config.approval_timeout_sec * 1000,
+        })
+
+        try:
+            decision, username, note = await asyncio.wait_for(
+                future, timeout=self.config.approval_timeout_sec
+            )
+        except asyncio.TimeoutError:
+            self.storage.resolve_approval(approval_id, "expired", note="timeout")
+            self.pending.pop(approval_id, None)
+            self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
+                "approval_id": approval_id, "status": "expired",
+            })
+            return PermissionResultDeny(message="审批超时，操作已取消")
+
+        self.pending.pop(approval_id, None)
+        if decision == DECISION_ALLOW_ALWAYS:
+            self.storage.add_rule(conversation_id, tool_name, matcher, "allow")
+
+        if decision in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS):
+            self.storage.resolve_approval(approval_id, "allowed", username, note)
+            self.storage.audit(
+                action="tool_allowed", username=username, conversation_id=conversation_id,
+                target=tool_name, risk_level=assessment.level,
+                detail={"input": input_data, "decision": decision}, result="allowed",
+            )
+            self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
+                "approval_id": approval_id, "status": "allowed",
+                "decided_by": username, "note": note, "decision": decision,
+            })
+            return PermissionResultAllow()
+
+        self.storage.resolve_approval(approval_id, "denied", username, note)
+        self.storage.audit(
+            action="tool_denied", username=username, conversation_id=conversation_id,
+            target=tool_name, risk_level=assessment.level,
+            detail={"input": input_data, "decision": decision, "note": note}, result="denied",
+        )
+        self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
+            "approval_id": approval_id, "status": "denied",
+            "decided_by": username, "note": note,
+        })
+        return PermissionResultDeny(message=note or "用户拒绝了该操作")
+
+    def resolve(self, approval_id, decision, username, note=None):
+        future = self.pending.get(approval_id)
+        if future is None or future.done():
+            return False
+        if decision not in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS, DECISION_DENY):
+            return False
+        future.set_result((decision, username, note))
+        return True
+
+    def deny_all(self, conversation_id):
+        for approval in self.storage.get_pending_approvals(conversation_id):
+            approval_id = approval["id"]
+            future = self.pending.get(approval_id)
+            self.storage.resolve_approval(approval_id, "denied", note="conversation canceled")
+            if future and not future.done():
+                future.set_result((DECISION_DENY, "system", "会话已取消"))
+            self.pending.pop(approval_id, None)
+            self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
+                "approval_id": approval_id, "status": "denied", "decided_by": "system",
+                "note": "会话已取消",
+            })

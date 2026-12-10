@@ -59,9 +59,14 @@ class RedirectStdout:
             self.callback.remove(callback)
 
     def original_write(self, text):
-        if self.original_stdout and self.original_stdout.isatty():
-            self.original_stdout.write(text)
-            self.original_stdout.flush()
+        # 有真实 stdout 就写：控制台、管道（由启动器捕获日志）都适用；
+        # 打包成 windowed 程序时 stdout 为 None，跳过即可。
+        if self.original_stdout:
+            try:
+                self.original_stdout.write(text)
+                self.original_stdout.flush()
+            except Exception:
+                pass
 
     def write(self, text):
         for callback in self.callback:

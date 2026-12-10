@@ -82,7 +82,8 @@ class ProgramUpdate(BaseModel):
 class LauncherServer:
     """启动器FastAPI服务类"""
     
-    def __init__(self, app_instance, process_manager, port: int = 8804, shutdown_callback=None):
+    def __init__(self, app_instance, process_manager, port: int = 8804,
+                 shutdown_callback=None, agent_service=None):
         """初始化FastAPI服务
 
         Args:
@@ -90,11 +91,13 @@ class LauncherServer:
             process_manager: 进程管理器实例
             port: 服务监听端口
             shutdown_callback: 收到关闭请求时调用的回调（用于退出整个服务）
+            agent_service: AI Agent 服务（可选）
         """
         self.app = app_instance
         self.process_manager = process_manager
         self.port = port
         self.shutdown_callback = shutdown_callback
+        self.agent_service = agent_service
         self.process_manager.register_notify(self.notify_status)
         self.fastapi_app = None
         self.server_thread = None
@@ -113,21 +116,39 @@ class LauncherServer:
     
     def init_fastapi(self):
         """初始化FastAPI应用"""
+        if self.agent_service is not None:
+            from contextlib import asynccontextmanager
+
+            @asynccontextmanager
+            async def lifespan(_app):
+                await self.agent_service.start()
+                try:
+                    yield
+                finally:
+                    await self.agent_service.shutdown()
+
+            self.fastapi_app = FastAPI(title="DragonServer Launcher API", lifespan=lifespan)
+        else:
+            self.fastapi_app = FastAPI(title="DragonServer Launcher API")
         
-        # 创建FastAPI实例
-        self.fastapi_app = FastAPI(title="DragonServer Launcher API")
-        
-        # 配置CORS
+        # 配置CORS：只允许启动器自身的来源
         self.fastapi_app.add_middleware(
             CORSMiddleware,
-            allow_origins=["*"],  # 在生产环境中应该设置具体的源
+            allow_origins=[
+                f"http://127.0.0.1:{self.port}",
+                f"http://localhost:{self.port}",
+            ],
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
         )
-        
-        
+
         self.fastapi_app.include_router(account_router)
+
+        if self.agent_service is not None:
+            from src.agent.api import create_agent_router
+
+            self.fastapi_app.include_router(create_agent_router(self.agent_service))
 
         # 服务信息（供 Electron 等客户端做健康检查，无需鉴权）
         @self.fastapi_app.get("/api/service/info")
@@ -345,28 +366,44 @@ class LauncherServer:
 
         @self.fastapi_app.get("/{path:path}")
         async def AccessFiles(request: Request, path: str = ""):
-            try:
-                if not path:
-                    path = "index.html"
-                
-                
-                if path.endswith(".py"):
-                    raise Exception("禁止访问.py文件")
+            candidate = self._safe_static_path(path)
+            if candidate is None:
+                raise HTTPException(status_code=404, detail="文件不存在")
+            return responseFile(candidate)
 
-                cur_path = os.path.dirname(os.path.abspath(__file__))
-                if os.path.exists(os.path.join(cur_path, path)):
-                    return responseFile(os.path.join(cur_path, path))
-                elif os.path.exists(os.path.join(Resource.path.executable, path)):
-                    return responseFile(os.path.join(Resource.path.executable, path))
-                elif os.path.exists(os.path.join(Resource.path.src, path)):
-                    return responseFile(os.path.join(Resource.path.src, path))
-                elif os.path.exists(os.path.join(Resource.path.templates, path)):
-                    return responseFile(os.path.join(Resource.path.templates, path))
 
-                raise Exception("文件%s不存在"%path)
-            except Exception as e:
-                return {"status": "error", "message": f"文件访问失败: {str(e)}"}
+    BLOCKED_EXTENSIONS = (
+        ".py", ".pyc", ".pyo", ".pyd", ".db", ".sqlite", ".key", ".crt",
+        ".pem", ".env", ".log", ".spec", ".zip",
+    )
 
+    def _safe_static_path(self, path: str):
+        """只允许访问 src/ 与 templates/ 下的静态资源，防止泄露 config/account 等目录。"""
+        if not path:
+            path = "launcher/index.html"
+        path = str(path).replace("\\", "/").lstrip("/")
+        if any(part == ".." for part in path.split("/")):
+            return None
+        if path.lower().endswith(self.BLOCKED_EXTENSIONS):
+            return None
+
+        roots = []
+        for root in (Resource.path.src, Resource.path.templates):
+            if root:
+                roots.append(os.path.realpath(root))
+
+        candidates = [
+            os.path.join(Resource.path.src, "launcher", path),
+            os.path.join(Resource.path.src, path),
+            os.path.join(Resource.path.templates, path),
+        ]
+        for candidate in candidates:
+            real = os.path.realpath(candidate)
+            if not any(real == root or real.startswith(root + os.sep) for root in roots):
+                continue
+            if os.path.isfile(real):
+                return real
+        return None
 
     def run_fastapi_server(self):
         """在单独的线程中运行FastAPI服务"""
@@ -380,7 +417,7 @@ class LauncherServer:
             # 在指定端口上运行服务（默认 8804）
             config = uvicorn.Config(
                 app=self.fastapi_app,
-                host="0.0.0.0",
+                host="127.0.0.1",
                 port=self.port,
                 log_level="info",
                 log_config=None,  # 禁用默认日志配置，避免formatter错误

@@ -1,0 +1,369 @@
+"""Agent REST + WebSocket 接口。"""
+
+import asyncio
+import importlib.metadata
+import json
+import os
+import uuid
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+
+from src.account import verfiy_by_request
+
+from . import events
+
+LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
+MAX_UPLOAD = 200 * 1024 * 1024
+
+
+def _require_local(request):
+    host = request.client.host if request.client else ""
+    if host not in LOCAL_HOSTS:
+        raise HTTPException(status_code=403, detail="仅允许本机访问")
+
+
+async def _auth(request):
+    _require_local(request)
+    await verfiy_by_request(request)
+    username = getattr(request, "username", None)
+    if not username or username == "guest":
+        raise HTTPException(status_code=401, detail="需要登录用户")
+    return username
+
+
+def _push(conn, tag, body):
+    conn.push({"tag": tag, "body": events.redact_obj(body)})
+
+
+async def _writer(conn):
+    try:
+        while conn.alive:
+            message = await conn.queue.get()
+            await conn.websocket.send_json(message)
+    except Exception:
+        conn.alive = False
+
+
+def create_agent_router(service):
+    router = APIRouter()
+
+    # ---------- REST ----------
+    @router.get("/api/agent/health")
+    async def agent_health(request: Request):
+        await _auth(request)
+        info = service.config.public_info()
+        try:
+            info["sdk_version"] = importlib.metadata.version("claude-agent-sdk")
+        except Exception:
+            info["sdk_version"] = ""
+        info["started"] = service.started
+        return info
+
+    @router.get("/api/agent/conversations")
+    async def list_conversations(request: Request):
+        username = await _auth(request)
+        return {"conversations": service.list_conversations(username)}
+
+    @router.post("/api/agent/conversations")
+    async def create_conversation(request: Request):
+        username = await _auth(request)
+        body = await request.json() if await request.body() else {}
+        conv = service.create_conversation(username, body.get("title"))
+        service.broker.publish_all(events.EV_CONVERSATION_CREATED, conv)
+        return conv
+
+    @router.get("/api/agent/conversations/{conversation_id}/history")
+    async def conversation_history(request: Request, conversation_id: str):
+        username = await _auth(request)
+        try:
+            return service.get_history(username, conversation_id)
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+    @router.post("/api/agent/conversations/{conversation_id}/rename")
+    async def rename_conversation(request: Request, conversation_id: str):
+        username = await _auth(request)
+        body = await request.json()
+        try:
+            conv = service.rename_conversation(username, conversation_id, body.get("title"))
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        service.broker.publish_all(events.EV_CONVERSATION_UPDATED, conv)
+        return conv
+
+    @router.post("/api/agent/conversations/{conversation_id}/delete")
+    async def delete_conversation(request: Request, conversation_id: str):
+        username = await _auth(request)
+        try:
+            service.delete_conversation(username, conversation_id)
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        service.broker.publish_all(events.EV_CONVERSATION_DELETED,
+                                   {"conversation_id": conversation_id})
+        return {"ok": True}
+
+    # ---------- services ----------
+    @router.get("/api/services")
+    async def services(request: Request):
+        await _auth(request)
+        return {"services": service.service_list()}
+
+    @router.get("/api/services/{name}")
+    async def service_detail(request: Request, name: str):
+        await _auth(request)
+        snapshot = service.process_manager.get_service_snapshot(name)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="服务不存在")
+        return snapshot
+
+    @router.get("/api/services/{name}/logs")
+    async def service_logs(request: Request, name: str, lines: int = 100):
+        await _auth(request)
+        return service.process_manager.get_service_logs(name, lines)
+
+    @router.post("/api/services/{name}/action")
+    async def service_action(request: Request, name: str):
+        username = await _auth(request)
+        body = await request.json()
+        try:
+            result = await service.service_action(username, name, body.get("action"))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        service.broker.publish_all(events.EV_SERVICE_UPDATED, {"name": name, "action": body.get("action")})
+        return result
+
+    @router.post("/api/services/{name}/restart")
+    async def service_restart(request: Request, name: str):
+        username = await _auth(request)
+        try:
+            result = await service.service_action(username, name, "restart")
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        service.broker.publish_all(events.EV_SERVICE_UPDATED, {"name": name, "action": "restart"})
+        return result
+
+    # ---------- workspace ----------
+    @router.get("/api/workspace/list")
+    async def workspace_list(request: Request):
+        await _auth(request)
+        return {"workspace": service.workspace.list_workspace()}
+
+    @router.post("/api/workspace/upload")
+    async def workspace_upload(request: Request, file: UploadFile = File(...)):
+        await _auth(request)
+        folder = os.path.join(service.config.data_dir, "uploads")
+        os.makedirs(folder, exist_ok=True)
+        suffix = os.path.splitext(os.path.basename(file.filename or "upload.zip"))[1] or ".zip"
+        target = os.path.join(folder, uuid.uuid4().hex + suffix)
+        total = 0
+        try:
+            with open(target, "wb") as fh:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_UPLOAD:
+                        raise HTTPException(status_code=413, detail="文件超过 200MB")
+                    fh.write(chunk)
+        except Exception:
+            try:
+                os.remove(target)
+            except Exception:
+                pass
+            raise
+        return {"path": target, "size": total}
+
+    @router.post("/api/workspace/host")
+    async def workspace_host(request: Request):
+        username = await _auth(request)
+        body = await request.json()
+        kind = body.get("type")
+        try:
+            if kind == "zip":
+                result = await asyncio.to_thread(
+                    service.host_zip, body.get("path"), body.get("name")
+                )
+            elif kind == "git":
+                result = await asyncio.to_thread(
+                    service.host_git, body.get("url"), body.get("name"), body.get("branch")
+                )
+            else:
+                raise HTTPException(status_code=400, detail="type 必须是 zip 或 git")
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        service.storage.audit(f"workspace_host_{kind}", username,
+                              target=result.get("slug"),
+                              detail={"source": body.get("path") or body.get("url")})
+        service.broker.publish_all(events.EV_WORKSPACE_HOSTED, result)
+        return result
+
+    @router.post("/api/workspace/{slug}/install")
+    async def workspace_install(request: Request, slug: str):
+        username = await _auth(request)
+        try:
+            result = await asyncio.to_thread(service.install_workspace, slug)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        service.storage.audit("workspace_install", username, target=slug, result="ok")
+        return result
+
+    @router.post("/api/workspace/{slug}/create-service")
+    async def workspace_create_service(request: Request, slug: str):
+        username = await _auth(request)
+        try:
+            entry = service.create_workspace_service(slug)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        service.storage.audit("service_create", username, target=entry["name"])
+        service.broker.publish_all(events.EV_SERVICE_UPDATED, {"name": entry["name"], "action": "created"})
+        return entry
+
+    @router.post("/api/workspace/{slug}/remove")
+    async def workspace_remove(request: Request, slug: str):
+        username = await _auth(request)
+        name = f"WS-{slug}"
+        if name in service.process_manager.programs:
+            await asyncio.to_thread(service.process_manager.stop_process_by_name, name, 3)
+            service.process_manager.remove_program(name)
+        ok = await asyncio.to_thread(service.remove_workspace, slug)
+        service.storage.audit("workspace_remove", username, target=slug, result=str(ok))
+        return {"ok": ok}
+
+    # ---------- WebSocket ----------
+    @router.websocket("/api/agent_ws")
+    async def agent_websocket(websocket: WebSocket):
+        host = websocket.client.host if websocket.client else ""
+        if host not in LOCAL_HOSTS:
+            await websocket.close(code=1008)
+            return
+        try:
+            await verfiy_by_request(websocket)
+            username = getattr(websocket, "username", None)
+        except HTTPException:
+            await websocket.close(code=1008)
+            return
+        if not username or username == "guest":
+            await websocket.close(code=1008)
+            return
+
+        await websocket.accept()
+        conn = service.broker.register(websocket, username, uuid.uuid4().hex[:8])
+        writer = asyncio.create_task(_writer(conn))
+        _push(conn, events.EV_HELLO, {
+            "username": username,
+            "session_id": conn.session_id,
+            "info": service.config.public_info(),
+            "active_conversation": None,
+        })
+        try:
+            while True:
+                raw = await websocket.receive_text()
+                try:
+                    payload = json.loads(raw)
+                except Exception:
+                    continue
+                tag = payload.get("tag")
+                body = payload.get("body") or {}
+                if tag == events.CMD_PING:
+                    _push(conn, "pong", {"ts": events.now_ms()})
+                    continue
+                await _dispatch(service, conn, tag, body)
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            pass
+        finally:
+            conn.alive = False
+            service.broker.unregister(conn)
+            writer.cancel()
+
+    return router
+
+
+async def _dispatch(service, conn, tag, body):
+    username = conn.username
+
+    if tag == events.CMD_SUBSCRIBE:
+        conversation_id = body.get("conversation_id")
+        if conversation_id:
+            service.broker.subscribe(conn, conversation_id)
+            _push(conn, events.EV_HISTORY, service.get_history(username, conversation_id))
+        return
+
+    if tag == events.CMD_UNSUBSCRIBE:
+        service.broker.unsubscribe(conn, body.get("conversation_id"))
+        return
+
+    if tag == events.CMD_LOAD_HISTORY:
+        conversation_id = body.get("conversation_id")
+        try:
+            data = service.get_history(username, conversation_id)
+        except ValueError as e:
+            _push(conn, events.EV_ERROR, {"code": "NOT_FOUND", "message": str(e)})
+            return
+        service.broker.subscribe(conn, conversation_id)
+        _push(conn, events.EV_HISTORY, data)
+        return
+
+    if tag == events.CMD_NEW_CONVERSATION:
+        conv = service.create_conversation(username, body.get("title"))
+        service.broker.subscribe(conn, conv["id"])
+        service.broker.publish_all(events.EV_CONVERSATION_CREATED, conv)
+        return
+
+    if tag == events.CMD_SEND:
+        conversation_id = body.get("conversation_id")
+        try:
+            await service.send_message(username, conversation_id, body.get("text"))
+        except Exception as e:
+            _push(conn, events.EV_ERROR, {
+                "code": "SEND_FAILED", "message": str(e), "conversation_id": conversation_id,
+            })
+        return
+
+    if tag == events.CMD_CANCEL:
+        try:
+            await service.cancel_turn(username, body.get("conversation_id"))
+        except Exception as e:
+            _push(conn, events.EV_ERROR, {"code": "CANCEL_FAILED", "message": str(e)})
+        return
+
+    if tag == events.CMD_RENAME:
+        try:
+            conv = service.rename_conversation(username, body.get("conversation_id"), body.get("title"))
+        except ValueError as e:
+            _push(conn, events.EV_ERROR, {"code": "RENAME_FAILED", "message": str(e)})
+            return
+        service.broker.publish_all(events.EV_CONVERSATION_UPDATED, conv)
+        return
+
+    if tag == events.CMD_DELETE:
+        try:
+            service.delete_conversation(username, body.get("conversation_id"))
+        except ValueError as e:
+            _push(conn, events.EV_ERROR, {"code": "DELETE_FAILED", "message": str(e)})
+            return
+        service.broker.publish_all(events.EV_CONVERSATION_DELETED,
+                                   {"conversation_id": body.get("conversation_id")})
+        return
+
+    if tag == events.CMD_APPROVAL_RESPONSE:
+        ok = service.approvals.resolve(
+            body.get("approval_id"), body.get("decision"), username, body.get("note")
+        )
+        if not ok:
+            _push(conn, events.EV_ERROR, {"code": "APPROVAL_FAILED",
+                                          "message": "审批已过期或不存在"})
+        return
+
+    if tag == events.CMD_SERVICE_LIST:
+        _push(conn, events.EV_SERVICE_LIST, {"services": service.service_list()})
+        return
+
+    if tag == events.CMD_SERVICE_ACTION:
+        try:
+            await service.service_action(username, body.get("name"), body.get("action"))
+        except Exception as e:
+            _push(conn, events.EV_ERROR, {"code": "SERVICE_ACTION_FAILED", "message": str(e)})
+        return

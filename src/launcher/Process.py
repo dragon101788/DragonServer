@@ -1,114 +1,169 @@
-"""进程管理模块
+"""进程/托管服务管理模块。
 
-负责程序的启动、停止和状态监控功能。
+支持 python / exe / bat / command 四类服务，带日志捕获、健康检查和失败重启。
 """
 
+import collections
 import os
-import sys
-import psutil
-import ctypes
-import time
-import json
+import socket
+import ssl
 import subprocess
+import sys
 import threading
-from src.config import PythonConfig
-from typing import Dict, Any, Optional
-import Resource
+import time
+import urllib.request
+from typing import Any, Dict
 
+import psutil
+
+import Resource
+from src.config import PythonConfig
 
 
 class ProcessManager:
-    """进程管理器类，负责程序的启动、停止和状态监控，以及程序配置管理"""
-    
+    """托管服务的启动、停止、监控与配置管理。"""
+
     def __init__(self):
-        """初始化进程管理器"""
         self.notify_chain = []
+        self.log_callbacks = []
         self.process_status_cache = {}
         self.monitor_thread = None
-        self.monitor_interval = 5  # 监控间隔（秒）
+        self.monitor_interval = 5
         self.running = False
         self.child_processes: Dict[str, subprocess.Popen] = {}
-        self.programs = PythonConfig("config/launcher.py",default_config={})
+        self.service_state: Dict[str, Dict[str, Any]] = {}
+        self.manual_stop = set()
+        self.log_buffers: Dict[str, collections.deque] = {}
+        self.log_files: Dict[str, Any] = {}
+        self.restart_counts: Dict[str, int] = {}
+        self.programs = PythonConfig("config/launcher.py", default_config={})
         self.start_process_monitor()
 
+    # ---------- notifications ----------
     def register_notify(self, callback):
-        """注册状态更新回调
-        
-        Args:
-            callback: 状态更新回调函数，参数为(status: str, data: Dict[str, Any])
-        """
         self.notify_chain.append(callback)
-    
+
+    def register_log_callback(self, callback):
+        self.log_callbacks.append(callback)
+
     def notify_status(self, **kwargs):
-        """通知所有注册的回调函数状态更新
-        
-        Args:
-            **kwargs: 包含状态相关数据的关键字参数
-        """
-        for callback in self.notify_chain:
-            callback(**kwargs)
-    
+        for callback in list(self.notify_chain):
+            try:
+                callback(**kwargs)
+            except Exception:
+                pass
 
     def log(self, message: str):
         print(message)
-        
+
+    # ---------- monitor ----------
     def start_process_monitor(self):
-        """启动进程监控后台线程"""
-        # 如果线程已存在且正在运行，先停止
         if self.monitor_thread and self.monitor_thread.is_alive():
             self.running = False
             self.monitor_thread.join(timeout=2)
-            
-        # 设置运行标志并创建新线程
         self.running = True
-        self.monitor_thread = threading.Thread(target=self.check_process_status)
-        self.monitor_thread.daemon = True  # 设置为守护线程，主线程结束时自动终止
+        self.monitor_thread = threading.Thread(target=self.check_process_status, daemon=True)
         self.monitor_thread.start()
         self.log("进程监控后台线程已启动")
-        
-    def check_process_status(self):
-        """进程监控循环，持续运行在后台线程中"""
-        while self.running:
-            try:
-                for name in list(self.programs.keys()):
-                    is_running = self.is_program_running(name)
-                    
-                    # 获取之前的状态
-                    previous_status = self.process_status_cache.get(name, None)
-                    
-                    # 如果状态发生变化，发送通知
-                    if previous_status is True and is_running is False:
-                        self.log(f"检测到进程已结束: {name}")
-                        self.notify_status(status="stopped", name=name)
-                    elif previous_status is False and is_running is True:
-                        self.log(f"检测到进程已启动: {name}")
-                        self.notify_status(status="running", name=name)
-                    
-                    # 更新状态缓存
-                    self.process_status_cache[name] = is_running
-            except Exception as e:
-                self.log(f"进程监控循环出错: {str(e)}")
-            
-            time.sleep(self.monitor_interval)
 
-        
-        self.log("进程监控后台线程已停止")
-        
-        
-                
     def stop_process_monitor(self):
-        """停止进程监控线程"""
         self.running = False
         if self.monitor_thread and self.monitor_thread.is_alive():
             self.monitor_thread.join(timeout=2)
+
+    def check_process_status(self):
+        while self.running:
+            try:
+                for name in list(self.programs.keys()):
+                    program = self.programs[name]
+                    was_running = self.process_status_cache.get(name)
+                    is_running = self.is_program_running(name)
+                    healthy = self.check_health(name) if is_running else None
+                    previous_health = (self.service_state.get(name) or {}).get("healthy")
+
+                    if was_running is True and is_running is False:
+                        self.log(f"检测到进程已结束: {name}")
+                        self.notify_status(status="stopped", name=name)
+                        self._maybe_restart(name, program)
+                    elif was_running is False and is_running is True:
+                        self.log(f"检测到进程已启动: {name}")
+                        self.notify_status(status="running", name=name)
+
+                    if is_running and healthy is not None and healthy != previous_health:
+                        self.notify_status(status="healthy" if healthy else "unhealthy", name=name)
+
+                    if is_running and healthy is False:
+                        self._maybe_health_restart(name, program)
+                    elif healthy:
+                        self.service_state.setdefault(name, {}).pop("unhealthy_since", None)
+
+                    self.process_status_cache[name] = is_running
+                    state = self.service_state.setdefault(name, {})
+                    state.update({
+                        "running": is_running,
+                        "healthy": healthy if is_running else False,
+                        "port": self.infer_port(program),
+                        "url": self.service_url(program),
+                    })
+            except Exception as e:
+                self.log(f"进程监控循环出错: {e}")
+            time.sleep(self.monitor_interval)
+        self.log("进程监控后台线程已停止")
+
+    def _maybe_health_restart(self, name, program):
+        """进程还活着但端口不再响应时自动重启。
+
+        Windows 的 Proactor accept 偶发 WinError 64，会让 uvicorn 的监听循环退出，
+        但进程本身还在；健康检查持续失败时重启服务即可恢复。
+        """
+        if name in self.manual_stop or not self.running:
+            return
+        state = self.service_state.setdefault(name, {})
+        if state.get("health_restart_running"):
+            return
+        now = time.time()
+        since = state.get("unhealthy_since")
+        if not since:
+            state["unhealthy_since"] = now
+            return
+        if now - since < 30:
+            return
+        if now - state.get("last_health_restart", 0) < 60:
+            return
+        state["last_health_restart"] = now
+        state["unhealthy_since"] = None
+        state["health_restart_running"] = True
+        self.log(f"服务 '{name}' 健康检查持续失败，自动重启")
+
+        def _run():
+            try:
+                self.restart_process_by_name(name)
+            finally:
+                state["health_restart_running"] = False
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _maybe_restart(self, name, program):
+        policy = (program.get("restart") or {}).get("policy", "none")
+        if policy != "on-failure" or name in self.manual_stop or not self.running:
+            return
+        max_retries = int((program.get("restart") or {}).get("max_retries", 3))
+        count = self.restart_counts.get(name, 0)
+        if count >= max_retries:
+            self.notify_status(status="restart_given_up", name=name)
+            return
+        self.restart_counts[name] = count + 1
+        delay = float((program.get("restart") or {}).get("backoff_sec", 3))
+        self.log(f"服务 '{name}' 异常退出，{delay}s 后尝试重启 ({count + 1}/{max_retries})")
+        threading.Timer(delay, lambda: self.running and self.start_process_by_name(name)).start()
+
+    # ---------- helpers ----------
     @staticmethod
     def is_python_script(path: str) -> bool:
-        """判断配置项指向的是否为 Python 脚本"""
         return str(path).lower().endswith(".py")
 
     @staticmethod
     def resolve_path(path: str) -> str:
-        """相对路径按启动器所在目录解析，避免在配置里写死盘符。"""
         if not path:
             return path
         if os.path.isabs(path):
@@ -116,7 +171,6 @@ class ProcessManager:
         return os.path.normpath(os.path.join(Resource.get_executable_path(), path))
 
     def get_python_executable(self) -> str:
-        """获取运行 Python 脚本用的解释器，优先项目 .venv。"""
         base = Resource.get_executable_path()
         candidates = [
             os.environ.get("LAUNCHER_PROGRAM_PYTHON"),
@@ -128,177 +182,361 @@ class ProcessManager:
                 return candidate
         return sys.executable
 
+    def infer_port(self, program):
+        """配置里没写 port 时，从 env/args/argv/command 推断。"""
+        raw = program.get("port")
+        if raw:
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                pass
+        env = program.get("env") or {}
+        if env.get("PORT"):
+            try:
+                return int(env["PORT"])
+            except (TypeError, ValueError):
+                pass
+        tokens = []
+        if program.get("args"):
+            tokens.extend(str(program["args"]).split())
+        if program.get("argv"):
+            tokens.extend(str(x) for x in program["argv"])
+        if program.get("command"):
+            tokens.extend(str(program["command"]).split())
+        for index, token in enumerate(tokens):
+            value = None
+            if token in ("--port", "-p") and index + 1 < len(tokens):
+                value = tokens[index + 1]
+            elif token.startswith("--port="):
+                value = token.split("=", 1)[1]
+            if value and str(value).isdigit():
+                return int(value)
+        return None
+
+    def service_url(self, program):
+        url = program.get("url")
+        if url:
+            return url
+        port = self.infer_port(program)
+        return f"http://127.0.0.1:{port}" if port else None
+
+    @staticmethod
+    def infer_kind(program) -> str:
+        kind = (program.get("kind") or "").strip().lower()
+        if kind in ("python", "exe", "bat", "command"):
+            return kind
+        path = str(program.get("path") or "").lower()
+        if path.endswith(".py"):
+            return "python"
+        if path.endswith(".bat") or path.endswith(".cmd"):
+            return "bat"
+        if path.endswith(".exe"):
+            return "exe"
+        return "command"
+
+    def _log_path(self, name, program):
+        raw = program.get("log_file") or f"log/services/{name}.log"
+        return self.resolve_path(raw)
+
+    def _env_for(self, program):
+        env = os.environ.copy()
+        for key, value in (program.get("env") or {}).items():
+            env[str(key)] = str(value)
+        return env
+
+    def _build_launch(self, name, program):
+        kind = self.infer_kind(program)
+        path = self.resolve_path(program.get("path")) if program.get("path") else ""
+        args = program.get("args") or ""
+        argv = None
+
+        if kind == "python":
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"程序文件不存在: {path}")
+            argv = [self.get_python_executable(), "-u", path] + args.split()
+        elif kind == "bat":
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"程序文件不存在: {path}")
+            argv = ["cmd", "/d", "/s", "/c", path] + args.split()
+        elif kind == "exe":
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"程序文件不存在: {path}")
+            argv = [path] + args.split()
+        else:
+            explicit = program.get("argv")
+            if explicit:
+                argv = [str(x) for x in explicit]
+            elif program.get("command"):
+                argv = ["cmd", "/d", "/s", "/c", str(program["command"])]
+            elif path:
+                argv = ["cmd", "/d", "/s", "/c", path] + args.split()
+            else:
+                raise ValueError("command 类型服务需要 argv 或 command")
+
+        cwd = program.get("cwd") or None
+        if cwd:
+            cwd = self.resolve_path(cwd)
+        elif path:
+            cwd = os.path.dirname(os.path.abspath(path)) if os.path.isfile(path) else None
+        return kind, argv, cwd
+
+    # ---------- start ----------
+    def start_process_by_name(self, name: str) -> bool:
+        try:
+            program = self.programs[name]
+            if self.is_program_running(name):
+                self.log(f"程序 '{name}' 已经在运行")
+                return False
+
+            kind, argv, cwd = self._build_launch(name, program)
+            self.manual_stop.discard(name)
+            log_path = self._log_path(name, program)
+            os.makedirs(os.path.dirname(log_path), exist_ok=True)
+
+            self.log(f"启动服务: {argv}")
+            creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            popen = subprocess.Popen(
+                argv,
+                cwd=cwd,
+                env=self._env_for(program),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+                bufsize=1,
+                creationflags=creationflags,
+            )
+            self.child_processes[name] = popen
+            self.log_buffers.setdefault(name, collections.deque(maxlen=2000))
+            self.log_files[name] = log_path
+
+            state = self.service_state.setdefault(name, {})
+            state.update({
+                "running": True, "pid": popen.pid, "kind": kind,
+                "started_at": int(time.time() * 1000), "exit_code": None,
+                "healthy": None, "_grace_done": False, "unhealthy_since": None,
+                "port": self.infer_port(program), "url": self.service_url(program),
+            })
+
+            threading.Thread(target=self._pump_output, args=(name, popen, log_path),
+                             daemon=True).start()
+
+            self.log(f"程序 '{name}' 已启动")
+            self.notify_status(status="running", name=name, pid=popen.pid)
+            return True
+        except Exception as e:
+            self.log(f"启动程序 '{name}' 失败: {e}")
+            return False
+
+    def _pump_output(self, name, popen, log_path):
+        buffer = self.log_buffers.setdefault(name, collections.deque(maxlen=2000))
+        try:
+            with open(log_path, "a", encoding="utf-8", errors="replace") as fh:
+                for line in iter(popen.stdout.readline, ""):
+                    if not line:
+                        break
+                    line = line.rstrip("\r\n")
+                    buffer.append(line)
+                    fh.write(line + "\n")
+                    fh.flush()
+                    if fh.tell() > 10 * 1024 * 1024:
+                        fh.close()
+                        self._rotate_log(log_path)
+                        fh = open(log_path, "a", encoding="utf-8", errors="replace")
+                    for callback in list(self.log_callbacks):
+                        try:
+                            callback(name, line)
+                        except Exception:
+                            pass
+            code = popen.poll()
+            if code is not None:
+                self.service_state.setdefault(name, {})["exit_code"] = code
+        except Exception:
+            pass
+
+    @staticmethod
+    def _rotate_log(log_path):
+        try:
+            for index in (3, 2, 1):
+                src = f"{log_path}.{index}"
+                dst = f"{log_path}.{index + 1}"
+                if os.path.exists(dst):
+                    os.remove(dst)
+                if os.path.exists(src):
+                    os.replace(src, dst)
+            if os.path.exists(log_path):
+                os.replace(log_path, log_path + ".1")
+        except Exception:
+            pass
+
+    # ---------- discovery ----------
     def is_program_running(self, name) -> bool:
-        """检查程序是否正在运行
-
-        Args:
-            name: 程序名称（配置字典的键），也兼容传入程序配置字典
-
-        Returns:
-            bool: 程序是否在运行
-        """
         if isinstance(name, dict):
             name = name.get("name")
         if name not in self.programs:
             return False
         return self.find_process_by_name(name) is not None
 
-    def start_process_by_name(self, name: str) -> bool:
-        """启动指定的程序
-
-        - path 以 .py 结尾时，用项目 .venv 的 python 执行该脚本
-        - 其它情况仍按原来的 ShellExecuteW 方式启动
-
-        Args:
-            name: 程序名称
-
-        Returns:
-            bool: 启动是否成功
-        """
-        try:
-            path = self.resolve_path(self.programs[name]['path'])
-
-            # 检查程序文件是否存在
-            if not os.path.exists(path):
-                self.log(f"程序文件不存在: {path}")
-                return False
-
-            # 检查程序是否已经在运行
-            if self.is_program_running(name):
-                self.log(f"程序 '{name}' 已经在运行")
-                return False
-
-            cwd = self.programs[name].get('cwd', None)
-            if cwd:
-                cwd = self.resolve_path(cwd)
-            args = self.programs[name].get('args', '')
-
-            if self.is_python_script(path):
-                return self._start_python_script(name, path, args, cwd)
-
-            self.log(f"启动程序: {path}")
-
-            # 使用ShellExecuteW启动程序
-            SW_SHOW = 5
-            result = ctypes.windll.shell32.ShellExecuteW(
-                None,          # 父窗口句柄
-                "open",        # 操作类型
-                path,          # 程序路径
-                args,          # 命令行参数
-                cwd if cwd else None,  # 工作目录
-                SW_SHOW        # 显示方式
-            )
-
-            # 检查结果
-            if result <= 32:
-                self.log(f"ShellExecute失败，错误代码: {result}")
-                return False
-
-            self.log(f"程序 '{name}' 已启动")
-            self.notify_status(status="running", name=name)
-            return True
-        except Exception as e:
-            self.log(f"启动程序 '{name}' 失败: {str(e)}")
-            return False
-
-    def _start_python_script(self, name: str, script: str, args: str, cwd: str) -> bool:
-        """用 venv 里的 python 启动 .py 程序"""
-        python = self.get_python_executable()
-        work_dir = cwd or os.path.dirname(os.path.abspath(script))
-        self.log(f"启动Python脚本: {python} {script} {args}")
-
-        try:
-            cmd = [python, "-u", script] + args.split()
-            creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-            self.child_processes[name] = subprocess.Popen(
-                cmd,
-                cwd=work_dir,
-                creationflags=creationflags,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception as e:
-            self.log(f"启动Python脚本 '{name}' 失败: {str(e)}")
-            return False
-
-        self.log(f"程序 '{name}' 已启动")
-        self.notify_status(status="running", name=name)
-        return True
-
     def find_process_by_name(self, name):
         if name not in self.programs:
             return None
-        path = self.resolve_path(self.programs[name]['path'])
-        args = self.programs[name].get('args', '')
+        program = self.programs[name]
 
-        if self.is_python_script(path):
+        popen = self.child_processes.get(name)
+        if popen is not None:
+            if popen.poll() is None:
+                try:
+                    return psutil.Process(popen.pid)
+                except Exception:
+                    pass
+            else:
+                self.child_processes.pop(name, None)
+
+        path = self.resolve_path(program.get("path")) if program.get("path") else ""
+        args = program.get("args") or ""
+        kind = self.infer_kind(program)
+
+        if kind == "python" and path:
             return self._find_python_process(path, args)
 
+        if kind == "exe" and path:
+            proc = self._find_process_by_exe(path, args)
+            if proc:
+                return proc
+
+        port = self.infer_port(program)
+        if port:
+            return self._find_listener_pid(port)
+        return None
+
+    def _find_process_by_exe(self, path, args):
         path_norm = os.path.normcase(os.path.normpath(path))
         arg_tokens = args.split()
         for proc in psutil.process_iter(['name', 'exe', 'cmdline']):
             try:
-                proc_info = proc.info
-                exe = proc_info['exe']
+                exe = proc.info['exe']
                 if not exe or os.path.normcase(os.path.normpath(exe)) != path_norm:
                     continue
-                proc_cmdline = proc_info['cmdline'] or []
-                if all(token in proc_cmdline for token in arg_tokens):
+                cmdline = proc.info['cmdline'] or []
+                if all(token in cmdline for token in arg_tokens):
                     return proc
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-
         return None
 
     def _find_python_process(self, script_path: str, args: str):
-        """按 'python 脚本路径 参数' 匹配正在运行的 Python 进程"""
         script_abs = os.path.normcase(os.path.abspath(script_path))
         arg_tokens = args.split()
-
         for proc in psutil.process_iter(['name', 'exe', 'cmdline']):
             try:
-                proc_cmdline = proc.info['cmdline'] or []
-                if len(proc_cmdline) < 2:
+                cmdline = proc.info['cmdline'] or []
+                if len(cmdline) < 2:
                     continue
-                if 'python' not in os.path.basename(proc_cmdline[0]).lower():
+                if 'python' not in os.path.basename(cmdline[0]).lower():
                     continue
-
-                script_matched = False
-                for arg in proc_cmdline[1:]:
+                matched = False
+                for arg in cmdline[1:]:
                     if arg.startswith('-'):
                         continue
                     if os.path.normcase(os.path.abspath(arg)) == script_abs:
-                        script_matched = True
+                        matched = True
                         break
-                if not script_matched:
-                    continue
-                if all(token in proc_cmdline for token in arg_tokens):
+                if matched and all(token in cmdline for token in arg_tokens):
                     return proc
             except (psutil.NoSuchProcess, psutil.AccessDenied, ValueError, OSError):
                 continue
-
         return None
-    def stop_process_by_name(self, name: str, retry: int = 1) -> bool:
-        """通过进程名终止程序
-        
-        Args:
-            name: 程序名称（作为字典键）
-            retry: 重试次数
-            
-        Returns:
-            bool: 是否成功终止进程
-        """
+
+    @staticmethod
+    def _find_listener_pid(port):
         try:
-            self.child_processes.pop(name, None)
-            proc = self.find_process_by_name(name)
+            for conn in psutil.net_connections(kind="tcp"):
+                if conn.status == psutil.CONN_LISTEN and conn.laddr and conn.laddr.port == int(port) and conn.pid:
+                    try:
+                        return psutil.Process(conn.pid)
+                    except Exception:
+                        return None
+        except Exception:
+            return None
+        return None
+
+    # ---------- health ----------
+    def infer_ssl(self, program):
+        url = str(program.get("url") or "").lower()
+        if url.startswith("https://"):
+            return True
+        tokens = []
+        if program.get("args"):
+            tokens.extend(str(program["args"]).split())
+        if program.get("argv"):
+            tokens.extend(str(x) for x in program["argv"])
+        if program.get("command"):
+            tokens.extend(str(program["command"]).split())
+        return any(token == "--ssl" or token.startswith("--ssl=") for token in tokens)
+
+    def check_health(self, name):
+        program = self.programs.get(name) or {}
+        port = self.infer_port(program)
+        health = program.get("health") or {}
+        health_type = health.get("type") or ("http" if port else "none")
+        if health_type == "none" or not port:
+            return None
+        state = self.service_state.setdefault(name, {})
+        started_at = state.get("started_at") or 0
+        grace = float(health.get("timeout", 30)) * 1000
+        if started_at and (time.time() * 1000 - started_at) < grace and not state.get("_grace_done"):
+            # 启动宽限期内探测失败只表示“尚未就绪”，不标记为不健康
+            ok = self._health_probe(port, health_type, program, health)
+            if ok:
+                state["_grace_done"] = True
+                return True
+            return None
+        return self._health_probe(port, health_type, program, health)
+
+    def _health_probe(self, port, health_type, program, health):
+        try:
+            if health_type == "tcp":
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(1.0)
+                    return sock.connect_ex(("127.0.0.1", int(port))) == 0
+            if health_type == "http":
+                scheme = "https" if self.infer_ssl(program) else "http"
+                base = program.get("url") or f"{scheme}://127.0.0.1:{port}"
+                if scheme == "https" and base.startswith("http://"):
+                    base = "https://" + base[len("http://"):]
+                path = health.get("path") or "/"
+                url = base.rstrip("/") + (path if path.startswith("/") else "/" + path)
+                context = ssl._create_unverified_context()
+                with urllib.request.urlopen(url, timeout=3, context=context) as response:
+                    status = int(response.status)
+                if "expect_status" in health:
+                    return status == int(health["expect_status"])
+                # 能正常响应（含 401/404）即视为服务健康
+                return status < 500
+        except Exception:
+            return False
+        return None
+
+    # ---------- stop ----------
+    def stop_process_by_name(self, name: str, retry: int = 1) -> bool:
+        try:
+            self.manual_stop.add(name)
+            popen = self.child_processes.pop(name, None)
+            proc = None
+            if popen is not None and popen.poll() is None:
+                try:
+                    proc = psutil.Process(popen.pid)
+                except Exception:
+                    proc = None
+            if proc is None:
+                proc = self.find_process_by_name(name)
             if proc is None:
                 self.log(f"未找到进程: {name}")
                 self.notify_status(status="stopped", name=name)
+                self.service_state.setdefault(name, {})["running"] = False
                 return True
 
-            # conda 的 venv python 会再拉起一个真实解释器子进程，
-            # 所以这里连同子进程一起结束，避免只杀掉外壳。
             try:
                 procs = [proc] + proc.children(recursive=True)
             except (psutil.NoSuchProcess, psutil.AccessDenied):
@@ -308,16 +546,15 @@ class ProcessManager:
             for p in procs:
                 try:
                     p.terminate()
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                except Exception:
                     pass
 
             _, alive = psutil.wait_procs(procs, timeout=3)
             if alive:
-                self.log(f"{len(alive)} 个进程超时未退出，尝试强制终止")
                 for p in alive:
                     try:
                         p.kill()
-                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    except Exception:
                         pass
                 _, alive = psutil.wait_procs(alive, timeout=2)
                 if alive:
@@ -326,145 +563,126 @@ class ProcessManager:
                     return False
 
             self.log(f"已终止程序: {name}")
+            self.service_state.setdefault(name, {})["running"] = False
+            self.service_state.setdefault(name, {})["healthy"] = False
             self.notify_status(status="stopped", name=name)
             return True
-
         except Exception as e:
-            self.log(f"终止程序 '{name}' 时出错: {str(e)}")
-            # 如果发生其他异常且还有重试次数，也进行重试
+            self.log(f"终止程序 '{name}' 时出错: {e}")
             if retry > 0:
-                self.log(f"发生异常，尝试再次终止进程: {name}")
                 time.sleep(0.5)
                 return self.stop_process_by_name(name, retry - 1)
-
             self.notify_status(status="stopped", name=name)
             return False
-        
-    
+
+    def restart_process_by_name(self, name):
+        self.manual_stop.add(name)
+        self.stop_process_by_name(name, 2)
+        time.sleep(1)
+        return self.start_process_by_name(name)
+
+    # ---------- logs / snapshots ----------
+    def get_service_logs(self, name, lines=100):
+        buffer = self.log_buffers.get(name)
+        if buffer:
+            return {"name": name, "lines": list(buffer)[-int(lines):]}
+        program = self.programs.get(name) or {}
+        path = self._log_path(name, program)
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    content = fh.readlines()
+                return {"name": name, "lines": [line.rstrip("\n") for line in content[-int(lines):]]}
+            except Exception as e:
+                return {"error": str(e)}
+        return {"name": name, "lines": []}
+
+    def get_service_snapshot(self, name):
+        program = self.programs.get(name)
+        if program is None:
+            return None
+        state = dict(self.service_state.get(name) or {})
+        state.update({
+            "name": name,
+            "display_name": program.get("display_name") or name,
+            "kind": self.infer_kind(program),
+            "path": program.get("path"),
+            "args": program.get("args"),
+            "cwd": program.get("cwd"),
+            "port": self.infer_port(program),
+            "url": self.service_url(program),
+            "log_file": self._log_path(name, program),
+            "running": self.is_program_running(name),
+        })
+        return state
+
+    # ---------- bulk ----------
     def start_all_programs(self) -> int:
-        """启动所有程序
-        
-        Args:
-            programs: 程序字典（内部使用）
-            
-        Returns:
-            int: 成功启动的程序数量
-        """
-        success_count = 0
-        for name, program in self.programs.items():
-            if not self.is_program_running(name):
-                if self.start_process_by_name(name):
-                    success_count += 1
-                    # 添加短暂延迟，避免同时启动太多进程
-                    time.sleep(0.5)
-        return success_count
-    
+        count = 0
+        for name in list(self.programs.keys()):
+            if not self.is_program_running(name) and self.start_process_by_name(name):
+                count += 1
+                time.sleep(0.5)
+        return count
+
     def stop_all_running_programs(self) -> int:
-        """停止所有正在运行的程序
-        
-        Args:
-            programs: 程序字典（内部使用）
-            
-        Returns:
-            int: 成功停止的程序数量
-        """
-        success_count = 0
-        for name, program in self.programs.items():
-            if self.is_program_running(name):
-                if self.stop_process_by_name(name):
-                    success_count += 1
-                    # 添加短暂延迟，避免同时停止太多进程
-                    time.sleep(0.3)
-        return success_count
-    
+        count = 0
+        for name in list(self.programs.keys()):
+            if self.is_program_running(name) and self.stop_process_by_name(name):
+                count += 1
+                time.sleep(0.3)
+        return count
+
     def start_startup_programs(self) -> int:
-        """启动所有设置为开机启动的程序
-        
-        Args:
-            programs: 程序字典（内部使用）
-            
-        Returns:
-            int: 成功启动的程序数量
-        """
-        # 从字典值中筛选开机启动程序
-        startup_programs = [p for p in self.programs.values() if p.get('startup_with_windows', False)]
-        success_count = 0
-        for program in startup_programs:
-            name = program.get('name', '未命名')
-            if not self.is_program_running(name):
-                if self.start_process_by_name(name):
-                    success_count += 1
-                    # 添加短暂延迟，避免同时启动太多进程
-                    time.sleep(0.5)
-        return success_count
-    
+        count = 0
+        for program in list(self.programs.values()):
+            if not program.get("startup_with_windows", False):
+                continue
+            name = program.get("name", "未命名")
+            if not self.is_program_running(name) and self.start_process_by_name(name):
+                count += 1
+                time.sleep(0.5)
+        return count
+
     def get_program_status(self) -> list:
-        """获取所有程序的运行状态
-        
-        Args:
-            programs: 程序字典（内部使用）
-            
-        Returns:
-            list: 包含每个程序状态的字典列表
-        """
-            
-        status_list = []
-        for program in self.programs.values():
-            status_list.append({
-                "name": program.get('name', '未命名'),
-                "running": self.is_program_running(program),
-                "path": program.get('path', ''),
-                "startup": program.get('startup_with_windows', False),
+        result = []
+        for name, program in self.programs.items():
+            result.append({
+                "name": name,
+                "display_name": program.get("display_name") or name,
+                "running": self.is_program_running(name),
+                "path": program.get("path", ""),
+                "startup": program.get("startup_with_windows", False),
+                "kind": self.infer_kind(program),
+                "port": self.infer_port(program),
+                "url": self.service_url(program),
+                "healthy": (self.service_state.get(name) or {}).get("healthy"),
             })
-        return status_list
-        
-   
-    
+        return result
+
+    # ---------- config ----------
     def add_program(self, program: Dict[str, Any]):
-        """添加新程序
-        
-        Args:
-            program: 程序信息字典
-        """
-        program_name = program.get('name', f'未命名程序_{len(self.programs)}')
-        self.programs[program_name] = program
-        self.notify_status(status="added", name=program_name)
-    
+        name = program.get("name") or f"未命名程序_{len(self.programs)}"
+        self.programs[name] = program
+        self.notify_status(status="added", name=name)
+
     def remove_program(self, program_name: str):
-        """删除程序
-        
-        Args:
-            program_name: 程序名称（字典键）
-        """
         try:
-           # 停止可能正在运行的程序
             if self.is_program_running(program_name):
                 self.stop_process_by_name(program_name)
-            
             del self.programs[program_name]
             self.notify_status(status="removed", name=program_name)
         except Exception as e:
-            self.log(f"删除程序时出错: {str(e)}")
-        
-    
+            self.log(f"删除程序时出错: {e}")
+
     def update_program(self, program_name: str, updates: Dict[str, Any]):
-        """更新程序信息
-        
-        Args:
-            program_name: 程序名称（字典键）
-            updates: 要更新的字段字典
-        """
         if program_name in self.programs:
-            # 如果更新内容中包含新的名称，需要重新构建字典条目
             if 'name' in updates and updates['name'] != program_name:
                 new_name = updates['name']
-                # 创建程序副本并更新
                 program_copy = self.programs[program_name].copy()
                 program_copy.update(updates)
-                # 删除旧条目并添加新条目
                 del self.programs[program_name]
                 self.programs[new_name] = program_copy
             else:
-                # 直接更新现有条目
                 self.programs[program_name].update(updates)
             self.notify_status(status="updated", name=program_name)

@@ -48,3 +48,10 @@ launcher-app/
 *.key
 *.crt
 *.zip
+
+# AI Agent 运行数据
+config/agent.py
+data/
+workspace/
+log/services/
+log/agent/
