@@ -8,7 +8,7 @@ import {
   type InputHTMLAttributes,
   type Key,
 } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   App as AntdApp,
@@ -51,6 +51,7 @@ import {
   move,
   normalizePath,
   remove,
+  searchFiles,
 } from '../api/webdav'
 import type { Entry } from '../api/types'
 import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
@@ -58,6 +59,8 @@ import { useUploadStore } from '../stores/uploads'
 import { FileThumb } from '../components/common/FileThumb'
 import { DestinationModal } from '../components/files/DestinationModal'
 import { FileActions } from '../components/files/FileActions'
+import { ShareDialog } from '../components/files/ShareDialog'
+import { PreviewModal } from '../components/preview/PreviewModal'
 import { UploadPanel } from '../components/upload/UploadPanel'
 import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
@@ -70,9 +73,11 @@ const directoryInputProps = {
 export default function FilesView() {
   const params = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const { message, modal } = AntdApp.useApp()
   const currentPath = normalizePath(params['*'] || '')
+  const previewName = searchParams.get('preview')
 
   const viewMode = useFilesStore((state) => state.viewMode)
   const sortKey = useFilesStore((state) => state.sortKey)
@@ -88,9 +93,13 @@ export default function FilesView() {
   const [renameEntry, setRenameEntry] = useState<Entry | null>(null)
   const [renameName, setRenameName] = useState('')
   const [detailEntry, setDetailEntry] = useState<Entry | null>(null)
+  const [previewEntry, setPreviewEntry] = useState<Entry | null>(null)
+  const [shareEntry, setShareEntry] = useState<Entry | null>(null)
   const [destination, setDestination] = useState<{ entry: Entry; mode: 'move' | 'copy' } | null>(
     null,
   )
+  const [searchInput, setSearchInput] = useState('')
+  const [activeSearch, setActiveSearch] = useState<{ term: string; path: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [dragActive, setDragActive] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -106,8 +115,24 @@ export default function FilesView() {
     staleTime: 60_000,
   })
 
+  const effectiveSearch =
+    activeSearch && activeSearch.path === currentPath ? activeSearch : null
+  const searchActive = Boolean(effectiveSearch)
+  const searchQuery = useQuery({
+    queryKey: ['search', effectiveSearch?.path, effectiveSearch?.term],
+    queryFn: ({ signal }) => {
+      if (!effectiveSearch) throw new Error('搜索条件为空')
+      return searchFiles(effectiveSearch.path, effectiveSearch.term, signal)
+    },
+    enabled: Boolean(effectiveSearch),
+    retry: 0,
+    staleTime: 30_000,
+  })
+
   const entries = useMemo(() => {
-    const list = [...(data?.entries ?? [])]
+    const list = [
+      ...(searchActive ? (searchQuery.data ?? []) : (data?.entries ?? [])),
+    ].slice(0, 500)
     const sign = sortAsc ? 1 : -1
     list.sort((a, b) => {
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
@@ -118,15 +143,54 @@ export default function FilesView() {
       return a.name.localeCompare(b.name, 'zh-CN') * sign
     })
     return list
-  }, [data?.entries, sortAsc, sortKey])
+  }, [data?.entries, searchActive, searchQuery.data, sortAsc, sortKey])
+
+  const contentLoading = searchActive ? searchQuery.isLoading : isLoading
+  const contentFetching = searchActive ? searchQuery.isFetching : isFetching
+  const contentError = searchActive ? searchQuery.isError : isError
+  const contentErrorMessage = searchActive ? searchQuery.error : error
+  const contentRefetch = () => {
+    if (searchActive) {
+      void searchQuery.refetch()
+    } else {
+      void refetch()
+    }
+  }
 
   const goTo = useCallback(
     (path: string) => {
       setSelectedRowKeys([])
+      setActiveSearch(null)
+      setSearchInput('')
+      setPreviewEntry(null)
       navigate(`/${encodePath(path)}`)
     },
     [navigate],
   )
+
+  const sharedPreviewEntry = useMemo(() => {
+    if (!previewName) return null
+    return entries.find((entry) => entry.type === 'file' && entry.name === previewName) ?? null
+  }, [entries, previewName])
+
+  const previewTarget = previewEntry ?? sharedPreviewEntry
+
+  const openEntry = (entry: Entry) => {
+    if (entry.type === 'directory') {
+      goTo(entry.path)
+    } else {
+      setPreviewEntry(entry)
+    }
+  }
+
+  const closePreview = () => {
+    setPreviewEntry(null)
+    if (previewName) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('preview')
+      setSearchParams(next, { replace: true })
+    }
+  }
 
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['dir', currentPath] })
@@ -375,19 +439,24 @@ export default function FilesView() {
       dataIndex: 'name',
       key: 'name',
       render: (_, entry) => (
-        <button
-          type="button"
-          className="dragon-file-name"
-          disabled={entry.type !== 'directory'}
-          onClick={() => {
-            if (entry.type === 'directory') goTo(entry.path)
-          }}
-        >
+        <button type="button" className="dragon-file-name" onClick={() => openEntry(entry)}>
           <FileThumb entry={entry} size={64} className="dragon-thumb-small" />
           <span className="name-text">{entry.name}</span>
         </button>
       ),
     },
+    ...(searchActive
+      ? [
+          {
+            title: '位置',
+            key: 'location',
+            width: 220,
+            render: (_: unknown, entry: Entry) => (
+              <span style={{ fontSize: 12, color: '#64748b' }}>{dirname(entry.path)}</span>
+            ),
+          },
+        ]
+      : []),
     {
       title: '大小',
       dataIndex: 'size',
@@ -415,10 +484,12 @@ export default function FilesView() {
       render: (_, entry) => (
         <FileActions
           entry={entry}
+          onPreview={setPreviewEntry}
           onDownload={handleDownload}
           onRename={openRename}
           onMove={openMove}
           onCopy={openCopy}
+          onShare={setShareEntry}
           onDelete={confirmDelete}
           onProperties={setDetailEntry}
         />
@@ -427,14 +498,18 @@ export default function FilesView() {
   ]
 
   const renderContent = () => {
-    if (isError) {
+    if (contentError) {
       return (
         <Result
           status="error"
-          title="目录加载失败"
-          subTitle={error instanceof Error ? error.message : String(error)}
+          title={searchActive ? '搜索失败' : '目录加载失败'}
+          subTitle={
+            contentErrorMessage instanceof Error
+              ? contentErrorMessage.message
+              : String(contentErrorMessage)
+          }
           extra={
-            <Button type="primary" onClick={() => refetch()}>
+            <Button type="primary" onClick={contentRefetch}>
               重试
             </Button>
           }
@@ -442,7 +517,7 @@ export default function FilesView() {
       )
     }
 
-    if (isLoading) {
+    if (contentLoading) {
       return (
         <div style={{ padding: 24 }}>
           <Skeleton active paragraph={{ rows: 6 }} />
@@ -453,13 +528,26 @@ export default function FilesView() {
     if (!entries.length) {
       return (
         <div style={{ padding: 48 }}>
-          <Empty description="这个文件夹是空的">
-            {canUpload && (
-              <Button type="primary" icon={<Upload size={16} />} onClick={openUpload}>
-                上传文件
+          {searchActive ? (
+            <Empty description={`没有找到匹配「${effectiveSearch?.term ?? ''}」的文件`}>
+              <Button
+                onClick={() => {
+                  setActiveSearch(null)
+                  setSearchInput('')
+                }}
+              >
+                退出搜索
               </Button>
-            )}
-          </Empty>
+            </Empty>
+          ) : (
+            <Empty description="这个文件夹是空的">
+              {canUpload && (
+                <Button type="primary" icon={<Upload size={16} />} onClick={openUpload}>
+                  上传文件
+                </Button>
+              )}
+            </Empty>
+          )}
         </div>
       )
     }
@@ -467,43 +555,40 @@ export default function FilesView() {
     if (viewMode === 'grid') {
       return (
         <div className="dragon-file-grid">
-          {entries.map((entry) => {
-            const clickable = entry.type === 'directory'
-            return (
-              <div
-                key={entry.path}
-                className={`dragon-file-card${clickable ? ' clickable' : ''}`}
-                role={clickable ? 'button' : undefined}
-                tabIndex={clickable ? 0 : undefined}
-                onClick={() => {
-                  if (clickable) goTo(entry.path)
-                }}
-                onKeyDown={(event) => {
-                  if (clickable && (event.key === 'Enter' || event.key === ' ')) {
-                    event.preventDefault()
-                    goTo(entry.path)
-                  }
-                }}
-              >
-                <FileActions
-                  className="dragon-card-action"
-                  entry={entry}
-                  onDownload={handleDownload}
-                  onRename={openRename}
-                  onMove={openMove}
-                  onCopy={openCopy}
-                  onDelete={confirmDelete}
-                  onProperties={setDetailEntry}
-                />
-                <FileThumb entry={entry} size={256} />
-                <span className="card-name">{entry.name}</span>
-                <span className="card-meta">
-                  <span>{typeLabel(entry)}</span>
-                  <span>{entry.type === 'directory' ? '' : formatBytes(entry.size)}</span>
-                </span>
-              </div>
-            )
-          })}
+          {entries.map((entry) => (
+            <div
+              key={entry.path}
+              className="dragon-file-card clickable"
+              role="button"
+              tabIndex={0}
+              onClick={() => openEntry(entry)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  openEntry(entry)
+                }
+              }}
+            >
+              <FileActions
+                className="dragon-card-action"
+                entry={entry}
+                onPreview={setPreviewEntry}
+                onDownload={handleDownload}
+                onRename={openRename}
+                onMove={openMove}
+                onCopy={openCopy}
+                onShare={setShareEntry}
+                onDelete={confirmDelete}
+                onProperties={setDetailEntry}
+              />
+              <FileThumb entry={entry} size={256} />
+              <span className="card-name">{entry.name}</span>
+              <span className="card-meta">
+                <span>{typeLabel(entry)}</span>
+                <span>{entry.type === 'directory' ? '' : formatBytes(entry.size)}</span>
+              </span>
+            </div>
+          ))}
         </div>
       )
     }
@@ -544,6 +629,28 @@ export default function FilesView() {
           />
         )}
         <Breadcrumb className="dragon-breadcrumb" items={breadcrumbItems} />
+        <Tooltip title="递归搜索当前目录，目录很大时可能较慢">
+          <Input.Search
+            className="dragon-search"
+            value={searchInput}
+            allowClear
+            placeholder="在当前目录搜索…"
+            onChange={(event) => {
+              setSearchInput(event.target.value)
+              if (!event.target.value) setActiveSearch(null)
+            }}
+            onSearch={(value) => {
+              const term = value.trim()
+              if (!term) {
+                setActiveSearch(null)
+                return
+              }
+              setActiveSearch({ term, path: currentPath })
+            }}
+            loading={searchActive && searchQuery.isFetching}
+            style={{ width: 220, minWidth: 160 }}
+          />
+        </Tooltip>
         <div className="dragon-toolbar-spacer" />
 
         {selectedEntries.length > 0 ? (
@@ -612,8 +719,8 @@ export default function FilesView() {
           <Button
             aria-label="刷新"
             icon={<RefreshCw size={16} />}
-            loading={isFetching}
-            onClick={() => refetch()}
+            loading={contentFetching}
+            onClick={contentRefetch}
           />
         </Tooltip>
       </div>
@@ -621,8 +728,15 @@ export default function FilesView() {
       {renderContent()}
 
       <div className="dragon-statusbar">
-        <span>共 {entries.length} 项</span>
-        <span>当前目录：{currentPath}</span>
+        <span>
+          {searchActive ? `搜索结果 ${entries.length} 项` : `共 ${entries.length} 项`}
+          {searchActive && (searchQuery.data?.length ?? 0) > 500 ? '（最多显示 500 项）' : ''}
+        </span>
+        <span>
+          {searchActive
+            ? `搜索：${effectiveSearch?.term ?? ''}（${currentPath}）`
+            : `当前目录：${currentPath}`}
+        </span>
         <span style={{ marginLeft: 'auto' }}>
           {quotaQuery.data ? `可用 ${formatBytes(quotaQuery.data.available)}` : ''}
         </span>
@@ -711,6 +825,10 @@ export default function FilesView() {
           />
         )}
       </Drawer>
+
+      {previewTarget && <PreviewModal entry={previewTarget} onClose={closePreview} />}
+
+      {shareEntry && <ShareDialog entry={shareEntry} onClose={() => setShareEntry(null)} />}
 
       {destination && (
         <DestinationModal

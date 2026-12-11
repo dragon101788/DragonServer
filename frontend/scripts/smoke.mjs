@@ -12,6 +12,11 @@ const suffix = Date.now()
 const folderName = `ui-smoke-${suffix}`
 const renamed = `${folderName}-2`
 const uploadName = `ui-upload-${suffix}.txt`
+const previewName = `ui-preview-${suffix}.txt`
+const previewText = `dragon preview ${suffix}`
+const imageName = `ui-image-${suffix}.png`
+const htmlName = `ui-html-${suffix}.html`
+const htmlMarkup = `<!doctype html><html><body><div id="ok">html-ok</div><script>try{parent.document.body.dataset.pwned='1'}catch(e){};document.title='html-ok'</script></body></html>`
 const bigName = `ui-big-${suffix}.bin`
 const bigSize = 9 * 1024 * 1024
 const moveSrc = `mv-src-${suffix}`
@@ -38,6 +43,8 @@ const pageErrors = []
 page.on('pageerror', (error) => pageErrors.push(String(error)))
 
 const tableRow = (text) => page.locator('.ant-table-row', { hasText: text }).first()
+const menuItem = (text) =>
+  page.locator('.ant-dropdown:visible').getByText(text, { exact: true }).last()
 
 try {
   await page.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
@@ -66,6 +73,117 @@ try {
   await tableRow(uploadName).waitFor({ timeout: 30_000 })
   console.log('✓ 上传文件')
 
+  // 文本预览
+  const previewPath = join(dir, previewName)
+  writeFileSync(previewPath, previewText, 'utf8')
+  await page.locator('input[type=file]').nth(0).setInputFiles(previewPath)
+  await tableRow(previewName).waitFor({ timeout: 30_000 })
+  await tableRow(previewName).locator('.dragon-file-name').click()
+  const previewDialog = page.getByRole('dialog', { name: previewName })
+  await previewDialog.waitFor({ timeout: 15_000 })
+  await page.waitForFunction(
+    (text) => document.querySelector('.dragon-preview-text')?.textContent?.includes(text),
+    previewText,
+    { timeout: 15_000 },
+  )
+  await previewDialog
+    .locator('.ant-modal-footer')
+    .getByRole('button', { name: /关\s*闭/ })
+    .click()
+  console.log('✓ 文本预览')
+
+  // 图片预览
+  const imagePath = join(dir, imageName)
+  writeFileSync(
+    imagePath,
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  )
+  await page.locator('input[type=file]').nth(0).setInputFiles(imagePath)
+  await tableRow(imageName).waitFor({ timeout: 30_000 })
+  await tableRow(imageName).locator('.dragon-file-name').click()
+  const imageDialog = page.getByRole('dialog', { name: imageName })
+  await imageDialog.locator('.dragon-preview-body img').waitFor({ timeout: 15_000 })
+  await imageDialog
+    .locator('.ant-modal-footer')
+    .getByRole('button', { name: /关\s*闭/ })
+    .click()
+  console.log('✓ 图片预览')
+
+  // HTML 沙箱预览
+  const htmlPath = join(dir, htmlName)
+  writeFileSync(htmlPath, htmlMarkup, 'utf8')
+  await page.locator('input[type=file]').nth(0).setInputFiles(htmlPath)
+  await tableRow(htmlName).waitFor({ timeout: 30_000 })
+  await tableRow(htmlName).locator('.dragon-file-name').click()
+  const htmlDialog = page.getByRole('dialog', { name: htmlName })
+  await htmlDialog.waitFor({ timeout: 15_000 })
+  const htmlFrame = page.frameLocator('iframe.dragon-preview-html')
+  await htmlFrame.getByText('html-ok').waitFor({ timeout: 15_000 })
+  const pwned = await page.evaluate(() => document.body.dataset.pwned)
+  if (pwned) {
+    throw new Error('HTML 预览没有隔离父页面')
+  }
+  await htmlDialog
+    .locator('.ant-modal-footer')
+    .getByRole('button', { name: /关\s*闭/ })
+    .click()
+  console.log('✓ HTML 沙箱预览')
+
+  // 搜索
+  const searchInput = page.getByPlaceholder('在当前目录搜索…')
+  await searchInput.fill(previewName)
+  await searchInput.press('Enter')
+  await page.waitForFunction(
+    (name) => document.body.innerText.includes('搜索结果') && document.body.innerText.includes(name),
+    previewName,
+    { timeout: 30_000 },
+  )
+  console.log('✓ 搜索')
+  await searchInput.fill('')
+  await searchInput.press('Enter')
+
+  // 分享
+  await tableRow(previewName).getByRole('button', { name: '更多操作' }).click()
+  await menuItem('分享').click()
+  const shareDialog = page.getByRole('dialog', { name: /分享「/ })
+  await shareDialog.waitFor({ timeout: 15_000 })
+  const shareInput = shareDialog.locator('input.ant-input').first()
+  await shareInput.waitFor({ state: 'visible', timeout: 20_000 })
+  let shareLink = ''
+  for (let index = 0; index < 20; index += 1) {
+    shareLink = await shareInput.inputValue()
+    if (shareLink) break
+    await page.waitForTimeout(250)
+  }
+  if (!shareLink.includes('/files/?token=')) {
+    const errorText = await shareDialog
+      .locator('.ant-alert-error')
+      .innerText()
+      .catch(() => '')
+    throw new Error(`分享链接格式不正确：${shareLink} ${errorText}`)
+  }
+  await shareDialog
+    .locator('.ant-modal-footer')
+    .getByRole('button', { name: /关\s*闭/ })
+    .click()
+  console.log('✓ 分享')
+
+  // 分享链接在全新会话中打开并直接预览
+  const sharedContext = await browser.newContext()
+  const sharedPage = await sharedContext.newPage()
+  await sharedPage.goto(shareLink, { waitUntil: 'domcontentloaded' })
+  await sharedPage.getByRole('dialog', { name: previewName }).waitFor({ timeout: 20_000 })
+  await sharedPage.waitForFunction(
+    (text) => document.querySelector('.dragon-preview-text')?.textContent?.includes(text),
+    previewText,
+    { timeout: 15_000 },
+  )
+  await sharedContext.close()
+  console.log('✓ 分享链接打开')
+
   // 大文件走 Content-Range 分块上传
   const bigPath = join(dir, bigName)
   writeFileSync(bigPath, Buffer.alloc(bigSize, 7))
@@ -89,7 +207,7 @@ try {
 
   // 重命名
   await tableRow(folderName).getByRole('button', { name: '更多操作' }).click()
-  await page.getByText('重命名', { exact: true }).click()
+  await menuItem('重命名').click()
   await page.getByPlaceholder('新名称').fill(renamed)
   await page.locator('.ant-modal-footer').getByRole('button', { name: /保\s*存/ }).click()
   await tableRow(renamed).waitFor({ timeout: 15_000 })
@@ -98,7 +216,7 @@ try {
   // 删除文件夹
   const folderRow = tableRow(renamed)
   await folderRow.getByRole('button', { name: '更多操作' }).click()
-  await page.getByText('删除', { exact: true }).click()
+  await menuItem('删除').click()
   await page
     .locator('.ant-modal-confirm-btns')
     .getByRole('button', { name: /删\s*除/ })
@@ -107,9 +225,20 @@ try {
   console.log('✓ 删除文件夹')
 
   // 删除上传的文件（上传面板仍会显示任务名，所以只检查表格行）
+  // 删除预览测试文件
+  const previewRow = tableRow(previewName)
+  await previewRow.getByRole('button', { name: '更多操作' }).click()
+  await menuItem('删除').click()
+  await page
+    .locator('.ant-modal-confirm-btns')
+    .getByRole('button', { name: /删\s*除/ })
+    .click()
+  await previewRow.waitFor({ state: 'detached', timeout: 15_000 })
+  console.log('✓ 删除预览文件')
+
   const uploadRow = tableRow(uploadName)
   await uploadRow.getByRole('button', { name: '更多操作' }).click()
-  await page.getByText('删除', { exact: true }).click()
+  await menuItem('删除').click()
   await page
     .locator('.ant-modal-confirm-btns')
     .getByRole('button', { name: /删\s*除/ })
@@ -120,7 +249,7 @@ try {
   // 删除大文件
   const bigRow = tableRow(bigName)
   await bigRow.getByRole('button', { name: '更多操作' }).click()
-  await page.getByText('删除', { exact: true }).click()
+  await menuItem('删除').click()
   await page
     .locator('.ant-modal-confirm-btns')
     .getByRole('button', { name: /删\s*除/ })
@@ -133,7 +262,7 @@ try {
   await createFolder(moveDst)
 
   await tableRow(moveSrc).getByRole('button', { name: '更多操作' }).click()
-  await page.getByText('移动到…', { exact: true }).click()
+  await menuItem('移动到…').click()
   const moveModal = page.getByRole('dialog', { name: /移动「/ })
   await moveModal.getByText(moveDst, { exact: true }).click()
   await page.getByRole('button', { name: '移动到这里' }).click()
@@ -143,7 +272,7 @@ try {
   await tableRow(moveSrc).waitFor({ timeout: 15_000 })
 
   await tableRow(moveSrc).getByRole('button', { name: '更多操作' }).click()
-  await page.getByText('复制到…', { exact: true }).click()
+  await menuItem('复制到…').click()
   const copyModal = page.getByRole('dialog', { name: /复制「/ })
   await copyModal.getByText('我的文件', { exact: true }).click()
   await page.getByRole('button', { name: '复制到这里' }).click()
@@ -171,7 +300,7 @@ try {
 
   console.log('SMOKE OK')
 } finally {
-  for (const name of [moveSrc, moveDst, batchA, batchB]) {
+  for (const name of [moveSrc, moveDst, batchA, batchB, previewName, imageName, htmlName]) {
     await fetch(`${base}/WEBDAV/${encodeURIComponent(name)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },

@@ -224,6 +224,49 @@ export async function getQuota(): Promise<Quota | null> {
   return parsePropfind(doc).quota
 }
 
+export async function searchFiles(
+  path: string,
+  query: string,
+  signal?: AbortSignal,
+): Promise<Entry[]> {
+  const normalized = normalizePath(path)
+  const response = await apiFetch(
+    `/WEBDAV${webdavPath(normalized)}`,
+    {
+      method: 'PROPFIND',
+      headers: {
+        Depth: 'infinity',
+        Search: encodeURIComponent(query),
+        'Content-Type': 'application/xml; charset=utf-8',
+      },
+      body: LIST_PROPFIND_BODY,
+      signal,
+    },
+    { timeoutMs: 120_000 },
+  )
+
+  const text = await response.text()
+  const doc = new DOMParser().parseFromString(text, 'application/xml')
+  if (doc.getElementsByTagName('parsererror').length > 0) {
+    throw new Error('搜索结果解析失败')
+  }
+  const { entries } = parsePropfind(doc)
+  return entries.filter((entry) => entry.path !== normalized)
+}
+
+export async function fetchText(path: string, maxBytes = 2 * 1024 * 1024): Promise<string> {
+  const response = await apiFetch(`/WEBDAV${webdavPath(path)}`)
+  const length = Number(response.headers.get('content-length') || 0)
+  if (length > maxBytes) {
+    throw new Error('文件过大，无法在线预览，请下载后查看')
+  }
+  const text = await response.text()
+  if (text.length > maxBytes) {
+    throw new Error('文件过大，无法在线预览，请下载后查看')
+  }
+  return text
+}
+
 export function joinPath(directory: string, name: string): string {
   const base = normalizePath(directory)
   return base === '/' ? `/${name}` : `${base}/${name}`

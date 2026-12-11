@@ -7,11 +7,9 @@ import {
   Drawer,
   Dropdown,
   Grid,
-  Input,
   Layout,
   Menu,
   Progress,
-  Tooltip,
 } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -20,7 +18,6 @@ import {
   HardDrive,
   LogOut,
   Menu as MenuIcon,
-  Search,
   Settings,
   Share2,
   User,
@@ -177,14 +174,6 @@ export default function AppShell() {
           )}
           <span className="dragon-header-title">我的文件</span>
           <div className="dragon-header-spacer" />
-          <Tooltip title="搜索将在下一阶段开放">
-            <Input
-              disabled
-              prefix={<Search size={15} />}
-              placeholder="搜索文件"
-              style={{ width: isMobile ? 120 : 240 }}
-            />
-          </Tooltip>
           <Dropdown menu={userMenu} trigger={['click']}>
             <Button type="text" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <Avatar size={26} icon={<User size={14} />} />

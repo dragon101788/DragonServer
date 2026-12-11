@@ -295,6 +295,85 @@ textarea {
   cursor: pointer;
 }
 
+/* ---------- 预览 ---------- */
+.dragon-preview-body {
+  min-height: 320px;
+  max-height: 76vh;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b1220;
+  border-radius: 10px;
+}
+
+.dragon-preview-body img,
+.dragon-preview-body video {
+  max-width: 100%;
+  max-height: 72vh;
+  object-fit: contain;
+  display: block;
+}
+
+.dragon-preview-body audio {
+  width: 100%;
+  padding: 20px;
+}
+
+.dragon-preview-iframe {
+  width: 100%;
+  height: 72vh;
+  border: 0;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.dragon-preview-text {
+  width: 100%;
+  margin: 0;
+  padding: 16px;
+  color: #e2e8f0;
+  background: #0b1220;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 72vh;
+  overflow: auto;
+}
+
+.dragon-preview-loading {
+  width: 100%;
+  padding: 48px;
+  display: flex;
+  justify-content: center;
+}
+
+.dragon-preview-empty {
+  width: 100%;
+  padding: 48px;
+}
+
+.dragon-preview-empty .ant-empty-description {
+  color: #94a3b8;
+}
+
+.dragon-share-note {
+  margin-top: 14px;
+  padding: 8px 10px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.dragon-search {
+  flex: none;
+}
+
 /* ---------- 目标目录选择 ---------- */
 .dragon-dest-list {
   max-height: 360px;
@@ -466,5 +545,13 @@ textarea {
   .dragon-toolbar {
     padding: 10px 12px;
     gap: 8px;
+  }
+
+  .dragon-search {
+    width: 100% !important;
+  }
+
+  .dragon-preview-iframe {
+    height: 60vh;
   }
 }
