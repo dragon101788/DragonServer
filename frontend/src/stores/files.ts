@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-export type ViewMode = 'list' | 'grid'
+export type ViewMode = 'list' | 'grid' | 'photos'
 export type SortKey = 'name' | 'modified' | 'size'
 
 interface FilesState {

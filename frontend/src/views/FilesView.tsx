@@ -38,6 +38,7 @@ import {
   ArrowLeft,
   ArrowUpDown,
   FolderPlus,
+  Images,
   LayoutGrid,
   List,
   RefreshCw,
@@ -64,6 +65,7 @@ import { useUploadStore } from '../stores/uploads'
 import { FileThumb } from '../components/common/FileThumb'
 import { FileActions } from '../components/files/FileActions'
 import { buildFileMenu } from '../components/files/fileMenu'
+import { PhotoWall } from '../components/files/PhotoWall'
 import { VirtualFileGrid } from '../components/files/VirtualFileGrid'
 import { UploadPanel } from '../components/upload/UploadPanel'
 
@@ -168,9 +170,9 @@ export default function FilesView() {
   })
 
   const entries = useMemo(() => {
-    const list = [
-      ...(searchActive ? (searchQuery.data ?? []) : (data?.entries ?? [])),
-    ].slice(0, 500)
+    const source = searchActive ? (searchQuery.data ?? []) : (data?.entries ?? [])
+    // 搜索最多展示 500 条；普通目录不截断，交给虚拟滚动处理。
+    const list = searchActive ? [...source].slice(0, 500) : [...source]
     const sign = sortAsc ? 1 : -1
     list.sort((a, b) => {
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
@@ -767,6 +769,20 @@ export default function FilesView() {
       )
     }
 
+    if (viewMode === 'photos') {
+      return (
+        <PhotoWall
+          entries={entries}
+          activePath={activeEntry?.path}
+          onOpen={openEntry}
+          onContextMenu={openContextMenu}
+          renderActions={(entry) => (
+            <FileActions className="dragon-photo-action" entry={entry} {...fileMenuHandlers} />
+          )}
+        />
+      )
+    }
+
     if (viewMode === 'grid') {
       return (
         <VirtualFileGrid
@@ -911,6 +927,7 @@ export default function FilesView() {
           options={[
             { value: 'list', icon: <List size={15} />, title: '列表' },
             { value: 'grid', icon: <LayoutGrid size={15} />, title: '网格' },
+            { value: 'photos', icon: <Images size={15} />, title: '照片墙' },
           ]}
         />
         <Tooltip title="刷新">
