@@ -165,15 +165,6 @@ class LauncherServer:
             allow_headers=["*"],
         )
 
-        @self.fastapi_app.middleware("http")
-        async def no_cache_files_html(request: Request, call_next):
-            """SPA 入口不缓存，避免部署后启动器内继续加载旧 bundle。"""
-            response = await call_next(request)
-            if request.url.path in ("/files", "/files/", "/files/index.html"):
-                response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-                response.headers["Pragma"] = "no-cache"
-            return response
-
         self.fastapi_app.include_router(account_router)
         # 用户/WebDAV 配置接口也暴露在 8804，供新管理台与 AI 使用
         self.fastapi_app.include_router(webdav_api_router)
