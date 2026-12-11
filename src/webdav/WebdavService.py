@@ -145,8 +145,9 @@ def path_has_limit(request: Request, webpath: str, capability: str) -> bool:
     """虚拟目录的 limits 白名单校验。
 
     - SuperAdmin 拥有整机访问权限，不受 limits 限制。
-    - 未配置 limits（None）或空列表视为“未设置限制”，保持旧行为可写。
-    - 只有显式配置了非空 limits 时才按白名单限制普通用户。
+    - 普通用户的“主目录”由 readonly 控制，不受 limits 影响。
+    - 普通用户访问虚拟目录时，必须在 limits 中显式包含该操作（upload/delete 等）。
+      未配置或空列表表示没有授予该操作权限。
     """
     username = getattr(request, "username", None)
     try:
@@ -154,10 +155,14 @@ def path_has_limit(request: Request, webpath: str, capability: str) -> bool:
             return True
     except Exception:
         pass
-    limits = path_attribute(request, webpath, "limits", None)
-    if not limits:
+
+    config, _ = _split_webpath(request, webpath)
+    user_config = get_user_config(username)
+    if config is user_config:
+        # 主目录：readonly 已单独校验
         return True
-    return capability in limits
+    limits = config.get("limits")
+    return bool(limits) and capability in limits
 
 def get_user_config(username):
     if username is not None:
