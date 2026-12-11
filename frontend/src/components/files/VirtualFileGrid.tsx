@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Entry } from '../../api/types'
 import { FileThumb } from '../common/FileThumb'
@@ -6,23 +12,31 @@ import { formatBytes, typeLabel } from '../../utils/format'
 
 interface VirtualFileGridProps {
   entries: Entry[]
+  activePath?: string | null
   onOpen: (entry: Entry) => void
+  onContextMenu: (entry: Entry, event: MouseEvent<HTMLDivElement>) => void
   renderActions: (entry: Entry) => ReactNode
 }
 
 interface CardProps {
   entry: Entry
+  active: boolean
   onOpen: (entry: Entry) => void
+  onContextMenu: (entry: Entry, event: MouseEvent<HTMLDivElement>) => void
   actions: ReactNode
 }
 
-function Card({ entry, onOpen, actions }: CardProps) {
+function Card({ entry, active, onOpen, onContextMenu, actions }: CardProps) {
   return (
     <div
-      className="dragon-file-card clickable"
+      className={`dragon-file-card clickable${active ? ' active' : ''}`}
       role="button"
       tabIndex={0}
       onClick={() => onOpen(entry)}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        onContextMenu(entry, event)
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
@@ -41,7 +55,13 @@ function Card({ entry, onOpen, actions }: CardProps) {
   )
 }
 
-export function VirtualFileGrid({ entries, onOpen, renderActions }: VirtualFileGridProps) {
+export function VirtualFileGrid({
+  entries,
+  activePath,
+  onOpen,
+  onContextMenu,
+  renderActions,
+}: VirtualFileGridProps) {
   const parentRef = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(2)
 
@@ -93,7 +113,9 @@ export function VirtualFileGrid({ entries, onOpen, renderActions }: VirtualFileG
                 <Card
                   key={entry.path}
                   entry={entry}
+                  active={entry.path === activePath}
                   onOpen={onOpen}
+                  onContextMenu={onContextMenu}
                   actions={renderActions(entry)}
                 />
               ))}

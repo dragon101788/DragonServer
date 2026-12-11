@@ -557,6 +557,38 @@ html[data-theme='dark'] .dragon-preview-body {
   box-shadow: 0 18px 50px var(--dragon-shadow);
 }
 
+/* ---------- 右键菜单 / 当前项 ---------- */
+.dragon-context-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+
+.dragon-context-menu {
+  position: fixed;
+  z-index: 100;
+  min-width: 190px;
+  padding: 4px;
+  background: var(--dragon-surface);
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px var(--dragon-shadow);
+}
+
+.dragon-context-menu .ant-menu {
+  background: transparent;
+  border-inline-end: 0 !important;
+}
+
+.dragon-row-active > td {
+  background: var(--dragon-hover) !important;
+}
+
+.dragon-file-card.active {
+  border-color: rgba(22, 93, 255, 0.6);
+  box-shadow: 0 0 0 1px rgba(22, 93, 255, 0.25);
+}
+
 /* ---------- 上传队列 ---------- */
 .dragon-upload-panel {
   position: fixed;

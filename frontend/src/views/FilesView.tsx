@@ -10,6 +10,7 @@ import {
   type DragEvent,
   type InputHTMLAttributes,
   type Key,
+  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -22,6 +23,7 @@ import {
   Dropdown,
   Empty,
   Input,
+  Menu,
   Modal,
   Result,
   Segmented,
@@ -31,7 +33,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd'
-import type { TableColumnsType } from 'antd'
+import type { InputRef, TableColumnsType } from 'antd'
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -61,6 +63,7 @@ import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
 import { useUploadStore } from '../stores/uploads'
 import { FileThumb } from '../components/common/FileThumb'
 import { FileActions } from '../components/files/FileActions'
+import { buildFileMenu } from '../components/files/fileMenu'
 import { VirtualFileGrid } from '../components/files/VirtualFileGrid'
 import { UploadPanel } from '../components/upload/UploadPanel'
 
@@ -112,6 +115,10 @@ export default function FilesView() {
   const [detailEntry, setDetailEntry] = useState<Entry | null>(null)
   const [previewEntry, setPreviewEntry] = useState<Entry | null>(null)
   const [shareEntry, setShareEntry] = useState<Entry | null>(null)
+  const [activeEntry, setActiveEntry] = useState<Entry | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ entry: Entry; x: number; y: number } | null>(
+    null,
+  )
   const [destination, setDestination] = useState<{ entry: Entry; mode: 'move' | 'copy' } | null>(
     null,
   )
@@ -123,6 +130,7 @@ export default function FilesView() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
   const fileAreaRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<InputRef>(null)
 
   useEffect(() => {
     const element = fileAreaRef.current
@@ -193,6 +201,8 @@ export default function FilesView() {
       setActiveSearch(null)
       setSearchInput('')
       setPreviewEntry(null)
+      setActiveEntry(null)
+      setContextMenu(null)
       navigate(`/${encodePath(path)}`)
     },
     [navigate],
@@ -206,6 +216,7 @@ export default function FilesView() {
   const previewTarget = previewEntry ?? sharedPreviewEntry
 
   const openEntry = (entry: Entry) => {
+    setActiveEntry(entry)
     if (entry.type === 'directory') {
       goTo(entry.path)
     } else {
@@ -432,6 +443,181 @@ export default function FilesView() {
     }
   }
 
+  const openContextMenu = (entry: Entry, event: ReactMouseEvent<HTMLElement>) => {
+    event.preventDefault()
+    setActiveEntry(entry)
+    setSelectedRowKeys((keys) => (keys.includes(entry.path) ? keys : [entry.path]))
+    const width = 210
+    const height = 360
+    setContextMenu({
+      entry,
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)),
+    })
+  }
+
+  const fileMenuHandlers = {
+    onOpen: openEntry,
+    onPreview: setPreviewEntry,
+    onDownload: handleDownload,
+    onRename: openRename,
+    onMove: openMove,
+    onCopy: openCopy,
+    onShare: setShareEntry,
+    onDelete: confirmDelete,
+    onProperties: setDetailEntry,
+  }
+
+  useEffect(() => {
+    if (!contextMenu) return
+    const close = () => setContextMenu(null)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [contextMenu])
+
+  const shortcutContext = useRef({
+    entries,
+    selectedEntries,
+    activeEntry,
+    contextMenu,
+    currentPath,
+    searchActive,
+    modalOpen: Boolean(
+      folderOpen || renameEntry || detailEntry || previewTarget || shareEntry || destination,
+    ),
+    openEntry,
+    openRename,
+    confirmDelete,
+    confirmBatchDelete,
+    goTo,
+  })
+  useEffect(() => {
+    shortcutContext.current = {
+      entries,
+      selectedEntries,
+      activeEntry,
+      contextMenu,
+      currentPath,
+      searchActive,
+      modalOpen: Boolean(
+        folderOpen || renameEntry || detailEntry || previewTarget || shareEntry || destination,
+      ),
+      openEntry,
+      openRename,
+      confirmDelete,
+      confirmBatchDelete,
+      goTo,
+    }
+  })
+
+  useEffect(() => {
+    const isTypingTarget = (target: EventTarget | null) => {
+      const element = target as HTMLElement | null
+      if (!element) return false
+      const tag = element.tagName
+      if (tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable) return true
+      if (tag === 'INPUT') {
+        const type = ((element as HTMLInputElement).type || 'text').toLowerCase()
+        return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color'].includes(type)
+      }
+      if (tag === 'BUTTON') return !element.classList.contains('dragon-file-name')
+      return tag === 'A'
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const context = shortcutContext.current
+      const target =
+        context.selectedEntries.length === 1
+          ? context.selectedEntries[0]
+          : context.selectedEntries.length === 0 &&
+              context.activeEntry &&
+              context.entries.some((entry) => entry.path === context.activeEntry?.path)
+            ? context.activeEntry
+            : null
+
+      if (event.key === 'Escape') {
+        if (context.contextMenu) {
+          event.preventDefault()
+          setContextMenu(null)
+          return
+        }
+        if (context.modalOpen || isTypingTarget(event.target)) return
+        if (context.selectedEntries.length) {
+          event.preventDefault()
+          setSelectedRowKeys([])
+          return
+        }
+        if (context.searchActive) {
+          event.preventDefault()
+          setActiveSearch(null)
+          setSearchInput('')
+          return
+        }
+        if (context.activeEntry) {
+          event.preventDefault()
+          setActiveEntry(null)
+        }
+        return
+      }
+
+      if (context.contextMenu) return
+      if (context.modalOpen) return
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        searchInputRef.current?.focus()
+        return
+      }
+
+      if (isTypingTarget(event.target)) return
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+        event.preventDefault()
+        setSelectedRowKeys(context.entries.map((entry) => entry.path))
+        return
+      }
+
+      if (event.key === 'F2') {
+        if (target) {
+          event.preventDefault()
+          context.openRename(target)
+        }
+        return
+      }
+
+      if (event.key === 'Delete') {
+        if (context.selectedEntries.length > 1) {
+          event.preventDefault()
+          context.confirmBatchDelete()
+        } else if (target) {
+          event.preventDefault()
+          context.confirmDelete(target)
+        }
+        return
+      }
+
+      if (event.key === 'Enter') {
+        if (target) {
+          event.preventDefault()
+          context.openEntry(target)
+        }
+        return
+      }
+
+      if (event.key === 'Backspace' && context.currentPath !== '/') {
+        event.preventDefault()
+        context.goTo(dirname(context.currentPath))
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const breadcrumbItems = useMemo(() => {
     const segments = currentPath.split('/').filter(Boolean)
     const items: { title: React.ReactNode }[] = [
@@ -462,6 +648,10 @@ export default function FilesView() {
 
     return items
   }, [currentPath, goTo])
+
+  const contextMenuData = contextMenu
+    ? buildFileMenu(contextMenu.entry, fileMenuHandlers)
+    : null
 
   const columns: TableColumnsType<Entry> = [
     {
@@ -517,17 +707,7 @@ export default function FilesView() {
       key: 'actions',
       width: 56,
       render: (_, entry) => (
-        <FileActions
-          entry={entry}
-          onPreview={setPreviewEntry}
-          onDownload={handleDownload}
-          onRename={openRename}
-          onMove={openMove}
-          onCopy={openCopy}
-          onShare={setShareEntry}
-          onDelete={confirmDelete}
-          onProperties={setDetailEntry}
-        />
+        <FileActions entry={entry} {...fileMenuHandlers} />
       ),
     },
   ]
@@ -591,20 +771,11 @@ export default function FilesView() {
       return (
         <VirtualFileGrid
           entries={entries}
+          activePath={activeEntry?.path}
           onOpen={openEntry}
+          onContextMenu={openContextMenu}
           renderActions={(entry) => (
-            <FileActions
-              className="dragon-card-action"
-              entry={entry}
-              onPreview={setPreviewEntry}
-              onDownload={handleDownload}
-              onRename={openRename}
-              onMove={openMove}
-              onCopy={openCopy}
-              onShare={setShareEntry}
-              onDelete={confirmDelete}
-              onProperties={setDetailEntry}
-            />
+            <FileActions className="dragon-card-action" entry={entry} {...fileMenuHandlers} />
           )}
         />
       )
@@ -619,6 +790,13 @@ export default function FilesView() {
         pagination={false}
         size="middle"
         scroll={{ x: 760, y: Math.max(240, fileAreaHeight - 56) }}
+        onRow={(entry) => ({
+          onClick: () => setActiveEntry(entry),
+          onContextMenu: (event) => openContextMenu(entry, event),
+        })}
+        rowClassName={(entry) =>
+          entry.path === activeEntry?.path ? 'dragon-row-active' : ''
+        }
         rowSelection={{
           columnWidth: 44,
           selectedRowKeys: visibleSelectedKeys,
@@ -650,6 +828,7 @@ export default function FilesView() {
         <Breadcrumb className="dragon-breadcrumb" items={breadcrumbItems} />
         <Tooltip title="递归搜索当前目录，目录很大时可能较慢">
           <Input.Search
+            ref={searchInputRef}
             className="dragon-search"
             value={searchInput}
             allowClear
@@ -846,6 +1025,31 @@ export default function FilesView() {
           />
         )}
       </Drawer>
+
+      {contextMenu && contextMenuData && (
+        <>
+          <div
+            className="dragon-context-backdrop"
+            onMouseDown={() => setContextMenu(null)}
+            onContextMenu={(event) => event.preventDefault()}
+          />
+          <div
+            className="dragon-context-menu"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <Menu
+              autoFocus
+              selectable={false}
+              items={contextMenuData.items}
+              onClick={(info) => {
+                contextMenuData.onClick(info)
+                setContextMenu(null)
+              }}
+            />
+          </div>
+        </>
+      )}
 
       <Suspense fallback={null}>
         {previewTarget && <PreviewModal entry={previewTarget} onClose={closePreview} />}

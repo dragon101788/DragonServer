@@ -59,6 +59,17 @@ APP_BASE=http://127.0.0.1:8804 TEST_USER=guest TEST_PASS=guest CHROME_PATH="C:\p
 
 首次访问跟随系统深浅色，右上角可手动切换；选择保存在 localStorage（按 8800/8804 各自来源保存）。
 
+## 键盘快捷键 / 右键菜单
+
+- `F2` 重命名
+- `Delete` 删除选中项
+- `Ctrl + A` 全选
+- `Ctrl + F` 聚焦搜索
+- `Enter` 打开
+- `Backspace` 返回上级
+- `Esc` 取消选择 / 退出搜索 / 关闭右键菜单
+- 列表行和网格卡片均支持右键菜单
+
 ## 缩略图缓存
 
 - 列表和网格统一请求 `?thumb=256`，复用服务端 `cache/thumb256` 的旧缓存
