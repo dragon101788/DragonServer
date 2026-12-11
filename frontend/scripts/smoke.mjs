@@ -38,7 +38,7 @@ const browser = await chromium.launch({
   headless: true,
   executablePath: chromePath,
 })
-const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+const page = await browser.newPage({ viewport: { width: 1280, height: 2200 } })
 const pageErrors = []
 page.on('pageerror', (error) => pageErrors.push(String(error)))
 
@@ -52,6 +52,11 @@ try {
   })
   await page.waitForSelector('.dragon-panel', { timeout: 20_000 })
   await page.waitForSelector('.ant-table-row', { timeout: 20_000 })
+
+  // 虚拟列表只渲染可视区域；按修改时间倒序，保证新上传的文件在顶部可见
+  await page.locator('.dragon-toolbar .ant-select').first().click()
+  await page.getByText('按修改时间', { exact: true }).last().click()
+  await page.getByRole('button', { name: '切换排序方向' }).click()
 
   const createFolder = async (name) => {
     await page.getByRole('button', { name: '新建文件夹' }).click()

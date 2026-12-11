@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "deploy": "npm run build && node scripts/copy-dist.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "virtual-smoke": "node scripts/virtual-smoke.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },

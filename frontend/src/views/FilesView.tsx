@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -60,6 +61,7 @@ import { FileThumb } from '../components/common/FileThumb'
 import { DestinationModal } from '../components/files/DestinationModal'
 import { FileActions } from '../components/files/FileActions'
 import { ShareDialog } from '../components/files/ShareDialog'
+import { VirtualFileGrid } from '../components/files/VirtualFileGrid'
 import { PreviewModal } from '../components/preview/PreviewModal'
 import { UploadPanel } from '../components/upload/UploadPanel'
 import { can } from '../utils/permissions'
@@ -102,8 +104,21 @@ export default function FilesView() {
   const [activeSearch, setActiveSearch] = useState<{ term: string; path: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [dragActive, setDragActive] = useState(false)
+  const [fileAreaHeight, setFileAreaHeight] = useState(480)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
+  const fileAreaRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const element = fileAreaRef.current
+    if (!element) return
+    const observer = new ResizeObserver((records) => {
+      const height = records[0]?.contentRect.height ?? element.clientHeight
+      setFileAreaHeight(Math.max(240, Math.round(height)))
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
 
   const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['dir', currentPath],
@@ -554,53 +569,36 @@ export default function FilesView() {
 
     if (viewMode === 'grid') {
       return (
-        <div className="dragon-file-grid">
-          {entries.map((entry) => (
-            <div
-              key={entry.path}
-              className="dragon-file-card clickable"
-              role="button"
-              tabIndex={0}
-              onClick={() => openEntry(entry)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
-                  openEntry(entry)
-                }
-              }}
-            >
-              <FileActions
-                className="dragon-card-action"
-                entry={entry}
-                onPreview={setPreviewEntry}
-                onDownload={handleDownload}
-                onRename={openRename}
-                onMove={openMove}
-                onCopy={openCopy}
-                onShare={setShareEntry}
-                onDelete={confirmDelete}
-                onProperties={setDetailEntry}
-              />
-              <FileThumb entry={entry} size={256} />
-              <span className="card-name">{entry.name}</span>
-              <span className="card-meta">
-                <span>{typeLabel(entry)}</span>
-                <span>{entry.type === 'directory' ? '' : formatBytes(entry.size)}</span>
-              </span>
-            </div>
-          ))}
-        </div>
+        <VirtualFileGrid
+          entries={entries}
+          onOpen={openEntry}
+          renderActions={(entry) => (
+            <FileActions
+              className="dragon-card-action"
+              entry={entry}
+              onPreview={setPreviewEntry}
+              onDownload={handleDownload}
+              onRename={openRename}
+              onMove={openMove}
+              onCopy={openCopy}
+              onShare={setShareEntry}
+              onDelete={confirmDelete}
+              onProperties={setDetailEntry}
+            />
+          )}
+        />
       )
     }
 
     return (
       <Table<Entry>
+        virtual
         rowKey="path"
         columns={columns}
         dataSource={entries}
         pagination={false}
         size="middle"
-        scroll={{ x: 760 }}
+        scroll={{ x: 760, y: Math.max(240, fileAreaHeight - 56) }}
         rowSelection={{
           selectedRowKeys: visibleSelectedKeys,
           onChange: (keys) => setSelectedRowKeys(keys),
@@ -725,7 +723,9 @@ export default function FilesView() {
         </Tooltip>
       </div>
 
-      {renderContent()}
+      <div className="dragon-file-area" ref={fileAreaRef}>
+        {renderContent()}
+      </div>
 
       <div className="dragon-statusbar">
         <span>

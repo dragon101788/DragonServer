@@ -32,7 +32,10 @@ npm run deploy
 
 ```bash
 npm run smoke
+npm run virtual-smoke
 ```
+
+`virtual-smoke` 会创建 300 个测试文件，验证列表/网格只渲染可视区域，然后自动清理。
 
 默认使用本机 Chrome（`C:\Program Files\Google\Chrome\Application\chrome.exe`），针对 `http://127.0.0.1:8800` 的 guest 账号执行：
 
