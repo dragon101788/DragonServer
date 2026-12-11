@@ -59,6 +59,37 @@ APP_BASE=http://127.0.0.1:8804 TEST_USER=guest TEST_PASS=guest CHROME_PATH="C:\p
 
 首次访问跟随系统深浅色，右上角可手动切换；选择保存在 localStorage（按 8800/8804 各自来源保存）。
 
+## Android APK
+
+首版 Capacitor 直接加载远端文件管理器，同源访问，不需要额外 CORS。
+
+前置环境（本机已安装）：
+
+- JDK 21：`C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot`
+- Android SDK：`D:\Android\Sdk`（platform-tools、platforms;android-36、build-tools;36.0.0）
+
+构建：
+
+```bash
+npm run android:apk
+```
+
+产物：项目根目录 `DragonFiles-debug.apk`。
+
+服务器地址在 `capacitor.config.json` 的 `server.url`，默认：
+
+```json
+"url": "http://dragon101788.top:8800/files/"
+```
+
+如果要在局域网使用，改成电脑的局域网 IP，然后重新执行 `npm run android:apk`。当前使用 HTTP 明文（`usesCleartextTraffic` 已开启）；正式长期使用建议续期证书并改用 HTTPS。
+
+把 APK 拷到手机安装，或连接设备后：
+
+```bash
+adb install -r DragonFiles-debug.apk
+```
+
 ## 键盘快捷键 / 右键菜单
 
 - `F2` 重命名

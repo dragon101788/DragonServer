@@ -1,0 +1,9 @@
+{
+  "appId": "top.dragon101788.files",
+  "appName": "Dragon 云盘",
+  "webDir": "dist",
+  "server": {
+    "url": "http://dragon101788.top:8800/files/",
+    "cleartext": true
+  }
+}

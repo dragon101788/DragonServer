@@ -9,11 +9,15 @@
     "deploy": "npm run build && node scripts/copy-dist.mjs",
     "smoke": "node scripts/smoke.mjs",
     "virtual-smoke": "node scripts/virtual-smoke.mjs",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:apk": "node scripts/build-android.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
     "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-virtual": "^3.14.34",
     "antd": "^6.7.3",
@@ -24,6 +28,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
