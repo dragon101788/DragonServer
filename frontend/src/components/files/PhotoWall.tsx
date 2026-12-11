@@ -99,12 +99,12 @@ function PhotoCard({
   actions,
 }: PhotoCardProps) {
   const [failed, setFailed] = useState(false)
-  const media = isMedia(entry) && !failed
   const folder = entry.type === 'directory'
+  const canThumbnail = (folder || isMedia(entry)) && !failed
 
   return (
     <div
-      className={`dragon-photo-card${active ? ' active' : ''}${folder ? ' folder' : ''}${!media ? ' plain' : ''}`}
+      className={`dragon-photo-card${active ? ' active' : ''}${folder ? ' folder' : ''}${!canThumbnail ? ' plain' : ''}`}
       style={{ aspectRatio: ratio, borderRadius: radius }}
       role="button"
       tabIndex={0}
@@ -120,13 +120,13 @@ function PhotoCard({
         }
       }}
     >
-      {media ? (
+      {canThumbnail ? (
         <img
           src={thumbUrl(
             entry.path,
             thumbSize,
             entry.modified || String(entry.size),
-            false,
+            folder,
           )}
           alt=""
           loading="lazy"
@@ -147,7 +147,7 @@ function PhotoCard({
           <span className="dragon-photo-plain-name">{entry.name}</span>
         </div>
       )}
-      {media && (
+      {canThumbnail && (
         <div className="dragon-photo-overlay">
           <span>{entry.name}</span>
         </div>

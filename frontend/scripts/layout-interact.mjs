@@ -80,6 +80,14 @@ check('视图切换写入 URL', page.url().includes('view=grid'), page.url().spl
 await page.getByRole('button', { name: '照片墙' }).click()
 await page.waitForSelector('.dragon-photo-card')
 check('照片墙无侧栏', (await page.locator('.dragon-tree').count()) === 0)
+await page.waitForTimeout(1500)
+const folderCards = await page.locator('.dragon-photo-card.folder').count()
+const folderThumbs = await page.locator('.dragon-photo-card.folder img').count()
+check(
+  '照片墙文件夹显示缩略图',
+  folderCards > 0 && folderThumbs === folderCards,
+  `${folderThumbs}/${folderCards}`,
+)
 
 await page.getByRole('button', { name: '列表' }).click()
 await page.waitForSelector('.dragon-list-row')
