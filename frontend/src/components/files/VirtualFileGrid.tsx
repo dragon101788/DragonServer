@@ -52,7 +52,7 @@ function Card({ entry, active, onOpen, onContextMenu, actions }: CardProps) {
     >
       <div className="dragon-card-visual">
         {entry.type === 'directory' ? (
-          <FolderThumb entry={entry} className="dragon-card-folder" />
+          <FolderThumb entry={entry} className="dragon-card-folder" outlined />
         ) : (
           <FileThumb entry={entry} size={256} />
         )}

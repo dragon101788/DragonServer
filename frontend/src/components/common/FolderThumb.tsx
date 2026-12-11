@@ -8,13 +8,24 @@ interface FolderThumbProps {
   /** 固定宽度（高度按文件夹比例 1.25:1）；不传则由 CSS 撑满容器。 */
   size?: number
   className?: string
+  /** 在文件夹轮廓上描边。与 CSS 遮罩使用同一条路径。 */
+  outlined?: boolean
 }
+
+// 与 index.css 中 --folder-mask 的 SVG 路径保持一致。
+const FOLDER_PATH =
+  'M6 16c0-5.5 4.5-10 10-10h22.5c3.2 0 6.2 1.5 8.1 4l3.4 4.3H84c5.5 0 10 4.5 10 10V66c0 5.5-4.5 10-10 10H16c-5.5 0-10-4.5-10-10V16z'
 
 /**
  * 文件夹缩略图：用文件夹轮廓遮罩裁剪缩略图，目录和文件一眼可分。
  * 遮罩定义在 index.css 的 .dragon-folder-thumb 上。
  */
-export function FolderThumb({ entry, size, className = '' }: FolderThumbProps) {
+export function FolderThumb({
+  entry,
+  size,
+  className = '',
+  outlined = false,
+}: FolderThumbProps) {
   const [failed, setFailed] = useState(false)
 
   if (failed) {
@@ -28,11 +39,8 @@ export function FolderThumb({ entry, size, className = '' }: FolderThumbProps) {
     )
   }
 
-  return (
-    <span
-      className={`dragon-folder-thumb ${className}`}
-      style={size ? { width: size, height: size * 0.8 } : undefined}
-    >
+  const content = (
+    <>
       <img
         src={thumbUrl(
           entry.path,
@@ -47,6 +55,34 @@ export function FolderThumb({ entry, size, className = '' }: FolderThumbProps) {
         onError={() => setFailed(true)}
       />
       <span className="dragon-folder-thumb-sheen" aria-hidden />
+    </>
+  )
+
+  if (!outlined) {
+    return (
+      <span
+        className={`dragon-folder-thumb ${className}`}
+        style={size ? { width: size, height: size * 0.8 } : undefined}
+      >
+        {content}
+      </span>
+    )
+  }
+
+  return (
+    <span
+      className={`dragon-folder-frame ${className}`}
+      style={size ? { width: size, height: size * 0.8 } : undefined}
+    >
+      <span className="dragon-folder-thumb">{content}</span>
+      <svg
+        className="dragon-folder-outline"
+        viewBox="0 0 100 80"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <path d={FOLDER_PATH} />
+      </svg>
     </span>
   )
 }
