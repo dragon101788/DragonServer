@@ -142,22 +142,15 @@ def path_attribute(request: Request, webpath: str,math :str,default = False) -> 
 
 
 def path_has_limit(request: Request, webpath: str, capability: str) -> bool:
-    """虚拟目录的 limits 白名单校验。
+    """按 webdav.py 的目录映射执行写权限。
 
-    - SuperAdmin 拥有整机访问权限，不受 limits 限制。
-    - 普通用户的“主目录”由 readonly 控制，不受 limits 影响。
-    - 普通用户访问虚拟目录时，必须在 limits 中显式包含该操作（upload/delete 等）。
+    - 所有用户（包括 SuperAdmin）都遵守同一套映射配置。
+    - 主目录由 readonly 控制，不受 limits 影响。
+    - 虚拟目录必须在 limits 中显式包含该操作（upload/delete 等）；
       未配置或空列表表示没有授予该操作权限。
     """
-    username = getattr(request, "username", None)
-    try:
-        if username and account.is_superadmin(username):
-            return True
-    except Exception:
-        pass
-
     config, _ = _split_webpath(request, webpath)
-    user_config = get_user_config(username)
+    user_config = get_user_config(request.username)
     if config is user_config:
         # 主目录：readonly 已单独校验
         return True
