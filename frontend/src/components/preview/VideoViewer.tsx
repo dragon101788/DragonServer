@@ -40,6 +40,15 @@ const ROTATE_ICON =
   '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zM10.23 1.75c-.59-.59-1.54-.59-2.12 0L1.75 8.11c-.59.59-.59 1.54 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12L10.23 1.75zm4.6 19.44L2.81 9.17l6.36-6.36 12.02 12.02-6.36 6.36zM7.52 21.48C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32z"/></svg>'
 
 const SHUFFLE_STORAGE_KEY = 'dragon.videoShuffle'
+const END_ACTION_STORAGE_KEY = 'dragon.videoEndAction'
+
+type EndAction = 'stop' | 'next' | 'loop'
+
+const END_ACTION_OPTIONS: { value: EndAction; label: string }[] = [
+  { value: 'stop', label: '停止' },
+  { value: 'next', label: '自动下一个' },
+  { value: 'loop', label: '单个循环' },
+]
 
 const IS_MOBILE_DEVICE =
   typeof navigator !== 'undefined' &&
@@ -59,6 +68,24 @@ function loadShuffle(): boolean {
 function saveShuffle(value: boolean): void {
   try {
     localStorage.setItem(SHUFFLE_STORAGE_KEY, value ? '1' : '0')
+  } catch {
+    /* ignore */
+  }
+}
+
+function loadEndAction(): EndAction {
+  try {
+    const value = localStorage.getItem(END_ACTION_STORAGE_KEY)
+    if (value === 'stop' || value === 'next' || value === 'loop') return value
+  } catch {
+    /* ignore */
+  }
+  return 'next'
+}
+
+function saveEndAction(value: EndAction): void {
+  try {
+    localStorage.setItem(END_ACTION_STORAGE_KEY, value)
   } catch {
     /* ignore */
   }
@@ -106,6 +133,7 @@ export function VideoViewer({
   const artRef = useRef<Artplayer | null>(null)
   const loadedPathRef = useRef(entry.path)
   const shuffleRef = useRef(loadShuffle())
+  const endActionRef = useRef<EndAction>(loadEndAction())
   const previousControlRef = useRef<HTMLElement | null>(null)
   const nextControlRef = useRef<HTMLElement | null>(null)
   const shuffleControlRef = useRef<HTMLElement | null>(null)
@@ -317,6 +345,45 @@ export function VideoViewer({
       ...(firstSubtitle ? { subtitle: firstSubtitle } : {}),
     })
     artRef.current = art
+    art.video.loop = endActionRef.current === 'loop'
+
+    art.setting.add({
+      name: 'dragon-end-action',
+      html: '播放结束',
+      tooltip: '播放结束后停止、播放下一个或循环当前视频',
+      selector: END_ACTION_OPTIONS.map((option) => ({
+        html: option.label,
+        value: option.value,
+        default: endActionRef.current === option.value,
+      })),
+      onSelect: (item) => {
+        const action = ((item.value as EndAction) || 'next') as EndAction
+        endActionRef.current = action
+        saveEndAction(action)
+        art.video.loop = action === 'loop'
+        const label =
+          END_ACTION_OPTIONS.find((option) => option.value === action)?.label ?? ''
+        art.notice.show = `播放结束：${label}`
+        if (action === 'loop' && art.video.ended) {
+          art.currentTime = 0
+          void art.play().catch(() => {})
+        }
+      },
+    })
+
+    art.on('video:ended', () => {
+      const action = endActionRef.current
+      if (action === 'loop') {
+        // 正常由 video.loop 原生循环；这里兜底处理浏览器未循环的情况。
+        art.currentTime = 0
+        void art.play().catch(() => {})
+        return
+      }
+      if (action === 'next') {
+        const state = stateRef.current
+        if (shuffleRef.current || state.nextVideo) goNext()
+      }
+    })
 
     if (subtitleTracks.length > 1) {
       art.setting.add({
@@ -458,6 +525,8 @@ export function VideoViewer({
     if (loadedPathRef.current !== entry.path) {
       loadedPathRef.current = entry.path
       art.poster = thumbUrl(entry.path, 512, entry.modified || String(entry.size))
+      // 复用 video 元素时保持当前的结束行为（原生循环属性）。
+      art.video.loop = endActionRef.current === 'loop'
       void art
         .switchUrl(webdavUrl(entry.path))
         .then(() => art.play().catch(() => {}))
