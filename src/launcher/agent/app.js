@@ -1638,7 +1638,7 @@ async function compactConversation() {
 
 /* ---------------- 文件管理器 ---------------- */
 function openFilesWindow() {
-    const url = '/files/?v=1';
+    const url = '/files/?v=2';
     const features = 'width=1280,height=860,menubar=no,toolbar=no,location=no,status=no';
     const win = window.open(url, 'dragon-files', features);
     if (!win) {
