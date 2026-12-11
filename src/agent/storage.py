@@ -89,6 +89,16 @@ CREATE TABLE IF NOT EXISTS approval_rules(
     UNIQUE(conversation_id, tool_name, matcher)
 );
 
+CREATE TABLE IF NOT EXISTS tool_grants(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT,
+    tool_name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    expires_at INTEGER,
+    created_at INTEGER NOT NULL,
+    UNIQUE(conversation_id, tool_name, category)
+);
+
 CREATE TABLE IF NOT EXISTS audit_log(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts INTEGER NOT NULL,
@@ -146,7 +156,7 @@ CREATE TABLE IF NOT EXISTS incident_events(
 CREATE INDEX IF NOT EXISTS idx_incident_events ON incident_events(incident_id, id);
 """
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def _dumps(value):
@@ -224,6 +234,10 @@ class AgentStorage:
         )
         self._conn.execute(
             "UPDATE tool_calls SET status='error', error='interrupted' WHERE status='running'"
+        )
+        self._conn.execute(
+            "DELETE FROM tool_grants WHERE expires_at IS NOT NULL AND expires_at <= ?",
+            (now_ms(),),
         )
         self._conn.commit()
 
@@ -338,7 +352,8 @@ class AgentStorage:
 
     def delete_conversation(self, conversation_id):
         with self._lock:
-            for table in ("messages", "tool_calls", "approvals", "approval_rules"):
+            for table in ("messages", "tool_calls", "approvals", "approval_rules",
+                          "tool_grants"):
                 self._conn.execute(f"DELETE FROM {table} WHERE conversation_id=?", (conversation_id,))
             self._conn.execute("DELETE FROM conversations WHERE id=?", (conversation_id,))
             self._conn.commit()
@@ -511,6 +526,44 @@ class AgentStorage:
                 (tool_name, matcher, conversation_id),
             ).fetchone()
         return row["decision"] if row else None
+
+    # ---------- session tool grants ----------
+    def add_grant(self, conversation_id, tool_name, category, ttl_sec):
+        now = now_ms()
+        expires_at = now + int(ttl_sec) * 1000 if ttl_sec and int(ttl_sec) > 0 else None
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM tool_grants WHERE conversation_id=? AND tool_name=? AND category=?",
+                (conversation_id, tool_name, category),
+            )
+            self._conn.execute(
+                "INSERT INTO tool_grants(conversation_id, tool_name, category, "
+                "expires_at, created_at) VALUES(?,?,?,?,?)",
+                (conversation_id, tool_name, category, expires_at, now),
+            )
+            self._conn.commit()
+
+    def match_grant(self, conversation_id, tool_name, category):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT expires_at FROM tool_grants WHERE conversation_id=? "
+                "AND tool_name=? AND category=? ORDER BY id DESC LIMIT 1",
+                (conversation_id, tool_name, category),
+            ).fetchone()
+        if row is None:
+            return False
+        expires_at = row["expires_at"]
+        return expires_at is None or int(expires_at) > now_ms()
+
+    def clear_grants(self, conversation_id=None):
+        with self._lock:
+            if conversation_id:
+                self._conn.execute(
+                    "DELETE FROM tool_grants WHERE conversation_id=?", (conversation_id,)
+                )
+            else:
+                self._conn.execute("DELETE FROM tool_grants")
+            self._conn.commit()
 
     # ---------- incidents ----------
     INCIDENT_LIST_COLUMNS = (

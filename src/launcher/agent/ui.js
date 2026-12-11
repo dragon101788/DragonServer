@@ -119,6 +119,7 @@ export function createApprovalCard(body, onRespond) {
         <pre data-role="input"></pre>
         <div class="approval-actions">
             <button data-decision="allow_once" class="px-3 py-1.5 rounded-md bg-primary text-white text-xs hover:bg-blue-600">允许一次</button>
+            <button data-decision="allow_project" class="hidden px-3 py-1.5 rounded-md bg-emerald-600 text-white text-xs hover:bg-emerald-700"></button>
             <button data-decision="allow_always" class="px-3 py-1.5 rounded-md bg-emerald-600 text-white text-xs hover:bg-emerald-700">始终允许</button>
             <button data-decision="deny" class="px-3 py-1.5 rounded-md bg-white border border-red-200 text-danger text-xs hover:bg-red-50">拒绝</button>
         </div>`;
@@ -129,11 +130,21 @@ export function createApprovalCard(body, onRespond) {
     if (!body.can_always_allow) {
         el.querySelector('[data-decision="allow_always"]').classList.add('hidden');
     }
+    if (body.can_grant_project) {
+        const projectBtn = el.querySelector('[data-decision="allow_project"]');
+        const minutes = Number(body.grant_minutes) || 30;
+        projectBtn.textContent = `本对话允许项目命令 ${minutes} 分钟`;
+        projectBtn.classList.remove('hidden');
+        // 项目授权比“始终允许单条命令”更实用，避免两个绿色按钮混淆
+        el.querySelector('[data-decision="allow_always"]').classList.add('hidden');
+    }
 
     const buttons = el.querySelectorAll('button[data-decision]');
+    let chosenDecision = null;
     buttons.forEach((button) => {
         button.addEventListener('click', () => {
             const decision = button.dataset.decision;
+            chosenDecision = decision;
             buttons.forEach((b) => { b.disabled = true; b.classList.add('opacity-50'); });
             el.querySelector('[data-role="status"]').textContent = decision === 'deny' ? '已拒绝' : '已允许';
             onRespond(decision);
@@ -145,6 +156,9 @@ export function createApprovalCard(body, onRespond) {
         el.querySelector('[data-role="status"]').textContent = {
             allowed: '已允许', denied: '已拒绝', expired: '已过期', canceled: '已取消',
         }[status] || status || '';
+        if (status === 'allowed' && chosenDecision === 'allow_project') {
+            el.querySelector('[data-role="status"]').textContent = '已允许（项目授权）';
+        }
     }
 
     return { el, resolve };

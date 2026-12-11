@@ -16,6 +16,8 @@ DEFAULT_CONFIG = {
     "model": "",
     "effort": "",
     "image_blocks": True,
+    "bash_readonly_auto": True,
+    "bash_project_grant_minutes": 30,
     "workspace_dir": "workspace",
     "data_dir": "workspace/.agent",
     "db_path": "log/agent/audit.db",
@@ -207,6 +209,17 @@ class AgentConfig:
     @property
     def image_blocks(self):
         return bool(self.cfg.get("image_blocks", True))
+
+    @property
+    def bash_readonly_auto(self):
+        return bool(self.cfg.get("bash_readonly_auto", True))
+
+    @property
+    def bash_project_grant_sec(self):
+        try:
+            return max(0, int(self.cfg.get("bash_project_grant_minutes", 30))) * 60
+        except (TypeError, ValueError):
+            return 30 * 60
 
     @property
     def reserved_ports(self):

@@ -5,7 +5,9 @@ import asyncio
 from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 
 from . import events
-from .models import DECISION_ALLOW_ALWAYS, DECISION_ALLOW_ONCE, DECISION_DENY
+from .models import (
+    DECISION_ALLOW_ALWAYS, DECISION_ALLOW_ONCE, DECISION_ALLOW_PROJECT, DECISION_DENY,
+)
 
 
 class ApprovalBroker:
@@ -37,10 +39,29 @@ class ApprovalBroker:
 
         matcher = self.risk.matcher_for(tool_name, input_data)
         if assessment.auto_allow:
+            storage.audit(
+                action="tool_auto_allowed", conversation_id=conversation_id,
+                target=tool_name, risk_level=assessment.level,
+                detail={"input": input_data, "category": assessment.category},
+                result="allowed",
+            )
+            return PermissionResultAllow()
+
+        if assessment.category == "project_dev" and storage.match_grant(
+                conversation_id, tool_name, assessment.category):
+            storage.audit(
+                action="tool_grant_allowed", conversation_id=conversation_id,
+                target=tool_name, risk_level=assessment.level,
+                detail={"input": input_data, "category": assessment.category},
+                result="allowed",
+            )
             return PermissionResultAllow()
 
         if storage.match_rule(conversation_id, tool_name, matcher) == "allow":
             return PermissionResultAllow()
+
+        grant_sec = self.config.bash_project_grant_sec
+        can_grant_project = assessment.category == "project_dev" and grant_sec > 0
 
         approval_id = storage.add_approval(
             conversation_id=conversation_id,
@@ -62,6 +83,9 @@ class ApprovalBroker:
             "risk_level": assessment.level,
             "reason": assessment.reason,
             "can_always_allow": assessment.level in ("low", "medium"),
+            "bash_category": assessment.category,
+            "can_grant_project": can_grant_project,
+            "grant_minutes": max(1, grant_sec // 60) if grant_sec else 0,
             "expires_at": events.now_ms() + self.config.approval_timeout_sec * 1000,
         })
 
@@ -81,7 +105,16 @@ class ApprovalBroker:
         if decision == DECISION_ALLOW_ALWAYS:
             storage.add_rule(conversation_id, tool_name, matcher, "allow")
 
-        if decision in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS):
+        if decision == DECISION_ALLOW_PROJECT:
+            if assessment.category == "project_dev" and self.config.bash_project_grant_sec > 0:
+                storage.add_grant(
+                    conversation_id, tool_name, assessment.category,
+                    self.config.bash_project_grant_sec,
+                )
+            else:
+                decision = DECISION_ALLOW_ONCE
+
+        if decision in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS, DECISION_ALLOW_PROJECT):
             storage.resolve_approval(approval_id, "allowed", username, note)
             storage.audit(
                 action="tool_allowed", username=username, conversation_id=conversation_id,
@@ -110,7 +143,8 @@ class ApprovalBroker:
         future = self.pending.get(approval_id)
         if future is None or future.done():
             return False
-        if decision not in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS, DECISION_DENY):
+        if decision not in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS,
+                            DECISION_ALLOW_PROJECT, DECISION_DENY):
             return False
         # 只能审批自己会话里的请求，防止跨用户审批
         storage = self.service.storage_for(username)

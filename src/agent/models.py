@@ -11,6 +11,7 @@ RISK_CRITICAL = "critical"
 
 DECISION_ALLOW_ONCE = "allow_once"
 DECISION_ALLOW_ALWAYS = "allow_always"
+DECISION_ALLOW_PROJECT = "allow_project"
 DECISION_DENY = "deny"
 
 
@@ -21,6 +22,7 @@ class RiskAssessment:
     auto_allow: bool = False
     deny: bool = False
     summary: str = ""
+    category: str = ""
 
 
 @dataclass
