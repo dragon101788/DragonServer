@@ -5,6 +5,12 @@ import {
     fmtTime, renderMarkdown, toast,
 } from './ui.js';
 
+const SETTINGS_ONLY = new URLSearchParams(location.search).get('settings') === '1';
+if (SETTINGS_ONLY) {
+    // 脚本在 body 末尾加载，先隐藏聊天布局，避免设置窗口闪现主界面
+    document.body.classList.add('settings-only');
+}
+
 const state = {
     username: '',
     isSuperadmin: null,
@@ -89,6 +95,13 @@ async function boot() {
         } catch (_) { /* ignore */ }
     }
     dom['agent-user'].textContent = state.username ? `用户: ${state.username}` : '';
+
+    if (SETTINGS_ONLY) {
+        document.title = '设置 - DragonServer';
+        await loadHealth();
+        openSettings();
+        return;
+    }
 
     socket = new AgentSocket(onSocketEvent);
     socket.connect();
@@ -1010,8 +1023,32 @@ async function openSettings() {
 
 function closeSettings() {
     closeUserModal();
+    if (SETTINGS_ONLY) {
+        try { window.close(); } catch (_) { /* ignore */ }
+        dom['settings-modal'].classList.add('hidden');
+        dom['settings-modal'].classList.remove('flex');
+        setTimeout(() => {
+            if (!window.closed) window.location.href = '/';
+        }, 150);
+        return;
+    }
     dom['settings-modal'].classList.add('hidden');
     dom['settings-modal'].classList.remove('flex');
+}
+
+function openSettingsWindow() {
+    const url = '/?settings=1&v=1';
+    const features = 'width=960,height=820,menubar=no,toolbar=no,location=no,status=no';
+    const win = window.open(url, 'dragon-settings', features);
+    if (!win) {
+        toast('设置窗口被拦截，请允许本站弹窗后重试', 'warning');
+        return;
+    }
+    try { win.focus(); } catch (_) { /* ignore */ }
+}
+
+function notifyMainWindowReload() {
+    try { localStorage.setItem('launcher.reloadAt', String(Date.now())); } catch (_) { /* ignore */ }
 }
 
 async function saveStartupSetting(body) {
@@ -1031,6 +1068,11 @@ function resetLayout() {
     localStorage.removeItem('launcher.sidebarWidth');
     localStorage.removeItem('launcher.sidebarSplit');
     toast('已恢复默认布局', 'success');
+    if (SETTINGS_ONLY) {
+        notifyMainWindowReload();
+        closeSettings();
+        return;
+    }
     closeSettings();
     setTimeout(() => window.location.reload(), 400);
 }
@@ -1059,6 +1101,11 @@ async function changePassword() {
 
 function logout() {
     AccountManager.logout();
+    if (SETTINGS_ONLY) {
+        try { localStorage.setItem('launcher.logoutAt', String(Date.now())); } catch (_) { /* ignore */ }
+        closeSettings();
+        return;
+    }
     window.location.href = '/';
 }
 
@@ -1116,6 +1163,11 @@ async function clearConversations() {
         }
         dom['settings-hint'].textContent = '';
         toast(`已清空 ${list.length} 个对话`, 'success');
+        if (SETTINGS_ONLY) {
+            notifyMainWindowReload();
+            closeSettings();
+            return;
+        }
         closeSettings();
         setTimeout(() => window.location.reload(), 600);
     } catch (error) {
@@ -2255,7 +2307,14 @@ function bindUi() {
     dom['edit-modal'].addEventListener('click', (event) => {
         if (event.target === dom['edit-modal']) closeEditModal();
     });
-    dom['settings-btn'].addEventListener('click', openSettings);
+    dom['settings-btn'].addEventListener('click', openSettingsWindow);
+    if (!SETTINGS_ONLY) {
+        window.addEventListener('storage', (event) => {
+            if (event.key === 'launcher.reloadAt' || event.key === 'launcher.logoutAt') {
+                window.location.reload();
+            }
+        });
+    }
     dom['settings-close'].addEventListener('click', closeSettings);
     dom['settings-modal'].addEventListener('click', (event) => {
         if (event.target === dom['settings-modal']) closeSettings();
