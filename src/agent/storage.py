@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS conversations(
     model TEXT,
     effort TEXT,
     max_turns INTEGER,
+    permission_mode TEXT DEFAULT 'standard',
     total_cost_usd REAL DEFAULT 0,
     last_error TEXT
 );
@@ -156,7 +157,7 @@ CREATE TABLE IF NOT EXISTS incident_events(
 CREATE INDEX IF NOT EXISTS idx_incident_events ON incident_events(incident_id, id);
 """
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def _dumps(value):
@@ -198,11 +199,19 @@ class AgentStorage:
         columns = {row["name"] for row in self._conn.execute(
             "PRAGMA table_info(conversations)"
         )}
-        for name, ddl in (("effort", "TEXT"), ("max_turns", "INTEGER")):
+        for name, ddl in (
+            ("effort", "TEXT"),
+            ("max_turns", "INTEGER"),
+            ("permission_mode", "TEXT DEFAULT 'standard'"),
+        ):
             if name not in columns:
                 self._conn.execute(
                     f"ALTER TABLE conversations ADD COLUMN {name} {ddl}"
                 )
+        self._conn.execute(
+            "UPDATE conversations SET permission_mode='standard' "
+            "WHERE permission_mode IS NULL OR permission_mode=''"
+        )
         self._conn.commit()
 
     def _common_columns(self, table):
@@ -296,15 +305,16 @@ class AgentStorage:
 
     # ---------- conversations ----------
     def create_conversation(self, username, title="", cwd=None, model=None,
-                            effort=None, max_turns=None):
+                            effort=None, max_turns=None, permission_mode="standard"):
         conv_id = uuid.uuid4().hex[:12]
         ts = now_ms()
         with self._lock:
             self._conn.execute(
                 "INSERT INTO conversations(id, username, title, created_at, updated_at, "
-                "cwd, model, effort, max_turns) VALUES(?,?,?,?,?,?,?,?,?)",
+                "cwd, model, effort, max_turns, permission_mode) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (conv_id, username, title or "新对话", ts, ts, cwd, model,
-                 effort, max_turns),
+                 effort, max_turns, permission_mode or "standard"),
             )
             self._conn.commit()
         return self.get_conversation(conv_id)
@@ -333,7 +343,8 @@ class AgentStorage:
     def update_conversation(self, conversation_id, **fields):
         allowed = {
             "title", "archived", "cli_session_id", "cwd", "model", "effort",
-            "max_turns", "total_cost_usd", "last_error", "updated_at",
+            "max_turns", "permission_mode", "total_cost_usd", "last_error",
+            "updated_at",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:

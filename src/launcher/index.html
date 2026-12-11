@@ -106,6 +106,7 @@
                 <div id="chat-title" class="font-semibold truncate">新对话</div>
                 <div id="chat-subtitle" class="text-xs text-gray-400 truncate"></div>
             </div>
+            <span id="mode-chip" class="hidden mode-chip"></span>
             <button id="context-chip" class="hidden context-chip" title="上下文用量"></button>
             <button id="compact-btn" class="icon-btn" title="压缩上下文">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
@@ -150,6 +151,14 @@
                 <label class="block text-xs text-gray-500 mb-2">最大轮数
                     <input id="conv-max-turns" type="number" min="1" max="500" placeholder="默认 30"
                         class="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:border-primary/60">
+                </label>
+                <label class="block text-xs text-gray-500 mb-2">权限模式
+                    <select id="conv-permission-mode"
+                        class="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm bg-white focus:outline-none focus:border-primary/60">
+                        <option value="standard">标准（只读自动 / 项目授权 / 高危确认）</option>
+                        <option value="auto">Auto（自动放行非高危，高危仍需确认）</option>
+                        <option value="bypass">Bypass（跳过审批，保留硬拒绝）</option>
+                    </select>
                 </label>
                 <button id="conv-settings-save"
                     class="w-full py-1.5 rounded-md bg-primary text-white hover:bg-blue-600 text-sm">保存</button>

@@ -326,7 +326,7 @@ class AgentService:
         storage = self.storage_for(username)
         conv = storage.create_conversation(
             username, title or "新对话", cwd=self.config.project_root,
-            model=None,
+            model=None, permission_mode="standard",
         )
         self._conversation_users[conv["id"]] = username
         return conv
@@ -358,7 +358,13 @@ class AgentService:
         if not isinstance(fields, dict):
             raise ValueError("参数错误")
 
+        old_mode = (conv.get("permission_mode") or "standard").lower()
         updates = {}
+        if "permission_mode" in fields:
+            value = str(fields.get("permission_mode") or "standard").strip().lower()
+            if value not in ("standard", "auto", "bypass"):
+                raise ValueError("非法权限模式")
+            updates["permission_mode"] = value
         if "effort" in fields:
             value = fields.get("effort")
             if value in (None, "", "default"):
@@ -394,6 +400,13 @@ class AgentService:
         if updates:
             storage.update_conversation(conversation_id, **updates)
         conv = storage.get_conversation(conversation_id)
+        new_mode = (conv.get("permission_mode") or "standard").lower()
+        if new_mode != old_mode:
+            storage.audit(
+                "permission_mode_changed", username,
+                conversation_id=conversation_id,
+                detail={"from": old_mode, "to": new_mode},
+            )
         session = self.sessions.get(conversation_id)
         if session is not None:
             await session.refresh_from_conversation(conv)

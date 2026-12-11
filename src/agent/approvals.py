@@ -7,6 +7,7 @@ from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 from . import events
 from .models import (
     DECISION_ALLOW_ALWAYS, DECISION_ALLOW_ONCE, DECISION_ALLOW_PROJECT, DECISION_DENY,
+    RISK_LOW, RISK_MEDIUM,
 )
 
 
@@ -27,22 +28,48 @@ class ApprovalBroker:
         assessment = (self.risk.assess_admin(tool_name, input_data)
                       if admin else self.risk.assess(tool_name, input_data))
         tool_use_id = getattr(context, "tool_use_id", None) if context else None
+        conversation = storage.get_conversation(conversation_id) or {}
+        mode = str(conversation.get("permission_mode") or "standard").lower()
+        if mode not in ("standard", "auto", "bypass"):
+            mode = "standard"
 
         if assessment.deny:
             storage.audit(
                 action="tool_denied", conversation_id=conversation_id,
                 target=tool_name, risk_level=assessment.level,
-                detail={"input": input_data, "reason": assessment.reason},
+                detail={"input": input_data, "reason": assessment.reason,
+                        "mode": mode},
                 result="denied",
             )
             return PermissionResultDeny(message=f"操作被安全策略拒绝：{assessment.reason}")
+
+        if mode == "bypass":
+            storage.audit(
+                action="tool_bypass_allowed", conversation_id=conversation_id,
+                target=tool_name, risk_level=assessment.level,
+                detail={"input": input_data, "category": assessment.category,
+                        "mode": mode},
+                result="allowed",
+            )
+            return PermissionResultAllow()
+
+        if mode == "auto" and assessment.level in (RISK_LOW, RISK_MEDIUM):
+            storage.audit(
+                action="tool_auto_allowed", conversation_id=conversation_id,
+                target=tool_name, risk_level=assessment.level,
+                detail={"input": input_data, "category": assessment.category,
+                        "mode": mode},
+                result="allowed",
+            )
+            return PermissionResultAllow()
 
         matcher = self.risk.matcher_for(tool_name, input_data)
         if assessment.auto_allow:
             storage.audit(
                 action="tool_auto_allowed", conversation_id=conversation_id,
                 target=tool_name, risk_level=assessment.level,
-                detail={"input": input_data, "category": assessment.category},
+                detail={"input": input_data, "category": assessment.category,
+                        "mode": mode},
                 result="allowed",
             )
             return PermissionResultAllow()
@@ -86,6 +113,7 @@ class ApprovalBroker:
             "bash_category": assessment.category,
             "can_grant_project": can_grant_project,
             "grant_minutes": max(1, grant_sec // 60) if grant_sec else 0,
+            "mode": mode,
             "expires_at": events.now_ms() + self.config.approval_timeout_sec * 1000,
         })
 

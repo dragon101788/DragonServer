@@ -51,6 +51,7 @@ function cacheDom() {
         'message-list', 'empty-state', 'composer', 'send-btn', 'composer-hint',
         'context-chip', 'compact-btn', 'conv-settings-btn', 'conv-settings-popover',
         'conv-settings-close', 'conv-effort', 'conv-model', 'conv-max-turns',
+        'conv-permission-mode', 'mode-chip',
         'conv-settings-save', 'conv-settings-hint',
         'attach-btn', 'file-input', 'attachment-strip', 'drop-overlay',
         'files-btn', 'files-modal', 'files-close', 'files-frame',
@@ -304,6 +305,7 @@ function upsertConversation(conv) {
         state.currentConv = { ...(state.currentConv || {}), ...conv };
         state.currentTitle = conv.title || '新对话';
         dom['chat-title'].textContent = state.currentTitle;
+        renderModeChip(state.currentConv);
         if (dom['conv-settings-popover'] && !dom['conv-settings-popover'].classList.contains('hidden')) {
             fillConvSettings();
         }
@@ -348,6 +350,7 @@ function selectConversation(conv, { load = true } = {}) {
     state.currentTitle = conv.title || '新对话';
     dom['chat-title'].textContent = state.currentTitle;
     dom['chat-subtitle'].textContent = conv.updated_at ? `更新于 ${fmtTime(conv.updated_at)}` : '';
+    renderModeChip(conv);
     renderConversations();
     if (load) {
         socket.send('agent_load_history', { conversation_id: conv.id });
@@ -366,6 +369,7 @@ function clearChat() {
     setBusy(false);
     clearComposerAttachments();
     renderContextUsage(null);
+    renderModeChip(null);
     if (dom['conv-settings-popover']) dom['conv-settings-popover'].classList.add('hidden');
     dom['message-list'].innerHTML = '';
     dom['empty-state'].classList.remove('hidden');
@@ -393,6 +397,7 @@ function renderHistory(data) {
     dom['chat-title'].textContent = state.currentTitle;
     dom['chat-subtitle'].textContent = conv.updated_at ? `更新于 ${fmtTime(conv.updated_at)}` : '';
     renderContextUsage(data.context_usage || null);
+    renderModeChip(conv);
     renderConversations();
 
     const items = [];
@@ -1480,12 +1485,33 @@ function renderContextUsage(usage) {
     else if (percentage >= 70) chip.classList.add('warn');
 }
 
+function renderModeChip(conv) {
+    const chip = dom['mode-chip'];
+    if (!chip) return;
+    const mode = (conv && conv.permission_mode) || 'standard';
+    chip.className = 'mode-chip hidden';
+    chip.textContent = '';
+    chip.title = '';
+    if (mode === 'auto') {
+        chip.textContent = 'AUTO';
+        chip.classList.add('auto');
+        chip.classList.remove('hidden');
+        chip.title = 'Auto：自动放行低/中风险操作，高风险仍需确认';
+    } else if (mode === 'bypass') {
+        chip.textContent = 'BYPASS';
+        chip.classList.add('bypass');
+        chip.classList.remove('hidden');
+        chip.title = 'Bypass：跳过人工审批；格式化磁盘等硬拒绝仍保留';
+    }
+}
+
 function fillConvSettings() {
     const conv = state.currentConv || {};
     const labels = { low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' };
     dom['conv-effort'].value = conv.effort || '';
     dom['conv-model'].value = conv.model || '';
     dom['conv-max-turns'].value = conv.max_turns || '';
+    dom['conv-permission-mode'].value = conv.permission_mode || 'standard';
     const defaultEffort = labels[state.defaults.effort] || state.defaults.effort || '全局';
     dom['conv-settings-hint'].textContent =
         `默认：推理深度 ${defaultEffort}，最大轮数 ${state.defaults.maxTurns || 30}`;
@@ -1511,11 +1537,19 @@ async function saveConvSettings() {
         effort: dom['conv-effort'].value || null,
         model: dom['conv-model'].value.trim() || null,
         max_turns: maxTurnsRaw ? Number(maxTurnsRaw) : null,
+        permission_mode: dom['conv-permission-mode'].value || 'standard',
     };
     if (payload.max_turns !== null
         && (!Number.isInteger(payload.max_turns) || payload.max_turns < 1 || payload.max_turns > 500)) {
         dom['conv-settings-hint'].textContent = '最大轮数需为 1..500 的整数';
         return;
+    }
+    const currentMode = (state.currentConv && state.currentConv.permission_mode) || 'standard';
+    if (payload.permission_mode === 'bypass' && currentMode !== 'bypass') {
+        if (!confirm('Bypass 会跳过所有人工审批，只保留格式化磁盘/rm -rf 等硬性拒绝。确定为当前对话启用？')) {
+            dom['conv-permission-mode'].value = currentMode;
+            return;
+        }
     }
     dom['conv-settings-hint'].textContent = '保存中…';
     try {
