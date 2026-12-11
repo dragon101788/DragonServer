@@ -39,9 +39,12 @@ npm run deploy
 ```bash
 npm run smoke
 npm run virtual-smoke
+npm run layout-smoke
 ```
 
 `virtual-smoke` 会创建 300 个测试文件，验证列表/网格只渲染可视区域，然后自动清理。
+
+`layout-smoke` 自建临时目录，覆盖三视图切换与 URL 同步、目录树、移动端独立列表/网格、长按菜单、多选、照片墙调节面板和 iframe 嵌入模式，结束后自动清理。
 
 默认使用本机 Chrome（`C:\Program Files\Google\Chrome\Application\chrome.exe`），针对 `http://127.0.0.1:8800` 的 guest 账号执行：
 
@@ -57,7 +60,7 @@ APP_BASE=http://127.0.0.1:8804 TEST_USER=guest TEST_PASS=guest CHROME_PATH="C:\p
 
 ## 主题
 
-首次访问跟随系统深浅色，右上角可手动切换；选择保存在 localStorage（按 8800/8804 各自来源保存）。
+首次访问跟随系统深浅色；桌面端在路径条“更多”菜单或网格侧栏底部切换，选择保存在 localStorage（按 8800/8804 各自来源保存）。
 
 ## Android APK
 
@@ -111,13 +114,19 @@ adb install -r DragonFiles-debug.apk
 - 使用 `folder=shallow` 只扫描当前目录，避免大目录/虚拟盘整盘遍历
 - 没有媒体文件的目录返回占位文件夹图，不会反复 500
 
-## 视图
+## 布局与视图
 
-- 列表：适合一般目录和批量操作
-- 网格：固定卡片，适合快速浏览
-- 照片墙：瀑布流，按图片真实宽高比布局，虚拟滚动，适合几千张照片的相册目录
+顶层只有一条 34px 路径条（移动端 48px），不再有固定 header、内容 padding 和面板边框，文件区贴边显示。
 
-照片墙会缓存图片宽高比到 localStorage，首次加载后再次进入布局更稳定。普通目录不再限制 500 条；只有搜索结果最多展示 500 条。
+- **列表**：全宽虚拟列表，无侧栏；行高 44px，复选框 32px 且仅在悬停/选中时显示；文件夹使用文件夹轮廓遮罩缩略图，文件使用 30px 圆角缩略图。
+- **网格**：桌面端保留 220px 懒加载目录树侧栏；卡片始终显示文件名，大小/类型悬停显示；进入子目录时只在展开时请求子目录。
+- **照片墙**：无侧栏、无外边距，默认 `gap: 0`；右下角可调列宽（100–400px）和间距（0–8px）；文件夹和普通文件显示为带名称的图标块，不请求缩略图。
+
+视图状态写入 hash 查询参数：`#/照片/2026?view=grid`，取值为 `list | grid | photos`。URL 优先，其次 localStorage，默认列表。切换目录时会保留 `view` 参数。
+
+`?embed=1` 为 iframe 嵌入模式：隐藏路径条、侧栏；鼠标移到顶部 8px 区域时浮出路径条，网格视图的目录树以覆盖层方式打开。
+
+响应式断点 992px。移动端不复用桌面列表/网格，使用独立组件：52–58px 列表行、3 列方形网格（窄屏 2 列）、无侧栏、长按弹出操作菜单；照片墙复用并默认 2 列。照片墙会缓存图片宽高比到 localStorage，首次加载后再次进入布局更稳定。普通目录不再限制 500 条；只有搜索结果最多展示 500 条。
 
 ## 键盘快捷键 / 右键菜单
 
@@ -125,6 +134,7 @@ adb install -r DragonFiles-debug.apk
 - `Delete` 删除选中项
 - `Ctrl + A` 全选
 - `Ctrl + F` 聚焦搜索
+- `Alt + 1/2/3` 切换列表 / 网格 / 照片墙
 - `Enter` 打开
 - `Backspace` 返回上级
 - `Esc` 取消选择 / 退出搜索 / 关闭右键菜单
@@ -142,8 +152,9 @@ adb install -r DragonFiles-debug.apk
 ```
 src/
   api/           HTTP 封装、WebDAV 客户端、token
-  components/    布局、文件操作、上传队列、缩略图
-  stores/        Zustand：登录态、视图状态、上传队列
+  components/    布局（路径条/目录树）、文件视图、上传队列、缩略图
+  hooks/         移动端断点等
+  stores/        Zustand：登录态、视图与照片墙偏好、上传队列
   utils/         格式化、权限判断
   views/         登录页、文件页
   router.tsx     React Router（hash 模式）

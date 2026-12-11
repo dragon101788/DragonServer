@@ -16,34 +16,30 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   App as AntdApp,
-  Breadcrumb,
   Button,
   Descriptions,
   Drawer,
-  Dropdown,
   Empty,
   Input,
   Menu,
   Modal,
   Result,
-  Segmented,
-  Select,
   Skeleton,
-  Table,
-  Tooltip,
-  Typography,
 } from 'antd'
-import type { InputRef, TableColumnsType } from 'antd'
+import type { MenuProps } from 'antd'
 import {
-  ArrowLeft,
-  ArrowUpDown,
+  CheckSquare,
   FolderPlus,
-  Images,
-  LayoutGrid,
-  List,
+  FolderUp,
+  HardDrive,
+  LogOut,
+  Moon,
   RefreshCw,
+  Sun,
   Trash2,
   Upload,
+  User,
+  X,
 } from 'lucide-react'
 import {
   copy,
@@ -60,13 +56,23 @@ import {
   searchFiles,
 } from '../api/webdav'
 import type { Entry } from '../api/types'
+import { useAuthStore } from '../stores/auth'
 import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
+import { useUiStore } from '../stores/ui'
 import { useUploadStore } from '../stores/uploads'
-import { FileThumb } from '../components/common/FileThumb'
+import { useIsMobile } from '../hooks/useIsMobile'
+import { can } from '../utils/permissions'
+import { formatBytes, formatDate, typeLabel } from '../utils/format'
+import { isLightboxMedia, isVideoPreview } from '../utils/preview'
 import { FileActions } from '../components/files/FileActions'
 import { buildFileMenu } from '../components/files/fileMenu'
 import { PhotoWall } from '../components/files/PhotoWall'
 import { VirtualFileGrid } from '../components/files/VirtualFileGrid'
+import { DesktopFileList } from '../components/files/DesktopFileList'
+import { MobileFileList } from '../components/files/MobileFileList'
+import { MobileFileGrid } from '../components/files/MobileFileGrid'
+import { DirectoryTree } from '../components/layout/DirectoryTree'
+import { PathBar } from '../components/layout/PathBar'
 import { UploadPanel } from '../components/upload/UploadPanel'
 
 const MediaLightbox = lazy(() =>
@@ -94,14 +100,28 @@ const DestinationModal = lazy(() =>
     default: module.DestinationModal,
   })),
 )
-import { can } from '../utils/permissions'
-import { formatBytes, formatDate, typeLabel } from '../utils/format'
-import { isLightboxMedia, isVideoPreview } from '../utils/preview'
 
 const directoryInputProps = {
   webkitdirectory: '',
   directory: '',
 } as unknown as InputHTMLAttributes<HTMLInputElement>
+
+type PointEvent = {
+  clientX: number
+  clientY: number
+  preventDefault?: () => void
+}
+
+function parseView(value: string | null): ViewMode | null {
+  return value === 'list' || value === 'grid' || value === 'photos' ? value : null
+}
+
+function clampMenu(x: number, y: number, width: number, height: number) {
+  return {
+    x: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+    y: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
+  }
+}
 
 export default function FilesView() {
   const params = useParams()
@@ -109,16 +129,25 @@ export default function FilesView() {
   const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const { message, modal } = AntdApp.useApp()
+  const isMobile = useIsMobile()
+
   const currentPath = normalizePath(params['*'] || '')
   const previewName = searchParams.get('preview')
+  const embed = searchParams.get('embed') === '1'
 
-  const viewMode = useFilesStore((state) => state.viewMode)
+  const storedView = useFilesStore((state) => state.viewMode)
+  const storeSetView = useFilesStore((state) => state.setViewMode)
   const sortKey = useFilesStore((state) => state.sortKey)
   const sortAsc = useFilesStore((state) => state.sortAsc)
-  const setViewMode = useFilesStore((state) => state.setViewMode)
   const setSortKey = useFilesStore((state) => state.setSortKey)
   const toggleSortAsc = useFilesStore((state) => state.toggleSortAsc)
   const addFiles = useUploadStore((state) => state.addFiles)
+  const username = useAuthStore((state) => state.username)
+  const logout = useAuthStore((state) => state.logout)
+  const theme = useUiStore((state) => state.theme)
+  const toggleTheme = useUiStore((state) => state.toggleTheme)
+
+  const viewMode = parseView(searchParams.get('view')) ?? storedView
 
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([])
   const [folderOpen, setFolderOpen] = useState(false)
@@ -133,31 +162,22 @@ export default function FilesView() {
   const [contextMenu, setContextMenu] = useState<{ entry: Entry; x: number; y: number } | null>(
     null,
   )
+  const [blankMenu, setBlankMenu] = useState<{ x: number; y: number } | null>(null)
   const [destination, setDestination] = useState<{ entry: Entry; mode: 'move' | 'copy' } | null>(
     null,
   )
   const [searchInput, setSearchInput] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
   const [activeSearch, setActiveSearch] = useState<{ term: string; path: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [dragActive, setDragActive] = useState(false)
-  const [fileAreaHeight, setFileAreaHeight] = useState(480)
+  const [selectMode, setSelectMode] = useState(false)
+  const [treeOverlayOpen, setTreeOverlayOpen] = useState(false)
+  const [embedBarVisible, setEmbedBarVisible] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
-  const fileAreaRef = useRef<HTMLDivElement>(null)
-  const searchInputRef = useRef<InputRef>(null)
 
-  useEffect(() => {
-    const element = fileAreaRef.current
-    if (!element) return
-    const observer = new ResizeObserver((records) => {
-      const height = records[0]?.contentRect.height ?? element.clientHeight
-      setFileAreaHeight(Math.max(240, Math.round(height)))
-    })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-
-  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['dir', currentPath],
     queryFn: ({ signal }) => listDirectory(currentPath, signal),
   })
@@ -183,7 +203,6 @@ export default function FilesView() {
 
   const entries = useMemo(() => {
     const source = searchActive ? (searchQuery.data ?? []) : (data?.entries ?? [])
-    // 搜索最多展示 500 条；普通目录不截断，交给虚拟滚动处理。
     const list = searchActive ? [...source].slice(0, 500) : [...source]
     const sign = sortAsc ? 1 : -1
     list.sort((a, b) => {
@@ -198,7 +217,6 @@ export default function FilesView() {
   }, [data?.entries, searchActive, searchQuery.data, sortAsc, sortKey])
 
   const contentLoading = searchActive ? searchQuery.isLoading : isLoading
-  const contentFetching = searchActive ? searchQuery.isFetching : isFetching
   const contentError = searchActive ? searchQuery.isError : isError
   const contentErrorMessage = searchActive ? searchQuery.error : error
   const contentRefetch = () => {
@@ -209,19 +227,44 @@ export default function FilesView() {
     }
   }
 
+  const updateQuery = useCallback(
+    (mutate: (next: URLSearchParams) => void) => {
+      const next = new URLSearchParams(searchParams)
+      mutate(next)
+      setSearchParams(next, { replace: true })
+    },
+    [searchParams, setSearchParams],
+  )
+
+  const changeView = (mode: ViewMode) => {
+    storeSetView(mode)
+    setSelectMode(false)
+    updateQuery((next) => next.set('view', mode))
+  }
+
   const goTo = useCallback(
     (path: string) => {
       setSelectedRowKeys([])
       setActiveSearch(null)
       setSearchInput('')
+      setSearchOpen(false)
+      setSelectMode(false)
+      setTreeOverlayOpen(false)
       if (!viewerPipActive) {
         setPreviewEntry(null)
       }
       setActiveEntry(null)
       setContextMenu(null)
-      navigate(`/${encodePath(path)}`)
+      setBlankMenu(null)
+      const next = new URLSearchParams(searchParams)
+      next.delete('preview')
+      const search = next.toString()
+      navigate({
+        pathname: `/${encodePath(path)}`,
+        search: search ? `?${search}` : '',
+      })
     },
-    [navigate, viewerPipActive],
+    [navigate, searchParams, viewerPipActive],
   )
 
   const sharedPreviewEntry = useMemo(() => {
@@ -244,9 +287,7 @@ export default function FilesView() {
     setPreviewEntry(null)
     setViewerPipActive(false)
     if (previewName) {
-      const next = new URLSearchParams(searchParams)
-      next.delete('preview')
-      setSearchParams(next, { replace: true })
+      updateQuery((next) => next.delete('preview'))
     }
   }
 
@@ -256,12 +297,23 @@ export default function FilesView() {
   }, [currentPath, queryClient])
 
   const canUpload = data?.self ? can('upload', data.self) : false
-  const visibleSelectedKeys = selectedRowKeys.filter((key) =>
-    entries.some((entry) => entry.path === key),
-  )
   const selectedEntries = entries.filter((entry) => selectedRowKeys.includes(entry.path))
   const canDeleteSelection =
     selectedEntries.length > 0 && selectedEntries.every((entry) => can('delete', entry))
+
+  const totalSize = useMemo(
+    () => entries.reduce((sum, entry) => (entry.type === 'file' ? sum + entry.size : sum), 0),
+    [entries],
+  )
+  const quota = quotaQuery.data
+  const quotaPercent =
+    quota && quota.total > 0 ? Math.min(100, Math.round((quota.used / quota.total) * 100)) : 0
+  const statusText =
+    entries.length > 0
+      ? `${searchActive ? '搜索 ' : ''}${entries.length} 项${
+          totalSize > 0 ? ` · ${formatBytes(totalSize)}` : ''
+        }${effectiveSearch && (searchQuery.data?.length ?? 0) > 500 ? '（上限 500）' : ''}`
+      : ''
 
   const queueFiles = async (files: File[]) => {
     if (!files.length) return
@@ -416,6 +468,7 @@ export default function FilesView() {
           }
         }
         setSelectedRowKeys([])
+        setSelectMode(false)
         refresh()
         if (failed) {
           message.warning(`部分项目删除失败（${failed} 个）`)
@@ -460,17 +513,26 @@ export default function FilesView() {
     }
   }
 
-  const openContextMenu = (entry: Entry, event: ReactMouseEvent<HTMLElement>) => {
-    event.preventDefault()
+  const openContextMenu = (entry: Entry, event: PointEvent) => {
+    event.preventDefault?.()
+    setBlankMenu(null)
     setActiveEntry(entry)
     setSelectedRowKeys((keys) => (keys.includes(entry.path) ? keys : [entry.path]))
-    const width = 210
-    const height = 360
-    setContextMenu({
-      entry,
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)),
-    })
+    setContextMenu({ entry, ...clampMenu(event.clientX, event.clientY, 210, 360) })
+  }
+
+  const openBlankMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement
+    if (
+      target.closest(
+        '.dragon-list-row, .dragon-list-head, .dragon-file-card, .dragon-photo-card, .dragon-m-list-row, .dragon-m-grid-card',
+      )
+    ) {
+      return
+    }
+    event.preventDefault()
+    setContextMenu(null)
+    setBlankMenu(clampMenu(event.clientX, event.clientY, 220, 300))
   }
 
   const fileMenuHandlers = {
@@ -486,23 +548,28 @@ export default function FilesView() {
   }
 
   useEffect(() => {
-    if (!contextMenu) return
-    const close = () => setContextMenu(null)
+    if (!contextMenu && !blankMenu) return
+    const close = () => {
+      setContextMenu(null)
+      setBlankMenu(null)
+    }
     window.addEventListener('scroll', close, true)
     window.addEventListener('resize', close)
     return () => {
       window.removeEventListener('scroll', close, true)
       window.removeEventListener('resize', close)
     }
-  }, [contextMenu])
+  }, [contextMenu, blankMenu])
 
   const shortcutContext = useRef({
     entries,
     selectedEntries,
     activeEntry,
     contextMenu,
+    blankMenu,
     currentPath,
     searchActive,
+    searchOpen,
     modalOpen: Boolean(
       folderOpen || renameEntry || detailEntry || previewTarget || shareEntry || destination,
     ),
@@ -511,6 +578,11 @@ export default function FilesView() {
     confirmDelete,
     confirmBatchDelete,
     goTo,
+    changeView,
+    closeSearch: () => {
+      setSearchOpen(false)
+      setSearchInput('')
+    },
   })
   useEffect(() => {
     shortcutContext.current = {
@@ -518,8 +590,10 @@ export default function FilesView() {
       selectedEntries,
       activeEntry,
       contextMenu,
+      blankMenu,
       currentPath,
       searchActive,
+      searchOpen,
       modalOpen: Boolean(
         folderOpen || renameEntry || detailEntry || previewTarget || shareEntry || destination,
       ),
@@ -528,6 +602,11 @@ export default function FilesView() {
       confirmDelete,
       confirmBatchDelete,
       goTo,
+      changeView,
+      closeSearch: () => {
+        setSearchOpen(false)
+        setSearchInput('')
+      },
     }
   })
 
@@ -557,15 +636,22 @@ export default function FilesView() {
             : null
 
       if (event.key === 'Escape') {
-        if (context.contextMenu) {
+        if (context.contextMenu || context.blankMenu) {
           event.preventDefault()
           setContextMenu(null)
+          setBlankMenu(null)
           return
         }
         if (context.modalOpen || isTypingTarget(event.target)) return
+        if (context.searchOpen) {
+          event.preventDefault()
+          context.closeSearch()
+          return
+        }
         if (context.selectedEntries.length) {
           event.preventDefault()
           setSelectedRowKeys([])
+          setSelectMode(false)
           return
         }
         if (context.searchActive) {
@@ -581,12 +667,18 @@ export default function FilesView() {
         return
       }
 
-      if (context.contextMenu) return
+      if (context.contextMenu || context.blankMenu) return
       if (context.modalOpen) return
 
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault()
-        searchInputRef.current?.focus()
+        setSearchOpen(true)
+        return
+      }
+
+      if (event.altKey && (event.key === '1' || event.key === '2' || event.key === '3')) {
+        event.preventDefault()
+        context.changeView(event.key === '1' ? 'list' : event.key === '2' ? 'grid' : 'photos')
         return
       }
 
@@ -635,131 +727,194 @@ export default function FilesView() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  const breadcrumbItems = useMemo(() => {
-    const segments = currentPath.split('/').filter(Boolean)
-    const items: { title: React.ReactNode }[] = [
+  const submitSearch = (term: string) => {
+    if (!term) {
+      setActiveSearch(null)
+      return
+    }
+    setActiveSearch({ term, path: currentPath })
+    setSearchOpen(false)
+    setSelectMode(false)
+  }
+
+  const moreMenu: MenuProps = {
+    items: [
       {
-        title: (
-          <Typography.Link onClick={() => goTo('/')} style={{ fontSize: 13 }}>
-            我的文件
-          </Typography.Link>
-        ),
+        key: 'upload',
+        icon: <Upload size={14} />,
+        label: '上传文件',
+        disabled: !canUpload,
       },
-    ]
-
-    let accumulated = ''
-    segments.forEach((segment, index) => {
-      accumulated += `/${segment}`
-      const target = accumulated
-      const isLast = index === segments.length - 1
-      items.push({
-        title: isLast ? (
-          <span style={{ fontSize: 13 }}>{segment}</span>
-        ) : (
-          <Typography.Link onClick={() => goTo(target)} style={{ fontSize: 13 }}>
-            {segment}
-          </Typography.Link>
-        ),
-      })
-    })
-
-    return items
-  }, [currentPath, goTo])
-
-  const contextMenuData = contextMenu
-    ? buildFileMenu(contextMenu.entry, fileMenuHandlers)
-    : null
-
-  const columns: TableColumnsType<Entry> = [
-    {
-      title: '名称',
-      dataIndex: 'name',
-      key: 'name',
-      render: (_, entry) => (
-        <button type="button" className="dragon-file-name" onClick={() => openEntry(entry)}>
-          <FileThumb
-            entry={entry}
-            size={256}
-            iconSize={18}
-            className="dragon-thumb-small"
-          />
-          <span className="name-text">{entry.name}</span>
-        </button>
-      ),
-    },
-    ...(searchActive
-      ? [
+      {
+        key: 'upload-folder',
+        icon: <FolderUp size={14} />,
+        label: '上传文件夹',
+        disabled: !canUpload,
+      },
+      {
+        key: 'new-folder',
+        icon: <FolderPlus size={14} />,
+        label: '新建文件夹',
+        disabled: !canUpload,
+      },
+      { type: 'divider' },
+      {
+        key: 'sort',
+        label: '排序',
+        children: [
+          { key: 'sort-name', label: `名称${sortKey === 'name' ? ' ✓' : ''}` },
+          { key: 'sort-modified', label: `修改时间${sortKey === 'modified' ? ' ✓' : ''}` },
+          { key: 'sort-size', label: `大小${sortKey === 'size' ? ' ✓' : ''}` },
+          { type: 'divider' },
           {
-            title: '位置',
-            key: 'location',
-            width: 220,
-            render: (_: unknown, entry: Entry) => (
-              <span style={{ fontSize: 12, color: '#64748b' }}>{dirname(entry.path)}</span>
-            ),
+            key: 'sort-dir',
+            label: sortAsc ? '当前升序，点击改为降序' : '当前降序，点击改为升序',
           },
-        ]
-      : []),
+        ],
+      },
+      {
+        key: 'refresh',
+        icon: <RefreshCw size={14} />,
+        label: '刷新',
+      },
+      {
+        key: 'theme',
+        icon: theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />,
+        label: theme === 'dark' ? '浅色主题' : '深色主题',
+      },
+      ...(isMobile && viewMode === 'list' && !searchActive
+        ? [
+            {
+              key: 'select',
+              icon: <CheckSquare size={14} />,
+              label: selectMode ? '退出多选' : '选择文件',
+            },
+          ]
+        : []),
+      { type: 'divider' },
+      {
+        key: 'quota',
+        icon: <HardDrive size={14} />,
+        label: quota
+          ? `存储 ${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
+          : '正在读取配额…',
+        disabled: true,
+      },
+      {
+        key: 'account',
+        icon: <User size={14} />,
+        label: username ? `账号：${username}` : '账号',
+        disabled: true,
+      },
+      {
+        key: 'logout',
+        icon: <LogOut size={14} />,
+        label: '退出登录',
+      },
+    ],
+    onClick: ({ key }) => {
+      switch (key) {
+        case 'upload':
+          openUpload()
+          break
+        case 'upload-folder':
+          openFolderUpload()
+          break
+        case 'new-folder':
+          openNewFolder()
+          break
+        case 'sort-name':
+          setSortKey('name')
+          break
+        case 'sort-modified':
+          setSortKey('modified')
+          break
+        case 'sort-size':
+          setSortKey('size')
+          break
+        case 'sort-dir':
+          toggleSortAsc()
+          break
+        case 'refresh':
+          contentRefetch()
+          break
+        case 'theme':
+          toggleTheme()
+          break
+        case 'select':
+          setSelectMode((value) => {
+            if (value) setSelectedRowKeys([])
+            return !value
+          })
+          break
+        case 'logout':
+          logout()
+          break
+        default:
+          break
+      }
+    },
+  }
+
+  const blankMenuItems: MenuProps['items'] = [
+    { key: 'upload', icon: <Upload size={14} />, label: '上传文件', disabled: !canUpload },
     {
-      title: '大小',
-      dataIndex: 'size',
-      key: 'size',
-      width: 110,
-      render: (size: number, entry) => (entry.type === 'directory' ? '—' : formatBytes(size)),
+      key: 'upload-folder',
+      icon: <FolderUp size={14} />,
+      label: '上传文件夹',
+      disabled: !canUpload,
     },
     {
-      title: '修改时间',
-      dataIndex: 'modified',
-      key: 'modified',
-      width: 190,
-      render: (value: string) => formatDate(value),
+      key: 'new-folder',
+      icon: <FolderPlus size={14} />,
+      label: '新建文件夹',
+      disabled: !canUpload,
     },
-    {
-      title: '类型',
-      key: 'type',
-      width: 110,
-      render: (_, entry) => typeLabel(entry),
-    },
-    {
-      title: '',
-      key: 'actions',
-      width: 56,
-      render: (_, entry) => (
-        <FileActions entry={entry} {...fileMenuHandlers} />
-      ),
-    },
+    { type: 'divider' },
+    { key: 'refresh', icon: <RefreshCw size={14} />, label: '刷新' },
   ]
+
+  const onBlankMenuClick: MenuProps['onClick'] = ({ key }) => {
+    setBlankMenu(null)
+    if (key === 'upload') openUpload()
+    else if (key === 'upload-folder') openFolderUpload()
+    else if (key === 'new-folder') openNewFolder()
+    else if (key === 'refresh') contentRefetch()
+  }
 
   const renderContent = () => {
     if (contentError) {
       return (
-        <Result
-          status="error"
-          title={searchActive ? '搜索失败' : '目录加载失败'}
-          subTitle={
-            contentErrorMessage instanceof Error
-              ? contentErrorMessage.message
-              : String(contentErrorMessage)
-          }
-          extra={
-            <Button type="primary" onClick={contentRefetch}>
-              重试
-            </Button>
-          }
-        />
+        <div className="dragon-state">
+          <Result
+            status="error"
+            title={searchActive ? '搜索失败' : '目录加载失败'}
+            subTitle={
+              contentErrorMessage instanceof Error
+                ? contentErrorMessage.message
+                : String(contentErrorMessage)
+            }
+            extra={
+              <Button type="primary" onClick={contentRefetch}>
+                重试
+              </Button>
+            }
+          />
+        </div>
       )
     }
 
     if (contentLoading) {
       return (
-        <div style={{ padding: 24 }}>
-          <Skeleton active paragraph={{ rows: 6 }} />
+        <div className="dragon-state dragon-state-loading">
+          <Skeleton active paragraph={{ rows: 8 }} />
         </div>
       )
     }
 
     if (!entries.length) {
       return (
-        <div style={{ padding: 48 }}>
+        <div className="dragon-state">
           {searchActive ? (
             <Empty description={`没有找到匹配「${effectiveSearch?.term ?? ''}」的文件`}>
               <Button
@@ -798,6 +953,29 @@ export default function FilesView() {
       )
     }
 
+    if (isMobile) {
+      if (viewMode === 'grid') {
+        return (
+          <MobileFileGrid
+            entries={entries}
+            activePath={activeEntry?.path}
+            onOpen={openEntry}
+            onContextMenu={openContextMenu}
+          />
+        )
+      }
+      return (
+        <MobileFileList
+          entries={entries}
+          selectedKeys={selectedRowKeys}
+          selectMode={selectMode}
+          onSelectKeys={setSelectedRowKeys}
+          onOpen={openEntry}
+          onContextMenu={openContextMenu}
+        />
+      )
+    }
+
     if (viewMode === 'grid') {
       return (
         <VirtualFileGrid
@@ -813,174 +991,163 @@ export default function FilesView() {
     }
 
     return (
-      <Table<Entry>
-        virtual
-        rowKey="path"
-        columns={columns}
-        dataSource={entries}
-        pagination={false}
-        size="middle"
-        scroll={{ x: 760, y: Math.max(240, fileAreaHeight - 56) }}
-        onRow={(entry) => ({
-          onClick: () => setActiveEntry(entry),
-          onContextMenu: (event) => openContextMenu(entry, event),
-        })}
-        rowClassName={(entry) =>
-          entry.path === activeEntry?.path ? 'dragon-row-active' : ''
-        }
-        rowSelection={{
-          columnWidth: 44,
-          selectedRowKeys: visibleSelectedKeys,
-          onChange: (keys) => setSelectedRowKeys(keys),
-          preserveSelectedRowKeys: true,
+      <DesktopFileList
+        entries={entries}
+        activePath={activeEntry?.path}
+        selectedKeys={selectedRowKeys}
+        onSelectKeys={setSelectedRowKeys}
+        onActivate={setActiveEntry}
+        onOpen={openEntry}
+        onContextMenu={openContextMenu}
+        renderActions={(entry) => (
+          <FileActions className="dragon-row-action" entry={entry} {...fileMenuHandlers} />
+        )}
+        searchActive={searchActive}
+        sortKey={sortKey}
+        sortAsc={sortAsc}
+        onSort={(key: SortKey) => {
+          if (key === sortKey) toggleSortAsc()
+          else setSortKey(key)
         }}
       />
     )
   }
 
+  const treeSidebar = (
+    <aside className="dragon-tree">
+      <div className="dragon-tree-head">
+        <span className="dragon-brand-mark">D</span>
+        <span className="dragon-tree-brand">Dragon 云盘</span>
+      </div>
+      <DirectoryTree currentPath={currentPath} onNavigate={goTo} />
+      <div className="dragon-tree-foot">
+        <div className="dragon-tree-quota">
+          <div className="dragon-tree-quota-line">
+            <HardDrive size={13} />
+            <span>
+              {quota
+                ? `${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
+                : '正在读取配额…'}
+            </span>
+          </div>
+          <div className="dragon-tree-quota-bar">
+            <span style={{ width: `${quotaPercent}%` }} />
+          </div>
+        </div>
+        <div className="dragon-tree-actions">
+          <button
+            type="button"
+            className="dragon-tree-icon-btn"
+            aria-label={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}
+            onClick={toggleTheme}
+          >
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+          <span className="dragon-tree-user" title={username || ''}>
+            {username || '未登录'}
+          </span>
+          <button
+            type="button"
+            className="dragon-tree-icon-btn"
+            aria-label="退出登录"
+            onClick={logout}
+          >
+            <LogOut size={15} />
+          </button>
+        </div>
+      </div>
+    </aside>
+  )
+
+  const showTree = viewMode === 'grid' && !isMobile && !embed
+  const pathBar = (
+    <PathBar
+      currentPath={currentPath}
+      canGoBack={currentPath !== '/'}
+      onBack={() => goTo(dirname(currentPath))}
+      onNavigate={goTo}
+      isMobile={isMobile}
+      searchOpen={searchOpen}
+      onSearchOpenChange={setSearchOpen}
+      searchInput={searchInput}
+      searchActive={searchActive}
+      searchLoading={searchQuery.isFetching}
+      onSearchInput={(value) => {
+        setSearchInput(value)
+        if (!value) setActiveSearch(null)
+      }}
+      onSearchSubmit={submitSearch}
+      viewMode={viewMode}
+      onViewMode={changeView}
+      moreMenu={moreMenu}
+      treeAvailable={viewMode === 'grid' && !isMobile && embed}
+      onToggleTree={() => setTreeOverlayOpen(true)}
+      statusText={statusText}
+    />
+  )
+
   return (
     <div
-      className="dragon-panel"
+      className={`dragon-app${embed ? ' embed' : ''}`}
       onDragOver={onDragOver}
       onDragLeave={(event) => {
         if (event.currentTarget === event.target) setDragActive(false)
       }}
       onDrop={onDrop}
     >
-      <div className="dragon-toolbar">
-        {currentPath !== '/' && (
-          <Button
-            type="text"
-            aria-label="返回上级目录"
-            icon={<ArrowLeft size={16} />}
-            onClick={() => goTo(dirname(currentPath))}
+      {embed ? (
+        <>
+          <div
+            className="dragon-embed-hotzone"
+            onMouseEnter={() => setEmbedBarVisible(true)}
+            onClick={() => setEmbedBarVisible((value) => !value)}
           />
-        )}
-        <Breadcrumb className="dragon-breadcrumb" items={breadcrumbItems} />
-        <Tooltip title="递归搜索当前目录，目录很大时可能较慢">
-          <Input.Search
-            ref={searchInputRef}
-            className="dragon-search"
-            value={searchInput}
-            allowClear
-            placeholder="在当前目录搜索…"
-            onChange={(event) => {
-              setSearchInput(event.target.value)
-              if (!event.target.value) setActiveSearch(null)
+          <div
+            className={`dragon-embed-bar${embedBarVisible ? ' visible' : ''}`}
+            onMouseLeave={() => {
+              if (!searchOpen && !treeOverlayOpen) setEmbedBarVisible(false)
             }}
-            onSearch={(value) => {
-              const term = value.trim()
-              if (!term) {
-                setActiveSearch(null)
-                return
-              }
-              setActiveSearch({ term, path: currentPath })
+          >
+            {pathBar}
+          </div>
+        </>
+      ) : (
+        pathBar
+      )}
+
+      <div className="dragon-main">
+        {showTree && treeSidebar}
+        <div className="dragon-file-area" onContextMenu={openBlankMenu}>
+          {renderContent()}
+        </div>
+      </div>
+
+      {selectedEntries.length > 0 && (
+        <div className="dragon-selection-bar">
+          <span className="dragon-selection-count">已选 {selectedEntries.length} 项</span>
+          <Button
+            danger
+            size="small"
+            icon={<Trash2 size={14} />}
+            disabled={!canDeleteSelection}
+            onClick={confirmBatchDelete}
+          >
+            删除
+          </Button>
+          <Button
+            size="small"
+            icon={<X size={14} />}
+            onClick={() => {
+              setSelectedRowKeys([])
+              setSelectMode(false)
             }}
-            loading={searchActive && searchQuery.isFetching}
-            style={{ width: 220, minWidth: 160 }}
-          />
-        </Tooltip>
-        <div className="dragon-toolbar-spacer" />
+          >
+            取消
+          </Button>
+        </div>
+      )}
 
-        {selectedEntries.length > 0 ? (
-          <>
-            <span style={{ fontSize: 12, color: '#6b7280' }}>
-              已选 {selectedEntries.length} 项
-            </span>
-            <Button
-              danger
-              icon={<Trash2 size={15} />}
-              disabled={!canDeleteSelection}
-              onClick={confirmBatchDelete}
-            >
-              删除
-            </Button>
-            <Button onClick={() => setSelectedRowKeys([])}>取消选择</Button>
-          </>
-        ) : (
-          <>
-            <Dropdown.Button
-              type="primary"
-              icon={<Upload size={16} />}
-              disabled={!canUpload}
-              onClick={openUpload}
-              menu={{
-                items: [{ key: 'folder', label: '上传文件夹' }],
-                onClick: ({ key }) => {
-                  if (key === 'folder') openFolderUpload()
-                },
-              }}
-            >
-              上传文件
-            </Dropdown.Button>
-            <Button icon={<FolderPlus size={16} />} disabled={!canUpload} onClick={openNewFolder}>
-              新建文件夹
-            </Button>
-          </>
-        )}
-
-        <Select<SortKey>
-          value={sortKey}
-          onChange={setSortKey}
-          style={{ width: 118 }}
-          options={[
-            { value: 'name', label: '按名称' },
-            { value: 'modified', label: '按修改时间' },
-            { value: 'size', label: '按大小' },
-          ]}
-        />
-        <Tooltip title={sortAsc ? '升序' : '降序'}>
-          <Button
-            aria-label="切换排序方向"
-            icon={<ArrowUpDown size={16} />}
-            onClick={toggleSortAsc}
-          />
-        </Tooltip>
-        <Segmented<ViewMode>
-          value={viewMode}
-          onChange={setViewMode}
-          options={[
-            { value: 'list', icon: <List size={15} />, title: '列表' },
-            { value: 'grid', icon: <LayoutGrid size={15} />, title: '网格' },
-            { value: 'photos', icon: <Images size={15} />, title: '照片墙' },
-          ]}
-        />
-        <Tooltip title="刷新">
-          <Button
-            aria-label="刷新"
-            icon={<RefreshCw size={16} />}
-            loading={contentFetching}
-            onClick={contentRefetch}
-          />
-        </Tooltip>
-      </div>
-
-      <div className="dragon-file-area" ref={fileAreaRef}>
-        {renderContent()}
-      </div>
-
-      <div className="dragon-statusbar">
-        <span>
-          {searchActive ? `搜索结果 ${entries.length} 项` : `共 ${entries.length} 项`}
-          {searchActive && (searchQuery.data?.length ?? 0) > 500 ? '（最多显示 500 项）' : ''}
-        </span>
-        <span>
-          {searchActive
-            ? `搜索：${effectiveSearch?.term ?? ''}（${currentPath}）`
-            : `当前目录：${currentPath}`}
-        </span>
-        <span style={{ marginLeft: 'auto' }}>
-          {quotaQuery.data ? `可用 ${formatBytes(quotaQuery.data.available)}` : ''}
-        </span>
-      </div>
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        hidden
-        onChange={onFileInputChange}
-      />
+      <input ref={fileInputRef} type="file" multiple hidden onChange={onFileInputChange} />
       <input
         ref={folderInputRef}
         type="file"
@@ -1058,7 +1225,7 @@ export default function FilesView() {
         )}
       </Drawer>
 
-      {contextMenu && contextMenuData && (
+      {contextMenu && (
         <>
           <div
             className="dragon-context-backdrop"
@@ -1073,12 +1240,49 @@ export default function FilesView() {
             <Menu
               autoFocus
               selectable={false}
-              items={contextMenuData.items}
+              items={buildFileMenu(contextMenu.entry, fileMenuHandlers).items}
               onClick={(info) => {
-                contextMenuData.onClick(info)
+                buildFileMenu(contextMenu.entry, fileMenuHandlers).onClick(info)
                 setContextMenu(null)
               }}
             />
+          </div>
+        </>
+      )}
+
+      {blankMenu && (
+        <>
+          <div
+            className="dragon-context-backdrop"
+            onMouseDown={() => setBlankMenu(null)}
+            onContextMenu={(event) => event.preventDefault()}
+          />
+          <div
+            className="dragon-context-menu"
+            style={{ left: blankMenu.x, top: blankMenu.y }}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <Menu
+              autoFocus
+              selectable={false}
+              items={blankMenuItems}
+              onClick={onBlankMenuClick}
+            />
+          </div>
+        </>
+      )}
+
+      {embed && treeOverlayOpen && (
+        <>
+          <div
+            className="dragon-tree-overlay-backdrop"
+            onMouseDown={() => setTreeOverlayOpen(false)}
+          />
+          <div
+            className="dragon-tree-overlay"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            {treeSidebar}
           </div>
         </>
       )}

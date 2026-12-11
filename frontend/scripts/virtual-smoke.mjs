@@ -40,21 +40,16 @@ try {
   })
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   await page.goto(`${base}/files/?token=${encodeURIComponent(token)}#/${encodeURIComponent(dirName)}`)
-  await page.waitForSelector('.ant-table-row', { timeout: 20_000 })
+  await page.waitForSelector('.dragon-list-row', { timeout: 20_000 })
 
-  const renderedRows = await page.locator('.ant-table-row').count()
+  const renderedRows = await page.locator('.dragon-list-row').count()
   if (renderedRows >= count) {
     throw new Error(`列表没有虚拟化：渲染了 ${renderedRows}/${count} 行`)
   }
   console.log(`✓ 列表虚拟滚动：渲染 ${renderedRows}/${count} 行`)
 
   const scrollInfo = await page.evaluate(() => {
-    const root = document.querySelector('.ant-table')
-    if (!root) return null
-    const candidates = Array.from(root.querySelectorAll('*')).filter(
-      (element) => element.scrollHeight > element.clientHeight + 10,
-    )
-    const scroller = candidates.sort((a, b) => b.scrollHeight - a.scrollHeight)[0]
+    const scroller = document.querySelector('.dragon-list-body')
     if (!scroller) return null
     scroller.scrollTop = scroller.scrollHeight
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }))
@@ -68,7 +63,7 @@ try {
   }
   console.log('✓ 列表滚动到底部')
 
-  await page.locator('.ant-segmented-item').nth(1).click()
+  await page.getByRole('button', { name: '网格' }).click()
   await page.waitForSelector('.dragon-file-grid-virtual', { timeout: 10_000 })
   await page.waitForTimeout(300)
   const renderedCards = await page.locator('.dragon-file-card').count()

@@ -8,6 +8,7 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Entry } from '../../api/types'
 import { FileThumb } from '../common/FileThumb'
+import { FolderThumb } from '../common/FolderThumb'
 import { formatBytes, typeLabel } from '../../utils/format'
 
 interface VirtualFileGridProps {
@@ -25,6 +26,11 @@ interface CardProps {
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLDivElement>) => void
   actions: ReactNode
 }
+
+const GAP = 10
+const PAD = 10
+const MIN_CARD = 132
+const NAME_HEIGHT = 34
 
 function Card({ entry, active, onOpen, onContextMenu, actions }: CardProps) {
   return (
@@ -44,12 +50,20 @@ function Card({ entry, active, onOpen, onContextMenu, actions }: CardProps) {
         }
       }}
     >
-      {actions}
-      <FileThumb entry={entry} size={256} />
-      <span className="card-name">{entry.name}</span>
-      <span className="card-meta">
-        <span>{typeLabel(entry)}</span>
-        <span>{entry.type === 'directory' ? '' : formatBytes(entry.size)}</span>
+      <div className="dragon-card-visual">
+        {entry.type === 'directory' ? (
+          <FolderThumb entry={entry} className="dragon-card-folder" />
+        ) : (
+          <FileThumb entry={entry} size={256} />
+        )}
+        <div className="dragon-card-meta">
+          <span>{entry.type === 'directory' ? '文件夹' : typeLabel(entry)}</span>
+          <span>{entry.type === 'directory' ? '' : formatBytes(entry.size)}</span>
+        </div>
+        {actions}
+      </div>
+      <span className="dragon-card-name" title={entry.name}>
+        {entry.name}
       </span>
     </div>
   )
@@ -63,7 +77,7 @@ export function VirtualFileGrid({
   renderActions,
 }: VirtualFileGridProps) {
   const parentRef = useRef<HTMLDivElement>(null)
-  const [columns, setColumns] = useState(2)
+  const [metrics, setMetrics] = useState({ columns: 3, cardWidth: 140 })
 
   useEffect(() => {
     const element = parentRef.current
@@ -71,26 +85,42 @@ export function VirtualFileGrid({
 
     const observer = new ResizeObserver((records) => {
       const width = records[0]?.contentRect.width ?? element.clientWidth
-      const gap = 12
-      const minWidth = 150
-      setColumns(Math.max(1, Math.floor((width + gap) / (minWidth + gap))))
+      const columns = Math.max(1, Math.floor((width - PAD * 2 + GAP) / (MIN_CARD + GAP)))
+      const cardWidth = Math.max(
+        90,
+        (width - PAD * 2 - GAP * (columns - 1)) / Math.max(columns, 1),
+      )
+      setMetrics({ columns, cardWidth })
     })
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
 
+  const { columns, cardWidth } = metrics
+  const cardHeight = Math.round(cardWidth * 0.75 + NAME_HEIGHT)
   const rowCount = Math.ceil(entries.length / columns)
+
   // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 140,
+    estimateSize: () => cardHeight + GAP,
     overscan: 4,
   })
 
+  useEffect(() => {
+    virtualizer.measure()
+  }, [cardHeight, columns, virtualizer])
+
   return (
     <div ref={parentRef} className="dragon-file-grid dragon-file-grid-virtual">
-      <div style={{ height: virtualizer.getTotalSize(), width: '100%', position: 'relative' }}>
+      <div
+        style={{
+          height: virtualizer.getTotalSize() + PAD * 2,
+          width: '100%',
+          position: 'relative',
+        }}
+      >
         {virtualizer.getVirtualItems().map((row) => {
           const start = row.index * columns
           const rowEntries = entries.slice(start, start + columns)
@@ -102,11 +132,12 @@ export function VirtualFileGrid({
                 top: 0,
                 left: 0,
                 right: 0,
-                transform: `translateY(${row.start}px)`,
+                height: cardHeight,
+                transform: `translateY(${row.start + PAD}px)`,
                 display: 'grid',
                 gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-                gap: 12,
-                padding: '0 16px 12px',
+                gap: GAP,
+                padding: `0 ${PAD}px`,
               }}
             >
               {rowEntries.map((entry) => (

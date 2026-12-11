@@ -42,7 +42,11 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 2200 } })
 const pageErrors = []
 page.on('pageerror', (error) => pageErrors.push(String(error)))
 
-const tableRow = (text) => page.locator('.ant-table-row', { hasText: text }).first()
+const tableRow = (text) => page.locator('.dragon-list-row', { hasText: text }).first()
+const openMore = async () => {
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await page.waitForSelector('.ant-dropdown:visible')
+}
 const menuItem = (text) =>
   page.locator('.ant-dropdown:visible').getByText(text, { exact: true }).last()
 
@@ -50,19 +54,28 @@ try {
   await page.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
     waitUntil: 'domcontentloaded',
   })
-  await page.waitForSelector('.dragon-panel', { timeout: 20_000 })
-  await page.waitForSelector('.ant-table-row', { timeout: 20_000 })
+  await page.waitForSelector('.dragon-list', { timeout: 20_000 })
+  await page.waitForSelector('.dragon-list-row', { timeout: 20_000 })
 
   // 虚拟列表只渲染可视区域；按修改时间倒序，保证新上传的文件在顶部可见
-  await page.locator('.dragon-toolbar .ant-select').first().click()
-  await page.getByText('按修改时间', { exact: true }).last().click()
-  await page.getByRole('button', { name: '切换排序方向' }).click()
+  const modifiedSort = page.locator('.dragon-list-col-modified .dragon-list-sort')
+  await modifiedSort.click()
+  await modifiedSort.click()
 
   const createFolder = async (name) => {
-    await page.getByRole('button', { name: '新建文件夹' }).click()
+    await openMore()
+    await page
+      .locator('.ant-dropdown:visible')
+      .getByText('新建文件夹', { exact: true })
+      .click()
     await page.getByPlaceholder('文件夹名称').fill(name)
     await page.locator('.ant-modal-footer').getByRole('button', { name: /创\s*建/ }).click()
+    await page
+      .locator('.ant-modal-wrap')
+      .waitFor({ state: 'hidden', timeout: 8_000 })
+      .catch(() => {})
     await tableRow(name).waitFor({ timeout: 15_000 })
+    await page.waitForTimeout(250)
   }
 
   // 新建文件夹
@@ -134,15 +147,17 @@ try {
   console.log('✓ HTML 沙箱预览')
 
   // 搜索
+  await page.getByRole('button', { name: '搜索' }).click()
   const searchInput = page.getByPlaceholder('在当前目录搜索…')
   await searchInput.fill(previewName)
   await searchInput.press('Enter')
   await page.waitForFunction(
-    (name) => document.body.innerText.includes('搜索结果') && document.body.innerText.includes(name),
+    (name) => document.body.innerText.includes('搜索') && document.body.innerText.includes(name),
     previewName,
     { timeout: 30_000 },
   )
   console.log('✓ 搜索')
+  await page.keyboard.press('Control+f')
   await searchInput.fill('')
   await searchInput.press('Enter')
 
@@ -277,16 +292,16 @@ try {
   const copyModal = page.getByRole('dialog', { name: /复制「/ })
   await copyModal.getByText('我的文件', { exact: true }).click()
   await page.getByRole('button', { name: '复制到这里' }).click()
-  await page.locator('.dragon-breadcrumb').getByText('我的文件').click()
+  await page.locator('.dragon-crumbs').getByText('我的文件', { exact: true }).click()
   await tableRow(moveSrc).waitFor({ timeout: 15_000 })
   console.log('✓ 移动/复制')
 
   // 多选批量删除
   await createFolder(batchA)
   await createFolder(batchB)
-  await tableRow(batchA).getByRole('checkbox').check()
-  await tableRow(batchB).getByRole('checkbox').check()
-  await page.locator('.dragon-toolbar').getByRole('button', { name: /删\s*除/ }).click()
+  await tableRow(batchA).getByRole('checkbox').check({ force: true })
+  await tableRow(batchB).getByRole('checkbox').check({ force: true })
+  await page.locator('.dragon-selection-bar').getByRole('button', { name: /删\s*除/ }).click()
   await page
     .locator('.ant-modal-confirm-btns')
     .getByRole('button', { name: /删\s*除/ })

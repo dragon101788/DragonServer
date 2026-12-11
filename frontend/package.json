@@ -9,6 +9,7 @@
     "deploy": "npm run build && node scripts/copy-dist.mjs",
     "smoke": "node scripts/smoke.mjs",
     "virtual-smoke": "node scripts/virtual-smoke.mjs",
+    "layout-smoke": "node scripts/layout-interact.mjs",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "node scripts/build-android.mjs",
     "lint": "oxlint",

@@ -1,0 +1,184 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
+import { listDirectory } from '../../api/webdav'
+import type { Entry } from '../../api/types'
+
+interface DirectoryTreeProps {
+  currentPath: string
+  onNavigate: (path: string) => void
+}
+
+const STORAGE_KEY = 'dragon.treeExpanded'
+const ROOT: Entry = {
+  path: '/',
+  name: '我的文件',
+  type: 'directory',
+  readonly: false,
+  contentType: '',
+  size: 0,
+  created: '',
+  modified: '',
+  limits: [],
+}
+
+function readExpanded(): Set<string> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return new Set(['/'])
+    const parsed = JSON.parse(raw) as unknown
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((value): value is string => typeof value === 'string'))
+    }
+  } catch {
+    /* 忽略损坏的本地状态 */
+  }
+  return new Set(['/'])
+}
+
+function ancestorsOf(path: string): string[] {
+  const parts = path.split('/').filter(Boolean)
+  const result = ['/']
+  let accumulated = ''
+  for (const part of parts) {
+    accumulated += `/${part}`
+    result.push(accumulated)
+  }
+  return result
+}
+
+interface TreeNodeProps {
+  entry: Entry
+  depth: number
+  currentPath: string
+  expanded: Set<string>
+  onToggle: (path: string) => void
+  onNavigate: (path: string) => void
+}
+
+function TreeNode({
+  entry,
+  depth,
+  currentPath,
+  expanded,
+  onToggle,
+  onNavigate,
+}: TreeNodeProps) {
+  const isOpen = expanded.has(entry.path)
+  const active = currentPath === entry.path
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['tree', entry.path],
+    queryFn: ({ signal }) => listDirectory(entry.path, signal),
+    enabled: isOpen,
+    staleTime: 60_000,
+    retry: 0,
+  })
+  const children = useMemo(
+    () => (data?.entries ?? []).filter((child) => child.type === 'directory'),
+    [data?.entries],
+  )
+
+  return (
+    <div className="dragon-tree-node">
+      <div
+        className={`dragon-tree-row${active ? ' active' : ''}`}
+        style={{ paddingLeft: 6 + depth * 14 }}
+        onClick={() => onNavigate(entry.path)}
+        role="treeitem"
+        aria-expanded={isOpen}
+        aria-selected={active}
+      >
+        <button
+          type="button"
+          className={`dragon-tree-chevron${isOpen ? ' open' : ''}`}
+          aria-label={isOpen ? '折叠' : '展开'}
+          onClick={(event) => {
+            event.stopPropagation()
+            onToggle(entry.path)
+          }}
+        >
+          <ChevronRight size={13} />
+        </button>
+        {isOpen ? (
+          <FolderOpen size={15} className="dragon-tree-icon" />
+        ) : (
+          <Folder size={15} className="dragon-tree-icon" />
+        )}
+        <span className="dragon-tree-label" title={entry.path}>
+          {entry.name}
+        </span>
+      </div>
+
+      {isOpen && (
+        <div className="dragon-tree-children">
+          {isLoading && <div className="dragon-tree-hint" style={{ paddingLeft: 27 + depth * 14 }}>加载中…</div>}
+          {isError && <div className="dragon-tree-hint" style={{ paddingLeft: 27 + depth * 14 }}>读取失败</div>}
+          {!isLoading && !isError && children.length === 0 && (
+            <div className="dragon-tree-hint" style={{ paddingLeft: 27 + depth * 14 }}>空</div>
+          )}
+          {children.map((child) => (
+            <TreeNode
+              key={child.path}
+              entry={child}
+              depth={depth + 1}
+              currentPath={currentPath}
+              expanded={expanded}
+              onToggle={onToggle}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function DirectoryTree({ currentPath, onNavigate }: DirectoryTreeProps) {
+  const [expanded, setExpanded] = useState<Set<string>>(readExpanded)
+
+  useEffect(() => {
+    // 路由跳转后自动展开当前路径的祖先节点。
+    // oxlint-disable-next-line react/set-state-in-effect
+    setExpanded((previous) => {
+      let changed = false
+      const next = new Set(previous)
+      for (const ancestor of ancestorsOf(currentPath)) {
+        if (!next.has(ancestor)) {
+          next.add(ancestor)
+          changed = true
+        }
+      }
+      return changed ? next : previous
+    })
+  }, [currentPath])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify([...expanded]))
+    } catch {
+      /* 存不下时忽略 */
+    }
+  }, [expanded])
+
+  const onToggle = (path: string) => {
+    setExpanded((previous) => {
+      const next = new Set(previous)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }
+
+  return (
+    <div className="dragon-tree-scroll" role="tree" aria-label="目录树">
+      <TreeNode
+        entry={ROOT}
+        depth={0}
+        currentPath={currentPath}
+        expanded={expanded}
+        onToggle={onToggle}
+        onNavigate={onNavigate}
+      />
+    </div>
+  )
+}

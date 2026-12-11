@@ -13,8 +13,10 @@
   --dragon-thumb-bg: #f1f5f9;
   --dragon-icon-bg: #f1f5f9;
   --dragon-icon-dir-bg: #eff6ff;
-  --dragon-hover: #f8fafc;
+  --dragon-hover: #f3f5f8;
+  --dragon-selected: rgba(22, 93, 255, 0.08);
   --dragon-shadow: rgba(15, 23, 42, 0.08);
+  --folder-mask: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20100%2080'%3E%3Cpath%20d='M6%2016c0-5.5%204.5-10%2010-10h22.5c3.2%200%206.2%201.5%208.1%204l3.4%204.3H84c5.5%200%2010%204.5%2010%2010V66c0%205.5-4.5%2010-10%2010H16c-5.5%200-10-4.5-10-10V16z'/%3E%3C/svg%3E");
 }
 
 html[data-theme='dark'] {
@@ -30,6 +32,7 @@ html[data-theme='dark'] {
   --dragon-icon-bg: #222b35;
   --dragon-icon-dir-bg: rgba(22, 93, 255, 0.18);
   --dragon-hover: #222b35;
+  --dragon-selected: rgba(64, 128, 255, 0.16);
   --dragon-shadow: rgba(0, 0, 0, 0.45);
 }
 
@@ -67,190 +70,626 @@ textarea {
   justify-content: center;
 }
 
-.dragon-shell {
+/* ============================================================
+   应用骨架：没有任何固定 header / 外边距
+   ============================================================ */
+.dragon-app {
   height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--dragon-bg);
+}
+
+.dragon-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
   overflow: hidden;
 }
 
-.dragon-shell > .ant-layout {
+.dragon-file-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.dragon-sider {
-  background: var(--dragon-sidebar) !important;
-  color: var(--dragon-sidebar-text);
+.dragon-state {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
 }
 
-/* 深色侧栏的滚动条；只使用 webkit 伪元素，避免原生滚动条覆盖 */
-.dragon-sidebar-content .ant-menu::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+.dragon-state-loading {
+  display: block;
+  width: 100%;
+  padding: 24px;
 }
 
-.dragon-sidebar-content .ant-menu::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
+.dragon-route-loading {
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.dragon-sidebar-content .ant-menu::-webkit-scrollbar-track {
+/* ============================================================
+   路径条
+   ============================================================ */
+.dragon-pathbar {
+  flex: none;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  background: var(--dragon-surface);
+  border-bottom: 1px solid var(--dragon-border);
+  position: relative;
+  z-index: 20;
+}
+
+.dragon-pathbar-spacer {
+  flex: 1;
+}
+
+.dragon-icon-btn {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dragon-muted);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.dragon-icon-btn:hover:not(:disabled) {
+  background: var(--dragon-hover);
+  color: var(--dragon-text);
+}
+
+.dragon-icon-btn.active {
+  color: var(--dragon-primary);
+  background: var(--dragon-selected);
+}
+
+.dragon-icon-btn:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.dragon-crumbs {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  flex: 0 1 auto;
+}
+
+.dragon-crumb-item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: none;
+}
+
+.dragon-crumb {
+  border: 0;
+  background: transparent;
+  padding: 3px 5px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--dragon-muted);
+  cursor: pointer;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dragon-crumb.current {
+  color: var(--dragon-text);
+  font-weight: 600;
+  max-width: 260px;
+}
+
+.dragon-crumb:hover {
+  background: var(--dragon-hover);
+  color: var(--dragon-text);
+}
+
+.dragon-crumb.current:hover {
   background: transparent;
 }
 
-.dragon-sidebar-content .ant-menu::-webkit-scrollbar-thumb {
+.dragon-crumb-sep {
+  color: var(--dragon-border);
+  font-size: 11px;
+  padding: 0 1px;
+}
+
+.dragon-crumb-ellipsis {
+  padding: 0 4px;
+  color: var(--dragon-muted);
+  font-size: 12px;
+}
+
+.dragon-pathbar-search-wrap {
+  flex: 0 1 240px;
+  min-width: 130px;
+  max-width: 260px;
+}
+
+.dragon-pathbar-input {
+  height: 28px;
+}
+
+.dragon-pathbar-input .ant-input-prefix {
+  margin-inline-end: 5px;
+  color: var(--dragon-muted);
+}
+
+.dragon-view-switch {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  margin: 0 3px;
+  border-radius: 8px;
+  background: var(--dragon-hover);
+  flex: none;
+}
+
+.dragon-view-switch button {
+  width: 28px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dragon-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.dragon-view-switch button:hover {
+  color: var(--dragon-text);
+}
+
+.dragon-view-switch button.active {
+  background: var(--dragon-surface);
+  color: var(--dragon-primary);
+  box-shadow: 0 1px 2px var(--dragon-shadow);
+}
+
+/* ============================================================
+   目录树侧栏
+   ============================================================ */
+.dragon-tree {
+  width: 220px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--dragon-sidebar);
+  color: var(--dragon-sidebar-text);
+}
+
+.dragon-tree-head {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.dragon-brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #165dff, #36cfc9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dragon-tree-brand {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #fff;
+  letter-spacing: 0.01em;
+}
+
+.dragon-tree-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 6px 10px;
+}
+
+.dragon-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding-right: 6px;
+  border-radius: 6px;
+  color: var(--dragon-sidebar-text);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.dragon-tree-row:hover {
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.dragon-tree-row.active {
+  background: rgba(22, 93, 255, 0.32);
+  color: #fff;
+}
+
+.dragon-tree-chevron {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.dragon-tree-chevron.open {
+  transform: rotate(90deg);
+}
+
+.dragon-tree-icon {
+  flex: none;
+  color: #60a5fa;
+}
+
+.dragon-tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dragon-tree-hint {
+  height: 24px;
+  line-height: 24px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.dragon-tree-foot {
+  flex: none;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.dragon-tree-quota-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.dragon-tree-quota-bar {
+  height: 3px;
+  margin-top: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.dragon-tree-quota-bar span {
+  display: block;
+  height: 100%;
+  background: #36cfc9;
+  border-radius: 999px;
+}
+
+.dragon-tree-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.dragon-tree-icon-btn {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.dragon-tree-icon-btn:hover {
+  background: rgba(148, 163, 184, 0.16);
+  color: #fff;
+}
+
+.dragon-tree-user {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.dragon-tree-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.dragon-tree-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dragon-tree-scroll::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.35);
   border: 2px solid transparent;
   border-radius: 999px;
   background-clip: padding-box;
 }
 
-.dragon-sidebar-content .ant-menu::-webkit-scrollbar-thumb:hover {
+.dragon-tree-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.55);
   background-clip: padding-box;
 }
 
-.dragon-sidebar-content .ant-menu::-webkit-scrollbar-corner {
-  background: transparent;
+.dragon-tree-overlay-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 74;
+  background: rgba(15, 23, 42, 0.45);
 }
 
-.dragon-brand {
-  height: 64px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 20px;
-  color: #fff;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+.dragon-tree-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 75;
+  width: 240px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
 }
 
-.dragon-brand-mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #165dff, #36cfc9);
+.dragon-tree-overlay .dragon-tree {
+  width: 100%;
+  height: 100%;
+}
+
+/* ============================================================
+   文件夹缩略图（轮廓遮罩）
+   ============================================================ */
+.dragon-folder-thumb {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  aspect-ratio: 100 / 80;
+  overflow: hidden;
+  background: var(--dragon-icon-dir-bg);
+  -webkit-mask-image: var(--folder-mask);
+  mask-image: var(--folder-mask);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+.dragon-folder-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dragon-folder-thumb-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), transparent 42%);
+  pointer-events: none;
+}
+
+html[data-theme='dark'] .dragon-folder-thumb-sheen {
+  background: linear-gradient(180deg, rgba(22, 93, 255, 0.3), rgba(15, 23, 42, 0.22));
+}
+
+.dragon-folder-fallback {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  font-size: 15px;
-  font-weight: 700;
+  width: 100%;
+  aspect-ratio: 100 / 80;
+  flex: none;
+  border-radius: 6px;
+  background: var(--dragon-icon-dir-bg);
+  color: var(--dragon-primary);
 }
 
-.dragon-quota-card {
-  margin: 0 12px 12px;
-  padding: 14px;
-  border-radius: var(--dragon-radius);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  color: var(--dragon-sidebar-text);
-}
-
-.dragon-quota-card .quota-title {
+/* ============================================================
+   桌面列表
+   ============================================================ */
+.dragon-list {
+  --list-cols: 34px minmax(0, 1fr) 88px 150px 84px 36px;
+  flex: 1;
+  min-height: 0;
   display: flex;
+  flex-direction: column;
+  background: var(--dragon-surface);
+}
+
+.dragon-list-head,
+.dragon-list-row {
+  display: grid;
+  grid-template-columns: var(--list-cols);
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-  font-size: 12px;
+  gap: 6px;
+  padding: 0 10px 0 8px;
 }
 
-.dragon-quota-card .quota-meta {
-  margin-top: 8px;
-  font-size: 11px;
-  color: #94a3b8;
-}
-
-.dragon-header {
-  background: var(--dragon-surface) !important;
+.dragon-list-head {
+  flex: none;
+  height: 32px;
+  font-size: 11.5px;
+  color: var(--dragon-muted);
   border-bottom: 1px solid var(--dragon-border);
-  padding: 0 20px !important;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  height: 60px !important;
+  background: var(--dragon-surface);
 }
 
-.dragon-header-title {
-  font-size: 15px;
-  font-weight: 600;
+.dragon-list-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  position: relative;
+}
+
+.dragon-list-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  border-bottom: 1px solid var(--dragon-border);
+  font-size: 13px;
+  cursor: default;
+  background: transparent;
+  transition: background-color 0.1s ease;
+}
+
+.dragon-list-row:hover {
+  background: var(--dragon-hover);
+}
+
+.dragon-list-row.selected {
+  background: var(--dragon-selected);
+}
+
+.dragon-list-row.active {
+  box-shadow: inset 2px 0 0 var(--dragon-primary);
+}
+
+.dragon-list-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
   white-space: nowrap;
 }
 
-.dragon-header-spacer {
-  flex: 1;
+.dragon-list-sort:hover,
+.dragon-list-sort.active {
+  color: var(--dragon-text);
 }
 
-.dragon-content {
-  padding: 20px;
+.dragon-list-check {
   display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
 }
 
-.dragon-panel {
-  background: var(--dragon-surface);
-  border: 1px solid var(--dragon-border);
-  border-radius: var(--dragon-radius);
-  overflow: hidden;
+.dragon-list-row .dragon-list-check .ant-checkbox-wrapper {
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+
+.dragon-list-row:hover .dragon-list-check .ant-checkbox-wrapper,
+.dragon-list-row.selected .dragon-list-check .ant-checkbox-wrapper,
+.dragon-list-row:focus-within .dragon-list-check .ant-checkbox-wrapper {
+  opacity: 1;
+}
+
+.dragon-list-col-name {
+  min-width: 0;
   display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
+  align-items: center;
 }
 
-.dragon-file-area {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+.dragon-list-col-size,
+.dragon-list-col-modified,
+.dragon-list-col-type {
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--dragon-muted);
 }
 
-.dragon-file-area > .ant-table-wrapper {
-  flex: 1;
-  min-height: 0;
+.dragon-list-col-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
 }
 
-.dragon-route-loading {
-  flex: 1;
-  min-height: 240px;
+.dragon-list-thumb {
+  width: 30px;
+  height: 30px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.dragon-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--dragon-border);
+.dragon-row-action {
+  opacity: 0;
+  transition: opacity 0.1s ease;
 }
 
-.dragon-toolbar-spacer {
-  flex: 1;
-}
-
-.dragon-statusbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 10px 16px;
-  border-top: 1px solid var(--dragon-border);
-  color: var(--dragon-muted);
-  font-size: 12px;
+.dragon-list-row:hover .dragon-row-action,
+.dragon-list-row.active .dragon-row-action,
+.dragon-list-row:focus-within .dragon-row-action {
+  opacity: 1;
 }
 
 .dragon-file-name {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
   max-width: 100%;
   border: 0;
@@ -259,10 +698,6 @@ textarea {
   color: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.dragon-file-name:disabled {
-  cursor: default;
 }
 
 .dragon-file-name .name-text {
@@ -297,37 +732,144 @@ textarea {
   display: block;
 }
 
-.dragon-thumb-small {
-  width: 36px;
-  height: 36px;
+.dragon-thumb-list {
+  width: 30px;
+  height: 30px;
   flex: none;
   object-fit: cover;
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--dragon-thumb-bg);
   display: block;
 }
 
-.dragon-file-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
-  padding: 16px;
+.dragon-thumb-mobile {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 9px;
+  background: var(--dragon-thumb-bg);
+  display: block;
 }
 
-.dragon-file-grid.dragon-file-grid-virtual {
-  display: block;
+/* ============================================================
+   桌面网格
+   ============================================================ */
+.dragon-file-grid-virtual {
   flex: 1;
   min-height: 0;
   height: 100%;
+  display: block;
   overflow-y: auto;
-  padding: 12px 0;
+  background: var(--dragon-bg);
 }
 
-.dragon-file-grid-virtual .dragon-file-card {
-  height: 128px;
+.dragon-file-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  cursor: pointer;
+  outline: none;
 }
 
-/* ---------- 照片墙 ---------- */
+.dragon-card-visual {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--dragon-thumb-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: box-shadow 0.15s ease;
+}
+
+.dragon-card-visual .dragon-thumb {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  object-fit: cover;
+  border-radius: 0;
+}
+
+.dragon-card-visual .dragon-file-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 13px;
+}
+
+.dragon-card-folder {
+  width: 78%;
+  height: auto;
+}
+
+.dragon-card-name {
+  font-size: 12.5px;
+  line-height: 17px;
+  height: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dragon-text);
+}
+
+.dragon-card-meta {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 8px 6px;
+  font-size: 10.5px;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.62));
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.dragon-file-card:hover .dragon-card-meta,
+.dragon-file-card:focus-within .dragon-card-meta {
+  opacity: 1;
+}
+
+.dragon-file-card:hover .dragon-card-visual {
+  box-shadow: 0 6px 20px var(--dragon-shadow);
+}
+
+.dragon-file-card.active .dragon-card-visual {
+  box-shadow: 0 0 0 2px var(--dragon-primary);
+}
+
+.dragon-card-action {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  color: #fff !important;
+  background: rgba(0, 0, 0, 0.42) !important;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.dragon-file-card:hover .dragon-card-action,
+.dragon-file-card:focus-within .dragon-card-action {
+  opacity: 1;
+}
+
+/* ============================================================
+   照片墙
+   ============================================================ */
+.dragon-photo-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+}
+
 .dragon-photo-wall {
   flex: 1;
   min-height: 0;
@@ -340,7 +882,6 @@ textarea {
   position: relative;
   width: 100%;
   overflow: hidden;
-  border-radius: 8px;
   background: var(--dragon-thumb-bg);
   cursor: pointer;
   transition: box-shadow 0.15s ease;
@@ -353,17 +894,38 @@ textarea {
   display: block;
 }
 
-.dragon-photo-fallback {
+.dragon-photo-plain {
   width: 100%;
   height: 100%;
+  padding: 10px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
+  background: var(--dragon-surface);
+  color: var(--dragon-muted);
 }
 
-.dragon-photo-fallback .dragon-file-icon {
-  width: 64px;
-  height: 64px;
+.dragon-photo-plain.folder {
+  background: var(--dragon-icon-dir-bg);
+  color: var(--dragon-primary);
+}
+
+.dragon-photo-plain > svg {
+  width: min(30%, 56px);
+  height: auto;
+  flex: none;
+}
+
+.dragon-photo-plain-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dragon-text);
+  font-size: 11.5px;
+  text-align: center;
 }
 
 .dragon-photo-overlay {
@@ -409,140 +971,438 @@ textarea {
 }
 
 .dragon-photo-card.active {
+  box-shadow: inset 0 0 0 2px var(--dragon-primary);
+}
+
+.dragon-photo-settings-btn {
+  position: absolute;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 5;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--dragon-border);
+  background: var(--dragon-surface);
+  color: var(--dragon-muted);
+  box-shadow: 0 4px 14px var(--dragon-shadow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.dragon-photo-settings-btn:hover {
+  color: var(--dragon-text);
+}
+
+.dragon-photo-settings {
+  width: 190px;
+}
+
+.dragon-photo-settings-title {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.dragon-photo-setting {
+  display: block;
+  font-size: 11.5px;
+  color: var(--dragon-muted);
+}
+
+.dragon-photo-setting > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.dragon-photo-setting em {
+  font-style: normal;
+  color: var(--dragon-text);
+}
+
+.dragon-photo-reset {
+  margin-top: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--dragon-primary);
+  font-size: 11.5px;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* ============================================================
+   移动端列表 / 网格
+   ============================================================ */
+.dragon-m-list {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow-y: auto;
+  background: var(--dragon-surface);
+}
+
+.dragon-m-list-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--dragon-border);
+  background: var(--dragon-surface);
+  cursor: pointer;
+}
+
+.dragon-m-list-row.selected {
+  background: var(--dragon-selected);
+}
+
+.dragon-m-check {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+.dragon-m-thumb {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dragon-m-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dragon-m-name {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dragon-m-meta {
+  font-size: 11.5px;
+  color: var(--dragon-muted);
+}
+
+.dragon-m-chevron {
+  flex: none;
+  color: var(--dragon-border);
+}
+
+.dragon-m-grid {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow-y: auto;
+  background: var(--dragon-bg);
+}
+
+.dragon-m-grid-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.dragon-m-grid-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.dragon-m-grid-visual {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--dragon-thumb-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dragon-m-grid-visual .dragon-thumb {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  object-fit: cover;
+  border-radius: 0;
+}
+
+.dragon-m-grid-visual .dragon-file-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.dragon-m-grid-folder {
+  width: 70%;
+  height: auto;
+}
+
+.dragon-m-grid-name {
+  font-size: 11.5px;
+  line-height: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dragon-text);
+}
+
+.dragon-m-grid-card.active .dragon-m-grid-visual {
   box-shadow: 0 0 0 2px var(--dragon-primary);
 }
 
-@media (hover: none) {
-  .dragon-photo-overlay,
-  .dragon-photo-action {
-    opacity: 1;
-  }
-}
-
-.dragon-file-card {
-  position: relative;
-  border: 1px solid var(--dragon-border);
-  border-radius: 12px;
-  background: var(--dragon-card-bg);
-  padding: 14px;
-  text-align: left;
-  min-height: 120px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
-}
-
-.dragon-file-card.clickable {
-  cursor: pointer;
-}
-
-.dragon-card-action {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-
-.dragon-file-card:hover .dragon-card-action,
-.dragon-file-card:focus-within .dragon-card-action {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .dragon-card-action {
-    opacity: 1;
-  }
-}
-
-.dragon-file-card:hover:not(:disabled) {
-  border-color: rgba(22, 93, 255, 0.45);
-  box-shadow: 0 8px 24px var(--dragon-shadow);
-  transform: translateY(-1px);
-}
-
-.dragon-file-card:disabled {
-  opacity: 1;
-  cursor: default;
-}
-
-.dragon-file-card .card-name {
-  font-size: 13px;
-  font-weight: 500;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  word-break: break-word;
-}
-
-.dragon-file-card .card-meta {
-  margin-top: auto;
+/* ============================================================
+   状态胶囊 / 选择操作条
+   ============================================================ */
+.dragon-pathbar-status {
+  flex: none;
+  padding: 0 4px;
   font-size: 11px;
   color: var(--dragon-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.dragon-selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 80;
   display: flex;
-  justify-content: space-between;
+  align-items: center;
   gap: 8px;
+  padding: 7px 10px;
+  background: var(--dragon-surface);
+  border: 1px solid var(--dragon-border);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px var(--dragon-shadow);
+  white-space: nowrap;
 }
 
-.dragon-breadcrumb .ant-breadcrumb-link {
-  cursor: pointer;
-}
-
-/* ---------- 预览 ---------- */
-.dragon-preview-text {
-  width: 100%;
-  margin: 0;
-  padding: 16px;
-  color: #e2e8f0;
-  background: #0b1220;
-  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
-  font-size: 12.5px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 72vh;
-  overflow: auto;
-}
-
-.dragon-share-note {
-  margin-top: 14px;
-  padding: 8px 10px;
-  border: 1px solid #fde68a;
-  background: #fffbeb;
-  color: #b45309;
-  border-radius: 8px;
+.dragon-selection-count {
   font-size: 12px;
-  line-height: 1.6;
+  color: var(--dragon-muted);
+  padding: 0 3px;
 }
 
-.dragon-search {
-  flex: none;
+/* ============================================================
+   iframe 嵌入模式
+   ============================================================ */
+.dragon-embed-hotzone {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 8px;
+  z-index: 70;
 }
 
-.dragon-login {
-  background:
-    radial-gradient(circle at 20% 10%, rgba(22, 93, 255, 0.12), transparent 40%),
-    radial-gradient(circle at 85% 80%, rgba(54, 207, 201, 0.12), transparent 40%),
-    var(--dragon-bg);
+.dragon-embed-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 71;
+  transform: translateY(-105%);
+  transition: transform 0.16s ease;
+  box-shadow: 0 8px 24px var(--dragon-shadow);
 }
 
-html[data-theme='dark'] .dragon-share-note {
-  background: #2a2110;
-  border-color: #5c4a1f;
-  color: #fbbf24;
+.dragon-embed-bar.visible {
+  transform: none;
 }
 
-html[data-theme='dark'] .dragon-upload-error {
-  color: #f87171;
+/* ============================================================
+   滚动条
+   ============================================================ */
+.dragon-list-body::-webkit-scrollbar,
+.dragon-file-grid-virtual::-webkit-scrollbar,
+.dragon-photo-wall::-webkit-scrollbar,
+.dragon-m-list::-webkit-scrollbar,
+.dragon-m-grid::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dragon-list-body::-webkit-scrollbar-track,
+.dragon-file-grid-virtual::-webkit-scrollbar-track,
+.dragon-photo-wall::-webkit-scrollbar-track,
+.dragon-m-list::-webkit-scrollbar-track,
+.dragon-m-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dragon-list-body::-webkit-scrollbar-thumb,
+.dragon-file-grid-virtual::-webkit-scrollbar-thumb,
+.dragon-photo-wall::-webkit-scrollbar-thumb,
+.dragon-m-list::-webkit-scrollbar-thumb,
+.dragon-m-grid::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+/* ============================================================
+   右键菜单
+   ============================================================ */
+.dragon-context-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+
+.dragon-context-menu {
+  position: fixed;
+  z-index: 100;
+  min-width: 190px;
+  padding: 4px;
+  background: var(--dragon-surface);
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px var(--dragon-shadow);
+}
+
+.dragon-context-menu .ant-menu {
+  background: transparent;
+  border-inline-end: 0 !important;
+}
+
+/* ============================================================
+   拖拽上传
+   ============================================================ */
+.dragon-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.45);
+  pointer-events: none;
+}
+
+.dragon-drop-overlay-box {
+  padding: 24px 36px;
+  border-radius: 16px;
+  border: 2px dashed #93c5fd;
+  background: var(--dragon-surface);
+  color: var(--dragon-primary);
+  font-size: 15px;
+  box-shadow: 0 18px 50px var(--dragon-shadow);
 }
 
 html[data-theme='dark'] .dragon-drop-overlay-box {
   color: #93c5fd;
 }
 
-/* ---------- 目标目录选择 ---------- */
+/* ============================================================
+   上传队列
+   ============================================================ */
+.dragon-upload-panel {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  width: 360px;
+  max-height: 46vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--dragon-surface);
+  border: 1px solid var(--dragon-border);
+  border-radius: 12px;
+  box-shadow: 0 18px 50px var(--dragon-shadow);
+  z-index: 60;
+  overflow: hidden;
+}
+
+.upload-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--dragon-border);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.upload-list {
+  overflow-y: auto;
+  padding: 6px 12px 10px;
+}
+
+.upload-item {
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--dragon-border);
+}
+
+.upload-item:last-child {
+  border-bottom: 0;
+}
+
+.upload-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.upload-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-size {
+  flex: none;
+  font-size: 11px;
+  color: var(--dragon-muted);
+}
+
+.upload-error {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #b91c1c;
+}
+
+.upload-hint {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--dragon-muted);
+}
+
+html[data-theme='dark'] .dragon-upload-error {
+  color: #f87171;
+}
+
+/* ============================================================
+   目标目录选择
+   ============================================================ */
 .dragon-dest-list {
   max-height: 360px;
   overflow-y: auto;
@@ -575,29 +1435,41 @@ html[data-theme='dark'] .dragon-drop-overlay-box {
   white-space: nowrap;
 }
 
-/* ---------- 拖拽上传 ---------- */
-.dragon-drop-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(15, 23, 42, 0.45);
-  pointer-events: none;
+/* ============================================================
+   文档 / 文本预览
+   ============================================================ */
+.dragon-preview-text {
+  width: 100%;
+  margin: 0;
+  padding: 16px;
+  color: #e2e8f0;
+  background: #0b1220;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 72vh;
+  overflow: auto;
 }
 
-.dragon-drop-overlay-box {
-  padding: 24px 36px;
-  border-radius: 16px;
-  border: 2px dashed #93c5fd;
-  background: var(--dragon-surface);
-  color: var(--dragon-primary);
-  font-size: 15px;
-  box-shadow: 0 18px 50px var(--dragon-shadow);
+.dragon-share-note {
+  margin-top: 14px;
+  padding: 8px 10px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
-/* ---------- 文档查看器 ---------- */
+html[data-theme='dark'] .dragon-share-note {
+  background: #2a2110;
+  border-color: #5c4a1f;
+  color: #fbbf24;
+}
+
 .dragon-doc-viewer {
   position: fixed;
   inset: 0;
@@ -677,7 +1549,9 @@ html[data-theme='dark'] .dragon-drop-overlay-box {
   justify-content: center;
 }
 
-/* ---------- 视频查看器 ---------- */
+/* ============================================================
+   视频查看器
+   ============================================================ */
 .dragon-video-viewer {
   position: fixed;
   inset: 0;
@@ -688,14 +1562,12 @@ html[data-theme='dark'] .dragon-drop-overlay-box {
   transition: opacity 0.2s ease;
 }
 
-/* 画中画时让出主界面，视频在原生小窗继续播放 */
 .dragon-video-viewer.pip-active {
   opacity: 0;
   pointer-events: none;
   background: transparent;
 }
 
-/* 移动端自行控制横屏播放，不依赖系统方向 */
 .dragon-video-viewer.rotated .dragon-video-header {
   display: none;
 }
@@ -767,7 +1639,6 @@ html[data-theme='dark'] .dragon-drop-overlay-box {
   height: 100% !important;
 }
 
-/* YARL 安全区适配 */
 .dragon-lightbox .yarl__toolbar {
   padding-top: max(8px, env(safe-area-inset-top));
 }
@@ -776,164 +1647,116 @@ html[data-theme='dark'] .dragon-drop-overlay-box {
   padding-bottom: max(8px, env(safe-area-inset-bottom));
 }
 
-@media (max-width: 768px) {
+/* ============================================================
+   登录页背景
+   ============================================================ */
+.dragon-login {
+  background:
+    radial-gradient(circle at 20% 10%, rgba(22, 93, 255, 0.12), transparent 40%),
+    radial-gradient(circle at 85% 80%, rgba(54, 207, 201, 0.12), transparent 40%),
+    var(--dragon-bg);
+}
+
+/* ============================================================
+   响应式
+   ============================================================ */
+@media (max-width: 1300px) {
+  .dragon-list {
+    --list-cols: 34px minmax(0, 1fr) 84px 140px 36px;
+  }
+
+  .dragon-list-col-type {
+    display: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .dragon-list {
+    --list-cols: 34px minmax(0, 1fr) 78px 36px;
+  }
+
+  .dragon-list-col-modified {
+    display: none;
+  }
+}
+
+@media (max-width: 991px) {
+  .dragon-pathbar {
+    height: calc(48px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 4px 0;
+    gap: 2px;
+  }
+
+  .dragon-icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+
+  .dragon-crumb {
+    font-size: 13px;
+    max-width: 120px;
+    padding: 4px 4px;
+  }
+
+  .dragon-crumb.current {
+    max-width: 150px;
+  }
+
+  .dragon-pathbar-search-wrap {
+    flex: 1;
+    max-width: none;
+    min-width: 0;
+  }
+
+  .dragon-pathbar-input {
+    height: 38px;
+  }
+
+  .dragon-view-switch {
+    margin: 0;
+  }
+
+  .dragon-view-switch button {
+    width: 34px;
+    height: 32px;
+  }
+
+  .dragon-selection-bar {
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    transform: none;
+    justify-content: space-between;
+  }
+
+  .dragon-upload-panel {
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    width: auto;
+    max-height: 42vh;
+  }
+
+  .dragon-photo-settings-btn {
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+
   .dragon-doc-header {
     padding-left: 12px;
     padding-right: 8px;
   }
 }
 
-/* ---------- 右键菜单 / 当前项 ---------- */
-.dragon-context-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-}
-
-.dragon-context-menu {
-  position: fixed;
-  z-index: 100;
-  min-width: 190px;
-  padding: 4px;
-  background: var(--dragon-surface);
-  border: 1px solid var(--dragon-border);
-  border-radius: 10px;
-  box-shadow: 0 12px 32px var(--dragon-shadow);
-}
-
-.dragon-context-menu .ant-menu {
-  background: transparent;
-  border-inline-end: 0 !important;
-}
-
-.dragon-row-active > td {
-  background: var(--dragon-hover) !important;
-}
-
-.dragon-file-card.active {
-  border-color: rgba(22, 93, 255, 0.6);
-  box-shadow: 0 0 0 1px rgba(22, 93, 255, 0.25);
-}
-
-/* ---------- 上传队列 ---------- */
-.dragon-upload-panel {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  width: 360px;
-  max-height: 46vh;
-  display: flex;
-  flex-direction: column;
-  background: var(--dragon-surface);
-  border: 1px solid var(--dragon-border);
-  border-radius: 12px;
-  box-shadow: 0 18px 50px var(--dragon-shadow);
-  z-index: 60;
-  overflow: hidden;
-}
-
-.upload-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--dragon-border);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.upload-list {
-  overflow-y: auto;
-  padding: 6px 12px 10px;
-}
-
-.upload-item {
-  padding: 7px 0;
-  border-bottom: 1px dashed var(--dragon-border);
-}
-
-.upload-item:last-child {
-  border-bottom: 0;
-}
-
-.upload-item-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.upload-name {
-  flex: 1;
-  min-width: 0;
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.upload-size {
-  flex: none;
-  font-size: 11px;
-  color: var(--dragon-muted);
-}
-
-.upload-error {
-  margin-top: 4px;
-  font-size: 11.5px;
-  color: #b91c1c;
-}
-
-.upload-hint {
-  margin-top: 4px;
-  font-size: 11.5px;
-  color: var(--dragon-muted);
-}
-
-@media (max-width: 768px) {
-  .dragon-upload-panel {
-    left: 10px;
-    right: 10px;
-    bottom: 10px;
-    width: auto;
-    max-height: 42vh;
-  }
-}
-
-@media (max-width: 768px) {
-  .dragon-content {
-    padding: 10px;
+@media (hover: none) {
+  .dragon-photo-action,
+  .dragon-card-action,
+  .dragon-card-meta {
+    opacity: 1;
   }
 
-  .dragon-header {
-    height: auto !important;
-    min-height: 56px;
-    padding: 8px 12px !important;
-    gap: 8px;
-  }
-
-  .dragon-header-title {
-    font-size: 14px;
-  }
-
-  .dragon-file-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-    padding: 10px;
-  }
-
-  .dragon-file-card {
-    min-height: 108px;
-    padding: 12px;
-  }
-
-  .dragon-toolbar {
-    padding: 10px 12px;
-    gap: 8px;
-  }
-
-  .dragon-search {
-    width: 100% !important;
+  .dragon-list-row .dragon-list-check .ant-checkbox-wrapper {
+    opacity: 1;
   }
 }

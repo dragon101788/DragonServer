@@ -7,8 +7,11 @@ import {
   type ReactNode,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { Popover, Slider } from 'antd'
+import { Folder, SlidersHorizontal } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { thumbUrl } from '../../api/webdav'
+import { useFilesStore } from '../../stores/files'
 import { FileIcon } from '../common/FileIcon'
 
 const RATIO_STORAGE_KEY = 'dragon.photoRatios'
@@ -50,12 +53,7 @@ function isMedia(entry: Entry): boolean {
   )
 }
 
-function canThumbnail(entry: Entry): boolean {
-  return entry.type === 'directory' || isMedia(entry)
-}
-
 function defaultRatio(entry: Entry): number {
-  if (entry.type === 'directory') return 1
   if (!isMedia(entry)) return 1
   return entry.contentType.startsWith('video/') ? 16 / 9 : 4 / 3
 }
@@ -81,6 +79,7 @@ interface PhotoCardProps {
   entry: Entry
   ratio: number
   thumbSize: number
+  radius: number
   active: boolean
   onOpen: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
@@ -92,6 +91,7 @@ function PhotoCard({
   entry,
   ratio,
   thumbSize,
+  radius,
   active,
   onOpen,
   onContextMenu,
@@ -99,12 +99,13 @@ function PhotoCard({
   actions,
 }: PhotoCardProps) {
   const [failed, setFailed] = useState(false)
-  const media = canThumbnail(entry) && !failed
+  const media = isMedia(entry) && !failed
+  const folder = entry.type === 'directory'
 
   return (
     <div
-      className={`dragon-photo-card${active ? ' active' : ''}`}
-      style={{ aspectRatio: ratio }}
+      className={`dragon-photo-card${active ? ' active' : ''}${folder ? ' folder' : ''}${!media ? ' plain' : ''}`}
+      style={{ aspectRatio: ratio, borderRadius: radius }}
       role="button"
       tabIndex={0}
       onClick={() => onOpen(entry)}
@@ -125,7 +126,7 @@ function PhotoCard({
             entry.path,
             thumbSize,
             entry.modified || String(entry.size),
-            entry.type === 'directory',
+            false,
           )}
           alt=""
           loading="lazy"
@@ -141,13 +142,16 @@ function PhotoCard({
           onError={() => setFailed(true)}
         />
       ) : (
-        <div className="dragon-photo-fallback">
-          <FileIcon entry={entry} size={40} />
+        <div className={`dragon-photo-plain${folder ? ' folder' : ''}`}>
+          {folder ? <Folder size={44} strokeWidth={1.5} /> : <FileIcon entry={entry} size={40} />}
+          <span className="dragon-photo-plain-name">{entry.name}</span>
         </div>
       )}
-      <div className="dragon-photo-overlay">
-        <span>{entry.name}</span>
-      </div>
+      {media && (
+        <div className="dragon-photo-overlay">
+          <span>{entry.name}</span>
+        </div>
+      )}
       {actions}
     </div>
   )
@@ -164,6 +168,10 @@ export function PhotoWall({
   const [containerWidth, setContainerWidth] = useState(0)
   const [, forceRender] = useReducer((value: number) => value + 1, 0)
   const frameRef = useRef<number | null>(null)
+  const gap = useFilesStore((state) => state.photoGap)
+  const photoWidth = useFilesStore((state) => state.photoWidth)
+  const setPhotoGap = useFilesStore((state) => state.setPhotoGap)
+  const setPhotoWidth = useFilesStore((state) => state.setPhotoWidth)
 
   useEffect(() => {
     const element = parentRef.current
@@ -175,17 +183,18 @@ export function PhotoWall({
     return () => observer.disconnect()
   }, [])
 
-  const gap = 6
-  const minColumnWidth = containerWidth < 700 ? 130 : 190
+  const gapValue = Math.max(0, Math.min(12, gap))
+  const targetWidth = Math.max(100, Math.min(420, photoWidth))
   const columns = Math.max(
     1,
-    Math.floor((Math.max(containerWidth, minColumnWidth) + gap) / (minColumnWidth + gap)),
+    Math.floor((Math.max(containerWidth, targetWidth) + gapValue) / (targetWidth + gapValue)),
   )
   const columnWidth = Math.max(
-    80,
-    (containerWidth - gap * (columns - 1)) / Math.max(columns, 1),
+    60,
+    (containerWidth - gapValue * (columns - 1)) / Math.max(columns, 1),
   )
   const thumbSize = columnWidth >= 200 ? 512 : 256
+  const radius = gapValue === 0 ? 2 : 6
 
   // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useVirtualizer({
@@ -194,14 +203,14 @@ export function PhotoWall({
     estimateSize: (index) => columnWidth / ratioFor(entries[index]),
     lanes: columns,
     laneAssignmentMode: 'measured',
-    gap,
+    gap: gapValue,
     overscan: 3,
     getItemKey: (index) => entries[index].path,
   })
 
   useEffect(() => {
     virtualizer.measure()
-  }, [columnWidth, columns, virtualizer])
+  }, [columnWidth, columns, gapValue, virtualizer])
 
   useEffect(() => {
     return () => {
@@ -226,43 +235,98 @@ export function PhotoWall({
     }
   }
 
-  return (
-    <div ref={parentRef} className="dragon-photo-wall">
-      <div
-        style={{
-          height: virtualizer.getTotalSize() + gap * 2,
-          position: 'relative',
+  const settings = (
+    <div className="dragon-photo-settings">
+      <div className="dragon-photo-settings-title">照片墙</div>
+      <label className="dragon-photo-setting">
+        <span>
+          列宽 <em>{targetWidth}px</em>
+        </span>
+        <Slider
+          min={100}
+          max={400}
+          step={10}
+          value={targetWidth}
+          onChange={(value) => setPhotoWidth(value)}
+          tooltip={{ formatter: (value) => `${value}px` }}
+        />
+      </label>
+      <label className="dragon-photo-setting">
+        <span>
+          间距 <em>{gapValue}px</em>
+        </span>
+        <Slider
+          min={0}
+          max={8}
+          step={1}
+          value={gapValue}
+          onChange={(value) => setPhotoGap(value)}
+        />
+      </label>
+      <button
+        type="button"
+        className="dragon-photo-reset"
+        onClick={() => {
+          setPhotoWidth(190)
+          setPhotoGap(0)
         }}
       >
-        {virtualizer.getVirtualItems().map((item) => {
-          const entry = entries[item.index]
-          return (
-            <div
-              key={item.key}
-              data-index={item.index}
-              ref={virtualizer.measureElement}
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: columnWidth,
-                transform: `translate3d(${gap + item.lane * (columnWidth + gap)}px, ${item.start + gap}px, 0)`,
-              }}
-            >
-              <PhotoCard
-                entry={entry}
-                ratio={ratioFor(entry)}
-                thumbSize={thumbSize}
-                active={entry.path === activePath}
-                onOpen={onOpen}
-                onContextMenu={onContextMenu}
-                onMediaRatio={handleMediaRatio}
-                actions={renderActions(entry)}
-              />
-            </div>
-          )
-        })}
+        恢复默认
+      </button>
+    </div>
+  )
+
+  return (
+    <div className="dragon-photo-host">
+      <div ref={parentRef} className="dragon-photo-wall">
+        <div
+          style={{
+            height: virtualizer.getTotalSize() + gapValue * 2,
+            position: 'relative',
+          }}
+        >
+          {virtualizer.getVirtualItems().map((item) => {
+            const entry = entries[item.index]
+            return (
+              <div
+                key={item.key}
+                data-index={item.index}
+                ref={virtualizer.measureElement}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: columnWidth,
+                  transform: `translate3d(${gapValue + item.lane * (columnWidth + gapValue)}px, ${item.start + gapValue}px, 0)`,
+                }}
+              >
+                <PhotoCard
+                  entry={entry}
+                  ratio={ratioFor(entry)}
+                  thumbSize={thumbSize}
+                  radius={radius}
+                  active={entry.path === activePath}
+                  onOpen={onOpen}
+                  onContextMenu={onContextMenu}
+                  onMediaRatio={handleMediaRatio}
+                  actions={renderActions(entry)}
+                />
+              </div>
+            )
+          })}
+        </div>
       </div>
+
+      <Popover
+        content={settings}
+        trigger="click"
+        placement="bottomRight"
+        arrow={false}
+      >
+        <button type="button" className="dragon-photo-settings-btn" aria-label="照片墙设置">
+          <SlidersHorizontal size={16} />
+        </button>
+      </Popover>
     </div>
   )
 }
