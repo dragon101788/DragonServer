@@ -53,13 +53,15 @@ DANGEROUS_COMMAND_PATTERNS = [
     r"(?i)\b(iex|invoke-expression)\b",
 ]
 
-SHELL_META = re.compile(r"[;&|><`$\n\r()]")
+DANGEROUS_META_RE = re.compile(r"[`$\n\r]|<\s*\(|>\s*\(")
+SAFE_REDIRECT_RE = re.compile(
+    r"(?i)(?:[12]?\s*>>?\s*(?:/dev/null|nul)\b|2>&1\b|1>&2\b|&>\s*(?:/dev/null|nul)\b)"
+)
 
 BASH_READONLY_PROGRAMS = {
     "dir", "ls", "cat", "type", "head", "tail", "more", "find", "where",
     "which", "grep", "rg", "wc", "sort", "uniq", "echo", "pwd", "tree",
-    "tasklist", "netstat", "systeminfo", "whoami", "hostname", "ipconfig",
-    "ping", "tracert", "nslookup",
+    "tasklist", "netstat", "systeminfo", "whoami",
     "get-childitem", "gci", "get-content", "gc", "get-process", "gps",
     "get-service", "gsv", "get-command", "gcm", "get-location", "gl",
     "test-path", "resolve-path", "select-string", "sls", "measure-object",
@@ -79,6 +81,66 @@ SENSITIVE_BASH_RE = re.compile(
     r"|--(?:password|passwd|token|secret|api[_-]?key)\b"
     r"|id_rsa|\.key\b|\.pem\b|\.crt\b|settings\.json"
 )
+
+
+def split_shell_segments(command):
+    """按未引用的 ; | || & && 切分命令；保留 2>&1 / &> 这类重定向。"""
+    segments = []
+    buf = []
+    quote = None
+    index = 0
+    length = len(command)
+    while index < length:
+        char = command[index]
+        if quote:
+            buf.append(char)
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in ("'", '"'):
+            quote = char
+            buf.append(char)
+            index += 1
+            continue
+        if char in (";", "|", "&"):
+            previous = buf[-1] if buf else ""
+            following = command[index + 1] if index + 1 < length else ""
+            if char == "&" and (previous == ">" or following == ">"):
+                buf.append(char)
+                index += 1
+                continue
+            segments.append("".join(buf).strip())
+            buf = []
+            if following == char:
+                index += 1
+            index += 1
+            continue
+        buf.append(char)
+        index += 1
+    segments.append("".join(buf).strip())
+    return [segment for segment in segments if segment]
+
+
+def strip_safe_redirects(segment):
+    previous = None
+    while previous != segment:
+        previous = segment
+        segment = SAFE_REDIRECT_RE.sub(" ", segment)
+    return segment.strip()
+
+
+def has_unquoted_redirect(text):
+    quote = None
+    for char in text:
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char in "<>":
+            return True
+    return False
 
 
 class RiskPolicy:
@@ -201,8 +263,66 @@ class RiskPolicy:
             return RiskAssessment(level=RISK_HIGH, reason="命令涉及敏感路径/凭据",
                                   summary=command, category="sensitive")
 
-        if SHELL_META.search(command):
-            return RiskAssessment(level=RISK_HIGH, reason="复合/重定向命令，需要确认",
+        if DANGEROUS_META_RE.search(command):
+            return RiskAssessment(level=RISK_HIGH, reason="命令包含替换/子 shell，需要确认",
+                                  summary=command, category="compound")
+
+        segments = split_shell_segments(command)
+        if not segments:
+            return RiskAssessment(level=RISK_HIGH, reason="空命令",
+                                  summary=command, category="compound")
+
+        results = []
+        for segment in segments:
+            cleaned = strip_safe_redirects(segment)
+            if not cleaned:
+                results.append(RiskAssessment(
+                    level=RISK_HIGH, reason="只有重定向的空命令",
+                    summary=command, category="compound",
+                ))
+                continue
+            results.append(self._classify_simple(cleaned))
+
+        denied = [item for item in results if item.deny]
+        if denied:
+            first = denied[0]
+            return RiskAssessment(level=first.level, reason=first.reason, deny=True,
+                                  summary=command, category=first.category)
+
+        high = [item for item in results if item.level in (RISK_HIGH, RISK_CRITICAL)]
+        if high:
+            first = high[0]
+            return RiskAssessment(
+                level=first.level, reason=f"组合命令包含：{first.reason}",
+                summary=command, category=first.category,
+            )
+
+        project = [item for item in results if item.category == "project_dev"]
+        if project:
+            return RiskAssessment(level=RISK_MEDIUM, reason="项目开发管道/组合命令",
+                                  summary=command, category="project_dev")
+
+        return RiskAssessment(level=RISK_LOW, auto_allow=True,
+                              reason="只读管道/组合命令", summary=command,
+                              category="read_only")
+
+    def _classify_simple(self, command):
+        command = str(command or "").strip()
+        if not command:
+            return RiskAssessment(level=RISK_HIGH, reason="空命令",
+                                  summary="", category="compound")
+
+        for pattern in DANGEROUS_COMMAND_PATTERNS:
+            if re.search(pattern, command):
+                return RiskAssessment(level=RISK_CRITICAL, reason="检测到高危系统命令",
+                                      deny=True, summary=command, category="system")
+
+        if SENSITIVE_BASH_RE.search(command):
+            return RiskAssessment(level=RISK_HIGH, reason="命令涉及敏感路径/凭据",
+                                  summary=command, category="sensitive")
+
+        if has_unquoted_redirect(command):
+            return RiskAssessment(level=RISK_HIGH, reason="命令包含文件重定向，需要确认",
                                   summary=command, category="compound")
 
         try:
@@ -227,6 +347,16 @@ class RiskPolicy:
                     ("-exec", "-execdir", "-delete", "-ok", "-okdir",
                      "-fprint", "-fprintf", "-fls")):
                 return RiskAssessment(level=RISK_HIGH, reason="find 执行了写/删动作",
+                                      summary=command, category="mutating")
+            if program == "sort" and any(
+                    item in ("-o", "--output") or item.startswith("--output=")
+                    for item in args):
+                return RiskAssessment(level=RISK_HIGH, reason="sort 写入文件，需要确认",
+                                      summary=command, category="mutating")
+            if program == "tree" and any(
+                    item == "-o" or item.startswith("--output")
+                    for item in args):
+                return RiskAssessment(level=RISK_HIGH, reason="tree 写入文件，需要确认",
                                       summary=command, category="mutating")
             return RiskAssessment(level=RISK_LOW, auto_allow=True,
                                   reason="只读检查命令", summary=command,
