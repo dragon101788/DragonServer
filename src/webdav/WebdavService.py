@@ -1,4 +1,5 @@
 import re
+import asyncio
 from fastapi import APIRouter, FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response ,StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -63,27 +64,65 @@ def log_requst(log_level,request):
         
     print(element2str(request))
 
+def _within(base, candidate):
+    base = os.path.normcase(os.path.abspath(base))
+    candidate = os.path.normcase(os.path.abspath(candidate))
+    if not base:
+        base = os.sep
+    prefix = base if base.endswith(os.sep) else base + os.sep
+    return candidate == base or candidate.startswith(prefix)
+
+
+def _safe_webpath(webpath):
+    """规范化 web 路径；只返回相对于某个根的剩余部分，拒绝穿越/盘符/控制字符。"""
+    raw = str(webpath or "").replace("\\", "/").lstrip("/")
+    if "\x00" in raw:
+        raise HTTPException(status_code=400, detail="非法路径")
+    parts = []
+    for part in raw.split("/"):
+        if part in ("", "."):
+            continue
+        if part == ".." or ":" in part:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        parts.append(part)
+    return "/".join(parts)
+
+
+def _split_webpath(request: Request, webpath: str):
+    """返回 (生效配置, 相对该配置根的 web 路径)。
+
+    先按虚拟目录名做路径段匹配，再对剩余部分做穿越校验；
+    虚拟目录名本身允许包含盘符（如 D:/xxx）。
+    """
+    raw = str(webpath or "").replace("\\", "/").lstrip("/")
+    if "\x00" in raw:
+        raise HTTPException(status_code=400, detail="非法路径")
+    user_config = get_user_config(request.username)
+    virtuals = user_config.get("virtual_paths") or {}
+    for virtual_path, config in sorted(
+            virtuals.items(), key=lambda item: len(str(item[0] or "")), reverse=True):
+        prefix = str(virtual_path or "").replace("\\", "/").strip("/")
+        if not prefix:
+            continue
+        if raw == prefix or raw.startswith(prefix + "/"):
+            rest = raw[len(prefix):].lstrip("/")
+            return config, _safe_webpath(rest)
+    return user_config, _safe_webpath(raw)
+
+
 def get_full_path(request: Request, webpath: str) -> str:
     """
-    获取文件或目录的完整路径，并检查是否在根目录下，防止路径遍历攻击。
-    返回完整路径
+    获取文件或目录的完整路径，并检查是否在对应根目录下，防止路径遍历攻击。
     """
+    config, rest = _split_webpath(request, webpath)
     user_config = get_user_config(request.username)
-    user_dir = user_config["path"]
-
-    if user_config.get("virtual_paths") is not None:
-        for virtual_path, config in user_config["virtual_paths"].items():
-            if webpath.startswith(virtual_path) or webpath.startswith("/" + virtual_path):
-                if not virtual_path.endswith("/"):
-                    virtual_path += "/"
-                real_path = os.path.abspath(os.path.join(config["path"], webpath[len(virtual_path):].lstrip("/")))
-                return real_path
-                
-    full_path = os.path.abspath(os.path.join(user_dir, webpath.lstrip("/")))
-    if full_path.startswith(os.path.abspath(user_dir)):
-        return full_path
-    else:
+    base = os.path.abspath(config.get("path") or user_config["path"])
+    candidate = os.path.abspath(os.path.join(base, *[p for p in rest.split("/") if p]))
+    if not _within(base, candidate):
         raise HTTPException(status_code=403, detail="Forbidden")
+    if not _within(os.path.realpath(base), os.path.realpath(candidate)):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return candidate
 
 def path_is_readonly(request: Request, webpath: str) -> bool:
     """
@@ -92,18 +131,22 @@ def path_is_readonly(request: Request, webpath: str) -> bool:
     """
     return path_attribute(request, webpath,"readonly")
 
-
 def path_attribute(request: Request, webpath: str,math :str,default = False) -> bool:
 
+    try:
+        config, _ = _split_webpath(request, webpath)
+    except HTTPException:
+        return default
     user_config = get_user_config(request.username)
-    ret = user_config.get(math, default)
+    return config.get(math, user_config.get(math, default))
 
-    if user_config.get("virtual_paths") is not None:
-        for virtual_path, config in user_config["virtual_paths"].items():
-            if webpath.startswith(virtual_path):
-                return config.get(math, ret)
-    
-    return ret
+
+def path_has_limit(request: Request, webpath: str, capability: str) -> bool:
+    """配置了 limits 的虚拟目录在服务端校验操作能力；limits 为空表示不允许。"""
+    limits = path_attribute(request, webpath, "limits", None)
+    if limits is None:
+        return True
+    return capability in limits
 
 def get_user_config(username):
     if username is not None:
@@ -306,6 +349,8 @@ async def do_MOVE(request: Request, path: str):
     # 检查源路径是否为只读模式
     if src_readonly:
         raise HTTPException(status_code=405, detail="Method Not Allowed: Source path is read-only")
+    if not path_has_limit(request, path, "delete"):
+        raise HTTPException(status_code=405, detail="源目录不允许删除/移动")
 
     # 从请求头中获取 Destination 字段
     destination = request.headers.get("Destination")
@@ -323,11 +368,21 @@ async def do_MOVE(request: Request, path: str):
     # 检查目标路径是否为只读模式
     if dest_readonly:
         raise HTTPException(status_code=405, detail="Method Not Allowed: Destination path is read-only")
+    if not path_has_limit(request, web_dest_path, "upload"):
+        raise HTTPException(status_code=405, detail="目标目录不允许写入")
 
     if not os.path.exists(src_path):
         raise HTTPException(status_code=404, detail="Not Found")
     if os.path.exists(dest_path) and not overwrite:
         raise HTTPException(status_code=409, detail="Conflict")
+
+    src_drive = os.path.splitdrive(os.path.abspath(src_path))[0].lower()
+    dest_drive = os.path.splitdrive(os.path.abspath(dest_path))[0].lower()
+    if src_drive != dest_drive:
+        await check_write_capacity(
+            request, web_dest_path, dest_path,
+            await asyncio.to_thread(_path_size, src_path), 0,
+        )
 
     try:
         log(5, f"{request.username} move {src_path} to {dest_path}")
@@ -341,6 +396,7 @@ async def do_MOVE(request: Request, path: str):
             shutil.move(src_path, dest_path)
         else:
             shutil.move(src_path, dest_path)
+        invalidate_size_cache()
         return Response(status_code=201 if os.path.isdir(src_path) else 204)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -367,6 +423,9 @@ async def do_COPY(request: Request, path: str):
     # 检查目标路径是否为只读模式
     if dest_readonly:
         raise HTTPException(status_code=405, detail="Method Not Allowed: Destination path is read-only")
+    dest_web = decoded_destination.replace(request.url.scheme + "://" + request.url.netloc + "/", "")
+    if not path_has_limit(request, dest_web, "upload"):
+        raise HTTPException(status_code=405, detail="目标目录不允许写入")
 
     # 从请求头中获取 Overwrite 字段，默认为 T
     overwrite = request.headers.get("Overwrite", "T").upper() == "T"
@@ -374,14 +433,21 @@ async def do_COPY(request: Request, path: str):
         raise HTTPException(status_code=404, detail="Not Found")
     if os.path.exists(dest_path) and not overwrite:
         raise HTTPException(status_code=409, detail="Conflict")
+    replacing = os.path.getsize(dest_path) if os.path.isfile(dest_path) else 0
+    await check_write_capacity(
+        request, dest_web, dest_path,
+        await asyncio.to_thread(_path_size, src_path), replacing,
+    )
     try:
         if os.path.isdir(src_path):
             if os.path.exists(dest_path):
                 shutil.rmtree(dest_path)
             shutil.copytree(src_path, dest_path)
+            invalidate_size_cache()
             return Response(status_code=201)
         else:
             shutil.copy2(src_path, dest_path)
+            invalidate_size_cache()
             return Response(status_code=204)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -406,15 +472,15 @@ def parse_disk_quota(quota_str):
     """
     解析磁盘配额字符串，返回总字节数。
 
-    :param quota_str: 磁盘配额字符串，如 "1GB", "2g", "3MB", "3m"
+    :param quota_str: 磁盘配额字符串，如 "1GB", "2g", "3MB", "3m", "1TB"
     :return: 总字节数，若解析失败则返回 None
     """
     # 使用正则表达式匹配字符串
-    match = re.match(r'^(\d+)([a-zA-Z]*)$', quota_str)
+    match = re.match(r'^(\d+(?:\.\d+)?)([a-zA-Z]*)$', str(quota_str or "").strip())
     if not match:
         return None
 
-    disk_quota = int(match.group(1))
+    disk_quota = float(match.group(1))
     disk_quota_unit = match.group(2).upper()
 
     # 统一单位并转换为字节数
@@ -424,10 +490,82 @@ def parse_disk_quota(quota_str):
         multiplier = 1024 ** 2
     elif disk_quota_unit == 'G' or disk_quota_unit == 'GB':
         multiplier = 1024 ** 3
+    elif disk_quota_unit == 'T' or disk_quota_unit == 'TB':
+        multiplier = 1024 ** 4
     else:
         return None
 
-    return disk_quota * multiplier
+    return int(disk_quota * multiplier)
+
+
+_SIZE_CACHE = {}
+_SIZE_CACHE_TTL = 300
+_DISK_RESERVE = 256 * 1024 * 1024
+
+
+def get_cached_directory_size(directory, ttl=_SIZE_CACHE_TTL):
+    key = os.path.normcase(os.path.abspath(directory))
+    now = time.time()
+    cached = _SIZE_CACHE.get(key)
+    if cached and now - cached[0] <= ttl:
+        return cached[1]
+    size = get_directory_size(directory)
+    _SIZE_CACHE[key] = (now, size)
+    return size
+
+
+def invalidate_size_cache(path=None):
+    if not path:
+        _SIZE_CACHE.clear()
+        return
+    key = os.path.normcase(os.path.abspath(path))
+    for cached in list(_SIZE_CACHE.keys()):
+        if cached == key or cached.startswith(key + os.sep):
+            _SIZE_CACHE.pop(cached, None)
+
+
+def _existing_anchor(path):
+    current = os.path.abspath(path)
+    while not os.path.exists(current):
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return current
+
+
+def _path_size(path):
+    try:
+        if os.path.isdir(path):
+            return get_cached_directory_size(path)
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+async def check_write_capacity(request: Request, webpath: str, real_path: str,
+                               incoming_bytes: int, replacing_bytes: int = 0):
+    """配额 + 磁盘剩余检查，超限抛 507。目录大小扫描放到线程里，避免阻塞事件循环。"""
+    config, _ = _split_webpath(request, webpath)
+    user_config = get_user_config(request.username)
+    root = config.get("path") or user_config.get("path")
+    quota_str = config.get("disk_quota")
+    if not quota_str and config is user_config:
+        quota_str = user_config.get("disk_quota")
+    extra = max(0, int(incoming_bytes or 0) - int(replacing_bytes or 0))
+
+    quota = parse_disk_quota(quota_str) if quota_str else None
+    if quota is not None:
+        used = await asyncio.to_thread(get_cached_directory_size, root)
+        if used + extra > quota:
+            raise HTTPException(status_code=507, detail="超出用户磁盘配额")
+
+    try:
+        free = shutil.disk_usage(_existing_anchor(real_path)).free
+    except OSError:
+        free = None
+    if free is not None and extra > max(0, free - _DISK_RESERVE):
+        raise HTTPException(status_code=507, detail="磁盘剩余空间不足")
 
 class PropfindResponse:
     def __init__(self):
@@ -463,11 +601,13 @@ class PropfindResponse:
 
             user_config = request.user_config;
             if (len(ExternalRequest.findall(".//{DAV:}quota-available-bytes")) > 0):
-                total_size = get_directory_size(resource_path)
+                total_size = await asyncio.to_thread(
+                    get_cached_directory_size, resource_path
+                )
                 # 调用 parse_disk_quota 获取总字节数
                 disk_quota_bytes = parse_disk_quota(user_config.get("disk_quota","1GB"))
                 if disk_quota_bytes is not None:
-                    available_bytes = disk_quota_bytes - total_size
+                    available_bytes = max(0, disk_quota_bytes - total_size)
                 else:
                     available_bytes = 0
                 p1 = ET.Element("{DAV:}quota-available-bytes")
@@ -702,6 +842,8 @@ async def do_MKCOL(request: Request, path: str):
     readonly = path_is_readonly(request, path)
     if readonly:
         raise HTTPException(status_code=405, detail="Method Not Allowed")
+    if not path_has_limit(request, path, "upload"):
+        raise HTTPException(status_code=405, detail="该目录不允许上传")
     if os.path.exists(full_path):
         raise HTTPException(status_code=409, detail="Directory already exists")
     try:
@@ -725,7 +867,10 @@ async def do_PUT(request: Request, path: str):
     # 检查是否为只读模式
     if readonly:
         raise HTTPException(status_code=405, detail="Method Not Allowed")
+    if not path_has_limit(request, path, "upload"):
+        raise HTTPException(status_code=405, detail="该目录不允许上传")
 
+    existing_size = os.path.getsize(full_path) if os.path.isfile(full_path) else 0
     content_range = request.headers.get('Content-Range')
     if content_range:
         # 解析 Content-Range 头
@@ -737,16 +882,23 @@ async def do_PUT(request: Request, path: str):
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid Content-Range header")
 
+        await check_write_capacity(request, path, full_path, total, existing_size)
+
         # 确保文件所在目录存在
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
 
-        
         log(5,f"{request.username} 上传文件 {path}");
         # 以追加模式打开文件
-        with open(full_path, "r+b" if os.path.exists(full_path) else "wb") as f:
-            f.seek(start)
-            async for chunk in request.stream():
-                f.write(chunk)
+        try:
+            with open(full_path, "r+b" if os.path.exists(full_path) else "wb") as f:
+                f.seek(start)
+                async for chunk in request.stream():
+                    f.write(chunk)
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+        invalidate_size_cache()
 
         if end + 1 == total:
             return Response(status_code=200)  # 上传完成
@@ -755,12 +907,38 @@ async def do_PUT(request: Request, path: str):
     else:
         # 确保文件所在目录存在
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        length = request.headers.get("Content-Length")
+        if length:
+            try:
+                await check_write_capacity(request, path, full_path, int(length), existing_size)
+            except ValueError:
+                pass
+        else:
+            await check_write_capacity(request, path, full_path, 0, 0)
+
+        written = 0
+        next_check = 32 * 1024 * 1024
         try:
             with open(full_path, "wb") as f:
                 async for chunk in request.stream():
+                    written += len(chunk)
+                    if written >= next_check:
+                        await check_write_capacity(request, path, full_path, written, 0)
+                        next_check += 32 * 1024 * 1024
                     f.write(chunk)
+            invalidate_size_cache()
             return Response(status_code=201)
+        except HTTPException:
+            try:
+                os.remove(full_path)
+            except OSError:
+                pass
+            raise
         except Exception as e:
+            try:
+                os.remove(full_path)
+            except OSError:
+                pass
             raise HTTPException(status_code=500, detail=str(e))
 
 # 处理 DELETE 请求
@@ -771,11 +949,9 @@ async def do_DELETE(request: Request, path: str):
     """
     await account.verfiy_by_request(request);
     def check_is_virtual_path(path,username):
-        user_config = get_user_config(username)
-        if "virtual_paths" in user_config: 
-            if path.endswith("/"):
-                path = path[:-1]
-            if path in user_config["virtual_paths"]:
+        raw = str(path or "").replace("\\", "/").strip("/")
+        for key in (get_user_config(username).get("virtual_paths") or {}):
+            if raw == str(key or "").replace("\\", "/").strip("/"):
                 return True
         return False
     
@@ -795,6 +971,8 @@ async def do_DELETE(request: Request, path: str):
     # 检查是否为只读模式
     if readonly:
         raise HTTPException(status_code=405, detail="Method Not Allowed")
+    if not path_has_limit(request, path, "delete"):
+        raise HTTPException(status_code=405, detail="该目录不允许删除")
     if not os.path.exists(full_path):
         raise HTTPException(status_code=404, detail="Not Found")
     try:
@@ -804,7 +982,8 @@ async def do_DELETE(request: Request, path: str):
         else:
             os.remove(full_path)
         remove_cache(full_path)
-        
+        invalidate_size_cache()
+
         return Response(status_code=204)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -820,6 +999,10 @@ async def do_PROPPATCH(request: Request, path: str):
     full_path = get_full_path(request, path)
     if not os.path.exists(full_path):
         raise HTTPException(status_code=404, detail="Not Found")
+    if path_is_readonly(request, path):
+        raise HTTPException(status_code=405, detail="Method Not Allowed")
+    if not path_has_limit(request, path, "upload"):
+        raise HTTPException(status_code=405, detail="该目录不允许修改")
 
     try:
         # 解析请求的 XML 数据
@@ -835,12 +1018,19 @@ async def do_PROPPATCH(request: Request, path: str):
             for prop in set_element.findall('.//{DAV:}prop'):
                 displayname = prop.find('{DAV:}displayname')
                 if displayname is not None:
-                    # 这里简单示例，实际可能需要更复杂处理
-                    new_name = displayname.text
+                    new_name = str(displayname.text or "").strip()
+                    if (not new_name or new_name in (".", "..") or len(new_name) > 255
+                            or any(ch in new_name for ch in ("/", "\\", ":", "\x00"))):
+                        raise HTTPException(status_code=400, detail="非法文件名")
                     parent_dir = os.path.dirname(full_path)
-                    new_path = os.path.join(parent_dir, new_name)
+                    new_path = os.path.abspath(os.path.join(parent_dir, new_name))
+                    if os.path.dirname(new_path) != os.path.abspath(parent_dir):
+                        raise HTTPException(status_code=403, detail="Forbidden")
+                    if os.path.exists(new_path) and os.path.abspath(new_path) != os.path.abspath(full_path):
+                        raise HTTPException(status_code=409, detail="目标文件已存在")
                     os.rename(full_path, new_path)
                     full_path = new_path  # 更新当前路径
+                    invalidate_size_cache()
 
         # 构建 WebDAV 标准的 XML 响应
         multistatus = ET.Element('{DAV:}multistatus')

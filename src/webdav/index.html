@@ -100,6 +100,7 @@
         AccountManager.forbidden = ["urlParam","cookie"];
 
         const urlParams = new URLSearchParams(window.location.search);
+        const embed = urlParams.get('embed') === 'launcher';
         let shared = urlParams.get('shared');
         if (shared) {
             try{
@@ -164,18 +165,20 @@
             clientAppInstall.textContent = " 客户端安装以及设置";
             clientAppInstall.style.float = "right";
             clientAppInstall.style.marginLeft = "10px";
-            clientAppInstall.style.color = '#87CEEB'; 
-            clientAppInstall.style.cursor = 'pointer'; 
+            clientAppInstall.style.color = '#87CEEB';
+            clientAppInstall.style.cursor = 'pointer';
             clientAppInstall.addEventListener('click', async () => {
                 UrlModal.open({url : "/client_app_install.html"});
             });
-            bottomStatusBar.appendChild(clientAppInstall);
+            if (!embed) {
+                bottomStatusBar.appendChild(clientAppInstall);
+            }
         }
         // 获取登出按钮并添加点击事件监听器
         const logoutBtn = document.getElementById('logout-btn');
         if (logoutBtn) {
-            if (shared) {
-                logoutBtn.style.display = "none"; 
+            if (shared || embed) {
+                logoutBtn.style.display = "none";
             }
             logoutBtn.addEventListener('click', async () => {
                 await AccountManager.logout();
@@ -219,6 +222,10 @@
         }
 
         // 拖动逻辑
+        if (embed) {
+            bottomStatusBar.style.display = "none";
+            document.querySelector('.main-content').style.height = "97vh";
+        }
         const sidebar = document.getElementById('sidebar-browers');
         const resizer = document.getElementById('resizer');
         let isResizing = false;

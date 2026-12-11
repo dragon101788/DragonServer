@@ -14,6 +14,8 @@ import Resource
 DEFAULT_CONFIG = {
     "cli_path": "",
     "model": "",
+    "effort": "",
+    "image_blocks": True,
     "workspace_dir": "workspace",
     "data_dir": "workspace/.agent",
     "db_path": "log/agent/audit.db",
@@ -111,6 +113,12 @@ class AgentConfig:
         roots = self.user_roots(username)
         return roots[0][1] if roots else self.project_root
 
+    def agent_uploads_dir(self, username):
+        """聊天附件目录：用户 WebDAV 主目录下的 agent-uploads/。"""
+        path = os.path.join(self.user_home(username), "agent-uploads")
+        os.makedirs(path, exist_ok=True)
+        return os.path.normpath(path)
+
     def user_db_path(self, username):
         """每个用户的历史对话数据库，放在 account/<用户名>/ 下，与 profile.json 同级。"""
         name = str(username or "")
@@ -190,6 +198,15 @@ class AgentConfig:
     @property
     def model(self):
         return (self.cfg.get("model") or "").strip() or None
+
+    @property
+    def effort(self):
+        value = (self.cfg.get("effort") or "").strip().lower()
+        return value if value in ("low", "medium", "high", "xhigh", "max") else None
+
+    @property
+    def image_blocks(self):
+        return bool(self.cfg.get("image_blocks", True))
 
     @property
     def reserved_ports(self):

@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS conversations(
     cli_session_id TEXT,
     cwd TEXT,
     model TEXT,
+    effort TEXT,
+    max_turns INTEGER,
     total_cost_usd REAL DEFAULT 0,
     last_error TEXT
 );
@@ -108,9 +110,43 @@ CREATE TABLE IF NOT EXISTS service_events(
 );
 
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+
+CREATE TABLE IF NOT EXISTS incidents(
+    id TEXT PRIMARY KEY,
+    service TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    severity TEXT,
+    status TEXT NOT NULL,
+    summary TEXT,
+    details_json TEXT,
+    log_excerpt TEXT,
+    analysis_json TEXT,
+    analysis_status TEXT,
+    occurrences INTEGER DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    recovered_at INTEGER,
+    notified_at INTEGER,
+    notify_error TEXT,
+    decision TEXT,
+    decided_at INTEGER,
+    decided_by TEXT,
+    decision_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_incidents_service ON incidents(service, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS incident_events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    detail_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_incident_events ON incident_events(incident_id, id);
 """
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 
 def _dumps(value):
@@ -139,12 +175,37 @@ class AgentStorage:
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(SCHEMA)
+            self._migrate_schema()
             self._conn.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
             )
             self._conn.commit()
             self._recover_interrupted()
+
+    def _migrate_schema(self):
+        """旧库补列：CREATE TABLE IF NOT EXISTS 不会自动新增字段。"""
+        columns = {row["name"] for row in self._conn.execute(
+            "PRAGMA table_info(conversations)"
+        )}
+        for name, ddl in (("effort", "TEXT"), ("max_turns", "INTEGER")):
+            if name not in columns:
+                self._conn.execute(
+                    f"ALTER TABLE conversations ADD COLUMN {name} {ddl}"
+                )
+        self._conn.commit()
+
+    def _common_columns(self, table):
+        """当前库与 legacy 库的同名列，避免 SELECT * 因新增列而错位。"""
+        local = [row[1] for row in self._conn.execute(f"PRAGMA table_info({table})")]
+        try:
+            legacy = [row[1] for row in self._conn.execute(
+                f"PRAGMA legacy.table_info({table})"
+            )]
+        except sqlite3.Error:
+            return []
+        legacy_set = set(legacy)
+        return [name for name in local if name in legacy_set]
 
     def close(self):
         with self._lock:
@@ -181,19 +242,27 @@ class AgentStorage:
             try:
                 self._conn.execute("ATTACH DATABASE ? AS legacy", (central_path,))
                 self._conn.execute("BEGIN")
-                self._conn.execute(
-                    "INSERT OR IGNORE INTO conversations "
-                    "SELECT * FROM legacy.conversations WHERE username=?",
-                    (username,),
-                )
+                conv_cols = self._common_columns("conversations")
+                if conv_cols:
+                    column_list = ", ".join(conv_cols)
+                    self._conn.execute(
+                        f"INSERT OR IGNORE INTO conversations({column_list}) "
+                        f"SELECT {column_list} FROM legacy.conversations WHERE username=?",
+                        (username,),
+                    )
                 ids = [r[0] for r in self._conn.execute(
                     "SELECT id FROM legacy.conversations WHERE username=?", (username,)
                 )]
                 for table in ("messages", "tool_calls", "approvals", "approval_rules"):
+                    columns = self._common_columns(table)
+                    if not columns:
+                        continue
+                    column_list = ", ".join(columns)
                     for conversation_id in ids:
                         self._conn.execute(
-                            f"INSERT OR IGNORE INTO {table} "
-                            f"SELECT * FROM legacy.{table} WHERE conversation_id=?",
+                            f"INSERT OR IGNORE INTO {table}({column_list}) "
+                            f"SELECT {column_list} FROM legacy.{table} "
+                            f"WHERE conversation_id=?",
                             (conversation_id,),
                         )
                 self._conn.execute(
@@ -212,14 +281,16 @@ class AgentStorage:
                     pass
 
     # ---------- conversations ----------
-    def create_conversation(self, username, title="", cwd=None, model=None):
+    def create_conversation(self, username, title="", cwd=None, model=None,
+                            effort=None, max_turns=None):
         conv_id = uuid.uuid4().hex[:12]
         ts = now_ms()
         with self._lock:
             self._conn.execute(
-                "INSERT INTO conversations(id, username, title, created_at, updated_at, cwd, model) "
-                "VALUES(?,?,?,?,?,?,?)",
-                (conv_id, username, title or "新对话", ts, ts, cwd, model),
+                "INSERT INTO conversations(id, username, title, created_at, updated_at, "
+                "cwd, model, effort, max_turns) VALUES(?,?,?,?,?,?,?,?,?)",
+                (conv_id, username, title or "新对话", ts, ts, cwd, model,
+                 effort, max_turns),
             )
             self._conn.commit()
         return self.get_conversation(conv_id)
@@ -247,8 +318,8 @@ class AgentStorage:
 
     def update_conversation(self, conversation_id, **fields):
         allowed = {
-            "title", "archived", "cli_session_id", "cwd", "model",
-            "total_cost_usd", "last_error", "updated_at",
+            "title", "archived", "cli_session_id", "cwd", "model", "effort",
+            "max_turns", "total_cost_usd", "last_error", "updated_at",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:
@@ -440,6 +511,170 @@ class AgentStorage:
                 (tool_name, matcher, conversation_id),
             ).fetchone()
         return row["decision"] if row else None
+
+    # ---------- incidents ----------
+    INCIDENT_LIST_COLUMNS = (
+        "id, service, kind, severity, status, summary, analysis_status, "
+        "occurrences, created_at, updated_at, recovered_at, notified_at, "
+        "notify_error, decision, decided_at, decided_by"
+    )
+
+    @staticmethod
+    def _incident_row(row):
+        if row is None:
+            return None
+        data = dict(row)
+        data["details"] = _loads(data.pop("details_json", None), {})
+        data["analysis"] = _loads(data.pop("analysis_json", None), None)
+        return data
+
+    def create_incident(self, service, kind, details=None, log_excerpt="",
+                        status="analyzing", summary="", analysis_status=None):
+        incident_id = uuid.uuid4().hex[:12]
+        ts = now_ms()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO incidents(id, service, kind, status, summary, details_json, "
+                "log_excerpt, analysis_status, occurrences, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (incident_id, service, kind, status, summary or "",
+                 _dumps(details or {}), log_excerpt or "", analysis_status,
+                 1, ts, ts),
+            )
+            self._conn.commit()
+        return self.get_incident(incident_id)
+
+    def get_incident(self, incident_id):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM incidents WHERE id=?", (incident_id,)
+            ).fetchone()
+        return self._incident_row(row)
+
+    def list_incidents(self, limit=50, status=None):
+        sql = f"SELECT {self.INCIDENT_LIST_COLUMNS} FROM incidents"
+        params = []
+        if status == "open":
+            sql += " WHERE status NOT IN ('resolved', 'ignored')"
+        elif status and status != "all":
+            sql += " WHERE status=?"
+            params.append(status)
+        sql += " ORDER BY created_at DESC LIMIT ?"
+        params.append(max(1, min(int(limit or 50), 500)))
+        with self._lock:
+            rows = self._conn.execute(sql, tuple(params)).fetchall()
+        return [dict(r) for r in rows]
+
+    def find_open_incident(self, service, reopen_window_sec=900):
+        cutoff = now_ms() - max(0, int(reopen_window_sec or 0)) * 1000
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM incidents WHERE service=? AND ("
+                "status IN ('analyzing', 'awaiting_decision', 'resolving') "
+                "OR (status='recovered' AND updated_at >= ?)"
+                ") ORDER BY created_at DESC LIMIT 1",
+                (service, cutoff),
+            ).fetchone()
+        return self._incident_row(row)
+
+    def update_incident(self, incident_id, **fields):
+        allowed = {
+            "kind", "severity", "status", "summary", "log_excerpt",
+            "analysis_status", "occurrences", "recovered_at", "notified_at",
+            "notify_error", "decision", "decided_at", "decided_by",
+            "decision_note", "updated_at",
+        }
+        updates = {}
+        for key, value in fields.items():
+            if key == "details":
+                updates["details_json"] = _dumps(value or {})
+            elif key == "analysis":
+                updates["analysis_json"] = _dumps(value) if value is not None else None
+            elif key in allowed:
+                updates[key] = value
+        if not updates:
+            return
+        updates.setdefault("updated_at", now_ms())
+        columns = ", ".join(f"{key}=?" for key in updates)
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE incidents SET {columns} WHERE id=?",
+                (*updates.values(), incident_id),
+            )
+            self._conn.commit()
+
+    def begin_resolution(self, incident_id):
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE incidents SET status='resolving', updated_at=? "
+                "WHERE id=? AND status IN ('analyzing', 'awaiting_decision', 'recovered')",
+                (now_ms(), incident_id),
+            )
+            self._conn.commit()
+        return cursor.rowcount == 1
+
+    def add_incident_event(self, incident_id, kind, detail=None):
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO incident_events(incident_id, ts, kind, detail_json) "
+                "VALUES(?,?,?,?)",
+                (incident_id, now_ms(), kind, _dumps(detail or {})),
+            )
+            self._conn.commit()
+
+    def last_notified_at(self, service):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MAX(notified_at) AS ts FROM incidents WHERE service=?",
+                (service,),
+            ).fetchone()
+        return int(row["ts"] or 0) if row else 0
+
+    def count_notified_since(self, since_ms):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS n FROM incidents WHERE notified_at IS NOT NULL "
+                "AND notified_at >= ?",
+                (int(since_ms),),
+            ).fetchone()
+        return int(row["n"] or 0) if row else 0
+
+    def recover_interrupted_incidents(self):
+        ts = now_ms()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE incidents SET status='awaiting_decision', "
+                "analysis_status='interrupted', updated_at=? WHERE status='analyzing'",
+                (ts,),
+            )
+            self._conn.execute(
+                "UPDATE incidents SET status='awaiting_decision', updated_at=? "
+                "WHERE status='resolving'",
+                (ts,),
+            )
+            self._conn.commit()
+
+    def prune_incidents(self, retention_days=90):
+        cutoff = now_ms() - max(0, int(retention_days or 0)) * 86400 * 1000
+        with self._lock:
+            ids = [
+                row["id"] for row in self._conn.execute(
+                    "SELECT id FROM incidents WHERE "
+                    "(status IN ('resolved', 'ignored', 'recovered') AND updated_at < ?)",
+                    (cutoff,),
+                )
+            ]
+            for incident_id in ids:
+                self._conn.execute(
+                    "DELETE FROM incident_events WHERE incident_id=?", (incident_id,)
+                )
+            self._conn.execute(
+                "DELETE FROM incidents WHERE status IN ('resolved', 'ignored', 'recovered') "
+                "AND updated_at < ?",
+                (cutoff,),
+            )
+            self._conn.commit()
+        return len(ids)
 
     # ---------- audit ----------
     def audit(self, action, username=None, conversation_id=None, target=None,

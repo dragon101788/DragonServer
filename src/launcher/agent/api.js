@@ -61,10 +61,24 @@ export const AgentAPI = {
     history: (id) => get(`/api/agent/conversations/${id}/history`),
     rename: (id, title) => post(`/api/agent/conversations/${id}/rename`, { title }),
     remove: (id) => post(`/api/agent/conversations/${id}/delete`, {}),
+    updateConversationSettings: (id, body) => post(`/api/agent/conversations/${id}/settings`, body),
+    compact: (id) => post(`/api/agent/conversations/${id}/compact`, {}),
+    agentUpload: (file) => upload('/api/agent/uploads', file),
+    agentFileUrl: (storedName, download = false) =>
+        `/api/agent/uploads/${encodeURIComponent(storedName)}${download ? '?download=1' : ''}`,
     services: () => get('/api/services'),
     serviceAction: (name, action) => post(`/api/services/${encodeURIComponent(name)}/action`, { action }),
     serviceLogs: (name, lines = 200) => get(`/api/services/${encodeURIComponent(name)}/logs?lines=${lines}`),
     updateProgram: (name, body) => post(`/api/programs/update/${encodeURIComponent(name)}`, body),
+    incidents: (status = 'all', limit = 50) =>
+        get(`/api/agent/incidents?status=${encodeURIComponent(status)}&limit=${limit}`),
+    incident: (id) => get(`/api/agent/incidents/${encodeURIComponent(id)}`),
+    decideIncident: (id, action, note = '') =>
+        post(`/api/agent/incidents/${encodeURIComponent(id)}/decision`, { action, note }),
+    reanalyzeIncident: (id) =>
+        post(`/api/agent/incidents/${encodeURIComponent(id)}/reanalyze`, {}),
+    notificationStatus: () => get('/api/agent/notifications/status'),
+    testNotification: () => post('/api/agent/notifications/test', {}),
     workspaceUpload: (file) => upload('/api/workspace/upload', file),
     workspaceHost: (body) => post('/api/workspace/host', body),
     workspaceInstall: (slug) => post(`/api/workspace/${encodeURIComponent(slug)}/install`, {}),

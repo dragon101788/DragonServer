@@ -68,6 +68,10 @@
                 <div class="px-4 pt-2 pb-1 shrink-0 text-[11px] uppercase tracking-wide text-slate-500 flex items-center justify-between">
                     <span>已托管任务</span><span id="service-count" class="text-slate-600"></span>
                 </div>
+                <button id="incidents-btn" class="incident-entry" type="button">
+                    <span><i class="fa fa-shield-halved"></i> AI 任务管理器</span>
+                    <span id="incident-badge" class="hidden"></span>
+                </button>
                 <div id="service-list" class="flex-1 min-h-0 min-w-0 overflow-y-auto scroll-thin px-2 pb-3 space-y-0.5"></div>
             </section>
         </div>
@@ -76,10 +80,16 @@
             <div class="flex items-center gap-2">
                 <span id="status-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
                 <span id="status-text" class="text-slate-300">连接中…</span>
-                <button id="settings-btn" title="设置"
-                    class="ml-auto w-7 h-7 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200">
-                    <i class="fa fa-gear"></i>
-                </button>
+                <div class="ml-auto flex items-center gap-1">
+                    <button id="files-btn" title="我的文件"
+                        class="w-7 h-7 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200">
+                        <i class="fa fa-folder-open"></i>
+                    </button>
+                    <button id="settings-btn" title="设置"
+                        class="w-7 h-7 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200">
+                        <i class="fa fa-gear"></i>
+                    </button>
+                </div>
             </div>
             <div id="agent-meta" class="text-slate-500 truncate mt-1.5"></div>
             <div class="text-slate-600 truncate" id="agent-user"></div>
@@ -91,15 +101,60 @@
 
     <!-- 聊天主区 -->
     <main class="flex-1 flex flex-col min-w-0 bg-white">
-        <header class="h-14 shrink-0 border-b border-gray-200 flex items-center px-4 gap-3">
+        <header class="h-14 shrink-0 border-b border-gray-200 flex items-center px-4 gap-3 relative">
             <div class="flex-1 min-w-0">
                 <div id="chat-title" class="font-semibold truncate">新对话</div>
                 <div id="chat-subtitle" class="text-xs text-gray-400 truncate"></div>
             </div>
+            <button id="context-chip" class="hidden context-chip" title="上下文用量"></button>
+            <button id="compact-btn" class="icon-btn" title="压缩上下文">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                    stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 4.5v15" stroke-dasharray="2 3" opacity="0.5"></path>
+                    <path d="M3 12h6"></path>
+                    <path d="m6.5 8.5 3.5 3.5-3.5 3.5"></path>
+                    <path d="M21 12h-6"></path>
+                    <path d="m17.5 8.5-3.5 3.5 3.5 3.5"></path>
+                </svg>
+            </button>
+            <button id="conv-settings-btn" class="icon-btn" title="对话设置">
+                <i class="fa fa-sliders"></i>
+            </button>
             <button id="cancel-btn"
                 class="hidden items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-50 text-danger hover:bg-red-100 text-sm">
                 <i class="fa fa-stop"></i> 停止
             </button>
+
+            <div id="conv-settings-popover" class="hidden conv-popover">
+                <div class="flex items-center justify-between mb-3">
+                    <div class="font-semibold text-sm text-gray-700">对话设置</div>
+                    <button id="conv-settings-close" class="text-gray-400 hover:text-gray-600">
+                        <i class="fa fa-xmark"></i>
+                    </button>
+                </div>
+                <label class="block text-xs text-gray-500 mb-2">推理深度
+                    <select id="conv-effort"
+                        class="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm bg-white focus:outline-none focus:border-primary/60">
+                        <option value="">默认（全局）</option>
+                        <option value="low">低</option>
+                        <option value="medium">中</option>
+                        <option value="high">高</option>
+                        <option value="xhigh">极高</option>
+                        <option value="max">最高</option>
+                    </select>
+                </label>
+                <label class="block text-xs text-gray-500 mb-2">模型
+                    <input id="conv-model" type="text" placeholder="留空使用全局默认"
+                        class="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:border-primary/60">
+                </label>
+                <label class="block text-xs text-gray-500 mb-2">最大轮数
+                    <input id="conv-max-turns" type="number" min="1" max="500" placeholder="默认 30"
+                        class="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:border-primary/60">
+                </label>
+                <button id="conv-settings-save"
+                    class="w-full py-1.5 rounded-md bg-primary text-white hover:bg-blue-600 text-sm">保存</button>
+                <div id="conv-settings-hint" class="text-[11px] text-gray-400 mt-2">修改后下一条消息生效</div>
+            </div>
         </header>
 
         <div id="message-scroll" class="flex-1 overflow-y-auto scroll-thin">
@@ -121,7 +176,12 @@
 
         <div class="shrink-0 border-t border-gray-200 bg-white px-4 py-3">
             <div class="max-w-4xl mx-auto">
+                <div id="attachment-strip" class="hidden attachment-strip"></div>
                 <div class="flex items-end gap-2 rounded-xl border border-gray-200 focus-within:border-primary/40 bg-white p-2 shadow-sm">
+                    <button id="attach-btn" class="icon-btn shrink-0" title="添加图片或文件">
+                        <i class="fa fa-paperclip"></i>
+                    </button>
+                    <input id="file-input" type="file" multiple class="hidden">
                     <textarea id="composer" rows="1" placeholder="描述你想让 AI 做的事，例如：把 workspace 里的项目托管到 9000 端口"
                         class="flex-1 resize-none px-2 py-1.5 text-sm max-h-40 focus:outline-none bg-transparent"></textarea>
                     <button id="send-btn"
@@ -312,6 +372,53 @@
                 <div class="text-[11px] text-gray-400">WebDAV 路径/配额/虚拟目录仍在 8800 的“系统设置 → 用户配置”中编辑。</div>
             </div>
         </div>
+    </div>
+</div>
+
+<div id="drop-overlay" class="hidden drop-overlay">
+    <div class="drop-overlay-box"><i class="fa fa-cloud-arrow-up mr-2"></i>松开以添加附件</div>
+</div>
+
+<div id="incidents-modal" class="hidden fixed inset-0 z-40 bg-black/40 p-4">
+    <div class="bg-white rounded-xl w-full h-full flex flex-col overflow-hidden shadow-2xl">
+        <div class="h-12 shrink-0 flex items-center gap-3 px-4 border-b border-gray-200 bg-gray-50">
+            <div class="font-semibold text-gray-700"><i class="fa fa-shield-halved text-primary mr-2"></i>AI 任务管理器</div>
+            <div id="incident-email-status" class="text-[11px] text-gray-400"></div>
+            <button id="incident-test-email"
+                class="ml-auto px-3 py-1.5 rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100 text-sm">测试邮件</button>
+            <button id="incidents-close"
+                class="px-3 py-1.5 rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100 text-sm">关闭</button>
+        </div>
+        <div class="flex flex-1 min-h-0">
+            <div class="w-80 shrink-0 border-r border-gray-200 flex flex-col bg-gray-50/50">
+                <div class="p-3 flex items-center gap-2 border-b border-gray-200">
+                    <select id="incident-filter"
+                        class="flex-1 rounded-md border border-gray-300 px-2 py-1.5 text-sm bg-white focus:outline-none">
+                        <option value="open">未决事件</option>
+                        <option value="all">全部事件</option>
+                    </select>
+                    <button id="incident-refresh" title="刷新"
+                        class="w-8 h-8 rounded-md border border-gray-300 text-gray-500 hover:bg-gray-100">
+                        <i class="fa fa-rotate"></i>
+                    </button>
+                </div>
+                <div id="incident-list" class="flex-1 overflow-y-auto scroll-thin p-2 space-y-1"></div>
+            </div>
+            <div id="incident-detail" class="flex-1 min-w-0 overflow-y-auto scroll-thin p-5">
+                <div class="text-sm text-gray-400">选择左侧事件查看详情</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="files-modal" class="hidden fixed inset-0 z-40 bg-black/40 p-4">
+    <div class="bg-white rounded-xl w-full h-full flex flex-col overflow-hidden shadow-2xl">
+        <div class="h-12 shrink-0 flex items-center px-4 border-b border-gray-200 bg-gray-50">
+            <div class="font-semibold text-gray-700"><i class="fa fa-folder-open text-primary mr-2"></i>我的文件</div>
+            <button id="files-close"
+                class="ml-auto px-3 py-1.5 rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100 text-sm">关闭</button>
+        </div>
+        <iframe id="files-frame" class="w-full flex-1 border-0 bg-white" src="about:blank"></iframe>
     </div>
 </div>
 

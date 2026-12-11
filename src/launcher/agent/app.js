@@ -12,8 +12,18 @@ const state = {
     services: [],
     currentId: null,
     currentTitle: '新对话',
+    currentConv: null,
     busy: false,
     pendingFirstMessage: null,
+    composerAttachments: [],
+    contextUsage: null,
+    defaults: { effort: '', maxTurns: 30 },
+    incidents: [],
+    activeIncidentId: null,
+    activeIncident: null,
+    incidentFilter: 'open',
+    incidentBusy: false,
+    notificationStatus: null,
     blocks: new Map(),
     seenMessages: new Set(),
     tools: new Map(),
@@ -39,6 +49,14 @@ function cacheDom() {
         'service-list', 'service-count', 'status-dot', 'status-text', 'agent-meta',
         'agent-user', 'chat-title', 'chat-subtitle', 'cancel-btn', 'message-scroll',
         'message-list', 'empty-state', 'composer', 'send-btn', 'composer-hint',
+        'context-chip', 'compact-btn', 'conv-settings-btn', 'conv-settings-popover',
+        'conv-settings-close', 'conv-effort', 'conv-model', 'conv-max-turns',
+        'conv-settings-save', 'conv-settings-hint',
+        'attach-btn', 'file-input', 'attachment-strip', 'drop-overlay',
+        'files-btn', 'files-modal', 'files-close', 'files-frame',
+        'incidents-btn', 'incident-badge', 'incidents-modal', 'incidents-close',
+        'incident-filter', 'incident-refresh', 'incident-list', 'incident-detail',
+        'incident-email-status', 'incident-test-email',
         'service-panel', 'svc-dot', 'svc-title', 'svc-close', 'svc-edit', 'svc-start', 'svc-stop',
         'svc-restart', 'svc-status', 'svc-kind', 'svc-port', 'svc-url', 'svc-path',
         'svc-logs', 'svc-log-refresh',
@@ -75,6 +93,7 @@ async function boot() {
     socket.connect();
 
     await Promise.all([loadConversations(), loadServices(), loadHealth()]);
+    if (state.isSuperadmin === true) loadIncidents();
     setStatus('idle', '待命');
     dom['composer'].focus();
 }
@@ -92,6 +111,10 @@ function updateAgentMeta(info) {
         state.isSuperadmin = info.is_superadmin;
         applyRolePermissions();
     }
+    state.defaults = {
+        effort: info.default_effort || '',
+        maxTurns: info.default_max_turns || 30,
+    };
     const parts = [];
     if (info.cli_version) parts.push(info.cli_version.replace('Claude Code', 'CC').trim());
     if (info.model) parts.push(info.model);
@@ -149,6 +172,7 @@ function onSocketEvent({ tag, body }) {
             setStatus(state.busy ? 'thinking' : 'idle');
             if (state.currentId) socket.send('agent_load_history', { conversation_id: state.currentId });
             loadServices();
+            if (state.isSuperadmin === true) loadIncidents();
             break;
         case 'socket_close':
             state.socketOpen = false;
@@ -172,9 +196,11 @@ function onSocketEvent({ tag, body }) {
                 dom['message-list'].innerHTML = '';
                 dom['empty-state'].classList.remove('hidden');
                 if (state.pendingFirstMessage) {
-                    const text = state.pendingFirstMessage;
+                    const draft = state.pendingFirstMessage;
                     state.pendingFirstMessage = null;
-                    sendToConversation(text);
+                    sendToConversation(typeof draft === 'string'
+                        ? { text: draft, attachments: [] }
+                        : draft);
                 }
             }
             break;
@@ -228,6 +254,16 @@ function onSocketEvent({ tag, body }) {
         case 'agent_error':
             onAgentError(body);
             break;
+        case 'agent_context_usage':
+            renderContextUsage(body);
+            break;
+        case 'agent_incident_created':
+            upsertIncident(body);
+            toast(`服务异常：${body.service || ''}，已生成 AI 分析任务`, 'warning');
+            break;
+        case 'agent_incident_updated':
+            upsertIncident(body);
+            break;
         case 'service_updated':
             loadServices();
             if (state.activeService) refreshServicePanel(state.activeService);
@@ -265,8 +301,12 @@ function upsertConversation(conv) {
     state.conversations.sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
     renderConversations();
     if (state.currentId === conv.id) {
+        state.currentConv = { ...(state.currentConv || {}), ...conv };
         state.currentTitle = conv.title || '新对话';
         dom['chat-title'].textContent = state.currentTitle;
+        if (dom['conv-settings-popover'] && !dom['conv-settings-popover'].classList.contains('hidden')) {
+            fillConvSettings();
+        }
     }
 }
 
@@ -304,6 +344,7 @@ function openConversation(conv) {
 function selectConversation(conv, { load = true } = {}) {
     if (load) clearChat();
     state.currentId = conv.id;
+    state.currentConv = conv;
     state.currentTitle = conv.title || '新对话';
     dom['chat-title'].textContent = state.currentTitle;
     dom['chat-subtitle'].textContent = conv.updated_at ? `更新于 ${fmtTime(conv.updated_at)}` : '';
@@ -315,6 +356,7 @@ function selectConversation(conv, { load = true } = {}) {
 
 function clearChat() {
     state.currentId = null;
+    state.currentConv = null;
     state.blocks.clear();
     state.seenMessages.clear();
     state.tools.clear();
@@ -322,6 +364,9 @@ function clearChat() {
     state.approvalByTool.clear();
     state.busy = false;
     setBusy(false);
+    clearComposerAttachments();
+    renderContextUsage(null);
+    if (dom['conv-settings-popover']) dom['conv-settings-popover'].classList.add('hidden');
     dom['message-list'].innerHTML = '';
     dom['empty-state'].classList.remove('hidden');
     dom['chat-title'].textContent = '新对话';
@@ -343,9 +388,11 @@ function renderHistory(data) {
     clearChat();
     const conv = data.conversation || {};
     state.currentId = conv.id;
+    state.currentConv = conv;
     state.currentTitle = conv.title || '新对话';
     dom['chat-title'].textContent = state.currentTitle;
     dom['chat-subtitle'].textContent = conv.updated_at ? `更新于 ${fmtTime(conv.updated_at)}` : '';
+    renderContextUsage(data.context_usage || null);
     renderConversations();
 
     const items = [];
@@ -387,8 +434,12 @@ function renderHistory(data) {
 function renderPersistedMessage(message) {
     if (state.seenMessages.has(message.id)) return;
     const content = message.content || {};
-    if (message.role === 'user') {
-        appendUserMessage(message.id, content.text || '');
+    if (message.role === 'system') {
+        appendNotice(message.id, content.text || '');
+    } else if (message.kind === 'command') {
+        appendCommandChip(message.id, content.text || '');
+    } else if (message.role === 'user') {
+        appendUserMessage(message.id, content.text || '', content.attachments || []);
     } else if (message.kind === 'text') {
         appendAssistantMessage(message.id, content.text || '');
     } else if (message.kind === 'thinking') {
@@ -442,14 +493,85 @@ function messageBox(role) {
     return row;
 }
 
-function appendUserMessage(id, text) {
+function appendUserMessage(id, text, attachments = []) {
     if (state.seenMessages.has(id)) return;
     state.seenMessages.add(id);
     const row = messageBox('user');
     const bubble = document.createElement('div');
     bubble.className = 'msg-user';
-    bubble.textContent = text;
+    if (!text) bubble.classList.add('attachments-only');
+
+    if (text) {
+        const textEl = document.createElement('div');
+        textEl.className = 'msg-text';
+        textEl.textContent = text;
+        bubble.appendChild(textEl);
+    }
+
+    if (attachments && attachments.length) {
+        const box = document.createElement('div');
+        box.className = 'msg-attachments';
+        for (const item of attachments) {
+            if (!item || !item.stored_name) continue;
+            if (item.kind === 'image') {
+                const img = document.createElement('img');
+                img.src = AgentAPI.agentFileUrl(item.stored_name);
+                img.alt = item.name || '图片';
+                img.title = item.name || '';
+                img.loading = 'lazy';
+                img.addEventListener('click', () => {
+                    window.open(img.src, '_blank', 'noopener');
+                });
+                img.addEventListener('error', () => {
+                    img.remove();
+                    const miss = document.createElement('span');
+                    miss.className = 'attachment-missing';
+                    miss.textContent = `${item.name || '图片'}（文件已删除）`;
+                    box.appendChild(miss);
+                });
+                box.appendChild(img);
+            } else {
+                const link = document.createElement('a');
+                link.className = 'msg-file';
+                link.href = AgentAPI.agentFileUrl(item.stored_name, true);
+                link.title = item.name || '';
+                const icon = document.createElement('i');
+                icon.className = 'fa fa-file-arrow-down';
+                const name = document.createElement('span');
+                name.className = 'name';
+                name.textContent = item.name || item.stored_name;
+                link.append(icon, name);
+                box.appendChild(link);
+            }
+        }
+        if (box.childNodes.length) bubble.appendChild(box);
+    }
+
     row.appendChild(bubble);
+    dom['message-list'].appendChild(row);
+    dom['empty-state'].classList.add('hidden');
+    scrollToBottom();
+}
+
+function appendNotice(id, text) {
+    if (state.seenMessages.has(id)) return;
+    state.seenMessages.add(id);
+    const row = document.createElement('div');
+    row.className = 'notice-card';
+    row.textContent = text || '';
+    dom['message-list'].appendChild(row);
+    dom['empty-state'].classList.add('hidden');
+    scrollToBottom();
+}
+
+function appendCommandChip(id, text) {
+    if (state.seenMessages.has(id)) return;
+    state.seenMessages.add(id);
+    const row = document.createElement('div');
+    row.className = 'msg-command';
+    const chip = document.createElement('span');
+    chip.textContent = text === '/compact' ? '压缩上下文' : (text || '');
+    row.appendChild(chip);
     dom['message-list'].appendChild(row);
     dom['empty-state'].classList.add('hidden');
     scrollToBottom();
@@ -486,8 +608,11 @@ function onMessage(message) {
     if (!message || !message.id) return;
     if (state.seenMessages.has(message.id)) return;
     const content = message.content || {};
-    if (message.role === 'user') appendUserMessage(message.id, content.text || '');
-    else if (message.kind === 'text') appendAssistantMessage(message.id, content.text || '');
+    if (message.role === 'system') appendNotice(message.id, content.text || '');
+    else if (message.kind === 'command') appendCommandChip(message.id, content.text || '');
+    else if (message.role === 'user') {
+        appendUserMessage(message.id, content.text || '', content.attachments || []);
+    } else if (message.kind === 'text') appendAssistantMessage(message.id, content.text || '');
     else if (message.kind === 'thinking') appendThinkingMessage(message.id, content.text || '');
 }
 
@@ -627,6 +752,10 @@ function setBusy(busy) {
     dom['cancel-btn'].classList.toggle('hidden', !busy);
     dom['cancel-btn'].classList.toggle('flex', busy);
     dom['send-btn'].disabled = busy;
+    if (dom['attach-btn']) dom['attach-btn'].disabled = busy;
+    if (dom['compact-btn']) dom['compact-btn'].disabled = busy;
+    if (dom['conv-settings-btn']) dom['conv-settings-btn'].disabled = busy;
+    if (dom['conv-settings-save']) dom['conv-settings-save'].disabled = busy;
     dom['composer-hint'].textContent = busy ? 'AI 正在执行…' : '';
 }
 
@@ -1144,6 +1273,10 @@ async function deleteSelectedUser() {
 }
 
 /* ---------------- composer ---------------- */
+const MAX_CHAT_FILE = 50 * 1024 * 1024;
+const MAX_CHAT_ATTACHMENTS = 10;
+let attachmentSeq = 0;
+
 function autoGrow() {
     const el = dom['composer'];
     el.style.height = 'auto';
@@ -1152,25 +1285,677 @@ function autoGrow() {
 
 function sendCurrent() {
     const text = dom['composer'].value.trim();
-    if (!text) return;
+    const items = state.composerAttachments;
+    if (!text && items.length === 0) return;
     if (state.busy) {
         toast('AI 正在执行，请等待或点击停止', 'warning');
         return;
     }
+    if (items.some((item) => item.status === 'uploading')) {
+        toast('附件仍在上传中，请稍候', 'warning');
+        return;
+    }
+    if (items.some((item) => item.status === 'error')) {
+        toast('有附件上传失败，请删除后重试', 'warning');
+        return;
+    }
+    if (!items.length && text === '/compact') {
+        dom['composer'].value = '';
+        autoGrow();
+        compactConversation();
+        return;
+    }
+
+    const draft = {
+        text,
+        attachments: items
+            .filter((item) => item.status === 'ready' && item.stored_name)
+            .map((item) => ({ stored_name: item.stored_name, name: item.name })),
+    };
     dom['composer'].value = '';
     autoGrow();
+    clearComposerAttachments();
+
     if (!state.currentId) {
-        state.pendingFirstMessage = text;
+        state.pendingFirstMessage = draft;
         socket.send('agent_new_conversation', {});
         return;
     }
-    sendToConversation(text);
+    sendToConversation(draft);
 }
 
-function sendToConversation(text) {
-    socket.send('agent_send', { conversation_id: state.currentId, text });
+function sendToConversation(draft) {
+    socket.send('agent_send', {
+        conversation_id: state.currentId,
+        text: draft.text || '',
+        attachments: draft.attachments || [],
+    });
     state.busy = true;
     setBusy(true);
+}
+
+function formatBytes(size) {
+    const value = Number(size) || 0;
+    if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)}MB`;
+    if (value >= 1024) return `${(value / 1024).toFixed(0)}KB`;
+    return `${value}B`;
+}
+
+function uploadFiles(fileList) {
+    const files = Array.from(fileList || []).filter((file) => file && file.size > 0);
+    if (!files.length) return;
+    if (state.composerAttachments.length + files.length > MAX_CHAT_ATTACHMENTS) {
+        toast(`最多附加 ${MAX_CHAT_ATTACHMENTS} 个文件`, 'warning');
+        return;
+    }
+    for (const file of files) {
+        if (file.size > MAX_CHAT_FILE) {
+            toast(`${file.name} 超过 50MB`, 'warning');
+            continue;
+        }
+        const localId = `a${++attachmentSeq}`;
+        const record = {
+            localId,
+            name: file.name,
+            size: file.size,
+            mime: file.type || '',
+            kind: (file.type || '').startsWith('image/') ? 'image' : 'file',
+            status: 'uploading',
+            previewUrl: null,
+        };
+        if (record.kind === 'image') {
+            try { record.previewUrl = URL.createObjectURL(file); } catch (_) { /* ignore */ }
+        }
+        state.composerAttachments.push(record);
+        renderComposerAttachments();
+
+        AgentAPI.agentUpload(file).then((meta) => {
+            Object.assign(record, meta, { status: 'ready' });
+            if (meta.kind === 'image' && !record.previewUrl) {
+                record.previewUrl = AgentAPI.agentFileUrl(meta.stored_name);
+            }
+            if (meta.kind !== 'image' && record.previewUrl && record.previewUrl.startsWith('blob:')) {
+                URL.revokeObjectURL(record.previewUrl);
+                record.previewUrl = null;
+            }
+            renderComposerAttachments();
+        }).catch((error) => {
+            record.status = 'error';
+            record.error = error.message;
+            renderComposerAttachments();
+            toast(`${file.name} 上传失败：${error.message}`, 'error');
+        });
+    }
+}
+
+function renderComposerAttachments() {
+    const strip = dom['attachment-strip'];
+    strip.innerHTML = '';
+    if (!state.composerAttachments.length) {
+        strip.classList.add('hidden');
+        return;
+    }
+    strip.classList.remove('hidden');
+    for (const item of state.composerAttachments) {
+        const wrap = document.createElement('div');
+        wrap.className = 'attachment-item';
+        if (item.status === 'uploading') wrap.classList.add('uploading');
+        if (item.status === 'error') wrap.classList.add('error');
+
+        if (item.kind === 'image' && item.previewUrl) {
+            const img = document.createElement('img');
+            img.className = 'attachment-thumb';
+            img.src = item.previewUrl;
+            img.alt = item.name || '图片';
+            wrap.appendChild(img);
+        } else {
+            const box = document.createElement('div');
+            box.className = 'attachment-file';
+            const icon = document.createElement('i');
+            icon.className = item.status === 'uploading'
+                ? 'fa fa-spinner fa-spin'
+                : (item.status === 'error' ? 'fa fa-triangle-exclamation' : 'fa fa-file');
+            const name = document.createElement('span');
+            name.className = 'name';
+            name.textContent = item.name || '文件';
+            const size = document.createElement('span');
+            size.textContent = formatBytes(item.size);
+            size.style.opacity = '.7';
+            box.append(icon, name, size);
+            wrap.appendChild(box);
+        }
+
+        const remove = document.createElement('button');
+        remove.className = 'attachment-remove';
+        remove.title = '移除';
+        remove.innerHTML = '<i class="fa fa-xmark"></i>';
+        remove.addEventListener('click', () => removeComposerAttachment(item.localId));
+        wrap.appendChild(remove);
+        strip.appendChild(wrap);
+    }
+}
+
+function removeComposerAttachment(localId) {
+    const index = state.composerAttachments.findIndex((item) => item.localId === localId);
+    if (index < 0) return;
+    const [item] = state.composerAttachments.splice(index, 1);
+    if (item.previewUrl && item.previewUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(item.previewUrl); } catch (_) { /* ignore */ }
+    }
+    renderComposerAttachments();
+}
+
+function clearComposerAttachments() {
+    for (const item of state.composerAttachments) {
+        if (item.previewUrl && item.previewUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(item.previewUrl); } catch (_) { /* ignore */ }
+        }
+    }
+    state.composerAttachments = [];
+    if (dom['attachment-strip']) renderComposerAttachments();
+}
+
+/* ---------------- 对话设置 / 压缩 / 上下文 ---------------- */
+function fmtNumber(value) {
+    try { return Number(value || 0).toLocaleString(); } catch (_) { return String(value || 0); }
+}
+
+function renderContextUsage(usage) {
+    const chip = dom['context-chip'];
+    if (!chip) return;
+    state.contextUsage = usage || null;
+    chip.classList.remove('warn', 'danger');
+    if (!usage) {
+        chip.classList.add('hidden');
+        chip.textContent = '';
+        chip.title = '';
+        return;
+    }
+    const percentage = Number(usage.percentage || 0);
+    chip.classList.remove('hidden');
+    chip.textContent = `上下文 ${percentage.toFixed(0)}%`;
+    chip.title = `${fmtNumber(usage.total_tokens)} / ${fmtNumber(usage.max_tokens)} tokens`
+        + (usage.model ? ` · ${usage.model}` : '');
+    if (percentage >= 85) chip.classList.add('danger');
+    else if (percentage >= 70) chip.classList.add('warn');
+}
+
+function fillConvSettings() {
+    const conv = state.currentConv || {};
+    const labels = { low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' };
+    dom['conv-effort'].value = conv.effort || '';
+    dom['conv-model'].value = conv.model || '';
+    dom['conv-max-turns'].value = conv.max_turns || '';
+    const defaultEffort = labels[state.defaults.effort] || state.defaults.effort || '全局';
+    dom['conv-settings-hint'].textContent =
+        `默认：推理深度 ${defaultEffort}，最大轮数 ${state.defaults.maxTurns || 30}`;
+}
+
+function openConvSettings() {
+    if (!state.currentId) {
+        toast('先选择一个对话或发送一条消息', 'warning');
+        return;
+    }
+    fillConvSettings();
+    dom['conv-settings-popover'].classList.remove('hidden');
+}
+
+function closeConvSettings() {
+    dom['conv-settings-popover'].classList.add('hidden');
+}
+
+async function saveConvSettings() {
+    if (!state.currentId) return;
+    const maxTurnsRaw = dom['conv-max-turns'].value.trim();
+    const payload = {
+        effort: dom['conv-effort'].value || null,
+        model: dom['conv-model'].value.trim() || null,
+        max_turns: maxTurnsRaw ? Number(maxTurnsRaw) : null,
+    };
+    if (payload.max_turns !== null
+        && (!Number.isInteger(payload.max_turns) || payload.max_turns < 1 || payload.max_turns > 500)) {
+        dom['conv-settings-hint'].textContent = '最大轮数需为 1..500 的整数';
+        return;
+    }
+    dom['conv-settings-hint'].textContent = '保存中…';
+    try {
+        const conv = await AgentAPI.updateConversationSettings(state.currentId, payload);
+        state.currentConv = conv;
+        upsertConversation(conv);
+        fillConvSettings();
+        toast('对话设置已保存，下一条消息生效');
+        closeConvSettings();
+    } catch (error) {
+        dom['conv-settings-hint'].textContent = error.message;
+    }
+}
+
+async function compactConversation() {
+    if (!state.currentId) {
+        toast('先选择一个对话', 'warning');
+        return;
+    }
+    if (state.busy) {
+        toast('AI 正在执行，请等待完成', 'warning');
+        return;
+    }
+    if (!confirm('压缩当前对话上下文？历史消息仍会保留。')) return;
+    try {
+        await AgentAPI.compact(state.currentId);
+        state.busy = true;
+        setBusy(true);
+    } catch (error) {
+        toast(error.message, 'error');
+    }
+}
+
+/* ---------------- 文件管理器 ---------------- */
+function openFilesModal() {
+    dom['files-frame'].src = '/webdav/index.html?embed=launcher&v=1';
+    dom['files-modal'].classList.remove('hidden');
+}
+
+function closeFilesModal() {
+    dom['files-modal'].classList.add('hidden');
+    dom['files-frame'].src = 'about:blank';
+}
+
+/* ---------------- AI 任务管理器 ---------------- */
+const INCIDENT_SEEN_KEY = 'launcher.incidentSeenAt';
+const INCIDENT_KIND_LABELS = {
+    crash: '意外退出', unhealthy: '健康异常',
+    restart_loop: '重启循环', restart_given_up: '重启放弃',
+};
+const INCIDENT_STATUS_LABELS = {
+    analyzing: '分析中', awaiting_decision: '待决策', recovered: '已恢复',
+    resolving: '处理中', resolved: '已解决', ignored: '已忽略',
+};
+const SEVERITY_LABELS = { low: '低', medium: '中', high: '高', critical: '严重' };
+
+function incidentSeenAt() {
+    try { return Number(localStorage.getItem(INCIDENT_SEEN_KEY) || 0); } catch (_) { return 0; }
+}
+
+function markIncidentsSeen() {
+    try { localStorage.setItem(INCIDENT_SEEN_KEY, String(Date.now())); } catch (_) { /* ignore */ }
+    updateIncidentBadge();
+}
+
+function incidentOpen(incident) {
+    return !['resolved', 'ignored'].includes(incident.status);
+}
+
+function updateIncidentBadge() {
+    const badge = dom['incident-badge'];
+    if (!badge) return;
+    const seenAt = incidentSeenAt();
+    const unseen = state.incidents.filter(
+        (incident) => incidentOpen(incident) && (incident.updated_at || 0) > seenAt);
+    badge.textContent = unseen.length ? String(unseen.length) : '';
+    badge.classList.toggle('hidden', unseen.length === 0);
+}
+
+function severityBadge(severity) {
+    if (!severity) return null;
+    const span = document.createElement('span');
+    span.className = `severity-badge severity-${severity}`;
+    span.textContent = SEVERITY_LABELS[severity] || severity;
+    return span;
+}
+
+function statusBadge(status) {
+    const span = document.createElement('span');
+    span.className = `incident-status-badge ${status || ''}`;
+    span.textContent = INCIDENT_STATUS_LABELS[status] || status || '';
+    return span;
+}
+
+async function loadIncidents() {
+    if (state.isSuperadmin !== true) {
+        state.incidents = [];
+        renderIncidentList();
+        updateIncidentBadge();
+        return;
+    }
+    try {
+        const data = await AgentAPI.incidents(state.incidentFilter, 100);
+        state.incidents = data.incidents || [];
+        renderIncidentList();
+        updateIncidentBadge();
+    } catch (error) {
+        console.warn('load incidents failed', error);
+    }
+}
+
+function renderIncidentList() {
+    const list = dom['incident-list'];
+    if (!list) return;
+    list.innerHTML = '';
+    if (!state.incidents.length) {
+        list.innerHTML = '<div class="px-2 py-6 text-center text-xs text-gray-400">暂无事件</div>';
+        return;
+    }
+    for (const incident of state.incidents) {
+        const item = document.createElement('div');
+        item.className = 'incident-item';
+        if (incident.id === state.activeIncidentId) item.classList.add('active');
+
+        const top = document.createElement('div');
+        top.className = 'incident-top';
+        const sev = severityBadge(incident.severity);
+        if (sev) top.appendChild(sev);
+        const name = document.createElement('div');
+        name.className = 'incident-service';
+        name.textContent = incident.service || '';
+        top.appendChild(name);
+        top.appendChild(statusBadge(incident.status));
+        item.appendChild(top);
+
+        const meta = document.createElement('div');
+        meta.className = 'incident-meta';
+        meta.textContent = [
+            INCIDENT_KIND_LABELS[incident.kind] || incident.kind || '',
+            fmtTime(incident.created_at),
+            incident.occurrences > 1 ? `x${incident.occurrences}` : '',
+        ].filter(Boolean).join(' · ');
+        item.appendChild(meta);
+        item.addEventListener('click', () => openIncident(incident.id));
+        list.appendChild(item);
+    }
+}
+
+function upsertIncident(incident) {
+    if (!incident || !incident.id) return;
+    if (state.incidentFilter === 'open' && !incidentOpen(incident)) {
+        state.incidents = state.incidents.filter((item) => item.id !== incident.id);
+        if (state.activeIncidentId === incident.id) {
+            AgentAPI.incident(incident.id).then(renderIncidentDetail).catch(() => {});
+        }
+        renderIncidentList();
+        updateIncidentBadge();
+        return;
+    }
+    const index = state.incidents.findIndex((item) => item.id === incident.id);
+    if (index >= 0) state.incidents[index] = { ...state.incidents[index], ...incident };
+    else state.incidents.unshift(incident);
+    state.incidents.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+    renderIncidentList();
+    updateIncidentBadge();
+    if (state.activeIncidentId === incident.id) {
+        AgentAPI.incident(incident.id).then(renderIncidentDetail).catch(() => {});
+    }
+}
+
+function openIncidentsModal() {
+    dom['incidents-modal'].classList.remove('hidden');
+    loadIncidents();
+    loadNotificationStatus();
+}
+
+function closeIncidentsModal() {
+    dom['incidents-modal'].classList.add('hidden');
+}
+
+async function openIncident(incidentId) {
+    state.activeIncidentId = incidentId;
+    markIncidentsSeen();
+    renderIncidentList();
+    try {
+        const incident = await AgentAPI.incident(incidentId);
+        renderIncidentDetail(incident);
+    } catch (error) {
+        toast(error.message, 'error');
+    }
+}
+
+function incidentMetaRow(label, value) {
+    const row = document.createElement('div');
+    row.className = 'text-[12px] text-gray-500';
+    const strong = document.createElement('span');
+    strong.className = 'text-gray-700';
+    strong.textContent = `${label}：`;
+    row.appendChild(strong);
+    row.appendChild(document.createTextNode(value == null ? '-' : String(value)));
+    return row;
+}
+
+function renderIncidentDetail(incident) {
+    const detail = dom['incident-detail'];
+    if (!detail || !incident) return;
+    state.activeIncident = incident;
+    detail.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'flex items-center gap-2 flex-wrap mb-3';
+    const title = document.createElement('div');
+    title.className = 'text-lg font-semibold text-gray-800';
+    title.textContent = incident.service || '';
+    header.appendChild(title);
+    const sev = severityBadge(incident.severity);
+    if (sev) header.appendChild(sev);
+    header.appendChild(statusBadge(incident.status));
+    const kind = document.createElement('span');
+    kind.className = 'incident-muted';
+    kind.textContent = INCIDENT_KIND_LABELS[incident.kind] || incident.kind || '';
+    header.appendChild(kind);
+    detail.appendChild(header);
+
+    const meta = document.createElement('div');
+    meta.className = 'incident-section space-y-1';
+    meta.appendChild(incidentMetaRow('时间', fmtTime(incident.created_at)));
+    if (incident.details && incident.details.exit_code != null) {
+        meta.appendChild(incidentMetaRow('退出码', incident.details.exit_code));
+    }
+    if (incident.details && incident.details.uptime_sec != null) {
+        meta.appendChild(incidentMetaRow('运行时长', `${incident.details.uptime_sec} 秒`));
+    }
+    if (incident.occurrences > 1) {
+        meta.appendChild(incidentMetaRow('重复次数', incident.occurrences));
+    }
+    const mail = incident.notified_at
+        ? `已记录通知（${fmtTime(incident.notified_at)}）${incident.notify_error ? ` · ${incident.notify_error}` : ''}`
+        : (incident.notify_error || '未发送');
+    meta.appendChild(incidentMetaRow('邮件', mail));
+    meta.appendChild(incidentMetaRow('事件 ID', incident.id));
+    detail.appendChild(meta);
+
+    const analysis = incident.analysis;
+    const analysisSection = document.createElement('div');
+    analysisSection.className = 'incident-section';
+    const analysisTitle = document.createElement('h3');
+    analysisTitle.textContent = 'AI 分析';
+    analysisSection.appendChild(analysisTitle);
+
+    const status = incident.analysis_status;
+    if (status === 'ok' && analysis) {
+        const summary = document.createElement('div');
+        summary.className = 'incident-summary';
+        summary.textContent = analysis.summary || '';
+        analysisSection.appendChild(summary);
+
+        if ((analysis.likely_causes || []).length) {
+            const causesTitle = document.createElement('div');
+            causesTitle.className = 'incident-muted mt-3 mb-1';
+            causesTitle.textContent = '可能原因';
+            analysisSection.appendChild(causesTitle);
+            for (const cause of analysis.likely_causes) {
+                const box = document.createElement('div');
+                box.className = 'incident-cause';
+                const line = document.createElement('div');
+                line.textContent = `${cause.cause}（置信度：${cause.confidence || '-'}）`;
+                box.appendChild(line);
+                for (const evidence of cause.evidence || []) {
+                    const ev = document.createElement('div');
+                    ev.className = 'evidence';
+                    ev.textContent = `证据：${evidence}`;
+                    box.appendChild(ev);
+                }
+                analysisSection.appendChild(box);
+            }
+        }
+
+        if ((analysis.recommended_actions || []).length) {
+            const actionsTitle = document.createElement('div');
+            actionsTitle.className = 'incident-muted mt-3 mb-1';
+            actionsTitle.textContent = '建议动作（仅供参考，不会自动执行）';
+            analysisSection.appendChild(actionsTitle);
+            for (const item of analysis.recommended_actions) {
+                const row = document.createElement('div');
+                row.className = 'incident-action-row';
+                const badge = severityBadge(item.risk);
+                if (badge) row.appendChild(badge);
+                const text = document.createElement('span');
+                text.textContent = `${item.action}：${item.reason || ''}`;
+                row.appendChild(text);
+                analysisSection.appendChild(row);
+            }
+        }
+
+        for (const question of analysis.questions_for_owner || []) {
+            const q = document.createElement('div');
+            q.className = 'incident-muted mt-2';
+            q.textContent = `需要确认：${question}`;
+            analysisSection.appendChild(q);
+        }
+    } else {
+        const labels = {
+            queued: 'AI 分析排队中…', failed: 'AI 分析失败', timeout: 'AI 分析超时',
+            skipped: 'AI 分析未启用/已跳过', interrupted: 'AI 分析被中断',
+        };
+        const note = document.createElement('div');
+        note.className = 'incident-muted';
+        note.textContent = labels[status] || (status ? `AI 分析状态：${status}` : 'AI 分析中…');
+        analysisSection.appendChild(note);
+        if (incident.summary) {
+            const error = document.createElement('div');
+            error.className = 'incident-muted mt-1';
+            error.textContent = incident.summary;
+            analysisSection.appendChild(error);
+        }
+    }
+    detail.appendChild(analysisSection);
+
+    if (incident.log_excerpt) {
+        const logSection = document.createElement('div');
+        logSection.className = 'incident-section';
+        const logTitle = document.createElement('h3');
+        logTitle.textContent = '日志尾部（脱敏）';
+        logSection.appendChild(logTitle);
+        const pre = document.createElement('pre');
+        pre.className = 'incident-log';
+        pre.textContent = incident.log_excerpt;
+        logSection.appendChild(pre);
+        detail.appendChild(logSection);
+    }
+
+    const actionSection = document.createElement('div');
+    actionSection.className = 'incident-section';
+    const noteInput = document.createElement('textarea');
+    noteInput.id = 'incident-note';
+    noteInput.className = 'incident-note mb-2';
+    noteInput.placeholder = '决策备注（可选）';
+    noteInput.value = incident.decision_note || '';
+    actionSection.appendChild(noteInput);
+
+    const actions = document.createElement('div');
+    actions.className = 'incident-actions';
+    const terminal = ['resolving', 'resolved', 'ignored'].includes(incident.status);
+    const addButton = (label, action, klass) => {
+        const button = document.createElement('button');
+        button.textContent = label;
+        if (klass) button.className = klass;
+        button.disabled = state.incidentBusy || terminal;
+        button.addEventListener('click', () => decideIncident(action));
+        actions.appendChild(button);
+    };
+    addButton('重启服务', 'restart', 'primary');
+    addButton('启动服务', 'start');
+    addButton('停止服务', 'stop', 'danger');
+    addButton('忽略', 'ignore');
+    addButton('标记已解决', 'resolve');
+
+    const reanalyze = document.createElement('button');
+    reanalyze.textContent = state.incidentBusy ? '处理中…' : '重新分析';
+    reanalyze.disabled = state.incidentBusy || terminal;
+    reanalyze.addEventListener('click', reanalyzeIncident);
+    actions.appendChild(reanalyze);
+    actionSection.appendChild(actions);
+    detail.appendChild(actionSection);
+}
+
+async function decideIncident(action) {
+    const incident = state.activeIncident;
+    if (!incident || state.incidentBusy) return;
+    if (action === 'restart' && !confirm(`重启服务「${incident.service}」？`)) return;
+    if (action === 'stop' && !confirm(`停止服务「${incident.service}」？`)) return;
+    const noteInput = document.getElementById('incident-note');
+    const note = noteInput ? noteInput.value.trim() : '';
+    state.incidentBusy = true;
+    renderIncidentDetail(incident);
+    try {
+        const updated = await AgentAPI.decideIncident(incident.id, action, note);
+        state.incidentBusy = false;
+        upsertIncident(updated);
+        renderIncidentDetail(updated);
+        toast('决策已执行');
+        loadServices();
+    } catch (error) {
+        state.incidentBusy = false;
+        renderIncidentDetail(incident);
+        toast(error.message, 'error');
+    }
+}
+
+async function reanalyzeIncident() {
+    const incident = state.activeIncident;
+    if (!incident || state.incidentBusy) return;
+    state.incidentBusy = true;
+    renderIncidentDetail(incident);
+    try {
+        await AgentAPI.reanalyzeIncident(incident.id);
+        toast('已重新提交 AI 分析');
+    } catch (error) {
+        toast(error.message, 'error');
+    } finally {
+        state.incidentBusy = false;
+        try {
+            const updated = await AgentAPI.incident(incident.id);
+            renderIncidentDetail(updated);
+        } catch (_) {
+            renderIncidentDetail(incident);
+        }
+    }
+}
+
+async function loadNotificationStatus() {
+    try {
+        const status = await AgentAPI.notificationStatus();
+        state.notificationStatus = status;
+        let text;
+        if (!status.enabled) text = '值守未启用';
+        else if (!status.email_enabled) text = '邮件未启用';
+        else if (!status.configured) text = `邮件配置不完整：${status.error || ''}`;
+        else text = `邮件已配置（${status.recipient_count} 个收件人）${status.dry_run ? ' · dry-run' : ''}`;
+        if (dom['incident-email-status']) dom['incident-email-status'].textContent = text;
+    } catch (error) {
+        if (dom['incident-email-status']) dom['incident-email-status'].textContent = error.message;
+    }
+}
+
+async function testNotification() {
+    if (!dom['incident-test-email']) return;
+    dom['incident-test-email'].disabled = true;
+    try {
+        const result = await AgentAPI.testNotification();
+        if (result.sent) toast('测试邮件已发送');
+        else if (result.dry_run) toast(`dry-run：已写入 ${result.path || 'log/notifications'}`);
+        else toast(result.error || '测试邮件未发送', 'error');
+        loadNotificationStatus();
+    } catch (error) {
+        toast(error.message, 'error');
+    } finally {
+        dom['incident-test-email'].disabled = false;
+    }
 }
 
 /* ---------------- utils ---------------- */
@@ -1342,6 +2127,75 @@ function bindUi() {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
             sendCurrent();
+        }
+    });
+    dom['composer'].addEventListener('paste', (event) => {
+        const files = event.clipboardData && event.clipboardData.files;
+        if (files && files.length) {
+            event.preventDefault();
+            uploadFiles(files);
+        }
+    });
+    dom['attach-btn'].addEventListener('click', () => dom['file-input'].click());
+    dom['file-input'].addEventListener('change', () => {
+        uploadFiles(dom['file-input'].files);
+        dom['file-input'].value = '';
+    });
+    dom['compact-btn'].addEventListener('click', compactConversation);
+    dom['conv-settings-btn'].addEventListener('click', () => {
+        if (dom['conv-settings-popover'].classList.contains('hidden')) openConvSettings();
+        else closeConvSettings();
+    });
+    dom['conv-settings-close'].addEventListener('click', closeConvSettings);
+    dom['conv-settings-save'].addEventListener('click', saveConvSettings);
+    document.addEventListener('click', (event) => {
+        if (dom['conv-settings-popover'].classList.contains('hidden')) return;
+        if (dom['conv-settings-popover'].contains(event.target)
+            || dom['conv-settings-btn'].contains(event.target)) return;
+        closeConvSettings();
+    });
+    dom['files-btn'].addEventListener('click', openFilesModal);
+    dom['files-close'].addEventListener('click', closeFilesModal);
+    dom['files-modal'].addEventListener('click', (event) => {
+        if (event.target === dom['files-modal']) closeFilesModal();
+    });
+    dom['incidents-btn'].addEventListener('click', openIncidentsModal);
+    dom['incidents-close'].addEventListener('click', closeIncidentsModal);
+    dom['incidents-modal'].addEventListener('click', (event) => {
+        if (event.target === dom['incidents-modal']) closeIncidentsModal();
+    });
+    dom['incident-filter'].addEventListener('change', () => {
+        state.incidentFilter = dom['incident-filter'].value;
+        loadIncidents();
+    });
+    dom['incident-refresh'].addEventListener('click', () => {
+        loadIncidents();
+        loadNotificationStatus();
+    });
+    dom['incident-test-email'].addEventListener('click', testNotification);
+
+    let dragDepth = 0;
+    document.addEventListener('dragenter', (event) => {
+        if (!event.dataTransfer || !Array.from(event.dataTransfer.types || []).includes('Files')) return;
+        dragDepth += 1;
+        dom['drop-overlay'].classList.remove('hidden');
+    });
+    document.addEventListener('dragover', (event) => {
+        if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) {
+            event.preventDefault();
+        }
+    });
+    document.addEventListener('dragleave', () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) dom['drop-overlay'].classList.add('hidden');
+    });
+    document.addEventListener('drop', (event) => {
+        dragDepth = 0;
+        dom['drop-overlay'].classList.add('hidden');
+        const files = event.dataTransfer && event.dataTransfer.files;
+        if (files && files.length) {
+            event.preventDefault();
+            uploadFiles(files);
         }
     });
     dom['cancel-btn'].addEventListener('click', () => {

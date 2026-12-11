@@ -7,11 +7,16 @@ import os
 import uuid
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 
 from src.account import is_superadmin, verfiy_by_request
 from src.launcher import settings as launcher_settings
 
 from . import events
+from .uploads import (
+    MAX_FILE_BYTES, is_image_media, make_stored_name, media_for_file,
+    resolve_stored, sanitize_display_name, uploads_dir,
+)
 
 MAX_UPLOAD = 200 * 1024 * 1024
 
@@ -30,6 +35,16 @@ async def _require_superadmin(request):
     if not is_superadmin(username):
         raise HTTPException(status_code=403, detail="仅 SuperAdmin 可管理主机与托管服务")
     return username
+
+
+async def _json_body(request):
+    body = await request.body()
+    if not body:
+        return {}
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise HTTPException(status_code=400, detail="请求体必须是有效的 UTF-8 JSON")
 
 
 def _push(conn, tag, body):
@@ -54,6 +69,8 @@ def create_agent_router(service):
         username = await _auth(request)
         info = service.config.public_info()
         info["is_superadmin"] = is_superadmin(username)
+        info["default_effort"] = service.config.effort or ""
+        info["default_max_turns"] = service.config.max_turns
         try:
             info["sdk_version"] = importlib.metadata.version("claude-agent-sdk")
         except Exception:
@@ -141,6 +158,166 @@ def create_agent_router(service):
         service.broker.publish_all(events.EV_CONVERSATION_DELETED,
                                    {"conversation_id": conversation_id})
         return {"ok": True}
+
+    @router.post("/api/agent/conversations/{conversation_id}/settings")
+    async def conversation_settings(request: Request, conversation_id: str):
+        username = await _auth(request)
+        body = await _json_body(request)
+        try:
+            conv = await service.update_conversation_settings(
+                username, conversation_id, body or {}
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except RuntimeError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        return conv
+
+    @router.post("/api/agent/conversations/{conversation_id}/compact")
+    async def conversation_compact(request: Request, conversation_id: str):
+        username = await _auth(request)
+        try:
+            return await service.compact_conversation(username, conversation_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except RuntimeError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+
+    @router.post("/api/agent/uploads")
+    async def agent_upload(request: Request, file: UploadFile = File(...)):
+        username = await _auth(request)
+        try:
+            webdav_config = service.config._webdav_config(username)
+        except Exception:
+            webdav_config = {}
+        if webdav_config.get("readonly"):
+            raise HTTPException(status_code=403, detail="当前用户目录为只读，不能上传附件")
+        display_name = sanitize_display_name(file.filename)
+        stored_name = make_stored_name(display_name)
+        folder = uploads_dir(service.config, username)
+        os.makedirs(folder, exist_ok=True)
+        target = os.path.join(folder, stored_name)
+        total = 0
+        try:
+            with open(target, "xb") as handle:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_FILE_BYTES:
+                        raise HTTPException(status_code=413, detail="文件超过 50MB")
+                    handle.write(chunk)
+        except Exception:
+            try:
+                os.remove(target)
+            except Exception:
+                pass
+            raise
+
+        media = media_for_file(target)
+        kind = "image" if is_image_media(media) else "file"
+        try:
+            service.storage_for(username).audit(
+                "agent_upload", username, target=stored_name,
+                detail={"size": total, "mime": media},
+            )
+        except Exception:
+            pass
+        return {
+            "stored_name": stored_name,
+            "name": display_name,
+            "size": total,
+            "mime": media,
+            "kind": kind,
+            "logical_path": f"/agent-uploads/{stored_name}",
+        }
+
+    @router.get("/api/agent/uploads/{stored_name}")
+    async def agent_upload_file(request: Request, stored_name: str):
+        username = await _auth(request)
+        try:
+            path = resolve_stored(service.config, username, stored_name)
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        media = media_for_file(path)
+        download = request.query_params.get("download") == "1"
+        inline = is_image_media(media) and not download
+        headers = {
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+            "Cross-Origin-Resource-Policy": "same-origin",
+        }
+        return FileResponse(
+            path,
+            media_type=media,
+            filename=None if inline else stored_name,
+            content_disposition_type="attachment",
+            headers=headers,
+        )
+
+    # ---------- incidents / notifications ----------
+    def _task_manager():
+        manager = getattr(service, "task_manager", None)
+        if manager is None:
+            raise HTTPException(status_code=503, detail="AI 任务管理器未启动")
+        return manager
+
+    @router.get("/api/agent/incidents")
+    async def list_incidents(request: Request, status: str = None, limit: int = 50):
+        await _require_superadmin(request)
+        return {"incidents": service.storage.list_incidents(limit, status)}
+
+    @router.get("/api/agent/incidents/{incident_id}")
+    async def incident_detail(request: Request, incident_id: str):
+        await _require_superadmin(request)
+        incident = service.storage.get_incident(incident_id)
+        if incident is None:
+            raise HTTPException(status_code=404, detail="事件不存在")
+        return incident
+
+    @router.post("/api/agent/incidents/{incident_id}/decision")
+    async def incident_decision(request: Request, incident_id: str):
+        username = await _require_superadmin(request)
+        body = await _json_body(request)
+        action = str(body.get("action") or "").strip()
+        note = str(body.get("note") or "").strip()
+        try:
+            incident = await _task_manager().decide(
+                incident_id, action, username, note
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except RuntimeError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        return incident
+
+    @router.post("/api/agent/incidents/{incident_id}/reanalyze")
+    async def incident_reanalyze(request: Request, incident_id: str):
+        username = await _require_superadmin(request)
+        try:
+            await _task_manager().reanalyze(incident_id)
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except RuntimeError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        service.storage.audit("incident_reanalyze", username,
+                               detail={"incident_id": incident_id})
+        return {"ok": True}
+
+    @router.get("/api/agent/notifications/status")
+    async def notifications_status(request: Request):
+        await _require_superadmin(request)
+        return _task_manager().status()
+
+    @router.post("/api/agent/notifications/test")
+    async def notifications_test(request: Request):
+        username = await _require_superadmin(request)
+        result = await _task_manager().send_test_email()
+        service.storage.audit("notification_test", username,
+                              result="ok" if result.get("sent") else "failed",
+                              detail={"dry_run": result.get("dry_run")})
+        return result
 
     # ---------- services ----------
     @router.get("/api/services")
@@ -361,7 +538,10 @@ async def _dispatch(service, conn, tag, body):
     if tag == events.CMD_SEND:
         conversation_id = body.get("conversation_id")
         try:
-            await service.send_message(username, conversation_id, body.get("text"))
+            await service.send_message(
+                username, conversation_id, body.get("text"),
+                body.get("attachments"),
+            )
         except Exception as e:
             _push(conn, events.EV_ERROR, {
                 "code": "SEND_FAILED", "message": str(e), "conversation_id": conversation_id,

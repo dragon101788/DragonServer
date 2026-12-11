@@ -22,6 +22,7 @@ import shutil
 
 from src.account import account_router ,verfiy_by_request ,send_to_all_clients ,is_superadmin
 from src.webdav.ServerAPI import router as webdav_api_router
+import src.webdav.WebdavService as WebdavService
 import Resource
 class ProgramInfo(BaseModel):
     """程序信息数据模型"""
@@ -166,6 +167,8 @@ class LauncherServer:
         self.fastapi_app.include_router(account_router)
         # 用户/WebDAV 配置接口也暴露在 8804，供新管理台与 AI 使用
         self.fastapi_app.include_router(webdav_api_router)
+        # 同源挂载完整 WebDAV，供启动器内嵌“我的文件”管理器
+        self.fastapi_app.mount("/WEBDAV", WebdavService.app)
 
         if self.agent_service is not None:
             from src.agent.api import create_agent_router

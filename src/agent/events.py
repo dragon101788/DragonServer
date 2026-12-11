@@ -20,6 +20,7 @@ EV_TOOL_RESULT = "agent_tool_result"
 EV_APPROVAL_REQUEST = "agent_approval_request"
 EV_APPROVAL_RESOLVED = "agent_approval_resolved"
 EV_USAGE = "agent_usage"
+EV_CONTEXT_USAGE = "agent_context_usage"
 EV_TURN_COMPLETE = "agent_turn_complete"
 EV_ERROR = "agent_error"
 EV_STATUS = "agent_status"
@@ -29,6 +30,8 @@ EV_SERVICE_UPDATED = "service_updated"
 EV_SERVICE_LOG = "service_log"
 EV_WORKSPACE_PROGRESS = "workspace_progress"
 EV_WORKSPACE_HOSTED = "workspace_hosted"
+EV_INCIDENT_CREATED = "agent_incident_created"
+EV_INCIDENT_UPDATED = "agent_incident_updated"
 
 # client -> server
 CMD_SUBSCRIBE = "agent_subscribe"
@@ -47,17 +50,22 @@ CMD_SERVICE_UNSUBSCRIBE_LOGS = "service_unsubscribe_logs"
 CMD_PING = "agent_ping"
 
 _SECRET_PATTERNS = [
-    re.compile(r"sk-ant-[A-Za-z0-9_\-]+"),
-    re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]+"),
-    re.compile(r"(?i)(api[_-]?key|auth[_-]?token)\s*[:=]\s*[^\s,;\"']+"),
+    (re.compile(r"sk-ant-[A-Za-z0-9_\-]+"), "sk-ant-***"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]+"), r"\1***"),
+    (re.compile(r"(?i)\b(authorization)\b(\s*[:=]\s*).*"), r"\1\2***"),
+    (re.compile(
+        r"(?i)\b(api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|passwd|pwd|cookie|session)\b"
+        r"(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
+    ), r"\1\2***"),
+    (re.compile(r"(?i)([?&](?:token|key|secret|password)=)[^&\s]+"), r"\1***"),
 ]
 
 
 def redact(text):
     if not isinstance(text, str):
         return text
-    for pattern in _SECRET_PATTERNS:
-        text = pattern.sub(lambda m: m.group(0).split(":")[0] + ": ***", text)
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
     return text
 
 
@@ -66,7 +74,7 @@ def redact_obj(value):
         result = {}
         for key, item in value.items():
             sensitive_key = re.search(
-                r"(?i)(api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|authorization)",
+                r"(?i)(api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|authorization|cookie|session)",
                 str(key),
             )
             if sensitive_key and isinstance(item, str):

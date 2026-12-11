@@ -103,7 +103,14 @@ class ProcessManager:
 
                     if was_running is True and is_running is False:
                         self.log(f"检测到进程已结束: {name}")
-                        self.notify_status(status="stopped", name=name)
+                        if name not in self.manual_stop:
+                            state = self.service_state.setdefault(name, {})
+                            self.notify_status(
+                                status="stopped", name=name, reason="exited",
+                                exit_code=state.get("exit_code"),
+                                started_at=state.get("started_at"),
+                                restart_count=self.restart_counts.get(name, 0),
+                            )
                         self._maybe_restart(name, program)
                     elif was_running is False and is_running is True:
                         self.log(f"检测到进程已启动: {name}")
@@ -125,6 +132,12 @@ class ProcessManager:
                         "port": self.infer_port(program),
                         "url": self.service_url(program),
                     })
+                    # 稳定运行 2 分钟后重置重启计数，避免历史失败次数导致永久放弃重启
+                    if is_running and healthy is not False:
+                        started_at = state.get("started_at") or 0
+                        if started_at and time.time() * 1000 - started_at >= 120000:
+                            if self.restart_counts.get(name):
+                                self.restart_counts[name] = 0
             except Exception as e:
                 self.log(f"进程监控循环出错: {e}")
             time.sleep(self.monitor_interval)
@@ -154,10 +167,11 @@ class ProcessManager:
         state["unhealthy_since"] = None
         state["health_restart_running"] = True
         self.log(f"服务 '{name}' 健康检查持续失败，自动重启")
+        self.notify_status(status="health_restart", name=name)
 
         def _run():
             try:
-                self.restart_process_by_name(name)
+                self.restart_process_by_name(name, reason="health_restart")
             finally:
                 state["health_restart_running"] = False
 
@@ -175,7 +189,11 @@ class ProcessManager:
         self.restart_counts[name] = count + 1
         delay = float((program.get("restart") or {}).get("backoff_sec", 3))
         self.log(f"服务 '{name}' 异常退出，{delay}s 后尝试重启 ({count + 1}/{max_retries})")
-        threading.Timer(delay, lambda: self.running and self.start_process_by_name(name)).start()
+        threading.Timer(
+            delay,
+            lambda: self.running and name not in self.manual_stop
+            and self.start_process_by_name(name),
+        ).start()
 
     # ---------- helpers ----------
     @staticmethod
@@ -338,6 +356,8 @@ class ProcessManager:
                 "healthy": None, "_grace_done": False, "unhealthy_since": None,
                 "port": self.infer_port(program), "url": self.service_url(program),
             })
+            # 让监控线程即使错过短暂的运行窗口，也能在下一次轮询时看到 True→False
+            self.process_status_cache[name] = True
 
             threading.Thread(target=self._pump_output, args=(name, popen, log_path),
                              daemon=True).start()
@@ -411,6 +431,9 @@ class ProcessManager:
                 except Exception:
                     pass
             else:
+                code = popen.poll()
+                if code is not None:
+                    self.service_state.setdefault(name, {})["exit_code"] = code
                 self.child_processes.pop(name, None)
 
         path = self.resolve_path(program.get("path")) if program.get("path") else ""
@@ -539,7 +562,18 @@ class ProcessManager:
         return None
 
     # ---------- stop ----------
-    def stop_process_by_name(self, name: str, retry: int = 1) -> bool:
+    def _notify_stopped(self, name, reason):
+        self.process_status_cache[name] = False
+        state = self.service_state.get(name) or {}
+        self.notify_status(
+            status="stopped", name=name, reason=reason,
+            exit_code=state.get("exit_code"),
+            started_at=state.get("started_at"),
+            restart_count=self.restart_counts.get(name, 0),
+        )
+
+    def stop_process_by_name(self, name: str, retry: int = 1,
+                             reason: str = "manual") -> bool:
         try:
             self.manual_stop.add(name)
             popen = self.child_processes.pop(name, None)
@@ -553,7 +587,7 @@ class ProcessManager:
                 proc = self.find_process_by_name(name)
             if proc is None:
                 self.log(f"未找到进程: {name}")
-                self.notify_status(status="stopped", name=name)
+                self._notify_stopped(name, reason)
                 self.service_state.setdefault(name, {})["running"] = False
                 return True
 
@@ -579,27 +613,31 @@ class ProcessManager:
                 _, alive = psutil.wait_procs(alive, timeout=2)
                 if alive:
                     self.log(f"无法终止进程: {name}")
-                    self.notify_status(status="stopped", name=name)
+                    self._notify_stopped(name, reason)
                     return False
 
             self.log(f"已终止程序: {name}")
             self.service_state.setdefault(name, {})["running"] = False
             self.service_state.setdefault(name, {})["healthy"] = False
-            self.notify_status(status="stopped", name=name)
+            self._notify_stopped(name, reason)
             return True
         except Exception as e:
             self.log(f"终止程序 '{name}' 时出错: {e}")
             if retry > 0:
                 time.sleep(0.5)
-                return self.stop_process_by_name(name, retry - 1)
-            self.notify_status(status="stopped", name=name)
+                return self.stop_process_by_name(name, retry - 1, reason)
+            self._notify_stopped(name, reason)
             return False
 
-    def restart_process_by_name(self, name):
+    def restart_process_by_name(self, name, reason="restart"):
         self.manual_stop.add(name)
-        self.stop_process_by_name(name, 2)
-        time.sleep(1)
-        return self.start_process_by_name(name)
+        try:
+            self.stop_process_by_name(name, 2, reason=reason)
+            time.sleep(1)
+            return self.start_process_by_name(name)
+        finally:
+            # 启动失败时也不要留下陈旧的 manual_stop，否则后续崩溃会被误判为手动停止
+            self.manual_stop.discard(name)
 
     # ---------- logs / snapshots ----------
     def get_service_logs(self, name, lines=100):

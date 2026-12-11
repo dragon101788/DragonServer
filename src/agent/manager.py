@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import shutil
 import sqlite3
 import threading
@@ -20,10 +21,13 @@ from .file_proxy import FILE_PROXY_TOOLS
 from .risk import RiskPolicy
 from .session import AgentSession
 from .storage import AgentStorage
+from .task_manager import TaskManager
 from .tools import build_launcher_mcp
+from .uploads import normalize_attachments, public_attachment
 from .workspace import WorkspaceManager
 
 SAFE_INTERNAL_TOOLS = {"ToolSearch"}
+EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
 
 
 class AgentService:
@@ -35,6 +39,7 @@ class AgentService:
         self._storages = {}
         self._storage_lock = threading.RLock()
         self._conversation_users = {}
+        self.context_usage_cache = {}
         self._load_conversation_index()
         self._migrate_all_legacy()
         self.risk = RiskPolicy(self.config)
@@ -45,6 +50,8 @@ class AgentService:
         self.sessions = {}
         self.active_turns = {}
         self._reaper = None
+        self.task_manager = None
+        self._callbacks_registered = False
         self.started = False
         self.loop = None
 
@@ -58,8 +65,16 @@ class AgentService:
         self.approvals = ApprovalBroker(self)
         self.workspace.broker = self.broker
         self.semaphore = asyncio.Semaphore(max(1, self.config.max_concurrent_turns))
-        self.process_manager.register_notify(self._on_service_status)
-        self.process_manager.register_log_callback(self._on_service_log)
+        try:
+            self.task_manager = TaskManager(self)
+            await self.task_manager.start()
+        except Exception as exc:
+            print(f"[agent] AI 任务管理器启动失败: {exc}")
+            self.task_manager = None
+        if not self._callbacks_registered:
+            self.process_manager.register_notify(self._on_service_status)
+            self.process_manager.register_log_callback(self._on_service_log)
+            self._callbacks_registered = True
         self._reaper = asyncio.create_task(self._reap_sessions())
         self.started = True
 
@@ -78,6 +93,11 @@ class AgentService:
                 self.approvals.deny_all(conversation_id)
         if self._reaper:
             self._reaper.cancel()
+        if self.task_manager is not None:
+            try:
+                await self.task_manager.stop()
+            except Exception:
+                pass
         for storage in list(self._storages.values()):
             try:
                 storage.close()
@@ -240,6 +260,9 @@ class AgentService:
     def _on_service_status(self, **kwargs):
         if self.broker:
             self.broker.publish_all_threadsafe(events.EV_SERVICE_UPDATED, kwargs)
+        task_manager = getattr(self, "task_manager", None)
+        if task_manager is not None:
+            task_manager.notify_status_threadsafe(kwargs)
 
     def _on_service_log(self, name, line):
         if self.broker:
@@ -303,7 +326,7 @@ class AgentService:
         storage = self.storage_for(username)
         conv = storage.create_conversation(
             username, title or "新对话", cwd=self.config.project_root,
-            model=self.config.model,
+            model=None,
         )
         self._conversation_users[conv["id"]] = username
         return conv
@@ -321,7 +344,61 @@ class AgentService:
             "messages": storage.get_messages(conversation_id),
             "tool_calls": storage.get_tool_calls(conversation_id),
             "pending_approvals": storage.get_pending_approvals(conversation_id),
+            "context_usage": self.context_usage_cache.get(conversation_id),
         }
+
+    async def update_conversation_settings(self, username, conversation_id, fields):
+        storage = self.storage_for(username)
+        conv = storage.get_conversation(conversation_id, username)
+        if conv is None:
+            raise ValueError("会话不存在")
+        current = self.active_turns.get(conversation_id)
+        if current is not None and not current.done():
+            raise RuntimeError("上一条消息仍在处理中")
+        if not isinstance(fields, dict):
+            raise ValueError("参数错误")
+
+        updates = {}
+        if "effort" in fields:
+            value = fields.get("effort")
+            if value in (None, "", "default"):
+                updates["effort"] = None
+            elif str(value).lower() in EFFORT_LEVELS:
+                updates["effort"] = str(value).lower()
+            else:
+                raise ValueError("非法推理深度")
+        if "model" in fields:
+            value = fields.get("model")
+            if value in (None, ""):
+                updates["model"] = None
+            else:
+                value = str(value).strip()
+                if not re.fullmatch(r"[A-Za-z0-9._:/\[\]@-]{1,120}", value):
+                    raise ValueError("非法模型名称")
+                updates["model"] = value
+        if "max_turns" in fields:
+            value = fields.get("max_turns")
+            if value in (None, ""):
+                updates["max_turns"] = None
+            else:
+                if isinstance(value, bool):
+                    raise ValueError("最大轮数必须是整数")
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    raise ValueError("最大轮数必须是整数")
+                if not 1 <= value <= 500:
+                    raise ValueError("最大轮数需在 1..500 之间")
+                updates["max_turns"] = value
+
+        if updates:
+            storage.update_conversation(conversation_id, **updates)
+        conv = storage.get_conversation(conversation_id)
+        session = self.sessions.get(conversation_id)
+        if session is not None:
+            await session.refresh_from_conversation(conv)
+        self.broker.publish(conversation_id, events.EV_CONVERSATION_UPDATED, conv)
+        return conv
 
     def rename_conversation(self, username, conversation_id, title):
         storage = self.storage_for(username)
@@ -347,6 +424,7 @@ class AgentService:
             self.approvals.deny_all(conversation_id)
         storage.delete_conversation(conversation_id)
         self._conversation_users.pop(conversation_id, None)
+        self.context_usage_cache.pop(conversation_id, None)
 
     # ---------- turns ----------
     def _get_session(self, conversation):
@@ -357,9 +435,16 @@ class AgentService:
             self.sessions[conversation_id] = session
         return session
 
-    async def send_message(self, username, conversation_id, text):
+    async def send_message(self, username, conversation_id, text, attachments=None):
         text = (text or "").strip()
-        if not text:
+        try:
+            admin = is_superadmin(username)
+        except Exception:
+            admin = False
+        normalized = normalize_attachments(
+            self.config, username, attachments, is_admin=admin
+        )
+        if not text and not normalized:
             raise ValueError("消息为空")
         storage = self.storage_for(username)
         conv = storage.get_conversation(conversation_id, username)
@@ -369,13 +454,21 @@ class AgentService:
         if current is not None and not current.done():
             raise RuntimeError("上一条消息仍在处理中")
 
+        public = [public_attachment(item) for item in normalized]
+        content = {"text": text}
+        if public:
+            content["attachments"] = public
+
         turn_id = uuid.uuid4().hex[:8]
         message = storage.add_message(
-            conversation_id, "user", "text", {"text": text},
+            conversation_id, "user", "text", content,
             turn_id=turn_id, complete=1,
         )
         if not conv.get("title") or conv["title"] == "新对话":
-            title = text.replace("\n", " ").strip()[:30] or "新对话"
+            title = text.replace("\n", " ").strip()[:30]
+            if not title and public:
+                title = public[0].get("name", "")[:30]
+            title = title or "新对话"
             storage.update_conversation(conversation_id, title=title)
             self.broker.publish_all(
                 events.EV_CONVERSATION_UPDATED,
@@ -387,7 +480,9 @@ class AgentService:
         self.broker.publish(conversation_id, events.EV_MESSAGE, message)
 
         session = self._get_session(conv)
-        task = asyncio.create_task(self._run_turn(session, text, turn_id))
+        task = asyncio.create_task(
+            self._run_turn(session, text, turn_id, normalized)
+        )
         self.active_turns[conversation_id] = task
 
         def _cleanup(finished):
@@ -398,12 +493,12 @@ class AgentService:
         task.add_done_callback(_cleanup)
         return {"turn_id": turn_id, "message": message}
 
-    async def _run_turn(self, session, text, turn_id):
+    async def _run_turn(self, session, text, turn_id, attachments=None):
         status = "completed"
         conversation_id = session.conversation_id
         async with self.semaphore:
             try:
-                result = await session.run_turn(text, turn_id)
+                result = await session.run_turn(text, turn_id, attachments)
                 status = result.get("status") or "completed"
                 if status == "error":
                     self._publish_result_error(conversation_id, result)
@@ -420,6 +515,7 @@ class AgentService:
                     "code": "AGENT_ERROR", "message": str(e), "retryable": True,
                 })
             finally:
+                await self.publish_context_usage(conversation_id)
                 self.broker.publish(conversation_id, events.EV_TURN_COMPLETE, {
                     "turn_id": turn_id, "status": status,
                 })
@@ -458,6 +554,97 @@ class AgentService:
         if self.approvals:
             self.approvals.deny_all(conversation_id)
         return True
+
+    async def publish_context_usage(self, conversation_id):
+        session = self.sessions.get(conversation_id)
+        if session is None:
+            return
+        try:
+            usage = await asyncio.wait_for(session.context_usage(), timeout=10)
+        except (asyncio.CancelledError, asyncio.TimeoutError):
+            return
+        except Exception:
+            return
+        if not usage:
+            return
+        try:
+            percentage = round(float(usage.get("percentage") or 0), 1)
+        except (TypeError, ValueError):
+            percentage = 0.0
+        payload = {
+            "percentage": percentage,
+            "total_tokens": int(usage.get("totalTokens") or 0),
+            "max_tokens": int(usage.get("maxTokens") or 0),
+            "model": usage.get("model") or "",
+            "auto_compact": bool(usage.get("isAutoCompactEnabled")),
+        }
+        self.context_usage_cache[conversation_id] = payload
+        self.broker.publish(conversation_id, events.EV_CONTEXT_USAGE, payload)
+
+    async def compact_conversation(self, username, conversation_id):
+        storage = self.storage_for(username)
+        conv = storage.get_conversation(conversation_id, username)
+        if conv is None:
+            raise ValueError("会话不存在")
+        current = self.active_turns.get(conversation_id)
+        if current is not None and not current.done():
+            raise RuntimeError("上一条消息仍在处理中")
+        session = self.sessions.get(conversation_id)
+        if session is None and not conv.get("cli_session_id"):
+            raise ValueError("该对话尚未建立模型会话，无法压缩")
+        if session is None:
+            session = self._get_session(conv)
+
+        turn_id = uuid.uuid4().hex[:8]
+        command = storage.add_message(
+            conversation_id, "user", "command",
+            {"text": "/compact", "command": "compact"},
+            turn_id=turn_id, complete=1,
+        )
+        self.broker.publish(conversation_id, events.EV_TURN_STARTED, {
+            "turn_id": turn_id, "message_id": command["id"],
+        })
+        self.broker.publish(conversation_id, events.EV_MESSAGE, command)
+        task = asyncio.create_task(self._run_compact(session, turn_id))
+        self.active_turns[conversation_id] = task
+
+        def _cleanup(finished):
+            if self.active_turns.get(conversation_id) is finished:
+                self.active_turns.pop(conversation_id, None)
+                session.last_used = time.time()
+
+        task.add_done_callback(_cleanup)
+        return {"ok": True, "turn_id": turn_id}
+
+    async def _run_compact(self, session, turn_id):
+        conversation_id = session.conversation_id
+        status = "completed"
+        notice_text = "上下文已压缩，历史消息仍保留"
+        async with self.semaphore:
+            try:
+                await session.run_command("/compact", turn_id)
+            except asyncio.CancelledError:
+                status = "canceled"
+                notice_text = "上下文压缩已取消"
+            except Exception as e:
+                status = "error"
+                notice_text = f"上下文压缩失败：{str(e)[:200]}"
+                self.broker.publish(conversation_id, events.EV_ERROR, {
+                    "code": "COMPACT_ERROR", "message": notice_text, "retryable": True,
+                })
+            try:
+                notice = session.storage.add_message(
+                    conversation_id, "system", "notice",
+                    {"text": notice_text}, turn_id=turn_id, complete=1,
+                )
+                self.broker.publish(conversation_id, events.EV_MESSAGE, notice)
+            except Exception:
+                pass
+            await self.publish_context_usage(conversation_id)
+            self.broker.publish(conversation_id, events.EV_TURN_COMPLETE, {
+                "turn_id": turn_id, "status": status,
+            })
+            self.broker.publish(conversation_id, events.EV_STATUS, {"status": "idle"})
 
     # ---------- services ----------
     async def service_action(self, username, name, action):

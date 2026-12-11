@@ -3,14 +3,17 @@
 import asyncio
 import collections
 
+from src.account import is_superadmin
+
 from . import events
 
 
 class AgentConnection:
-    def __init__(self, websocket, username, session_id):
+    def __init__(self, websocket, username, session_id, is_admin=False):
         self.websocket = websocket
         self.username = username
         self.session_id = session_id
+        self.is_admin = bool(is_admin)
         self.queue = asyncio.Queue(maxsize=1000)
         self.subscriptions = set()
         self.alive = True
@@ -36,7 +39,11 @@ class AgentBroker:
 
     # ---------- connection lifecycle ----------
     def register(self, websocket, username, session_id):
-        conn = AgentConnection(websocket, username, session_id)
+        try:
+            admin = is_superadmin(username)
+        except Exception:
+            admin = False
+        conn = AgentConnection(websocket, username, session_id, admin)
         self.connections.add(conn)
         return conn
 
@@ -85,6 +92,19 @@ class AgentBroker:
 
     def publish_all_threadsafe(self, tag, body):
         self.loop.call_soon_threadsafe(self.publish_all, tag, body)
+
+    def publish_admins(self, tag, body):
+        """只推送给 SuperAdmin 连接，避免服务名/日志泄露给普通用户。"""
+        payload = dict(body or {})
+        payload.setdefault("ts", events.now_ms())
+        message = {"tag": tag, "body": events.redact_obj(payload)}
+        for conn in list(self.connections):
+            if conn.alive and conn.is_admin:
+                conn.push(message)
+        return message
+
+    def publish_admins_threadsafe(self, tag, body):
+        self.loop.call_soon_threadsafe(self.publish_admins, tag, body)
 
     def replay(self, conversation_id, after_seq=0):
         return [m for m in self._ring.get(conversation_id, []) if m["body"].get("seq", 0) > after_seq]

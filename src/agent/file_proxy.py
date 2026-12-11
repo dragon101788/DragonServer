@@ -34,7 +34,8 @@ def _text(payload, limit=8192):
 def _within(base, target):
     base = os.path.normcase(os.path.realpath(base))
     target = os.path.normcase(os.path.realpath(target))
-    return target == base or target.startswith(base + os.sep)
+    prefix = base if base.endswith(os.sep) else base + os.sep
+    return target == base or target.startswith(prefix)
 
 
 def _decode(data):
