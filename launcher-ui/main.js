@@ -127,8 +127,33 @@ function createWindow() {
     mainWindow = null;
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
-      shell.openExternal(url);
+    try {
+      const target = new URL(url, BASE_URL);
+      const base = new URL(BASE_URL);
+      // “我的文件”等启动器内页面：开一个共享会话的 Electron 子窗口
+      if (target.origin === base.origin && target.pathname.startsWith('/webdav/')) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 1280,
+            height: 860,
+            minWidth: 900,
+            minHeight: 600,
+            autoHideMenuBar: true,
+            backgroundColor: '#f2f3f5',
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          },
+        };
+      }
+      if (/^https?:\/\//i.test(target.href)) {
+        shell.openExternal(target.href);
+      }
+    } catch (err) {
+      console.error('[launcher-ui] 处理新窗口失败:', err);
     }
     return { action: 'deny' };
   });

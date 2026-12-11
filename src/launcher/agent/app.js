@@ -54,7 +54,7 @@ function cacheDom() {
         'conv-permission-mode', 'mode-chip',
         'conv-settings-save', 'conv-settings-hint',
         'attach-btn', 'file-input', 'attachment-strip', 'drop-overlay',
-        'files-btn', 'files-modal', 'files-close', 'files-frame',
+        'files-btn',
         'incidents-btn', 'incident-badge', 'incidents-modal', 'incidents-close',
         'incident-filter', 'incident-refresh', 'incident-list', 'incident-detail',
         'incident-email-status', 'incident-test-email',
@@ -1584,14 +1584,15 @@ async function compactConversation() {
 }
 
 /* ---------------- 文件管理器 ---------------- */
-function openFilesModal() {
-    dom['files-frame'].src = '/webdav/index.html?embed=launcher&v=1';
-    dom['files-modal'].classList.remove('hidden');
-}
-
-function closeFilesModal() {
-    dom['files-modal'].classList.add('hidden');
-    dom['files-frame'].src = 'about:blank';
+function openFilesWindow() {
+    const url = '/webdav/index.html?embed=launcher&v=2';
+    const features = 'width=1280,height=860,menubar=no,toolbar=no,location=no,status=no';
+    const win = window.open(url, 'dragon-files', features);
+    if (!win) {
+        toast('弹出窗口被拦截，请允许本站弹窗后重试', 'warning');
+        return;
+    }
+    try { win.focus(); } catch (_) { /* ignore */ }
 }
 
 /* ---------------- AI 任务管理器 ---------------- */
@@ -2188,11 +2189,7 @@ function bindUi() {
             || dom['conv-settings-btn'].contains(event.target)) return;
         closeConvSettings();
     });
-    dom['files-btn'].addEventListener('click', openFilesModal);
-    dom['files-close'].addEventListener('click', closeFilesModal);
-    dom['files-modal'].addEventListener('click', (event) => {
-        if (event.target === dom['files-modal']) closeFilesModal();
-    });
+    dom['files-btn'].addEventListener('click', openFilesWindow);
     dom['incidents-btn'].addEventListener('click', openIncidentsModal);
     dom['incidents-close'].addEventListener('click', closeIncidentsModal);
     dom['incidents-modal'].addEventListener('click', (event) => {
