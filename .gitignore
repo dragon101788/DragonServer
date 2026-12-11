@@ -74,3 +74,6 @@ config/ui_settings.json
 
 # 普通用户个人目录
 /users/
+
+# 新版文件管理器构建产物（由 frontend/ 的 npm run deploy 生成）
+/src/webapp/

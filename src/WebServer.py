@@ -46,6 +46,17 @@ app.include_router(account_router)
 app.include_router(WebdavServiceAPI.router)
 app.mount("/WEBDAV", WebdavService.app)
 
+# 新版文件管理器（React SPA）静态资源；构建产物由 frontend/ 复制到 src/webapp/
+_webapp_dir = os.path.join(Resource.path.src, "webapp") if Resource.path.src else os.path.join(
+    os.path.dirname(__file__), "webapp"
+)
+os.makedirs(_webapp_dir, exist_ok=True)
+app.mount(
+    "/files",
+    StaticFiles(directory=_webapp_dir, html=True, check_dir=False),
+    name="files",
+)
+
 
 @app.get("/api/version")
 async def get_version():

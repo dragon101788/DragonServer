@@ -1,0 +1,66 @@
+# Dragon 云盘前端
+
+新版文件管理器前端，React + TypeScript + Vite + Ant Design。
+
+## 开发
+
+```bash
+npm install
+npm run dev
+```
+
+打开 `http://127.0.0.1:5173/files/`。
+
+开发服务器默认把 `/api`、`/WEBDAV` 代理到 `http://127.0.0.1:8800`，可用环境变量覆盖：
+
+```bash
+VITE_PROXY_TARGET=http://127.0.0.1:8804 npm run dev
+```
+
+## 构建与部署
+
+```bash
+npm run deploy
+```
+
+`npm run build` 生成 `dist/`，然后复制到 `../src/webapp/`，由 8800 / 8804 的 FastAPI 以 `/files/` 提供。
+
+- 8800：`src/WebServer.py` 的 `/files` 静态挂载
+- 8804：`src/launcher/Server.py` 的 `/files` 静态挂载
+
+## UI 冒烟测试
+
+```bash
+npm run smoke
+```
+
+默认使用本机 Chrome（`C:\Program Files\Google\Chrome\Application\chrome.exe`），针对 `http://127.0.0.1:8800` 的 guest 账号执行：
+
+- 新建文件夹、删除
+- 上传小文件、9MB 分块上传
+- 重命名、移动、复制
+
+可用环境变量覆盖：
+
+```bash
+APP_BASE=http://127.0.0.1:8804 TEST_USER=guest TEST_PASS=guest CHROME_PATH="C:\path\to\chrome.exe" npm run smoke
+```
+
+## 目录
+
+```
+src/
+  api/           HTTP 封装、WebDAV 客户端、token
+  components/    布局、文件操作、上传队列、缩略图
+  stores/        Zustand：登录态、视图状态、上传队列
+  utils/         格式化、权限判断
+  views/         登录页、文件页
+  router.tsx     React Router（hash 模式）
+```
+
+## 约定
+
+- 不依赖外部 CDN；依赖全部通过 npm 打包。
+- WebDAV 仍使用同源 `/WEBDAV`，鉴权同时支持 Bearer 与 cookie。
+- 缩略图通过 `<img src="/WEBDAV/...?thumb=256">` 加载，依赖登录 cookie。
+- 所有路径按段编码，避免整段编码把 `/` 变成 `%2F`。

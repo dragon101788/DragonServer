@@ -49,6 +49,9 @@ def get_cache(full_path, size):
     cache_path = get_cache_path(full_path, size)
     # 检查缓存是否存在且有效
     if os.path.exists(cache_path):
+        # 空缓存通常是之前生成失败留下的，忽略并重新生成
+        if os.path.getsize(cache_path) <= 0:
+            return None
         # 检查原始文件的修改时间是否早于缓存文件
         if os.path.getmtime(full_path) <= os.path.getmtime(cache_path):
             try:
@@ -149,6 +152,17 @@ def getImageThumb(full_path, size=128):
     
     return img_byte_arr
 
+def _resolve_executable(path):
+    """把相对工具路径解析成绝对路径，兼容 Windows CreateProcess 不接受正斜杠相对路径的问题。"""
+    if os.path.exists(path):
+        return os.path.abspath(path)
+    if not os.path.isabs(path):
+        candidate = os.path.join(Resource.get_executable_path(), path)
+        if os.path.exists(candidate):
+            return os.path.abspath(candidate)
+    return path
+
+
 def getVideoThumb(full_path, size=128):
     """
     生成视频文件的缩略图
@@ -182,15 +196,15 @@ def getVideoThumb(full_path, size=128):
             "thumb_pos" : 0.3,
         })
         
-        ffmpeg_path = ffmpeg_config.get('path', 'ffmpeg')
-        
+        ffmpeg_path = _resolve_executable(ffmpeg_config.get('path', 'ffmpeg'))
+
         # 确保FFmpeg存在
         if not os.path.exists(ffmpeg_path) and not shutil.which(ffmpeg_path):
             # 如果配置的路径不存在，尝试使用系统PATH中的ffmpeg
             ffmpeg_path = 'ffmpeg'
             if not shutil.which(ffmpeg_path):
                 raise Exception("FFmpeg not found. Please install FFmpeg or configure its path.")
-        ffprobe_path = ffmpeg_config.get('ffprobe', 'ffprobe')
+        ffprobe_path = _resolve_executable(ffmpeg_config.get('ffprobe', 'ffprobe'))
         #确保ffprobe存在
         if not os.path.exists(ffprobe_path) and not shutil.which(ffprobe_path):
             # 如果配置的路径不存在，尝试使用系统PATH中的ffprobe
@@ -251,10 +265,11 @@ def getVideoThumb(full_path, size=128):
         
         # returncode == 4294967274 是Windows系统中-20的无符号整数表示，通常表示进程被强制终止
         # 可能的原因：权限不足、文件被占用、路径访问受限等
-        if process.returncode != 0:
+        # 短视频/seek 超出时长时 ffmpeg 可能返回 0 但没有任何帧，也要走简单命令重试。
+        if process.returncode != 0 or not output:
             error_msg = error.decode('utf-8', errors='ignore')
-            print(f"FFmpeg error: {error_msg}")
-            raise Exception(f"FFmpeg error: {error_msg}")
+            print(f"FFmpeg error: {error_msg[-500:]}")
+            raise Exception(f"FFmpeg error: {error_msg or 'empty output'}")
         
         # 将输出写入BytesIO
         img_byte_arr.write(output)
@@ -282,9 +297,12 @@ def getVideoThumb(full_path, size=128):
             )
             
             output, error = process.communicate()
-            
-            if process.returncode != 0:
-                raise Exception(f"Simple FFmpeg command failed: {error.decode('utf-8', errors='ignore')}")
+
+            if process.returncode != 0 or not output:
+                raise Exception(
+                    f"Simple FFmpeg command failed: "
+                    f"{error.decode('utf-8', errors='ignore') or 'empty output'}"
+                )
             
             img_byte_arr = io.BytesIO()
             img_byte_arr.write(output)

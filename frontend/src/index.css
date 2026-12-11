@@ -1,0 +1,470 @@
+:root {
+  color-scheme: light;
+  --dragon-bg: #f5f6f8;
+  --dragon-surface: #ffffff;
+  --dragon-border: #e5e7eb;
+  --dragon-text: #1f2937;
+  --dragon-muted: #6b7280;
+  --dragon-primary: #165dff;
+  --dragon-sidebar: #101827;
+  --dragon-sidebar-text: #cbd5e1;
+  --dragon-radius: 10px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--dragon-bg);
+  color: var(--dragon-text);
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+.app-boot {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dragon-shell {
+  min-height: 100dvh;
+}
+
+.dragon-sider {
+  background: var(--dragon-sidebar) !important;
+  color: var(--dragon-sidebar-text);
+}
+
+.dragon-brand {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 20px;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.dragon-brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #165dff, #36cfc9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.dragon-quota-card {
+  margin: 0 12px 12px;
+  padding: 14px;
+  border-radius: var(--dragon-radius);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: var(--dragon-sidebar-text);
+}
+
+.dragon-quota-card .quota-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+
+.dragon-quota-card .quota-meta {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.dragon-header {
+  background: var(--dragon-surface) !important;
+  border-bottom: 1px solid var(--dragon-border);
+  padding: 0 20px !important;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 60px !important;
+}
+
+.dragon-header-title {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dragon-header-spacer {
+  flex: 1;
+}
+
+.dragon-content {
+  padding: 20px;
+}
+
+.dragon-panel {
+  background: var(--dragon-surface);
+  border: 1px solid var(--dragon-border);
+  border-radius: var(--dragon-radius);
+  overflow: hidden;
+}
+
+.dragon-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--dragon-border);
+}
+
+.dragon-toolbar-spacer {
+  flex: 1;
+}
+
+.dragon-statusbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-top: 1px solid var(--dragon-border);
+  color: var(--dragon-muted);
+  font-size: 12px;
+}
+
+.dragon-file-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dragon-file-name:disabled {
+  cursor: default;
+}
+
+.dragon-file-name .name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dragon-file-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.dragon-file-icon.directory {
+  background: #eff6ff;
+  color: #165dff;
+}
+
+.dragon-thumb {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #f1f5f9;
+  display: block;
+}
+
+.dragon-thumb-small {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #f1f5f9;
+  display: block;
+}
+
+.dragon-file-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+  padding: 16px;
+}
+
+.dragon-file-card {
+  position: relative;
+  border: 1px solid var(--dragon-border);
+  border-radius: 12px;
+  background: #fff;
+  padding: 14px;
+  text-align: left;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.dragon-file-card.clickable {
+  cursor: pointer;
+}
+
+.dragon-card-action {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.dragon-file-card:hover .dragon-card-action,
+.dragon-file-card:focus-within .dragon-card-action {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dragon-card-action {
+    opacity: 1;
+  }
+}
+
+.dragon-file-card:hover:not(:disabled) {
+  border-color: rgba(22, 93, 255, 0.45);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+
+.dragon-file-card:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.dragon-file-card .card-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.dragon-file-card .card-meta {
+  margin-top: auto;
+  font-size: 11px;
+  color: var(--dragon-muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dragon-breadcrumb .ant-breadcrumb-link {
+  cursor: pointer;
+}
+
+/* ---------- 目标目录选择 ---------- */
+.dragon-dest-list {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  padding: 6px;
+}
+
+.dragon-dest-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dragon-dest-item:hover {
+  background: #f8fafc;
+}
+
+.dragon-dest-item .name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 拖拽上传 ---------- */
+.dragon-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.45);
+  pointer-events: none;
+}
+
+.dragon-drop-overlay-box {
+  padding: 24px 36px;
+  border-radius: 16px;
+  border: 2px dashed #93c5fd;
+  background: #fff;
+  color: #1d4ed8;
+  font-size: 15px;
+  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.25);
+}
+
+/* ---------- 上传队列 ---------- */
+.dragon-upload-panel {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  width: 360px;
+  max-height: 46vh;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--dragon-border);
+  border-radius: 12px;
+  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
+  z-index: 60;
+  overflow: hidden;
+}
+
+.upload-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--dragon-border);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.upload-list {
+  overflow-y: auto;
+  padding: 6px 12px 10px;
+}
+
+.upload-item {
+  padding: 7px 0;
+  border-bottom: 1px dashed #f1f5f9;
+}
+
+.upload-item:last-child {
+  border-bottom: 0;
+}
+
+.upload-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.upload-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-size {
+  flex: none;
+  font-size: 11px;
+  color: var(--dragon-muted);
+}
+
+.upload-error {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #b91c1c;
+}
+
+.upload-hint {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--dragon-muted);
+}
+
+@media (max-width: 768px) {
+  .dragon-upload-panel {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto;
+    max-height: 42vh;
+  }
+}
+
+@media (max-width: 768px) {
+  .dragon-content {
+    padding: 10px;
+  }
+
+  .dragon-header {
+    height: auto !important;
+    min-height: 56px;
+    padding: 8px 12px !important;
+    gap: 8px;
+  }
+
+  .dragon-header-title {
+    font-size: 14px;
+  }
+
+  .dragon-file-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .dragon-file-card {
+    min-height: 108px;
+    padding: 12px;
+  }
+
+  .dragon-toolbar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+}

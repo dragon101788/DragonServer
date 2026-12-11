@@ -1,0 +1,36 @@
+import type { Entry } from '../api/types'
+
+export function formatBytes(bytes: number): string {
+  if (!bytes) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+  const value = bytes / 1024 ** index
+  return `${value >= 10 || index === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`
+}
+
+export function formatDate(value: string): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString('zh-CN', { hour12: false })
+}
+
+export function typeLabel(entry: Entry): string {
+  if (entry.type === 'directory') return '文件夹'
+  const type = entry.contentType.toLowerCase()
+  if (type.startsWith('image/')) return '图片'
+  if (type.startsWith('video/')) return '视频'
+  if (type.startsWith('audio/')) return '音频'
+  if (type === 'application/pdf') return 'PDF'
+  if (type.startsWith('text/')) return '文本'
+  if (
+    type.includes('zip') ||
+    type.includes('rar') ||
+    type.includes('7z') ||
+    type.includes('tar') ||
+    type.includes('compressed')
+  ) {
+    return '压缩包'
+  }
+  return entry.contentType || '文件'
+}

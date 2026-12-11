@@ -1,0 +1,375 @@
+import { apiFetch, API_BASE } from './http'
+import { getStoredToken } from './token'
+import type { Capability, DirectoryListing, Entry, Quota } from './types'
+
+const DAV_NS = 'DAV:'
+
+const LIST_PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8"?>
+<D:propfind xmlns:D="DAV:">
+  <D:prop>
+    <D:displayname/>
+    <D:resourcetype/>
+    <D:getcontenttype/>
+    <D:getcontentlength/>
+    <D:getlastmodified/>
+    <D:creationdate/>
+    <D:readonly/>
+    <D:limits/>
+  </D:prop>
+</D:propfind>`
+
+// 配额属性会让后端对每个资源递归统计目录大小；大目录/整盘虚拟目录会非常慢。
+// 只在独立的 depth=0 请求里获取配额，目录列表不要带 quota 元素。
+const QUOTA_PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8"?>
+<D:propfind xmlns:D="DAV:">
+  <D:prop>
+    <D:quota-available-bytes/>
+    <D:quota-used-bytes/>
+  </D:prop>
+</D:propfind>`
+
+export function normalizePath(value: string | null | undefined): string {
+  if (!value) return '/'
+  const parts = value
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((part) => part && part !== '.')
+  return parts.length ? `/${parts.join('/')}` : '/'
+}
+
+export function dirname(value: string): string {
+  const path = normalizePath(value)
+  if (path === '/') return '/'
+  const parts = path.split('/').filter(Boolean)
+  parts.pop()
+  return parts.length ? `/${parts.join('/')}` : '/'
+}
+
+export function encodePath(value: string): string {
+  return normalizePath(value)
+    .split('/')
+    .filter(Boolean)
+    .map((part) => encodeURIComponent(part))
+    .join('/')
+}
+
+export function webdavPath(value: string): string {
+  const encoded = encodePath(value)
+  return encoded ? `/${encoded}` : '/'
+}
+
+export function webdavUrl(value: string): string {
+  return `${API_BASE}/WEBDAV${webdavPath(value)}`
+}
+
+export function thumbUrl(value: string, size = 256): string {
+  return `${webdavUrl(value)}?thumb=${size}`
+}
+
+function textOf(prop: Element, localName: string): string {
+  return prop.getElementsByTagNameNS(DAV_NS, localName)[0]?.textContent?.trim() || ''
+}
+
+function hrefToPath(href: string): string {
+  let pathname = href
+  try {
+    pathname = new URL(href, window.location.origin).pathname
+  } catch {
+    /* 保持原始 href */
+  }
+  const parts = pathname
+    .split('/')
+    .filter(Boolean)
+    .map((part) => {
+      try {
+        return decodeURIComponent(part)
+      } catch {
+        return part
+      }
+    })
+  return parts.length ? `/${parts.join('/')}` : '/'
+}
+
+function parseLimits(raw: string): Capability[] {
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is Capability =>
+      item === 'download' || item === 'upload' || item === 'delete' || item === 'shared',
+    )
+  } catch {
+    return []
+  }
+}
+
+function parseQuota(prop: Element): Quota | null {
+  const usedRaw = textOf(prop, 'quota-used-bytes')
+  const availableRaw = textOf(prop, 'quota-available-bytes')
+  if (!usedRaw && !availableRaw) return null
+  const used = Number(usedRaw || 0)
+  const available = Number(availableRaw || 0)
+  if (!Number.isFinite(used) || !Number.isFinite(available)) return null
+  return { used, available, total: used + available }
+}
+
+function findOkProp(response: Element): Element | null {
+  const propstats = Array.from(response.getElementsByTagNameNS(DAV_NS, 'propstat'))
+  for (const propstat of propstats) {
+    const status = propstat.getElementsByTagNameNS(DAV_NS, 'status')[0]?.textContent || ''
+    if (!status.includes('200')) continue
+    const prop = propstat.getElementsByTagNameNS(DAV_NS, 'prop')[0]
+    if (prop) return prop
+  }
+  return response.getElementsByTagNameNS(DAV_NS, 'prop')[0] ?? null
+}
+
+function parseEntry(path: string, prop: Element): Entry {
+  const resourceType = prop.getElementsByTagNameNS(DAV_NS, 'resourcetype')[0]
+  const isDirectory = Boolean(resourceType?.getElementsByTagNameNS(DAV_NS, 'collection').length)
+  const readonlyText = textOf(prop, 'readonly').toLowerCase()
+  const readonly =
+    readonlyText === 'true' ||
+    Boolean(prop.getElementsByTagNameNS(DAV_NS, 'activelock').length)
+  const rawContentType = textOf(prop, 'getcontenttype')
+  const contentType =
+    rawContentType || (isDirectory ? 'httpd/unix-directory' : 'application/octet-stream')
+  const size = Number(textOf(prop, 'getcontentlength') || 0) || 0
+  const displayName = textOf(prop, 'displayname')
+  const name = displayName || (path === '/' ? '/' : path.split('/').pop() || path)
+
+  return {
+    path,
+    name,
+    type: isDirectory ? 'directory' : 'file',
+    readonly,
+    contentType,
+    size,
+    created: textOf(prop, 'creationdate'),
+    modified: textOf(prop, 'getlastmodified'),
+    limits: parseLimits(textOf(prop, 'limits')),
+  }
+}
+
+function parsePropfind(doc: Document): { entries: Entry[]; quota: Quota | null } {
+  const responses = Array.from(doc.getElementsByTagNameNS(DAV_NS, 'response'))
+  const entries: Entry[] = []
+  let quota: Quota | null = null
+
+  for (const response of responses) {
+    const href = response.getElementsByTagNameNS(DAV_NS, 'href')[0]?.textContent?.trim()
+    if (!href) continue
+    const prop = findOkProp(response)
+    if (!prop) continue
+    const path = hrefToPath(href)
+    entries.push(parseEntry(path, prop))
+    quota = quota ?? parseQuota(prop)
+  }
+
+  return { entries, quota }
+}
+
+async function propfind(
+  path: string,
+  depth: '0' | '1' | 'infinity',
+  signal?: AbortSignal,
+  body: string = LIST_PROPFIND_BODY,
+): Promise<Document> {
+  const response = await apiFetch(
+    `/WEBDAV${webdavPath(path)}`,
+    {
+      method: 'PROPFIND',
+      headers: {
+        Depth: depth,
+        'Content-Type': 'application/xml; charset=utf-8',
+      },
+      body,
+      signal,
+    },
+    { timeoutMs: depth === 'infinity' ? 120_000 : 30_000 },
+  )
+
+  const text = await response.text()
+  const doc = new DOMParser().parseFromString(text, 'application/xml')
+  if (doc.getElementsByTagName('parsererror').length > 0) {
+    throw new Error('目录响应解析失败')
+  }
+  return doc
+}
+
+export async function listDirectory(
+  path: string,
+  signal?: AbortSignal,
+): Promise<DirectoryListing> {
+  const normalized = normalizePath(path)
+  const doc = await propfind(normalized, '1', signal)
+  const { entries, quota } = parsePropfind(doc)
+  const self = entries.find((entry) => entry.path === normalized) ?? null
+  return {
+    entries: entries.filter((entry) => entry.path !== normalized),
+    self,
+    quota,
+  }
+}
+
+export async function getEntry(path: string): Promise<Entry | null> {
+  const normalized = normalizePath(path)
+  const doc = await propfind(normalized, '0')
+  const { entries } = parsePropfind(doc)
+  return entries.find((entry) => entry.path === normalized) ?? entries[0] ?? null
+}
+
+export async function getQuota(): Promise<Quota | null> {
+  const doc = await propfind('/', '0', undefined, QUOTA_PROPFIND_BODY)
+  return parsePropfind(doc).quota
+}
+
+export function joinPath(directory: string, name: string): string {
+  const base = normalizePath(directory)
+  return base === '/' ? `/${name}` : `${base}/${name}`
+}
+
+export function basename(path: string): string {
+  const normalized = normalizePath(path)
+  return normalized === '/' ? '/' : normalized.split('/').pop() || normalized
+}
+
+export async function mkdir(path: string): Promise<void> {
+  await apiFetch(`/WEBDAV${webdavPath(path)}`, { method: 'MKCOL' })
+}
+
+export async function remove(path: string): Promise<void> {
+  await apiFetch(`/WEBDAV${webdavPath(path)}`, { method: 'DELETE' })
+}
+
+function destinationHeader(path: string): string {
+  return `/${encodePath(path)}`
+}
+
+export async function move(
+  source: string,
+  destination: string,
+  overwrite = false,
+): Promise<void> {
+  await apiFetch(`/WEBDAV${webdavPath(source)}`, {
+    method: 'MOVE',
+    headers: {
+      Destination: destinationHeader(destination),
+      Overwrite: overwrite ? 'T' : 'F',
+    },
+  })
+}
+
+export async function copy(
+  source: string,
+  destination: string,
+  overwrite = false,
+): Promise<void> {
+  await apiFetch(`/WEBDAV${webdavPath(source)}`, {
+    method: 'COPY',
+    headers: {
+      Destination: destinationHeader(destination),
+      Overwrite: overwrite ? 'T' : 'F',
+    },
+  })
+}
+
+export interface UploadProgress {
+  loaded: number
+  total: number
+  percent: number
+}
+
+export function putFile(
+  path: string,
+  file: File,
+  onProgress?: (progress: UploadProgress) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const url = webdavUrl(path)
+  const token = getStoredToken()
+  const total = file.size
+  const chunkSize = 4 * 1024 * 1024
+  const chunked = total > 8 * 1024 * 1024
+  let currentXhr: XMLHttpRequest | null = null
+  let aborted = false
+
+  const abort = () => {
+    aborted = true
+    currentXhr?.abort()
+  }
+
+  if (signal) {
+    if (signal.aborted) {
+      return Promise.reject(new DOMException('上传已取消', 'AbortError'))
+    }
+    signal.addEventListener('abort', abort, { once: true })
+  }
+
+  const sendChunk = (blob: Blob, start: number, end: number) =>
+    new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      currentXhr = xhr
+      xhr.open('PUT', url, true)
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+      if (chunked) {
+        xhr.setRequestHeader('Content-Range', `bytes ${start}-${end - 1}/${total}`)
+      }
+
+      xhr.upload.onprogress = (event) => {
+        if (!event.lengthComputable || !onProgress) return
+        const loaded = Math.min(total, start + event.loaded)
+        onProgress({
+          loaded,
+          total,
+          percent: total > 0 ? Math.round((loaded / total) * 100) : 100,
+        })
+      }
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (onProgress) {
+            onProgress({
+              loaded: end,
+              total,
+              percent: total > 0 ? Math.round((end / total) * 100) : 100,
+            })
+          }
+          resolve()
+          return
+        }
+        reject(new Error(`上传失败（HTTP ${xhr.status}）`))
+      }
+      xhr.onerror = () => reject(new Error('网络错误，上传失败'))
+      xhr.onabort = () => reject(new DOMException('上传已取消', 'AbortError'))
+      xhr.send(blob)
+    })
+
+  return (async () => {
+    try {
+      if (!chunked) {
+        await sendChunk(file, 0, total)
+      } else {
+        for (let start = 0; start < total; start += chunkSize) {
+          if (aborted) throw new DOMException('上传已取消', 'AbortError')
+          const end = Math.min(start + chunkSize, total)
+          await sendChunk(file.slice(start, end), start, end)
+        }
+      }
+      onProgress?.({ loaded: total, total, percent: 100 })
+    } finally {
+      signal?.removeEventListener('abort', abort)
+    }
+  })()
+}
+
+export function download(path: string): void {
+  const anchor = document.createElement('a')
+  anchor.href = webdavUrl(path)
+  anchor.download = basename(path)
+  anchor.rel = 'noopener'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+}
