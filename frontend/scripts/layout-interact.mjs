@@ -68,7 +68,7 @@ page.on('pageerror', (error) => errors.push(String(error)))
 page.on('console', (msg) => {
   if (msg.type() !== 'error') return
   const text = msg.text()
-  // 照片墙会对没有子图的文件夹请求 flat 变体，后端按约定返回 404。
+  // 没有可用子图的文件夹，缩略图接口按约定返回 404。
   if (text.includes('Failed to load resource') && text.includes('404')) return
   errors.push(`console: ${text}`)
 })
@@ -98,15 +98,11 @@ check(
   `文件夹 ${folderCards}，图标回退 ${folderPlain}，缩略图 ${folderImgs}`,
 )
 if (folderImgs > 0) {
-  const flatSrc = await page
+  const realSrc = await page
     .locator('.dragon-photo-card.folder img')
     .first()
     .getAttribute('src')
-  check(
-    '照片墙文件夹请求 flat 变体',
-    Boolean(flatSrc?.includes('flat=1')),
-    flatSrc ?? '',
-  )
+  check('照片墙有子图的文件夹正常显示缩略图', Boolean(realSrc), realSrc ?? '')
 }
 
 await page.getByRole('button', { name: '列表' }).click()

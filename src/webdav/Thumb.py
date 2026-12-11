@@ -1,4 +1,4 @@
-from PIL import Image, ImageDraw
+from PIL import Image
 import io
 import mimetypes
 import os
@@ -326,7 +326,7 @@ def getVideoThumb(full_path, size=128):
     
     return img_byte_arr
 
-def getFloderThumb(full_path, size=128, shallow=False, flat=False):
+def getFloderThumb(full_path, size=128, shallow=False):
     """
     生成文件夹的缩略图
     
@@ -344,23 +344,19 @@ def getFloderThumb(full_path, size=128, shallow=False, flat=False):
     if not os.path.exists(full_path) or not os.path.isdir(full_path):
         raise Exception(f"Path not found or not a directory: {full_path}")
 
-    # flat 是照片墙专用变体：没有真实缩略图时返回 404，让前端使用透明图标回退。
-    cache_variant = "flat" if flat else ""
-    empty_marker = get_cache_path(full_path, size, "flat-empty") if flat else None
-
-    # 空文件夹的负缓存：避免照片墙每次挂载都重新扫描大目录。
-    if flat and empty_marker:
-        try:
-            if (
-                os.path.exists(empty_marker)
-                and os.path.getmtime(full_path) <= os.path.getmtime(empty_marker)
-            ):
-                raise HTTPException(status_code=404, detail="No folder thumbnail")
-        except OSError:
-            pass
+    # 没有可用子图时使用负缓存，避免反复扫描；同时返回 404 让前端渲染透明图标。
+    empty_marker = get_cache_path(full_path, size, "empty")
+    try:
+        if (
+            os.path.exists(empty_marker)
+            and os.path.getmtime(full_path) <= os.path.getmtime(empty_marker)
+        ):
+            raise HTTPException(status_code=404, detail="No folder thumbnail")
+    except OSError:
+        pass
 
     # 尝试从缓存获取
-    cached_data = get_cache(full_path, size, cache_variant)
+    cached_data = get_cache(full_path, size)
     if cached_data:
         return cached_data
     
@@ -421,107 +417,93 @@ def getFloderThumb(full_path, size=128, shallow=False, flat=False):
         
         # 创建组合缩略图
         if len(processed_files) == 0:
-            if flat:
-                # 照片墙：没有可用的子图时不生成占位图，交给前端渲染透明图标。
-                if empty_marker:
-                    try:
-                        with open(empty_marker, "wb"):
-                            pass
-                    except OSError:
-                        pass
-                raise HTTPException(status_code=404, detail="No folder thumbnail")
-            # 没有媒体文件时生成一个占位文件夹图标，避免反复 500 请求。
-            draw = ImageDraw.Draw(combined_img)
-            margin = max(4, size // 5)
-            tab_w = max(8, size // 2)
-            tab_h = max(4, size // 8)
-            body = [margin, margin + tab_h, size - margin, size - margin]
-            draw.rounded_rectangle(body, radius=max(3, size // 14), fill=(187, 194, 204))
-            draw.rounded_rectangle(
-                [margin, margin, margin + tab_w, margin + tab_h * 2],
-                radius=max(2, size // 18),
-                fill=(207, 213, 221),
-            )
-        else:
-            # 目录里新增了媒体文件，清掉之前的空目录负缓存。
-            if flat and empty_marker and os.path.exists(empty_marker):
-                try:
-                    os.remove(empty_marker)
-                except OSError:
+            # 没有可用的子图：不再生成灰色占位图，记录负缓存后返回 404。
+            try:
+                with open(empty_marker, "wb"):
                     pass
+            except OSError:
+                pass
+            raise HTTPException(status_code=404, detail="No folder thumbnail")
 
-            num_files = len(processed_files)
+        # 目录里新增了媒体文件，清掉之前的空目录负缓存。
+        if os.path.exists(empty_marker):
+            try:
+                os.remove(empty_marker)
+            except OSError:
+                pass
+
+        num_files = len(processed_files)
             
-            # 处理每个成功获取的媒体文件并放置到网格中
-            for i, (small_img, _) in enumerate(processed_files):
-                # 根据文件数量确定每个缩略图的尺寸和位置
-                if num_files == 1:
-                    # 单个文件 - 填充整个画布
+        # 处理每个成功获取的媒体文件并放置到网格中
+        for i, (small_img, _) in enumerate(processed_files):
+            # 根据文件数量确定每个缩略图的尺寸和位置
+            if num_files == 1:
+                # 单个文件 - 填充整个画布
+                target_size = size
+                x, y = 0, 0
+            elif num_files == 2:
+                # 两个文件 - 左右排列，无白边
+                target_size = size
+                x = (i % 2) * size
+                y = 0
+            elif num_files == 3:
+                # 三个文件 - 上面一个大的，下面两个小的，无白边
+                if i == 0:
+                    # 上面的大文件
                     target_size = size
                     x, y = 0, 0
-                elif num_files == 2:
-                    # 两个文件 - 左右排列，无白边
-                    target_size = size
-                    x = (i % 2) * size
-                    y = 0
-                elif num_files == 3:
-                    # 三个文件 - 上面一个大的，下面两个小的，无白边
-                    if i == 0:
-                        # 上面的大文件
-                        target_size = size
-                        x, y = 0, 0
-                    else:
-                        # 下面的小文件
-                        target_size = size // 2
-                        x = (i - 1) * target_size
-                        y = target_size
-                else:  # num_files >= 4
-                    # 四个文件 - 2x2网格，无白边
+                else:
+                    # 下面的小文件
                     target_size = size // 2
-                    x = (i % 2) * target_size
-                    y = (i // 2) * target_size
-                
-                # 裁剪图像以填满目标区域，保持宽高比
-                img_width, img_height = small_img.size
-                target_width, target_height = target_size, target_size
-                
-                # 计算裁剪区域以确保填充目标区域
-                # 计算缩放比例
-                scale = max(target_width / img_width, target_height / img_height)
-                
-                # 计算新的尺寸
-                new_width = int(img_width * scale)
-                new_height = int(img_height * scale)
-                
-                # 调整图像大小
-                resized_img = small_img.resize((new_width, new_height), Image.LANCZOS)
-                
-                # 计算裁剪区域
-                left = (new_width - target_width) // 2
-                top = (new_height - target_height) // 2
-                right = left + target_width
-                bottom = top + target_height
-                
-                # 裁剪图像
-                cropped_img = resized_img.crop((left, top, right, bottom))
-                
-                # 粘贴到组合图中，确保没有白边
-                combined_img.paste(cropped_img, (x, y))
+                    x = (i - 1) * target_size
+                    y = target_size
+            else:  # num_files >= 4
+                # 四个文件 - 2x2网格，无白边
+                target_size = size // 2
+                x = (i % 2) * target_size
+                y = (i // 2) * target_size
+            
+            # 裁剪图像以填满目标区域，保持宽高比
+            img_width, img_height = small_img.size
+            target_width, target_height = target_size, target_size
+            
+            # 计算裁剪区域以确保填充目标区域
+            # 计算缩放比例
+            scale = max(target_width / img_width, target_height / img_height)
+            
+            # 计算新的尺寸
+            new_width = int(img_width * scale)
+            new_height = int(img_height * scale)
+            
+            # 调整图像大小
+            resized_img = small_img.resize((new_width, new_height), Image.LANCZOS)
+            
+            # 计算裁剪区域
+            left = (new_width - target_width) // 2
+            top = (new_height - target_height) // 2
+            right = left + target_width
+            bottom = top + target_height
+            
+            # 裁剪图像
+            cropped_img = resized_img.crop((left, top, right, bottom))
+            
+            # 粘贴到组合图中，确保没有白边
+            combined_img.paste(cropped_img, (x, y))
 
-        # 保存组合图（有媒体文件或占位图都走这里）
+        # 保存组合图
         img_byte_arr = io.BytesIO()
         combined_img.save(img_byte_arr, format='PNG')
 
         img_byte_arr.seek(0)
 
     except HTTPException:
-        # 404（flat 模式下没有子图）必须原样返回，不能被包装成 300。
+        # 404（没有可用子图）必须原样返回，不能被包装成 300。
         raise
     except Exception as e:
         raise Exception(f"Failed to generate folder thumbnail: {str(e)}")
 
     # 保存到缓存
-    save_cache(full_path, size, img_byte_arr, cache_variant)
+    save_cache(full_path, size, img_byte_arr)
     
     # 重置文件指针
     img_byte_arr.seek(0)
@@ -529,28 +511,26 @@ def getFloderThumb(full_path, size=128, shallow=False, flat=False):
     return img_byte_arr
 
 
-def thumb_etag(full_path, size, variant=''):
+def thumb_etag(full_path, size):
     stat = os.stat(full_path)
-    suffix = f"-{variant}" if variant else ""
-    return f'"{int(stat.st_mtime)}-{stat.st_size}-{size}{suffix}"'
+    return f'"{int(stat.st_mtime)}-{stat.st_size}-{size}"'
 
 
-def thumb_headers(full_path, size, content_length, variant=''):
+def thumb_headers(full_path, size, content_length):
     """缩略图响应头：浏览器可按 ETag/Last-Modified 缓存，避免每次重新请求。"""
     try:
         stat = os.stat(full_path)
     except OSError:
         return {"Content-Length": str(content_length)}
-    suffix = f"-{variant}" if variant else ""
     return {
         "Content-Length": str(content_length),
-        "ETag": f'"{int(stat.st_mtime)}-{stat.st_size}-{size}{suffix}"',
+        "ETag": f'"{int(stat.st_mtime)}-{stat.st_size}-{size}"',
         "Last-Modified": email.utils.formatdate(stat.st_mtime, usegmt=True),
         "Cache-Control": "private, max-age=86400",
     }
 
 
-def ResponseThumb(full_path, size=128,mimetype=None,folder_shallow=False,folder_flat=False):
+def ResponseThumb(full_path, size=128,mimetype=None,folder_shallow=False):
     """
     生成并返回图片、视频或文件夹的缩略图，带有缓存功能
 
@@ -559,7 +539,6 @@ def ResponseThumb(full_path, size=128,mimetype=None,folder_shallow=False,folder_
         size: 缩略图的尺寸，默认为128x128
         mimetype: 文件的MIME类型，如果为None则自动检测
         folder_shallow: 文件夹只扫描当前目录
-        folder_flat: 照片墙模式；文件夹没有子图时返回 404 而不是占位图
 
     Returns:
         StreamingResponse: 包含缩略图的响应
@@ -569,17 +548,12 @@ def ResponseThumb(full_path, size=128,mimetype=None,folder_shallow=False,folder_
     """
     # 检查是否是文件夹
     if os.path.isdir(full_path):
-        variant = "flat" if folder_flat else ""
         try:
-            img_byte_arr = getFloderThumb(
-                full_path, size, shallow=folder_shallow, flat=folder_flat
-            )
+            img_byte_arr = getFloderThumb(full_path, size, shallow=folder_shallow)
             return StreamingResponse(
                 img_byte_arr,
                 media_type=f"image/png",
-                headers=thumb_headers(
-                    full_path, size, len(img_byte_arr.getvalue()), variant
-                ),
+                headers=thumb_headers(full_path, size, len(img_byte_arr.getvalue())),
             )
         except HTTPException:
             raise

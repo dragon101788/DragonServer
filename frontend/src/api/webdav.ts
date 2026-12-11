@@ -67,12 +67,10 @@ export function thumbUrl(
   size = 256,
   version?: string,
   folderShallow = false,
-  folderFlat = false,
 ): string {
   const params = new URLSearchParams({ thumb: String(size) })
   if (version) params.set('v', version)
   if (folderShallow) params.set('folder', 'shallow')
-  if (folderFlat) params.set('flat', '1')
   return `${webdavUrl(value)}?${params.toString()}`
 }
 

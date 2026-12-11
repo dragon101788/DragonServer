@@ -187,7 +187,6 @@ function PhotoCard({
             thumbSize,
             entry.modified || String(entry.size),
             folder,
-            folder,
           )}
           alt=""
           loading="lazy"
@@ -325,7 +324,6 @@ export function PhotoWall({
         cover.path,
         128,
         cover.modified || String(cover.size),
-        cover.type === 'directory',
         cover.type === 'directory',
       )
     : ''
