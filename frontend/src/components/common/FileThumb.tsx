@@ -6,10 +6,11 @@ import { FileIcon } from './FileIcon'
 interface FileThumbProps {
   entry: Entry
   size?: number
+  iconSize?: number
   className?: string
 }
 
-export function FileThumb({ entry, size = 256, className }: FileThumbProps) {
+export function FileThumb({ entry, size = 256, iconSize, className }: FileThumbProps) {
   const [failedPath, setFailedPath] = useState<string | null>(null)
   const failed = failedPath === entry.path
 
@@ -18,15 +19,16 @@ export function FileThumb({ entry, size = 256, className }: FileThumbProps) {
     (entry.contentType.startsWith('image/') || entry.contentType.startsWith('video/'))
 
   if (!canThumbnail || failed) {
-    return <FileIcon entry={entry} size={size >= 128 ? 34 : 18} />
+    return <FileIcon entry={entry} size={iconSize ?? (size >= 128 ? 34 : 18)} />
   }
 
   return (
     <img
       className={className ?? 'dragon-thumb'}
-      src={thumbUrl(entry.path, size)}
+      src={thumbUrl(entry.path, size, entry.modified || String(entry.size))}
       alt=""
       loading="lazy"
+      decoding="async"
       onError={() => setFailedPath(entry.path)}
     />
   )

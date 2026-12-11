@@ -9,6 +9,28 @@
   --dragon-sidebar: #101827;
   --dragon-sidebar-text: #cbd5e1;
   --dragon-radius: 10px;
+  --dragon-card-bg: #ffffff;
+  --dragon-thumb-bg: #f1f5f9;
+  --dragon-icon-bg: #f1f5f9;
+  --dragon-icon-dir-bg: #eff6ff;
+  --dragon-hover: #f8fafc;
+  --dragon-shadow: rgba(15, 23, 42, 0.08);
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --dragon-bg: #0f1419;
+  --dragon-surface: #1a2027;
+  --dragon-border: #2a323d;
+  --dragon-text: #e5e7eb;
+  --dragon-muted: #9ca3af;
+  --dragon-sidebar: #0b1220;
+  --dragon-card-bg: #1a2027;
+  --dragon-thumb-bg: #222b35;
+  --dragon-icon-bg: #222b35;
+  --dragon-icon-dir-bg: rgba(22, 93, 255, 0.18);
+  --dragon-hover: #222b35;
+  --dragon-shadow: rgba(0, 0, 0, 0.45);
 }
 
 * {
@@ -28,6 +50,7 @@ body {
   font-family: system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 button,
@@ -56,6 +79,38 @@ textarea {
 .dragon-sider {
   background: var(--dragon-sidebar) !important;
   color: var(--dragon-sidebar-text);
+}
+
+/* 深色侧栏的滚动条；只使用 webkit 伪元素，避免原生滚动条覆盖 */
+.dragon-sidebar-content .ant-menu::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dragon-sidebar-content .ant-menu::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.dragon-sidebar-content .ant-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dragon-sidebar-content .ant-menu::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.dragon-sidebar-content .ant-menu::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+  background-clip: padding-box;
+}
+
+.dragon-sidebar-content .ant-menu::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .dragon-brand {
@@ -224,13 +279,13 @@ textarea {
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: #f1f5f9;
-  color: #64748b;
+  background: var(--dragon-icon-bg);
+  color: var(--dragon-muted);
 }
 
 .dragon-file-icon.directory {
-  background: #eff6ff;
-  color: #165dff;
+  background: var(--dragon-icon-dir-bg);
+  color: var(--dragon-primary);
 }
 
 .dragon-thumb {
@@ -238,7 +293,7 @@ textarea {
   aspect-ratio: 4 / 3;
   object-fit: cover;
   border-radius: 8px;
-  background: #f1f5f9;
+  background: var(--dragon-thumb-bg);
   display: block;
 }
 
@@ -248,7 +303,7 @@ textarea {
   flex: none;
   object-fit: cover;
   border-radius: 8px;
-  background: #f1f5f9;
+  background: var(--dragon-thumb-bg);
   display: block;
 }
 
@@ -276,7 +331,7 @@ textarea {
   position: relative;
   border: 1px solid var(--dragon-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--dragon-card-bg);
   padding: 14px;
   text-align: left;
   min-height: 120px;
@@ -311,7 +366,7 @@ textarea {
 
 .dragon-file-card:hover:not(:disabled) {
   border-color: rgba(22, 93, 255, 0.45);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 8px 24px var(--dragon-shadow);
   transform: translateY(-1px);
 }
 
@@ -422,6 +477,31 @@ textarea {
   flex: none;
 }
 
+.dragon-login {
+  background:
+    radial-gradient(circle at 20% 10%, rgba(22, 93, 255, 0.12), transparent 40%),
+    radial-gradient(circle at 85% 80%, rgba(54, 207, 201, 0.12), transparent 40%),
+    var(--dragon-bg);
+}
+
+html[data-theme='dark'] .dragon-share-note {
+  background: #2a2110;
+  border-color: #5c4a1f;
+  color: #fbbf24;
+}
+
+html[data-theme='dark'] .dragon-upload-error {
+  color: #f87171;
+}
+
+html[data-theme='dark'] .dragon-drop-overlay-box {
+  color: #93c5fd;
+}
+
+html[data-theme='dark'] .dragon-preview-body {
+  background: #05080d;
+}
+
 /* ---------- 目标目录选择 ---------- */
 .dragon-dest-list {
   max-height: 360px;
@@ -446,7 +526,7 @@ textarea {
 }
 
 .dragon-dest-item:hover {
-  background: #f8fafc;
+  background: var(--dragon-hover);
 }
 
 .dragon-dest-item .name-text {
@@ -471,10 +551,10 @@ textarea {
   padding: 24px 36px;
   border-radius: 16px;
   border: 2px dashed #93c5fd;
-  background: #fff;
-  color: #1d4ed8;
+  background: var(--dragon-surface);
+  color: var(--dragon-primary);
   font-size: 15px;
-  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.25);
+  box-shadow: 0 18px 50px var(--dragon-shadow);
 }
 
 /* ---------- 上传队列 ---------- */
@@ -486,10 +566,10 @@ textarea {
   max-height: 46vh;
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--dragon-surface);
   border: 1px solid var(--dragon-border);
   border-radius: 12px;
-  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 18px 50px var(--dragon-shadow);
   z-index: 60;
   overflow: hidden;
 }
@@ -512,7 +592,7 @@ textarea {
 
 .upload-item {
   padding: 7px 0;
-  border-bottom: 1px dashed #f1f5f9;
+  border-bottom: 1px dashed var(--dragon-border);
 }
 
 .upload-item:last-child {

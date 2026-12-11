@@ -55,6 +55,17 @@ npm run virtual-smoke
 APP_BASE=http://127.0.0.1:8804 TEST_USER=guest TEST_PASS=guest CHROME_PATH="C:\path\to\chrome.exe" npm run smoke
 ```
 
+## 主题
+
+首次访问跟随系统深浅色，右上角可手动切换；选择保存在 localStorage（按 8800/8804 各自来源保存）。
+
+## 缩略图缓存
+
+- 列表和网格统一请求 `?thumb=256`，复用服务端 `cache/thumb256` 的旧缓存
+- URL 带 `v=<文件修改时间>`，文件变化自动换 URL
+- 后端返回 `Cache-Control: private`、`ETag`、`Last-Modified`，并支持 `304 Not Modified`
+- 浏览器本地缓存命中后重复加载不再产生网络传输
+
 ## 目录
 
 ```

@@ -1,7 +1,8 @@
 import type { Entry } from '../api/types'
 
 export function formatBytes(bytes: number): string {
-  if (!bytes) return '—'
+  if (!Number.isFinite(bytes) || bytes < 0) return '—'
+  if (bytes === 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
   const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
   const value = bytes / 1024 ** index
@@ -31,6 +32,11 @@ export function typeLabel(entry: Entry): string {
     type.includes('compressed')
   ) {
     return '压缩包'
+  }
+  if (!type || type === 'application/octet-stream') {
+    const dot = entry.name.lastIndexOf('.')
+    const extension = dot > 0 ? entry.name.slice(dot + 1).toUpperCase() : ''
+    return extension && extension !== entry.name.toUpperCase() ? `${extension} 文件` : '文件'
   }
   return entry.contentType || '文件'
 }

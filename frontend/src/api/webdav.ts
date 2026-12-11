@@ -62,8 +62,9 @@ export function webdavUrl(value: string): string {
   return `${API_BASE}/WEBDAV${webdavPath(value)}`
 }
 
-export function thumbUrl(value: string, size = 256): string {
-  return `${webdavUrl(value)}?thumb=${size}`
+export function thumbUrl(value: string, size = 256, version?: string): string {
+  const url = `${webdavUrl(value)}?thumb=${size}`
+  return version ? `${url}&v=${encodeURIComponent(version)}` : url
 }
 
 function textOf(prop: Element, localName: string): string {

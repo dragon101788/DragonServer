@@ -20,7 +20,7 @@ import aiofiles
 
 from PIL import Image
 from src.server_config import *    
-from src.webdav.Thumb import ResponseThumb ,remove_cache
+from src.webdav.Thumb import ResponseThumb ,remove_cache, thumb_etag
 # 定义 WebDAV 命名空间
 ns = {'D': 'DAV:'}
 
@@ -260,7 +260,24 @@ async def do_GET(request: Request, path: str):
 
     thumb = request.query_params.get("thumb",None)
     if thumb is not None:
-        return ResponseThumb(full_path,size = int(thumb),mimetype=mimetype)
+        size = int(thumb)
+        etag = thumb_etag(full_path, size)
+        # 带 v（文件修改时间）的 URL 可以长期强缓存；旧 URL 仍保留一天缓存 + ETag。
+        versioned = request.query_params.get("v") is not None
+        cache_control = (
+            "private, max-age=31536000, immutable"
+            if versioned
+            else "private, max-age=86400"
+        )
+        if request.headers.get("If-None-Match") == etag:
+            return Response(
+                status_code=304,
+                headers={"ETag": etag, "Cache-Control": cache_control},
+            )
+        response = ResponseThumb(full_path, size=size, mimetype=mimetype)
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = cache_control
+        return response
 
     # 增加连接超时设置
     CHUNK_SIZE = 1024*1024*2  # 增加块大小以减少IO操作次数，提高大文件传输效率

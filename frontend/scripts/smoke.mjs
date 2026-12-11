@@ -305,7 +305,19 @@ try {
 
   console.log('SMOKE OK')
 } finally {
-  for (const name of [moveSrc, moveDst, batchA, batchB, previewName, imageName, htmlName]) {
+  for (const name of [
+    folderName,
+    renamed,
+    uploadName,
+    bigName,
+    previewName,
+    imageName,
+    htmlName,
+    moveSrc,
+    moveDst,
+    batchA,
+    batchB,
+  ]) {
     await fetch(`${base}/WEBDAV/${encodeURIComponent(name)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },

@@ -5,6 +5,9 @@ import 'antd/dist/reset.css'
 import './index.css'
 import App from './App'
 import { queryClient } from './queryClient'
+import { applyTheme, useUiStore } from './stores/ui'
+
+applyTheme(useUiStore.getState().theme)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

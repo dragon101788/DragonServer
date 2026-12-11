@@ -10,6 +10,7 @@ import {
   Layout,
   Menu,
   Progress,
+  Tooltip,
 } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -18,12 +19,15 @@ import {
   HardDrive,
   LogOut,
   Menu as MenuIcon,
+  Moon,
   Settings,
   Share2,
+  Sun,
   User,
 } from 'lucide-react'
 import { encodePath, getQuota, listDirectory, normalizePath } from '../../api/webdav'
 import { useAuthStore } from '../../stores/auth'
+import { useUiStore } from '../../stores/ui'
 import { formatBytes } from '../../utils/format'
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
@@ -71,12 +75,13 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
   return (
     <div
+      className="dragon-sidebar-content"
       style={{
         height: '100%',
         minHeight: '100dvh',
         display: 'flex',
         flexDirection: 'column',
-        background: '#101827',
+        background: 'var(--dragon-sidebar)',
       }}
     >
       <div className="dragon-brand">
@@ -128,6 +133,8 @@ export default function AppShell() {
   const isMobile = !screens.lg
   const username = useAuthStore((state) => state.username)
   const logout = useAuthStore((state) => state.logout)
+  const mode = useUiStore((state) => state.theme)
+  const toggleTheme = useUiStore((state) => state.toggleTheme)
 
   const userMenu = {
     items: [
@@ -174,6 +181,14 @@ export default function AppShell() {
           )}
           <span className="dragon-header-title">我的文件</span>
           <div className="dragon-header-spacer" />
+          <Tooltip title={mode === 'dark' ? '切换浅色' : '切换深色'}>
+            <Button
+              type="text"
+              aria-label="切换主题"
+              icon={mode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+              onClick={toggleTheme}
+            />
+          </Tooltip>
           <Dropdown menu={userMenu} trigger={['click']}>
             <Button type="text" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <Avatar size={26} icon={<User size={14} />} />

@@ -26,14 +26,13 @@ export default function LoginView() {
 
   return (
     <div
+      className="dragon-login"
       style={{
         minHeight: '100dvh',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         padding: 20,
-        background:
-          'radial-gradient(circle at 20% 10%, rgba(22,93,255,.12), transparent 40%), radial-gradient(circle at 85% 80%, rgba(54,207,201,.12), transparent 40%), #f5f6f8',
       }}
     >
       <Card style={{ width: '100%', maxWidth: 420, boxShadow: '0 20px 60px rgba(15,23,42,.10)' }}>

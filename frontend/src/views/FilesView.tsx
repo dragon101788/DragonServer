@@ -470,7 +470,12 @@ export default function FilesView() {
       key: 'name',
       render: (_, entry) => (
         <button type="button" className="dragon-file-name" onClick={() => openEntry(entry)}>
-          <FileThumb entry={entry} size={64} className="dragon-thumb-small" />
+          <FileThumb
+            entry={entry}
+            size={256}
+            iconSize={18}
+            className="dragon-thumb-small"
+          />
           <span className="name-text">{entry.name}</span>
         </button>
       ),
@@ -615,6 +620,7 @@ export default function FilesView() {
         size="middle"
         scroll={{ x: 760, y: Math.max(240, fileAreaHeight - 56) }}
         rowSelection={{
+          columnWidth: 44,
           selectedRowKeys: visibleSelectedKeys,
           onChange: (keys) => setSelectedRowKeys(keys),
           preserveSelectedRowKeys: true,

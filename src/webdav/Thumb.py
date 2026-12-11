@@ -5,6 +5,7 @@ import os
 import hashlib
 import subprocess
 import shutil
+import email.utils
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 import Resource
@@ -471,6 +472,25 @@ def getFloderThumb(full_path, size=128):
     return img_byte_arr
 
 
+def thumb_etag(full_path, size):
+    stat = os.stat(full_path)
+    return f'"{int(stat.st_mtime)}-{stat.st_size}-{size}"'
+
+
+def thumb_headers(full_path, size, content_length):
+    """缩略图响应头：浏览器可按 ETag/Last-Modified 缓存，避免每次重新请求。"""
+    try:
+        stat = os.stat(full_path)
+    except OSError:
+        return {"Content-Length": str(content_length)}
+    return {
+        "Content-Length": str(content_length),
+        "ETag": f'"{int(stat.st_mtime)}-{stat.st_size}-{size}"',
+        "Last-Modified": email.utils.formatdate(stat.st_mtime, usegmt=True),
+        "Cache-Control": "private, max-age=86400",
+    }
+
+
 def ResponseThumb(full_path, size=128,mimetype=None):
     """
     生成并返回图片、视频或文件夹的缩略图，带有缓存功能
@@ -493,7 +513,7 @@ def ResponseThumb(full_path, size=128,mimetype=None):
             return StreamingResponse(
                 img_byte_arr,
                 media_type=f"image/png",
-                headers={"Content-Length": str(len(img_byte_arr.getvalue()))}
+                headers=thumb_headers(full_path, size, len(img_byte_arr.getvalue())),
             )
         except Exception as e:
             raise HTTPException(status_code=300, detail=f"Failed to generate folder thumbnail: {str(e)}")
@@ -519,5 +539,5 @@ def ResponseThumb(full_path, size=128,mimetype=None):
     return StreamingResponse(
         img_byte_arr,
         media_type=f"image/png",
-        headers={"Content-Length": str(len(img_byte_arr.getvalue()))}
+        headers=thumb_headers(full_path, size, len(img_byte_arr.getvalue())),
     )
