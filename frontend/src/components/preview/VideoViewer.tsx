@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Artplayer from 'artplayer'
+import { App as AntdApp } from 'antd'
 import { X } from 'lucide-react'
 import type { Entry } from '../../api/types'
-import { thumbUrl, webdavUrl } from '../../api/webdav'
+import { remove, thumbUrl, webdavUrl } from '../../api/webdav'
+import { previewKind } from '../../utils/preview'
 
 interface VideoViewerProps {
   entry: Entry
   entries: Entry[]
+  onSelect: (entry: Entry) => void
+  onDeleted: () => void
+  onPipChange?: (active: boolean) => void
   onClose: () => void
 }
 
@@ -19,6 +24,46 @@ interface SubtitleTrack {
 
 const SUBTITLE_EXTENSIONS = ['vtt', 'srt', 'ass'] as const
 
+const PREV_VIDEO_ICON =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>'
+
+const NEXT_VIDEO_ICON =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>'
+
+const SHUFFLE_ICON =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.2-8.6c.8-1.1 2-1.7 3.3-1.7H22"></path><path d="m18 2 4 4-4 4"></path><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"></path><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"></path><path d="m18 14 4 4-4 4"></path></svg>'
+
+const DELETE_ICON =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="m19 6-1 14H6L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>'
+
+const ROTATE_ICON =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zM10.23 1.75c-.59-.59-1.54-.59-2.12 0L1.75 8.11c-.59.59-.59 1.54 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12L10.23 1.75zm4.6 19.44L2.81 9.17l6.36-6.36 12.02 12.02-6.36 6.36zM7.52 21.48C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32z"/></svg>'
+
+const SHUFFLE_STORAGE_KEY = 'dragon.videoShuffle'
+
+const IS_MOBILE_DEVICE =
+  typeof navigator !== 'undefined' &&
+  (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+    navigator.userAgent,
+  ) ||
+    window.matchMedia?.('(pointer: coarse)').matches)
+
+function loadShuffle(): boolean {
+  try {
+    return localStorage.getItem(SHUFFLE_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function saveShuffle(value: boolean): void {
+  try {
+    localStorage.setItem(SHUFFLE_STORAGE_KEY, value ? '1' : '0')
+  } catch {
+    /* ignore */
+  }
+}
+
 function extensionOf(name: string): string {
   const index = name.lastIndexOf('.')
   return index > 0 ? name.slice(index + 1).toLowerCase() : ''
@@ -29,8 +74,56 @@ function stemOf(name: string): string {
   return index > 0 ? name.slice(0, index) : name
 }
 
-export function VideoViewer({ entry, entries, onClose }: VideoViewerProps) {
+function subtitleOption(track: SubtitleTrack | undefined) {
+  if (!track) return null
+  return {
+    url: track.url,
+    type: track.type,
+    name: track.label,
+    encoding: 'utf-8',
+    style: {
+      color: '#fff',
+      fontSize: '22px',
+      textShadow: '0 2px 4px rgba(0, 0, 0, .85)',
+    },
+  }
+}
+
+export function VideoViewer({
+  entry,
+  entries,
+  onSelect,
+  onDeleted,
+  onPipChange,
+  onClose,
+}: VideoViewerProps) {
+  const { modal, message } = AntdApp.useApp()
+  const [pipActive, setPipActive] = useState(false)
+  const [rotated, setRotated] = useState(false)
+  const wasPipActiveRef = useRef(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const rotateControlRef = useRef<HTMLElement | null>(null)
+  const artRef = useRef<Artplayer | null>(null)
+  const loadedPathRef = useRef(entry.path)
+  const shuffleRef = useRef(loadShuffle())
+  const previousControlRef = useRef<HTMLElement | null>(null)
+  const nextControlRef = useRef<HTMLElement | null>(null)
+  const shuffleControlRef = useRef<HTMLElement | null>(null)
+
+  const videoEntries = useMemo(() => {
+    const list = entries.filter((item) => previewKind(item) === 'video')
+    if (!list.some((item) => item.path === entry.path)) list.unshift(entry)
+    return list
+  }, [entries, entry])
+
+  const currentIndex = Math.max(
+    0,
+    videoEntries.findIndex((item) => item.path === entry.path),
+  )
+  const hasSiblings = videoEntries.length > 1
+  const previousVideo = currentIndex > 0 ? videoEntries[currentIndex - 1] : null
+  const nextVideo =
+    currentIndex < videoEntries.length - 1 ? videoEntries[currentIndex + 1] : null
 
   const subtitleTracks = useMemo<SubtitleTrack[]>(() => {
     const stem = stemOf(entry.name)
@@ -56,15 +149,141 @@ export function VideoViewer({ entry, entries, onClose }: VideoViewerProps) {
       .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
   }, [entries, entry.name])
 
+  const stateRef = useRef({
+    entry,
+    videoEntries,
+    previousVideo,
+    nextVideo,
+    hasSiblings,
+    onSelect,
+    onDeleted,
+    onClose,
+    onPipChange,
+  })
+
+  useEffect(() => {
+    stateRef.current = {
+      entry,
+      videoEntries,
+      previousVideo,
+      nextVideo,
+      hasSiblings,
+      onSelect,
+      onDeleted,
+      onClose,
+      onPipChange,
+    }
+  })
+
+  const syncNavAvailability = useCallback(() => {
+    const state = stateRef.current
+    const canPrevious = state.hasSiblings
+      ? shuffleRef.current || Boolean(state.previousVideo)
+      : false
+    const canNext = state.hasSiblings
+      ? shuffleRef.current || Boolean(state.nextVideo)
+      : false
+
+    if (previousControlRef.current) {
+      previousControlRef.current.style.opacity = canPrevious ? '' : '0.35'
+      previousControlRef.current.style.pointerEvents = canPrevious ? '' : 'none'
+    }
+    if (nextControlRef.current) {
+      nextControlRef.current.style.opacity = canNext ? '' : '0.35'
+      nextControlRef.current.style.pointerEvents = canNext ? '' : 'none'
+    }
+  }, [])
+
+  const syncShuffleState = useCallback(() => {
+    const control = shuffleControlRef.current
+    if (!control) return
+    control.style.display = stateRef.current.hasSiblings ? '' : 'none'
+    control.style.color = shuffleRef.current ? '#4c9aff' : ''
+    control.setAttribute('aria-pressed', String(shuffleRef.current))
+  }, [])
+
+  const pickRandom = useCallback(() => {
+    const state = stateRef.current
+    const pool = state.videoEntries.filter((item) => item.path !== state.entry.path)
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null
+  }, [])
+
+  const goPrevious = useCallback(() => {
+    const state = stateRef.current
+    if (shuffleRef.current) {
+      const target = pickRandom()
+      if (target) state.onSelect(target)
+      return
+    }
+    if (state.previousVideo) state.onSelect(state.previousVideo)
+  }, [pickRandom])
+
+  const goNext = useCallback(() => {
+    const state = stateRef.current
+    if (shuffleRef.current) {
+      const target = pickRandom()
+      if (target) state.onSelect(target)
+      return
+    }
+    if (state.nextVideo) state.onSelect(state.nextVideo)
+  }, [pickRandom])
+
+  const handleDelete = useCallback(() => {
+    const state = stateRef.current
+    const fallback = state.nextVideo ?? state.previousVideo
+    if (document.fullscreenElement) {
+      void document.exitFullscreen()
+    }
+    modal.confirm({
+      title: `删除「${state.entry.name}」？`,
+      content: '视频文件将被永久删除，且不可恢复。',
+      okText: '删除',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        // 先切走/关闭，让 ArtPlayer 释放 Windows 文件句柄，再删除。
+        if (fallback) {
+          state.onSelect(fallback)
+        } else {
+          state.onClose()
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 500))
+        let lastError: unknown = null
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            await remove(state.entry.path)
+            message.success('已删除')
+            state.onDeleted()
+            return
+          } catch (error) {
+            lastError = error
+            if (attempt < 2) {
+              await new Promise((resolve) => window.setTimeout(resolve, 400))
+            }
+          }
+        }
+        message.error(lastError instanceof Error ? lastError.message : '删除失败')
+      },
+    })
+  }, [message, modal])
+
+  // 创建 ArtPlayer 只做一次；切换视频通过 switchUrl 复用 video 元素，
+  // 这样画中画窗口不会因为切换视频而关闭。
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
 
-    const firstSubtitle = subtitleTracks[0]
+    const initial = stateRef.current
+    const firstSubtitle = subtitleOption(initial.entry ? subtitleTracks[0] : undefined)
+
     const art = new Artplayer({
       container,
-      url: webdavUrl(entry.path),
-      poster: thumbUrl(entry.path, 512, entry.modified || String(entry.size)),
+      url: webdavUrl(initial.entry.path),
+      poster: thumbUrl(
+        initial.entry.path,
+        512,
+        initial.entry.modified || String(initial.entry.size),
+      ),
       theme: '#165DFF',
       lang: 'zh-cn',
       volume: 0.8,
@@ -77,11 +296,11 @@ export function VideoViewer({ entry, entries, onClose }: VideoViewerProps) {
       aspectRatio: true,
       flip: true,
       hotkey: true,
-      pip: true,
+      pip: !IS_MOBILE_DEVICE,
       mutex: true,
       backdrop: true,
-      fullscreen: true,
-      fullscreenWeb: true,
+      fullscreen: !IS_MOBILE_DEVICE,
+      fullscreenWeb: false,
       miniProgressBar: true,
       autoPlayback: true,
       airplay: true,
@@ -92,22 +311,12 @@ export function VideoViewer({ entry, entries, onClose }: VideoViewerProps) {
       lock: true,
       screenshot: false,
       contextmenu: [],
-      ...(firstSubtitle
-        ? {
-            subtitle: {
-              url: firstSubtitle.url,
-              type: firstSubtitle.type,
-              name: firstSubtitle.label,
-              encoding: 'utf-8',
-              style: {
-                color: '#fff',
-                fontSize: '22px',
-                textShadow: '0 2px 4px rgba(0, 0, 0, .85)',
-              },
-            },
-          }
+      ...(IS_MOBILE_DEVICE
+        ? { moreVideoAttr: { disablePictureInPicture: true } }
         : {}),
+      ...(firstSubtitle ? { subtitle: firstSubtitle } : {}),
     })
+    artRef.current = art
 
     if (subtitleTracks.length > 1) {
       art.setting.add({
@@ -127,34 +336,210 @@ export function VideoViewer({ entry, entries, onClose }: VideoViewerProps) {
       })
     }
 
+    art.controls.add({
+      name: 'dragon-delete-video',
+      position: 'right',
+      index: 15,
+      html: DELETE_ICON,
+      tooltip: '删除视频',
+      click: handleDelete,
+    })
+
+    art.controls.add({
+      name: 'dragon-prev-video',
+      position: 'left',
+      index: 5,
+      html: PREV_VIDEO_ICON,
+      tooltip: '上一个视频（PageUp / Shift+←）',
+      mounted: (element) => {
+        previousControlRef.current = element
+        syncNavAvailability()
+      },
+      click: goPrevious,
+    })
+    art.controls.add({
+      name: 'dragon-next-video',
+      position: 'left',
+      index: 15,
+      html: NEXT_VIDEO_ICON,
+      tooltip: '下一个视频（PageDown / Shift+→）',
+      mounted: (element) => {
+        nextControlRef.current = element
+        syncNavAvailability()
+      },
+      click: goNext,
+    })
+    art.controls.add({
+      name: 'dragon-shuffle',
+      position: 'right',
+      index: 25,
+      html: SHUFFLE_ICON,
+      tooltip: '随机播放开关',
+      mounted: (element) => {
+        shuffleControlRef.current = element
+        syncShuffleState()
+      },
+      click: () => {
+        shuffleRef.current = !shuffleRef.current
+        saveShuffle(shuffleRef.current)
+        syncShuffleState()
+        syncNavAvailability()
+      },
+    })
+
+    if (IS_MOBILE_DEVICE) {
+      art.controls.add({
+        name: 'dragon-rotate',
+        position: 'right',
+        index: 55,
+        html: ROTATE_ICON,
+        tooltip: '横屏/竖屏播放',
+        mounted: (element) => {
+          rotateControlRef.current = element
+          element.style.color = rotated ? '#4c9aff' : ''
+        },
+        click: () => {
+          setRotated((value) => !value)
+        },
+      })
+    }
+
+    const handleWheel = (event: WheelEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('.art-settings, .art-setting-panel')) return
+      event.preventDefault()
+      const step = event.deltaY < 0 ? 0.05 : -0.05
+      art.volume = Math.min(1, Math.max(0, art.volume + step))
+      art.notice.show = `音量 ${Math.round(art.volume * 100)}%`
+    }
+    container.addEventListener('wheel', handleWheel, { passive: false })
+
+    art.on('pip', (active) => {
+      if (active) {
+        wasPipActiveRef.current = true
+        setPipActive(true)
+        stateRef.current.onPipChange?.(true)
+        return
+      }
+
+      if (!wasPipActiveRef.current) return
+      wasPipActiveRef.current = false
+      // 用户关闭画中画窗口时，直接把查看器关掉，不回到全屏播放界面。
+      // 给切换视频一个短暂的缓冲，避免 switchUrl 过程中的瞬时 false 误关。
+      window.setTimeout(() => {
+        if (document.pictureInPictureElement) {
+          setPipActive(true)
+          return
+        }
+        stateRef.current.onPipChange?.(false)
+        stateRef.current.onClose()
+      }, 250)
+    })
+
     art.hotkey.add('Escape', () => {
-      if (!document.fullscreenElement) onClose()
+      if (!document.fullscreenElement) stateRef.current.onClose()
     })
 
     return () => {
+      container.removeEventListener('wheel', handleWheel)
+      stateRef.current.onPipChange?.(false)
       art.destroy(false)
+      artRef.current = null
     }
-  }, [entry, onClose, subtitleTracks])
+    // 只初始化一次；动态数据通过 stateRef 读取
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 当前目录切换视频时复用同一个 video 元素，画中画可继续跟随。
+  useEffect(() => {
+    const art = artRef.current
+    if (!art) return
+
+    if (loadedPathRef.current !== entry.path) {
+      loadedPathRef.current = entry.path
+      art.poster = thumbUrl(entry.path, 512, entry.modified || String(entry.size))
+      void art
+        .switchUrl(webdavUrl(entry.path))
+        .then(() => art.play().catch(() => {}))
+        .catch(() => {})
+
+      const firstSubtitle = subtitleTracks[0]
+      if (firstSubtitle) {
+        void art.subtitle.init({
+          url: firstSubtitle.url,
+          type: firstSubtitle.type,
+          name: firstSubtitle.label,
+        })
+      } else {
+        try {
+          art.subtitle.url = ''
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    syncNavAvailability()
+    syncShuffleState()
+  }, [entry, subtitleTracks, syncNavAvailability, syncShuffleState])
 
   useEffect(() => {
+    if (rotateControlRef.current) {
+      rotateControlRef.current.style.color = rotated ? '#4c9aff' : ''
+    }
+  }, [rotated])
+
+  useEffect(() => {
+    if (pipActive) return
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.fullscreenElement) onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
     return () => {
       document.body.style.overflow = previousOverflow
-      window.removeEventListener('keydown', onKeyDown)
     }
-  }, [onClose])
+  }, [pipActive])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (pipActive) return
+      const target = event.target as HTMLElement | null
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      if (typing) return
+      if (event.key === 'Escape' && !document.fullscreenElement) {
+        onClose()
+      } else if (event.key === 'PageUp' || (event.shiftKey && event.key === 'ArrowLeft')) {
+        event.preventDefault()
+        goPrevious()
+      } else if (event.key === 'PageDown' || (event.shiftKey && event.key === 'ArrowRight')) {
+        event.preventDefault()
+        goNext()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [goNext, goPrevious, onClose, pipActive])
 
   return (
-    <div className="dragon-video-viewer" role="dialog" aria-modal="true" aria-label={entry.name}>
+    <div
+      className={`dragon-video-viewer${pipActive ? ' pip-active' : ''}${rotated ? ' rotated' : ''}`}
+      role="dialog"
+      aria-modal={!pipActive}
+      aria-hidden={pipActive || undefined}
+      aria-label={entry.name}
+    >
       <div className="dragon-video-header">
         <span className="dragon-video-title" title={entry.path}>
           {entry.name}
         </span>
+        {hasSiblings && (
+          <span className="dragon-video-counter">
+            {currentIndex + 1} / {videoEntries.length}
+          </span>
+        )}
         <button
           type="button"
           className="dragon-video-close"

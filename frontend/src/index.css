@@ -685,6 +685,28 @@ html[data-theme='dark'] .dragon-drop-overlay-box {
   display: flex;
   flex-direction: column;
   background: #000;
+  transition: opacity 0.2s ease;
+}
+
+/* 画中画时让出主界面，视频在原生小窗继续播放 */
+.dragon-video-viewer.pip-active {
+  opacity: 0;
+  pointer-events: none;
+  background: transparent;
+}
+
+/* 移动端自行控制横屏播放，不依赖系统方向 */
+.dragon-video-viewer.rotated .dragon-video-header {
+  display: none;
+}
+
+.dragon-video-viewer.rotated .dragon-video-player {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 100dvh;
+  height: 100vw;
+  transform: translate(-50%, -50%) rotate(90deg);
 }
 
 .dragon-video-header {
@@ -706,6 +728,13 @@ html[data-theme='dark'] .dragon-drop-overlay-box {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 14px;
+}
+
+.dragon-video-counter {
+  flex: none;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.7);
+  font-variant-numeric: tabular-nums;
 }
 
 .dragon-video-close {

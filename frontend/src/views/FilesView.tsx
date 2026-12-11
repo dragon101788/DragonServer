@@ -127,6 +127,7 @@ export default function FilesView() {
   const [renameName, setRenameName] = useState('')
   const [detailEntry, setDetailEntry] = useState<Entry | null>(null)
   const [previewEntry, setPreviewEntry] = useState<Entry | null>(null)
+  const [viewerPipActive, setViewerPipActive] = useState(false)
   const [shareEntry, setShareEntry] = useState<Entry | null>(null)
   const [activeEntry, setActiveEntry] = useState<Entry | null>(null)
   const [contextMenu, setContextMenu] = useState<{ entry: Entry; x: number; y: number } | null>(
@@ -213,12 +214,14 @@ export default function FilesView() {
       setSelectedRowKeys([])
       setActiveSearch(null)
       setSearchInput('')
-      setPreviewEntry(null)
+      if (!viewerPipActive) {
+        setPreviewEntry(null)
+      }
       setActiveEntry(null)
       setContextMenu(null)
       navigate(`/${encodePath(path)}`)
     },
-    [navigate],
+    [navigate, viewerPipActive],
   )
 
   const sharedPreviewEntry = useMemo(() => {
@@ -239,6 +242,7 @@ export default function FilesView() {
 
   const closePreview = () => {
     setPreviewEntry(null)
+    setViewerPipActive(false)
     if (previewName) {
       const next = new URLSearchParams(searchParams)
       next.delete('preview')
@@ -1081,7 +1085,14 @@ export default function FilesView() {
 
       <Suspense fallback={null}>
         {previewTarget && isVideoPreview(previewTarget) && (
-          <VideoViewer entry={previewTarget} entries={entries} onClose={closePreview} />
+          <VideoViewer
+            entry={previewTarget}
+            entries={entries}
+            onSelect={setPreviewEntry}
+            onDeleted={refresh}
+            onPipChange={setViewerPipActive}
+            onClose={closePreview}
+          />
         )}
         {previewTarget && isLightboxMedia(previewTarget) && (
           <MediaLightbox
