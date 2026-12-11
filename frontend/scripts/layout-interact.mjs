@@ -1,6 +1,6 @@
 import { chromium } from 'playwright'
 
-const base = 'http://127.0.0.1:8800'
+const base = process.env.APP_BASE || 'http://127.0.0.1:8800'
 const demo = `layout-ui-${Date.now()}`
 
 const login = await fetch(`${base}/api/verify`, {
@@ -66,7 +66,11 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 const errors = []
 page.on('pageerror', (error) => errors.push(String(error)))
 page.on('console', (msg) => {
-  if (msg.type() === 'error') errors.push(`console: ${msg.text()}`)
+  if (msg.type() !== 'error') return
+  const text = msg.text()
+  // 照片墙会对没有子图的文件夹请求 flat 变体，后端按约定返回 404。
+  if (text.includes('Failed to load resource') && text.includes('404')) return
+  errors.push(`console: ${text}`)
 })
 
 await page.goto(url, { waitUntil: 'domcontentloaded' })
@@ -82,12 +86,28 @@ await page.waitForSelector('.dragon-photo-card')
 check('照片墙无侧栏', (await page.locator('.dragon-tree').count()) === 0)
 await page.waitForTimeout(1500)
 const folderCards = await page.locator('.dragon-photo-card.folder').count()
-const folderThumbs = await page.locator('.dragon-photo-card.folder img').count()
+const folderPlain = await page
+  .locator('.dragon-photo-card.folder .dragon-photo-plain.folder')
+  .count()
+const folderImgs = await page.locator('.dragon-photo-card.folder img').count()
 check(
-  '照片墙文件夹显示缩略图',
-  folderCards > 0 && folderThumbs === folderCards,
-  `${folderThumbs}/${folderCards}`,
+  '照片墙无缩略图文件夹透明回退',
+  folderCards > 0 &&
+    folderPlain > 0 &&
+    folderPlain + folderImgs >= folderCards,
+  `文件夹 ${folderCards}，图标回退 ${folderPlain}，缩略图 ${folderImgs}`,
 )
+if (folderImgs > 0) {
+  const flatSrc = await page
+    .locator('.dragon-photo-card.folder img')
+    .first()
+    .getAttribute('src')
+  check(
+    '照片墙文件夹请求 flat 变体',
+    Boolean(flatSrc?.includes('flat=1')),
+    flatSrc ?? '',
+  )
+}
 
 await page.getByRole('button', { name: '列表' }).click()
 await page.waitForSelector('.dragon-list-row')

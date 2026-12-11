@@ -12,42 +12,45 @@ import Resource
 import src.config as config
 
 
-def get_cache_path(full_path, size):
+def get_cache_path(full_path, size, variant=''):
     """
     生成缓存文件路径
-    
+
     Args:
         full_path: 文件的完整路径
         size: 缩略图尺寸
-        
+        variant: 可选的缓存变体（例如照片墙的 flat 占位策略）
+
     Returns:
         str: 缓存文件的完整路径
     """
     # 缓存目录
     cache_dir = os.path.join(Resource.get_executable_path(), 'cache', f"thumb{size}")
-    
+
     # 确保缓存目录存在
     os.makedirs(cache_dir, exist_ok=True)
-    
+
     # 生成缓存文件名
     file_hash = hashlib.md5(full_path.encode('utf-8')).hexdigest()
-    cache_filename = f"{file_hash}.png"
+    suffix = f"_{variant}" if variant else ""
+    cache_filename = f"{file_hash}{suffix}.png"
     cache_path = os.path.join(cache_dir, cache_filename)
-    
+
     return cache_path
 
-def get_cache(full_path, size):
+def get_cache(full_path, size, variant=''):
     """
     从缓存中获取数据
-    
+
     Args:
         full_path: 原始文件的完整路径
         cache_path: 缓存文件的路径
-        
+        variant: 可选的缓存变体
+
     Returns:
         io.BytesIO or None: 如果缓存有效则返回包含缓存数据的BytesIO对象，否则返回None
     """
-    cache_path = get_cache_path(full_path, size)
+    cache_path = get_cache_path(full_path, size, variant)
     # 检查缓存是否存在且有效
     if os.path.exists(cache_path):
         # 空缓存通常是之前生成失败留下的，忽略并重新生成
@@ -66,17 +69,18 @@ def get_cache(full_path, size):
                 pass
     return None
 
-def save_cache(full_path, size, data):
+def save_cache(full_path, size, data, variant=''):
     """
     保存数据到缓存
-    
+
     Args:
         full_path: 原始文件的完整路径
         cache_path: 缓存文件的路径
         data: 要保存的数据，可以是io.BytesIO对象或bytes
+        variant: 可选的缓存变体
     """
     # 获取缓存路径
-    cache_path = get_cache_path(full_path, size)
+    cache_path = get_cache_path(full_path, size, variant)
     try:
         # 如果data是BytesIO对象，获取其值
         if isinstance(data, io.BytesIO):
@@ -94,19 +98,20 @@ def save_cache(full_path, size, data):
         pass
 def remove_cache(full_path):
     """
-    删除对应所有尺寸缓存文件
-    
+    删除对应所有尺寸缓存文件（含 flat 等变体）
+
     Args:
         full_path: 原始文件的完整路径
     """
     cache_dir = os.path.join(Resource.get_executable_path(), 'cache')
+    file_hash = hashlib.md5(full_path.encode('utf-8')).hexdigest()
     for size_dir in os.listdir(cache_dir):
         if size_dir.startswith("thumb"):
             try:
-                size = int(size_dir[5:])
-                cache_path = get_cache_path(full_path, size)
-                if os.path.exists(cache_path):
-                    os.remove(cache_path)
+                dir_path = os.path.join(cache_dir, size_dir)
+                for name in os.listdir(dir_path):
+                    if name == f"{file_hash}.png" or name.startswith(f"{file_hash}_"):
+                        os.remove(os.path.join(dir_path, name))
             except Exception:
                 pass
 def getImageThumb(full_path, size=128):
@@ -321,7 +326,7 @@ def getVideoThumb(full_path, size=128):
     
     return img_byte_arr
 
-def getFloderThumb(full_path, size=128, shallow=False):
+def getFloderThumb(full_path, size=128, shallow=False, flat=False):
     """
     生成文件夹的缩略图
     
@@ -338,9 +343,24 @@ def getFloderThumb(full_path, size=128, shallow=False):
     # 检查路径是否存在且是文件夹
     if not os.path.exists(full_path) or not os.path.isdir(full_path):
         raise Exception(f"Path not found or not a directory: {full_path}")
-    
+
+    # flat 是照片墙专用变体：没有真实缩略图时返回 404，让前端使用透明图标回退。
+    cache_variant = "flat" if flat else ""
+    empty_marker = get_cache_path(full_path, size, "flat-empty") if flat else None
+
+    # 空文件夹的负缓存：避免照片墙每次挂载都重新扫描大目录。
+    if flat and empty_marker:
+        try:
+            if (
+                os.path.exists(empty_marker)
+                and os.path.getmtime(full_path) <= os.path.getmtime(empty_marker)
+            ):
+                raise HTTPException(status_code=404, detail="No folder thumbnail")
+        except OSError:
+            pass
+
     # 尝试从缓存获取
-    cached_data = get_cache(full_path, size)
+    cached_data = get_cache(full_path, size, cache_variant)
     if cached_data:
         return cached_data
     
@@ -401,6 +421,15 @@ def getFloderThumb(full_path, size=128, shallow=False):
         
         # 创建组合缩略图
         if len(processed_files) == 0:
+            if flat:
+                # 照片墙：没有可用的子图时不生成占位图，交给前端渲染透明图标。
+                if empty_marker:
+                    try:
+                        with open(empty_marker, "wb"):
+                            pass
+                    except OSError:
+                        pass
+                raise HTTPException(status_code=404, detail="No folder thumbnail")
             # 没有媒体文件时生成一个占位文件夹图标，避免反复 500 请求。
             draw = ImageDraw.Draw(combined_img)
             margin = max(4, size // 5)
@@ -414,6 +443,13 @@ def getFloderThumb(full_path, size=128, shallow=False):
                 fill=(207, 213, 221),
             )
         else:
+            # 目录里新增了媒体文件，清掉之前的空目录负缓存。
+            if flat and empty_marker and os.path.exists(empty_marker):
+                try:
+                    os.remove(empty_marker)
+                except OSError:
+                    pass
+
             num_files = len(processed_files)
             
             # 处理每个成功获取的媒体文件并放置到网格中
@@ -477,12 +513,15 @@ def getFloderThumb(full_path, size=128, shallow=False):
         combined_img.save(img_byte_arr, format='PNG')
 
         img_byte_arr.seek(0)
-        
+
+    except HTTPException:
+        # 404（flat 模式下没有子图）必须原样返回，不能被包装成 300。
+        raise
     except Exception as e:
         raise Exception(f"Failed to generate folder thumbnail: {str(e)}")
-    
+
     # 保存到缓存
-    save_cache(full_path, size, img_byte_arr)
+    save_cache(full_path, size, img_byte_arr, cache_variant)
     
     # 重置文件指针
     img_byte_arr.seek(0)
@@ -490,49 +529,60 @@ def getFloderThumb(full_path, size=128, shallow=False):
     return img_byte_arr
 
 
-def thumb_etag(full_path, size):
+def thumb_etag(full_path, size, variant=''):
     stat = os.stat(full_path)
-    return f'"{int(stat.st_mtime)}-{stat.st_size}-{size}"'
+    suffix = f"-{variant}" if variant else ""
+    return f'"{int(stat.st_mtime)}-{stat.st_size}-{size}{suffix}"'
 
 
-def thumb_headers(full_path, size, content_length):
+def thumb_headers(full_path, size, content_length, variant=''):
     """缩略图响应头：浏览器可按 ETag/Last-Modified 缓存，避免每次重新请求。"""
     try:
         stat = os.stat(full_path)
     except OSError:
         return {"Content-Length": str(content_length)}
+    suffix = f"-{variant}" if variant else ""
     return {
         "Content-Length": str(content_length),
-        "ETag": f'"{int(stat.st_mtime)}-{stat.st_size}-{size}"',
+        "ETag": f'"{int(stat.st_mtime)}-{stat.st_size}-{size}{suffix}"',
         "Last-Modified": email.utils.formatdate(stat.st_mtime, usegmt=True),
         "Cache-Control": "private, max-age=86400",
     }
 
 
-def ResponseThumb(full_path, size=128,mimetype=None,folder_shallow=False):
+def ResponseThumb(full_path, size=128,mimetype=None,folder_shallow=False,folder_flat=False):
     """
     生成并返回图片、视频或文件夹的缩略图，带有缓存功能
-    
+
     Args:
         full_path: 文件的完整路径
         size: 缩略图的尺寸，默认为128x128
         mimetype: 文件的MIME类型，如果为None则自动检测
-        
+        folder_shallow: 文件夹只扫描当前目录
+        folder_flat: 照片墙模式；文件夹没有子图时返回 404 而不是占位图
+
     Returns:
         StreamingResponse: 包含缩略图的响应
-        
+
     Raises:
         HTTPException: 如果文件不是支持的类型或者无法生成缩略图
     """
     # 检查是否是文件夹
     if os.path.isdir(full_path):
+        variant = "flat" if folder_flat else ""
         try:
-            img_byte_arr = getFloderThumb(full_path, size, shallow=folder_shallow)
+            img_byte_arr = getFloderThumb(
+                full_path, size, shallow=folder_shallow, flat=folder_flat
+            )
             return StreamingResponse(
                 img_byte_arr,
                 media_type=f"image/png",
-                headers=thumb_headers(full_path, size, len(img_byte_arr.getvalue())),
+                headers=thumb_headers(
+                    full_path, size, len(img_byte_arr.getvalue()), variant
+                ),
             )
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(status_code=300, detail=f"Failed to generate folder thumbnail: {str(e)}")
     

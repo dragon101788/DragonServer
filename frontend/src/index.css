@@ -960,6 +960,11 @@ html[data-theme='dark'] .dragon-photo-backdrop {
   transition: box-shadow 0.15s ease;
 }
 
+/* 照片墙的文件夹缩略图失败时走透明图标，卡片本身不要留底色 */
+.dragon-photo-card.folder {
+  background: transparent;
+}
+
 .dragon-photo-card img {
   width: 100%;
   height: 100%;

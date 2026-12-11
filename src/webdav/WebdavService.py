@@ -261,7 +261,8 @@ async def do_GET(request: Request, path: str):
     thumb = request.query_params.get("thumb",None)
     if thumb is not None:
         size = int(thumb)
-        etag = thumb_etag(full_path, size)
+        folder_flat = request.query_params.get("flat") == "1"
+        etag = thumb_etag(full_path, size, "flat" if folder_flat else "")
         # 带 v（文件修改时间）的 URL 可以长期强缓存；旧 URL 仍保留一天缓存 + ETag。
         versioned = request.query_params.get("v") is not None
         cache_control = (
@@ -279,6 +280,7 @@ async def do_GET(request: Request, path: str):
             size=size,
             mimetype=mimetype,
             folder_shallow=request.query_params.get("folder") == "shallow",
+            folder_flat=folder_flat,
         )
         response.headers["ETag"] = etag
         response.headers["Cache-Control"] = cache_control
