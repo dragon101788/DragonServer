@@ -142,9 +142,20 @@ def path_attribute(request: Request, webpath: str,math :str,default = False) -> 
 
 
 def path_has_limit(request: Request, webpath: str, capability: str) -> bool:
-    """配置了 limits 的虚拟目录在服务端校验操作能力；limits 为空表示不允许。"""
+    """虚拟目录的 limits 白名单校验。
+
+    - SuperAdmin 拥有整机访问权限，不受 limits 限制。
+    - 未配置 limits（None）或空列表视为“未设置限制”，保持旧行为可写。
+    - 只有显式配置了非空 limits 时才按白名单限制普通用户。
+    """
+    username = getattr(request, "username", None)
+    try:
+        if username and account.is_superadmin(username):
+            return True
+    except Exception:
+        pass
     limits = path_attribute(request, webpath, "limits", None)
-    if limits is None:
+    if not limits:
         return True
     return capability in limits
 
