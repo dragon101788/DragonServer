@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -58,12 +60,25 @@ import type { Entry } from '../api/types'
 import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
 import { useUploadStore } from '../stores/uploads'
 import { FileThumb } from '../components/common/FileThumb'
-import { DestinationModal } from '../components/files/DestinationModal'
 import { FileActions } from '../components/files/FileActions'
-import { ShareDialog } from '../components/files/ShareDialog'
 import { VirtualFileGrid } from '../components/files/VirtualFileGrid'
-import { PreviewModal } from '../components/preview/PreviewModal'
 import { UploadPanel } from '../components/upload/UploadPanel'
+
+const PreviewModal = lazy(() =>
+  import('../components/preview/PreviewModal').then((module) => ({
+    default: module.PreviewModal,
+  })),
+)
+const ShareDialog = lazy(() =>
+  import('../components/files/ShareDialog').then((module) => ({
+    default: module.ShareDialog,
+  })),
+)
+const DestinationModal = lazy(() =>
+  import('../components/files/DestinationModal').then((module) => ({
+    default: module.DestinationModal,
+  })),
+)
 import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
 
@@ -826,18 +841,20 @@ export default function FilesView() {
         )}
       </Drawer>
 
-      {previewTarget && <PreviewModal entry={previewTarget} onClose={closePreview} />}
+      <Suspense fallback={null}>
+        {previewTarget && <PreviewModal entry={previewTarget} onClose={closePreview} />}
 
-      {shareEntry && <ShareDialog entry={shareEntry} onClose={() => setShareEntry(null)} />}
+        {shareEntry && <ShareDialog entry={shareEntry} onClose={() => setShareEntry(null)} />}
 
-      {destination && (
-        <DestinationModal
-          entry={destination.entry}
-          mode={destination.mode}
-          onCancel={() => setDestination(null)}
-          onConfirm={handleDestination}
-        />
-      )}
+        {destination && (
+          <DestinationModal
+            entry={destination.entry}
+            mode={destination.mode}
+            onCancel={() => setDestination(null)}
+            onConfirm={handleDestination}
+          />
+        )}
+      </Suspense>
 
       {dragActive && (
         <div className="dragon-drop-overlay">

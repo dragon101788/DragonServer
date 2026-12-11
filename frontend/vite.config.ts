@@ -19,6 +19,33 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: 'dist',
       sourcemap: false,
+      rolldownOptions: {
+        output: {
+          manualChunks(id: string) {
+            const path = id.replace(/\\/g, '/')
+            if (!path.includes('/node_modules/')) return undefined
+            if (
+              path.includes('/node_modules/react/') ||
+              path.includes('/node_modules/react-dom/') ||
+              path.includes('/node_modules/react-router') ||
+              path.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react'
+            }
+            if (
+              path.includes('/node_modules/antd/') ||
+              path.includes('/node_modules/@ant-design/') ||
+              path.includes('/node_modules/@rc-component/') ||
+              path.includes('/node_modules/rc-')
+            ) {
+              return 'vendor-antd'
+            }
+            if (path.includes('/node_modules/@tanstack/')) return 'vendor-tanstack'
+            if (path.includes('/node_modules/lucide-react/')) return 'vendor-icons'
+            return 'vendor'
+          },
+        },
+      },
     },
   }
 })

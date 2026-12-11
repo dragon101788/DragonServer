@@ -160,6 +160,14 @@ textarea {
   min-height: 0;
 }
 
+.dragon-route-loading {
+  flex: 1;
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .dragon-toolbar {
   display: flex;
   align-items: center;

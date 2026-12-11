@@ -25,6 +25,12 @@ npm run deploy
 
 `npm run build` 生成 `dist/`，然后复制到 `../src/webapp/`，由 8800 / 8804 的 FastAPI 以 `/files/` 提供。
 
+构建已做代码分包：
+
+- `vendor-react`、`vendor-antd`、`vendor-tanstack` 等独立缓存
+- `FilesView` 路由懒加载
+- 预览、分享、移动弹窗按需加载
+
 - 8800：`src/WebServer.py` 的 `/files` 静态挂载
 - 8804：`src/launcher/Server.py` 的 `/files` 静态挂载
 
