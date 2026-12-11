@@ -92,8 +92,7 @@ try {
     { timeout: 15_000 },
   )
   await previewDialog
-    .locator('.ant-modal-footer')
-    .getByRole('button', { name: /关\s*闭/ })
+    .locator('.dragon-doc-actions button[aria-label="关闭"]')
     .click()
   console.log('✓ 文本预览')
 
@@ -109,12 +108,10 @@ try {
   await page.locator('input[type=file]').nth(0).setInputFiles(imagePath)
   await tableRow(imageName).waitFor({ timeout: 30_000 })
   await tableRow(imageName).locator('.dragon-file-name').click()
-  const imageDialog = page.getByRole('dialog', { name: imageName })
-  await imageDialog.locator('.dragon-preview-body img').waitFor({ timeout: 15_000 })
-  await imageDialog
-    .locator('.ant-modal-footer')
-    .getByRole('button', { name: /关\s*闭/ })
-    .click()
+  await page.waitForSelector('.yarl__root', { timeout: 15_000 })
+  await page.waitForSelector('.yarl__slide_image', { timeout: 15_000 })
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.yarl__root', { state: 'detached', timeout: 15_000 })
   console.log('✓ 图片预览')
 
   // HTML 沙箱预览
@@ -132,8 +129,7 @@ try {
     throw new Error('HTML 预览没有隔离父页面')
   }
   await htmlDialog
-    .locator('.ant-modal-footer')
-    .getByRole('button', { name: /关\s*闭/ })
+    .locator('.dragon-doc-actions button[aria-label="关闭"]')
     .click()
   console.log('✓ HTML 沙箱预览')
 

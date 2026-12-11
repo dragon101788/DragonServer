@@ -15,8 +15,9 @@ export function FileThumb({ entry, size = 256, iconSize, className }: FileThumbP
   const failed = failedPath === entry.path
 
   const canThumbnail =
-    entry.type === 'file' &&
-    (entry.contentType.startsWith('image/') || entry.contentType.startsWith('video/'))
+    entry.type === 'directory' ||
+    (entry.type === 'file' &&
+      (entry.contentType.startsWith('image/') || entry.contentType.startsWith('video/')))
 
   if (!canThumbnail || failed) {
     return <FileIcon entry={entry} size={iconSize ?? (size >= 128 ? 34 : 18)} />
@@ -25,7 +26,12 @@ export function FileThumb({ entry, size = 256, iconSize, className }: FileThumbP
   return (
     <img
       className={className ?? 'dragon-thumb'}
-      src={thumbUrl(entry.path, size, entry.modified || String(entry.size))}
+      src={thumbUrl(
+        entry.path,
+        size,
+        entry.modified || String(entry.size),
+        entry.type === 'directory',
+      )}
       alt=""
       loading="lazy"
       decoding="async"

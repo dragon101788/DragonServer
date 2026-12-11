@@ -21,10 +21,12 @@
     "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-virtual": "^3.14.34",
     "antd": "^6.7.3",
+    "artplayer": "^5.4.0",
     "lucide-react": "^1.90.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
+    "yet-another-react-lightbox": "^3.33.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

@@ -69,9 +69,19 @@ import { PhotoWall } from '../components/files/PhotoWall'
 import { VirtualFileGrid } from '../components/files/VirtualFileGrid'
 import { UploadPanel } from '../components/upload/UploadPanel'
 
-const PreviewModal = lazy(() =>
-  import('../components/preview/PreviewModal').then((module) => ({
-    default: module.PreviewModal,
+const MediaLightbox = lazy(() =>
+  import('../components/preview/MediaLightbox').then((module) => ({
+    default: module.MediaLightbox,
+  })),
+)
+const DocumentViewer = lazy(() =>
+  import('../components/preview/DocumentViewer').then((module) => ({
+    default: module.DocumentViewer,
+  })),
+)
+const VideoViewer = lazy(() =>
+  import('../components/preview/VideoViewer').then((module) => ({
+    default: module.VideoViewer,
   })),
 )
 const ShareDialog = lazy(() =>
@@ -86,6 +96,7 @@ const DestinationModal = lazy(() =>
 )
 import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
+import { isLightboxMedia, isVideoPreview } from '../utils/preview'
 
 const directoryInputProps = {
   webkitdirectory: '',
@@ -1069,7 +1080,22 @@ export default function FilesView() {
       )}
 
       <Suspense fallback={null}>
-        {previewTarget && <PreviewModal entry={previewTarget} onClose={closePreview} />}
+        {previewTarget && isVideoPreview(previewTarget) && (
+          <VideoViewer entry={previewTarget} entries={entries} onClose={closePreview} />
+        )}
+        {previewTarget && isLightboxMedia(previewTarget) && (
+          <MediaLightbox
+            entry={previewTarget}
+            entries={entries}
+            onSelect={setPreviewEntry}
+            onClose={closePreview}
+          />
+        )}
+        {previewTarget &&
+          !isVideoPreview(previewTarget) &&
+          !isLightboxMedia(previewTarget) && (
+            <DocumentViewer entry={previewTarget} onClose={closePreview} />
+          )}
 
         {shareEntry && <ShareDialog entry={shareEntry} onClose={() => setShareEntry(null)} />}
 

@@ -491,38 +491,6 @@ textarea {
 }
 
 /* ---------- 预览 ---------- */
-.dragon-preview-body {
-  min-height: 320px;
-  max-height: 76vh;
-  overflow: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #0b1220;
-  border-radius: 10px;
-}
-
-.dragon-preview-body img,
-.dragon-preview-body video {
-  max-width: 100%;
-  max-height: 72vh;
-  object-fit: contain;
-  display: block;
-}
-
-.dragon-preview-body audio {
-  width: 100%;
-  padding: 20px;
-}
-
-.dragon-preview-iframe {
-  width: 100%;
-  height: 72vh;
-  border: 0;
-  background: #fff;
-  border-radius: 8px;
-}
-
 .dragon-preview-text {
   width: 100%;
   margin: 0;
@@ -536,22 +504,6 @@ textarea {
   word-break: break-word;
   max-height: 72vh;
   overflow: auto;
-}
-
-.dragon-preview-loading {
-  width: 100%;
-  padding: 48px;
-  display: flex;
-  justify-content: center;
-}
-
-.dragon-preview-empty {
-  width: 100%;
-  padding: 48px;
-}
-
-.dragon-preview-empty .ant-empty-description {
-  color: #94a3b8;
 }
 
 .dragon-share-note {
@@ -588,10 +540,6 @@ html[data-theme='dark'] .dragon-upload-error {
 
 html[data-theme='dark'] .dragon-drop-overlay-box {
   color: #93c5fd;
-}
-
-html[data-theme='dark'] .dragon-preview-body {
-  background: #05080d;
 }
 
 /* ---------- 目标目录选择 ---------- */
@@ -647,6 +595,163 @@ html[data-theme='dark'] .dragon-preview-body {
   color: var(--dragon-primary);
   font-size: 15px;
   box-shadow: 0 18px 50px var(--dragon-shadow);
+}
+
+/* ---------- 文档查看器 ---------- */
+.dragon-doc-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: #0b1220;
+  color: #e5e7eb;
+}
+
+.dragon-doc-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: calc(env(safe-area-inset-top) + 10px) 16px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(11, 18, 32, 0.92);
+}
+
+.dragon-doc-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.dragon-doc-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dragon-doc-actions .ant-btn {
+  color: #e5e7eb;
+}
+
+.dragon-doc-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 12px;
+}
+
+.dragon-doc-body .dragon-preview-text {
+  max-height: none;
+  height: 100%;
+  border-radius: 6px;
+}
+
+.dragon-doc-body .dragon-preview-html,
+.dragon-doc-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+  border-radius: 6px;
+}
+
+.dragon-doc-audio {
+  width: min(520px, 100%);
+}
+
+.dragon-doc-audio audio {
+  width: 100%;
+}
+
+.dragon-doc-loading {
+  width: 100%;
+  padding: 48px;
+  display: flex;
+  justify-content: center;
+}
+
+/* ---------- 视频查看器 ---------- */
+.dragon-video-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+}
+
+.dragon-video-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: calc(env(safe-area-inset-top) + 8px) 12px 8px 16px;
+  color: #fff;
+  background: #000;
+  position: relative;
+  z-index: 2;
+}
+
+.dragon-video-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.dragon-video-close {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+}
+
+.dragon-video-close:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.dragon-video-player {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: #000;
+}
+
+.dragon-video-player .art-video-player {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* YARL 安全区适配 */
+.dragon-lightbox .yarl__toolbar {
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+
+.dragon-lightbox .yarl__thumbnails_container {
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 768px) {
+  .dragon-doc-header {
+    padding-left: 12px;
+    padding-right: 8px;
+  }
 }
 
 /* ---------- 右键菜单 / 当前项 ---------- */
@@ -801,9 +906,5 @@ html[data-theme='dark'] .dragon-preview-body {
 
   .dragon-search {
     width: 100% !important;
-  }
-
-  .dragon-preview-iframe {
-    height: 60vh;
   }
 }

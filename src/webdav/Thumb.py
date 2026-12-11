@@ -1,4 +1,4 @@
-from PIL import Image
+from PIL import Image, ImageDraw
 import io
 import mimetypes
 import os
@@ -321,7 +321,7 @@ def getVideoThumb(full_path, size=128):
     
     return img_byte_arr
 
-def getFloderThumb(full_path, size=128):
+def getFloderThumb(full_path, size=128, shallow=False):
     """
     生成文件夹的缩略图
     
@@ -357,9 +357,16 @@ def getFloderThumb(full_path, size=128):
         processed_files = []
         max_files = 4
         
-        # 使用os.walk遍历文件夹及其子目录中的所有文件
-        # 持续寻找媒体文件，直到找到足够的可处理文件或遍历完所有文件
-        for root, dirs, files in os.walk(full_path):
+        # 默认递归查找；shallow=True 时只扫描当前目录，避免整盘/大目录扫描。
+        if shallow:
+            try:
+                walker = [(full_path, [], sorted(os.listdir(full_path)))]
+            except OSError:
+                walker = []
+        else:
+            walker = os.walk(full_path)
+
+        for root, dirs, files in walker:
             # 对文件进行排序，确保顺序一致
             files.sort()
             for item in files:
@@ -394,7 +401,18 @@ def getFloderThumb(full_path, size=128):
         
         # 创建组合缩略图
         if len(processed_files) == 0:
-            raise Exception(f"Folder don't contain any media files that can be processed: {full_path}")
+            # 没有媒体文件时生成一个占位文件夹图标，避免反复 500 请求。
+            draw = ImageDraw.Draw(combined_img)
+            margin = max(4, size // 5)
+            tab_w = max(8, size // 2)
+            tab_h = max(4, size // 8)
+            body = [margin, margin + tab_h, size - margin, size - margin]
+            draw.rounded_rectangle(body, radius=max(3, size // 14), fill=(187, 194, 204))
+            draw.rounded_rectangle(
+                [margin, margin, margin + tab_w, margin + tab_h * 2],
+                radius=max(2, size // 18),
+                fill=(207, 213, 221),
+            )
         else:
             num_files = len(processed_files)
             
@@ -453,11 +471,11 @@ def getFloderThumb(full_path, size=128):
                 
                 # 粘贴到组合图中，确保没有白边
                 combined_img.paste(cropped_img, (x, y))
-            
-            # 保存组合图
-            img_byte_arr = io.BytesIO()
-            combined_img.save(img_byte_arr, format='PNG')
-        
+
+        # 保存组合图（有媒体文件或占位图都走这里）
+        img_byte_arr = io.BytesIO()
+        combined_img.save(img_byte_arr, format='PNG')
+
         img_byte_arr.seek(0)
         
     except Exception as e:
@@ -491,7 +509,7 @@ def thumb_headers(full_path, size, content_length):
     }
 
 
-def ResponseThumb(full_path, size=128,mimetype=None):
+def ResponseThumb(full_path, size=128,mimetype=None,folder_shallow=False):
     """
     生成并返回图片、视频或文件夹的缩略图，带有缓存功能
     
@@ -509,7 +527,7 @@ def ResponseThumb(full_path, size=128,mimetype=None):
     # 检查是否是文件夹
     if os.path.isdir(full_path):
         try:
-            img_byte_arr = getFloderThumb(full_path, size)
+            img_byte_arr = getFloderThumb(full_path, size, shallow=folder_shallow)
             return StreamingResponse(
                 img_byte_arr,
                 media_type=f"image/png",

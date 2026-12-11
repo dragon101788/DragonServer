@@ -62,9 +62,16 @@ export function webdavUrl(value: string): string {
   return `${API_BASE}/WEBDAV${webdavPath(value)}`
 }
 
-export function thumbUrl(value: string, size = 256, version?: string): string {
-  const url = `${webdavUrl(value)}?thumb=${size}`
-  return version ? `${url}&v=${encodeURIComponent(version)}` : url
+export function thumbUrl(
+  value: string,
+  size = 256,
+  version?: string,
+  folderShallow = false,
+): string {
+  const params = new URLSearchParams({ thumb: String(size) })
+  if (version) params.set('v', version)
+  if (folderShallow) params.set('folder', 'shallow')
+  return `${webdavUrl(value)}?${params.toString()}`
 }
 
 function textOf(prop: Element, localName: string): string {

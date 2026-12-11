@@ -274,7 +274,12 @@ async def do_GET(request: Request, path: str):
                 status_code=304,
                 headers={"ETag": etag, "Cache-Control": cache_control},
             )
-        response = ResponseThumb(full_path, size=size, mimetype=mimetype)
+        response = ResponseThumb(
+            full_path,
+            size=size,
+            mimetype=mimetype,
+            folder_shallow=request.query_params.get("folder") == "shallow",
+        )
         response.headers["ETag"] = etag
         response.headers["Cache-Control"] = cache_control
         return response

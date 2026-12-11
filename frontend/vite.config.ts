@@ -41,6 +41,10 @@ export default defineConfig(({ mode }) => {
               return 'vendor-antd'
             }
             if (path.includes('/node_modules/@tanstack/')) return 'vendor-tanstack'
+            if (path.includes('/node_modules/artplayer/')) return 'vendor-player'
+            if (path.includes('/node_modules/yet-another-react-lightbox/')) {
+              return 'vendor-lightbox'
+            }
             if (path.includes('/node_modules/lucide-react/')) return 'vendor-icons'
             return 'vendor'
           },

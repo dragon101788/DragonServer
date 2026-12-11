@@ -50,7 +50,12 @@ function isMedia(entry: Entry): boolean {
   )
 }
 
+function canThumbnail(entry: Entry): boolean {
+  return entry.type === 'directory' || isMedia(entry)
+}
+
 function defaultRatio(entry: Entry): number {
+  if (entry.type === 'directory') return 1
   if (!isMedia(entry)) return 1
   return entry.contentType.startsWith('video/') ? 16 / 9 : 4 / 3
 }
@@ -94,7 +99,7 @@ function PhotoCard({
   actions,
 }: PhotoCardProps) {
   const [failed, setFailed] = useState(false)
-  const media = isMedia(entry) && !failed
+  const media = canThumbnail(entry) && !failed
 
   return (
     <div
@@ -116,7 +121,12 @@ function PhotoCard({
     >
       {media ? (
         <img
-          src={thumbUrl(entry.path, thumbSize, entry.modified || String(entry.size))}
+          src={thumbUrl(
+            entry.path,
+            thumbSize,
+            entry.modified || String(entry.size),
+            entry.type === 'directory',
+          )}
           alt=""
           loading="lazy"
           decoding="async"
