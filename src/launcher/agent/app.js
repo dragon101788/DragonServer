@@ -539,6 +539,7 @@ function appendUserMessage(id, text, attachments = []) {
                 const link = document.createElement('a');
                 link.className = 'msg-file';
                 link.href = AgentAPI.agentFileUrl(item.stored_name, true);
+                link.download = item.name || item.stored_name;
                 link.title = item.name || '';
                 const icon = document.createElement('i');
                 icon.className = 'fa fa-file-arrow-down';
@@ -2190,6 +2191,20 @@ function bindUi() {
         closeConvSettings();
     });
     dom['files-btn'].addEventListener('click', openFilesWindow);
+    // 对话/页面里的 http(s) 链接统一开 Electron 子窗口，避免把启动器本身导航走。
+    document.addEventListener('click', (event) => {
+        const anchor = event.target && event.target.closest
+            ? event.target.closest('a[href]')
+            : null;
+        if (!anchor || anchor.hasAttribute('download')) return;
+        const raw = anchor.getAttribute('href') || '';
+        if (!raw || raw.startsWith('#')) return;
+        let target;
+        try { target = new URL(raw, location.href); } catch (_) { return; }
+        if (target.protocol !== 'http:' && target.protocol !== 'https:') return;
+        event.preventDefault();
+        window.open(target.href, '_blank', 'noopener');
+    });
     dom['incidents-btn'].addEventListener('click', openIncidentsModal);
     dom['incidents-close'].addEventListener('click', closeIncidentsModal);
     dom['incidents-modal'].addEventListener('click', (event) => {

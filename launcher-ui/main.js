@@ -9,6 +9,102 @@ const fs = require('fs');
 const PORT = Number(process.env.LAUNCHER_PORT || 8804);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 const ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
+const childWindows = new Set();
+
+function childWindowOptions(targetUrl) {
+  let isLocal = false;
+  try {
+    isLocal = new URL(targetUrl, BASE_URL).origin === new URL(BASE_URL).origin;
+  } catch (_) {
+    isLocal = false;
+  }
+  const options = {
+    width: 1280,
+    height: 860,
+    minWidth: 900,
+    minHeight: 600,
+    icon: ICON_PATH,
+    autoHideMenuBar: true,
+    backgroundColor: '#f2f3f5',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  };
+  // 外部网页使用独立会话，避免与启动器共享 127.0.0.1 的登录 cookie。
+  if (!isLocal) {
+    options.webPreferences.partition = 'persist:dragon-web';
+  }
+  return options;
+}
+
+function isHttpUrl(url) {
+  return url.protocol === 'http:' || url.protocol === 'https:';
+}
+
+function handleWindowOpen(rawUrl) {
+  try {
+    const target = new URL(rawUrl, BASE_URL);
+    if (isHttpUrl(target)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: childWindowOptions(target.href),
+      };
+    }
+    if (target.protocol === 'mailto:' || target.protocol === 'tel:') {
+      shell.openExternal(target.href);
+    }
+  } catch (err) {
+    console.error('[launcher-ui] 处理新窗口失败:', err);
+  }
+  return { action: 'deny' };
+}
+
+function createChildWindow(rawUrl) {
+  const target = new URL(rawUrl, BASE_URL);
+  const options = childWindowOptions(target.href);
+  options.show = false;
+  const child = new BrowserWindow(options);
+  child.setMenuBarVisibility(false);
+  child.once('ready-to-show', () => child.show());
+  child.loadURL(target.href);
+  childWindows.add(child);
+  child.on('closed', () => childWindows.delete(child));
+  return child;
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  contents.setWindowOpenHandler(({ url }) => handleWindowOpen(url));
+  contents.on('will-navigate', (event, rawUrl) => {
+    let target;
+    try {
+      target = new URL(rawUrl, BASE_URL);
+    } catch (_) {
+      event.preventDefault();
+      return;
+    }
+    const mainContents = mainWindow && mainWindow.webContents;
+    if (contents === mainContents) {
+      if (target.href === contents.getURL()) return;
+      if (target.origin === new URL(BASE_URL).origin
+          && (target.pathname === '/' || target.pathname === '/index.html')) {
+        return;
+      }
+      event.preventDefault();
+      if (isHttpUrl(target)) {
+        createChildWindow(target.href);
+      } else if (target.protocol === 'mailto:' || target.protocol === 'tel:') {
+        shell.openExternal(target.href);
+      }
+      return;
+    }
+    // 子窗口允许在自身窗口内继续浏览 http(s)，其余协议一律拦截。
+    if (!isHttpUrl(target) && target.protocol !== 'about:') {
+      event.preventDefault();
+    }
+  });
+});
 
 // 开机自启/远程桌面会话里 GPU 初始化可能失败，导致窗口白屏；改用软件渲染更稳定
 app.disableHardwareAcceleration();
@@ -126,37 +222,9 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    try {
-      const target = new URL(url, BASE_URL);
-      const base = new URL(BASE_URL);
-      // “我的文件”等启动器内页面：开一个共享会话的 Electron 子窗口
-      if (target.origin === base.origin && target.pathname.startsWith('/webdav/')) {
-        return {
-          action: 'allow',
-          overrideBrowserWindowOptions: {
-            width: 1280,
-            height: 860,
-            minWidth: 900,
-            minHeight: 600,
-            autoHideMenuBar: true,
-            backgroundColor: '#f2f3f5',
-            webPreferences: {
-              contextIsolation: true,
-              nodeIntegration: false,
-              sandbox: true,
-            },
-          },
-        };
-      }
-      if (/^https?:\/\//i.test(target.href)) {
-        shell.openExternal(target.href);
-      }
-    } catch (err) {
-      console.error('[launcher-ui] 处理新窗口失败:', err);
-    }
-    return { action: 'deny' };
-  });
+  // 窗口打开/导航策略统一在 app.on('web-contents-created') 中处理：
+  // 所有 http(s) 页面都开 Electron 子窗口；外部页面使用独立会话。
+
 
   return mainWindow;
 }
