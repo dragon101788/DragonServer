@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -65,6 +66,65 @@ function ratioFor(entry: Entry): number {
 function rememberRatio(path: string, ratio: number): void {
   ratioCache.set(path, ratio)
   scheduleSave()
+}
+
+interface WallLayout {
+  columns: number
+  columnWidth: number
+}
+
+/**
+ * 照片较少时，用更少的列数把照片放大，尽量铺满首屏。
+ * 代价 = 首屏空白面积 + 超出首屏的高度 × 屏宽：
+ * 一屏滚动与一屏空白等价，避免为了填满而把两三张照片放成巨幅滚动页。
+ */
+function chooseGridLayout(
+  ratios: number[],
+  containerWidth: number,
+  containerHeight: number,
+  gap: number,
+  maxColumns: number,
+): WallLayout {
+  const count = ratios.length
+  if (count === 0 || containerWidth <= 0 || containerHeight <= 0) {
+    return { columns: 1, columnWidth: Math.max(60, containerWidth) }
+  }
+
+  const limit = Math.max(1, Math.min(maxColumns, count))
+  let bestColumns = limit
+  let bestWidth = Math.max(60, (containerWidth - gap * (limit - 1)) / limit)
+  let bestCost = Number.POSITIVE_INFINITY
+
+  for (let columns = limit; columns >= 1; columns -= 1) {
+    const width = (containerWidth - gap * (columns - 1)) / columns
+    if (width <= 0) continue
+    const lanes = new Array<number>(columns).fill(0)
+    for (const ratio of ratios) {
+      let lane = 0
+      for (let index = 1; index < columns; index += 1) {
+        if (lanes[index] < lanes[lane]) lane = index
+      }
+      lanes[lane] += width / Math.max(0.1, ratio)
+    }
+
+    let covered = 0
+    let maxHeight = 0
+    for (const laneHeight of lanes) {
+      covered += width * Math.min(laneHeight, containerHeight)
+      if (laneHeight > maxHeight) maxHeight = laneHeight
+    }
+
+    const blank = Math.max(0, containerWidth * containerHeight - covered)
+    const overflow = Math.max(0, maxHeight - containerHeight)
+    const cost = blank + overflow * containerWidth
+    if (cost < bestCost - 1) {
+      bestCost = cost
+      bestColumns = columns
+      bestWidth = width
+    }
+  }
+
+  return { columns: bestColumns, columnWidth: Math.max(60, bestWidth) }
 }
 
 interface PhotoWallProps {
@@ -166,6 +226,7 @@ export function PhotoWall({
 }: PhotoWallProps) {
   const parentRef = useRef<HTMLDivElement>(null)
   const [containerWidth, setContainerWidth] = useState(0)
+  const [containerHeight, setContainerHeight] = useState(0)
   const [, forceRender] = useReducer((value: number) => value + 1, 0)
   const frameRef = useRef<number | null>(null)
   const gap = useFilesStore((state) => state.photoGap)
@@ -177,7 +238,9 @@ export function PhotoWall({
     const element = parentRef.current
     if (!element) return
     const observer = new ResizeObserver((records) => {
-      setContainerWidth(records[0]?.contentRect.width ?? element.clientWidth)
+      const rect = records[0]?.contentRect
+      setContainerWidth(rect?.width ?? element.clientWidth)
+      setContainerHeight(rect?.height ?? element.clientHeight)
     })
     observer.observe(element)
     return () => observer.disconnect()
@@ -185,14 +248,52 @@ export function PhotoWall({
 
   const gapValue = Math.max(0, Math.min(12, gap))
   const targetWidth = Math.max(100, Math.min(420, photoWidth))
-  const columns = Math.max(
+  const maxColumns = Math.max(
     1,
-    Math.floor((Math.max(containerWidth, targetWidth) + gapValue) / (targetWidth + gapValue)),
+    Math.floor(
+      (Math.max(containerWidth, targetWidth) + gapValue) / (targetWidth + gapValue),
+    ),
   )
-  const columnWidth = Math.max(
-    60,
-    (containerWidth - gapValue * (columns - 1)) / Math.max(columns, 1),
-  )
+
+  const singleEntry = entries.length === 1 ? entries[0] : null
+  const singleRatio = singleEntry ? Math.max(0.1, ratioFor(singleEntry)) : 0
+  const singleWidth =
+    singleEntry && containerWidth > 0 && containerHeight > 0
+      ? Math.max(
+          60,
+          Math.min(
+            containerWidth,
+            (containerHeight - gapValue * 2) * singleRatio,
+          ),
+        )
+      : 0
+
+  const layout = useMemo(() => {
+    if (entries.length === 0) {
+      return { columns: 1, columnWidth: Math.max(60, containerWidth) }
+    }
+    if (entries.length === 1) {
+      return {
+        columns: 1,
+        columnWidth: singleWidth || Math.max(60, containerWidth),
+      }
+    }
+    return chooseGridLayout(
+      entries.map((entry) => ratioFor(entry)),
+      containerWidth,
+      containerHeight,
+      gapValue,
+      maxColumns,
+    )
+    // ratioFor 读取的缓存不参与依赖：列数只在目录/尺寸/设置变化时重算，
+    // 避免图片加载完成后布局突然重排；单张照片尺寸在下方单独响应测量结果。
+  }, [entries, containerWidth, containerHeight, gapValue, maxColumns, singleWidth])
+
+  const { columns, columnWidth } = layout
+  const horizontalOffset =
+    entries.length === 1
+      ? Math.max(gapValue, (containerWidth - columnWidth) / 2)
+      : gapValue
   const thumbSize = columnWidth >= 200 ? 512 : 256
   const radius = gapValue === 0 ? 2 : 6
 
@@ -200,13 +301,32 @@ export function PhotoWall({
   const virtualizer = useVirtualizer({
     count: entries.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: (index) => columnWidth / ratioFor(entries[index]),
+    estimateSize: (index) =>
+      columnWidth / Math.max(0.1, ratioFor(entries[index])),
     lanes: columns,
     laneAssignmentMode: 'measured',
     gap: gapValue,
     overscan: 3,
     getItemKey: (index) => entries[index].path,
   })
+
+  const contentHeight = virtualizer.getTotalSize()
+  const verticalOffset =
+    containerHeight > 0 && contentHeight + gapValue * 2 < containerHeight
+      ? Math.round((containerHeight - contentHeight - gapValue * 2) / 2)
+      : 0
+  const innerHeight = Math.max(containerHeight, contentHeight + gapValue * 2)
+
+  const cover =
+    entries.find((entry) => isMedia(entry) || entry.type === 'directory') ?? null
+  const coverSrc = cover
+    ? thumbUrl(
+        cover.path,
+        128,
+        cover.modified || String(cover.size),
+        cover.type === 'directory',
+      )
+    : ''
 
   useEffect(() => {
     virtualizer.measure()
@@ -238,6 +358,7 @@ export function PhotoWall({
   const settings = (
     <div className="dragon-photo-settings">
       <div className="dragon-photo-settings-title">照片墙</div>
+      <div className="dragon-photo-settings-hint">照片较少时会自动放大并铺满屏幕</div>
       <label className="dragon-photo-setting">
         <span>
           列宽 <em>{targetWidth}px</em>
@@ -278,10 +399,17 @@ export function PhotoWall({
 
   return (
     <div className="dragon-photo-host">
+      {coverSrc && (
+        <div
+          className="dragon-photo-backdrop"
+          style={{ backgroundImage: `url("${coverSrc}")` }}
+          aria-hidden="true"
+        />
+      )}
       <div ref={parentRef} className="dragon-photo-wall">
         <div
           style={{
-            height: virtualizer.getTotalSize() + gapValue * 2,
+            height: innerHeight,
             position: 'relative',
           }}
         >
@@ -297,7 +425,7 @@ export function PhotoWall({
                   top: 0,
                   left: 0,
                   width: columnWidth,
-                  transform: `translate3d(${gapValue + item.lane * (columnWidth + gapValue)}px, ${item.start + gapValue}px, 0)`,
+                  transform: `translate3d(${horizontalOffset + item.lane * (columnWidth + gapValue)}px, ${item.start + gapValue + verticalOffset}px, 0)`,
                 }}
               >
                 <PhotoCard

@@ -574,9 +574,24 @@ html[data-theme='dark'] .dragon-folder-thumb-sheen {
   width: 100%;
   aspect-ratio: 100 / 80;
   flex: none;
-  border-radius: 6px;
-  background: var(--dragon-icon-dir-bg);
+  border-radius: 0;
+  background: transparent;
   color: var(--dragon-primary);
+}
+
+html[data-theme='dark'] .dragon-folder-fallback {
+  color: #60a5fa;
+}
+
+/* 网格内没有缩略图时放大文件夹图标，并让卡片底色一并透明 */
+.dragon-folder-fallback.dragon-card-folder > svg {
+  width: 46%;
+  height: auto;
+  max-width: 64px;
+}
+
+.dragon-card-visual:has(.dragon-folder-fallback) {
+  background: transparent;
 }
 
 /* ============================================================
@@ -902,6 +917,28 @@ html[data-theme='dark'] .dragon-folder-thumb-sheen {
   min-height: 0;
   position: relative;
   display: flex;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 20% 8%, rgba(22, 93, 255, 0.07), transparent 42%),
+    radial-gradient(circle at 85% 90%, rgba(54, 207, 201, 0.07), transparent 42%),
+    var(--dragon-bg);
+}
+
+.dragon-photo-backdrop {
+  position: absolute;
+  inset: -60px;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  filter: blur(56px) saturate(1.15);
+  transform: scale(1.1);
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+html[data-theme='dark'] .dragon-photo-backdrop {
+  opacity: 0.32;
+  filter: blur(60px) saturate(1.1) brightness(0.8);
 }
 
 .dragon-photo-wall {
@@ -909,7 +946,9 @@ html[data-theme='dark'] .dragon-folder-thumb-sheen {
   min-height: 0;
   height: 100%;
   overflow-y: auto;
-  background: var(--dragon-bg);
+  position: relative;
+  z-index: 1;
+  background: transparent;
 }
 
 .dragon-photo-card {
@@ -942,8 +981,12 @@ html[data-theme='dark'] .dragon-folder-thumb-sheen {
 }
 
 .dragon-photo-plain.folder {
-  background: var(--dragon-icon-dir-bg);
+  background: transparent;
   color: var(--dragon-primary);
+}
+
+html[data-theme='dark'] .dragon-photo-plain.folder {
+  color: #60a5fa;
 }
 
 .dragon-photo-plain > svg {
@@ -1037,7 +1080,14 @@ html[data-theme='dark'] .dragon-folder-thumb-sheen {
 .dragon-photo-settings-title {
   font-size: 12px;
   font-weight: 600;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
+}
+
+.dragon-photo-settings-hint {
+  margin-bottom: 7px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--dragon-muted);
 }
 
 .dragon-photo-setting {
