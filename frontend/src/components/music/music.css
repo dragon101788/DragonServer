@@ -150,8 +150,10 @@
   display: block;
 }
 
-.dragon-music-cover.fallback svg {
-  color: rgba(255, 255, 255, 0.65);
+.dragon-cover-fallback {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .dragon-music-meta {

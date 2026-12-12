@@ -4,7 +4,6 @@ import { App as AntdApp, Drawer, Dropdown, Slider, Tooltip } from 'antd'
 import type { MenuProps } from 'antd'
 import {
   ChevronDown,
-  Disc3,
   ListMusic,
   ListOrdered,
   MicVocal,
@@ -28,6 +27,7 @@ import { getEngine } from '../../music/engine'
 import { openPipWindow, supportsDocumentPip } from '../../music/pipWindow'
 import { useMusicStore } from '../../music/store'
 import { MODE_LABEL, MODE_ORDER, type MusicMode } from '../../music/types'
+import { CoverFallback } from './CoverFallback'
 import { LyricsView } from './LyricsView'
 import { MusicProgress } from './MusicProgress'
 import { Visualizer } from './Visualizer'
@@ -252,7 +252,7 @@ export function MusicPlayer() {
                 onError={() => setCoverFailed(true)}
               />
             ) : (
-              <Disc3 size={84} strokeWidth={1.1} />
+              <CoverFallback playing={playing} analyser={analyser} hue={hue} />
             )}
           </div>
           <div className="dragon-music-meta">
