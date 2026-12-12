@@ -40,7 +40,7 @@ default_profile = config.PythonConfig("config/default_profile.py",default_config
         "description": "我是一个新用户，请尽快设置我的描述",
         "type": "user",
         "role" : [ "User" ],
-        "WebSession" : "/chatroom/NormalSessionWeb.html"
+        "WebSession" : "/chat/"
     })
 overlay_profile = config.PythonConfig("config/overlay_profile.py",default_config={
         'system_prompt': [{

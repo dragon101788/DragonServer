@@ -22,7 +22,6 @@ from src.http_security import LOCAL_ORIGIN_RE, OriginGuardMiddleware, allowed_or
 from src.account import account_router
 
 import src.webdav.WebdavService as WebdavService
-import src.webdav.ServerAPI as WebdavServiceAPI
 from src.user_manager import router as user_manager_router
 from src.site_api import router as site_router
 from src.site_hosting import SiteHostMiddleware
@@ -104,7 +103,6 @@ templates = Jinja2Templates(Resource.path.templates)
 # 设置WebDAV服务器的根目录
 
 app.include_router(account_router)
-app.include_router(WebdavServiceAPI.router)
 app.include_router(user_manager_router)
 app.include_router(site_router)
 
@@ -273,59 +271,6 @@ def responseFile(request: Request, file_path: str):
         # 小文件仍然使用普通的FileResponse
         return FileResponse(file_path)
 
-
-def scan_dir(path: str,dst : str,source : str):
-    file_list = []
-    try:
-        real_path = dst+path
-        for item in os.listdir(real_path):
-            file_path = os.path.join(real_path, item)
-            is_dir = os.path.isdir(file_path)
-            size = os.path.getsize(file_path) if not is_dir else 0
-            modified = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(os.path.getmtime(file_path)))
-            contentType = ""
-            if not is_dir:
-                contentType = mimetypes.guess_type(file_path)[0]
-            elif is_dir:
-                contentType = "application/directory"
-            file_list.append ({
-                "path": path+"/"+item,
-                "is_dir": is_dir,
-                "size": size,
-                "modified": modified,
-                "source": source,
-                "contentType": contentType
-            })
-    except Exception as e:
-        pass
-    return file_list
-#返回遍历目录下的所有文件
-@app.get("/api/list_files/{path:path}")
-async def list_files(path: str = ""):
-    
-    # 存储文件和目录信息
-    file_list = []
-    
-    file_list.extend(scan_dir(path,Resource.path.src,"src"))
-    file_list.extend(scan_dir(path,Resource.path.executable,"exec"))
-
-    return JSONResponse(file_list)
-
-
-#判断路径是否存在
-@app.get("/api/check_path/{path:path}")
-async def check_path(path: str = ""):
-    try:
-        if os.path.exists(os.path.join(Resource.path.templates, path)):
-            return JSONResponse({"exists": True})
-        elif os.path.exists(os.path.join(Resource.path.executable, path)):
-            return JSONResponse({"exists": True})
-        elif os.path.exists(os.path.join(Resource.path.src, path)):
-            return JSONResponse({"exists": True})
-        else:
-            return JSONResponse({"exists": False})
-    except Exception as e:
-        return JSONResponse({"exists": False})
 
 @app.api_route("/{path:path}",methods=["GET"])
 async def AccessFiles(request: Request, path: str = ""):
