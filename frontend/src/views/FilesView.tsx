@@ -926,11 +926,7 @@ export default function FilesView() {
   const renderContent = () => {
     if (viewMode === 'chat') {
       return (
-        <ChatApp
-          hideHeader
-          contextPath={currentPath}
-          onExitChat={() => changeView('grid')}
-        />
+        <ChatApp hideHeader contextPath={currentPath} />
       )
     }
     if (contentError) {

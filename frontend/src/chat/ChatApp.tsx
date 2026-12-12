@@ -3,7 +3,7 @@ import {
   Alert, App as AntdApp, Button, Drawer, Input, InputNumber, Modal, Select, Tag, Tooltip,
 } from 'antd'
 import {
-  Bot, FolderOpen, LogOut, Menu, MessageSquarePlus, Moon, Settings, Sun, Wifi, WifiOff, X,
+  Bot, Folder, LogOut, Menu, MessageSquarePlus, Moon, Settings, SlidersHorizontal, Sun, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
@@ -88,14 +88,12 @@ function errorText(error: unknown): string {
 export default function ChatApp({
   hideHeader = false,
   contextPath: contextPathProp,
-  onExitChat,
 }: {
   hideHeader?: boolean
   contextPath?: string | null
-  onExitChat?: () => void
 } = {}) {
   const manageHash = contextPathProp === undefined
-  const { message, modal } = AntdApp.useApp()
+  const { message } = AntdApp.useApp()
   const isMobile = useIsMobile()
   const username = useAuthStore((state) => state.username)
   const logout = useAuthStore((state) => state.logout)
@@ -148,6 +146,19 @@ export default function ChatApp({
   const [settingsMode, setSettingsMode] = useState('standard')
   const [settingsMaxTurns, setSettingsMaxTurns] = useState<number | null>(null)
   const [settingsSaving, setSettingsSaving] = useState(false)
+
+  useEffect(() => {
+    setSettingsModel(currentConv?.model || '')
+    setSettingsEffort(currentConv?.effort || 'default')
+    setSettingsMode(currentConv?.permission_mode || 'standard')
+    setSettingsMaxTurns(currentConv?.max_turns ?? null)
+  }, [
+    currentConv?.id,
+    currentConv?.model,
+    currentConv?.effort,
+    currentConv?.permission_mode,
+    currentConv?.max_turns,
+  ])
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const bootRef = useRef(false)
@@ -516,13 +527,18 @@ export default function ChatApp({
 
   const uploadFiles = useCallback(
     async (files: File[]) => {
+      let added = 0
       for (const file of files) {
         try {
           const uploaded = await agentApi.upload(file)
           setAttachments((previous) => [...previous, uploaded])
+          added += 1
         } catch (reason) {
           message.error(`上传 ${file.name} 失败：${errorText(reason)}`)
         }
+      }
+      if (added > 0) {
+        message.success(`已添加 ${added} 个附件`)
       }
     },
     [message],
@@ -583,6 +599,27 @@ export default function ChatApp({
     settingsModel, upsertConversation,
   ])
 
+  const applyRuntimeSetting = useCallback(
+    async (patch: Record<string, unknown>) => {
+      if (!currentConv) {
+        message.info('先创建或选择一个对话')
+        return
+      }
+      try {
+        const updated = await agentApi.updateSettings(currentConv.id, patch)
+        setCurrentConv((previous) => ({ ...(previous || currentConv), ...updated }))
+        upsertConversation(updated)
+      } catch (reason) {
+        message.error(`保存设置失败：${errorText(reason)}`)
+        setSettingsModel(currentConv.model || '')
+        setSettingsEffort(currentConv.effort || 'default')
+        setSettingsMode(currentConv.permission_mode || 'standard')
+        setSettingsMaxTurns(currentConv.max_turns ?? null)
+      }
+    },
+    [currentConv, message, upsertConversation],
+  )
+
   const openRename = useCallback((conversation: Conversation) => {
     setRenameTarget(conversation)
     setRenameValue(conversation.title || '')
@@ -602,34 +639,24 @@ export default function ChatApp({
     }
   }, [message, renameTarget, renameValue, upsertConversation])
 
-  const confirmDelete = useCallback(
-    (conversation: Conversation) => {
-      modal.confirm({
-        title: '删除这个对话？',
-        content: `「${conversation.title || '新对话'}」及其消息记录会被删除。`,
-        okText: '删除',
-        okButtonProps: { danger: true },
-        cancelText: '取消',
-        onOk: async () => {
-          try {
-            await agentApi.remove(conversation.id)
-            setConversations((previous) =>
-              previous.filter((item) => item.id !== conversation.id),
-            )
-            if (currentIdRef.current === conversation.id) resetConversationState()
-          } catch (reason) {
-            message.error(`删除失败：${errorText(reason)}`)
-          }
-        },
-      })
+  const deleteConversation = useCallback(
+    async (conversation: Conversation) => {
+      try {
+        await agentApi.remove(conversation.id)
+        setConversations((previous) =>
+          previous.filter((item) => item.id !== conversation.id),
+        )
+        if (currentIdRef.current === conversation.id) resetConversationState()
+        message.success('对话已删除')
+      } catch (reason) {
+        message.error(`删除失败：${errorText(reason)}`)
+      }
     },
-    [message, modal, resetConversationState],
+    [message, resetConversationState],
   )
 
   const statusText = STATUS_TEXT[status] || status
   const usage = contextUsage?.percentage
-
-  const filesHref = contextPath ? `/file/#${encodeHashPath(contextPath)}` : '/file/'
 
   const sidebarBrand = (
     <div className="dragon-chat-brand">
@@ -658,22 +685,9 @@ export default function ChatApp({
         onSelect={(conversation) => void selectConversation(conversation)}
         onCreate={() => void createConversation()}
         onRename={openRename}
-        onDelete={confirmDelete}
+        onDelete={deleteConversation}
       />
       <div className="dragon-chat-sidebar-footer">
-        {onExitChat ? (
-          <button
-            type="button"
-            className="dragon-chat-sidebar-link dragon-chat-sidebar-button"
-            onClick={onExitChat}
-          >
-            <FolderOpen size={15} /> 文件视图
-          </button>
-        ) : (
-          <a className="dragon-chat-sidebar-link" href={filesHref}>
-            <FolderOpen size={15} /> 我的文件
-          </a>
-        )}
         <div className="dragon-chat-sidebar-user">
           <span title={username || ''}>{username || '未登录'}</span>
           <div className="dragon-chat-sidebar-actions">
@@ -702,6 +716,93 @@ export default function ChatApp({
     </>
   )
 
+  const modelOptions = [
+    { value: 'default', label: '默认模型' },
+    { value: 'haiku', label: 'Haiku' },
+    { value: 'sonnet', label: 'Sonnet' },
+    { value: 'opus', label: 'Opus' },
+  ]
+  if (settingsModel && !modelOptions.some((item) => item.value === settingsModel)) {
+    modelOptions.push({ value: settingsModel, label: settingsModel })
+  }
+
+  const runtimeSettings = (
+    <div className="dragon-chat-runtime-controls">
+      <label className="dragon-chat-runtime-control">
+        <span>模型</span>
+        <Select
+          size="small"
+          variant="borderless"
+          value={settingsModel || 'default'}
+          options={modelOptions}
+          disabled={!currentConv}
+          popupMatchSelectWidth={false}
+          onChange={(value) => {
+            const model = value === 'default' ? '' : value
+            setSettingsModel(model)
+            void applyRuntimeSetting({ model })
+          }}
+        />
+      </label>
+      <label className="dragon-chat-runtime-control">
+        <span>推理</span>
+        <Select
+          size="small"
+          variant="borderless"
+          value={settingsEffort || 'default'}
+          disabled={!currentConv}
+          popupMatchSelectWidth={false}
+          options={[
+            { value: 'default', label: '默认' },
+            { value: 'low', label: '低' },
+            { value: 'medium', label: '中' },
+            { value: 'high', label: '高' },
+            { value: 'xhigh', label: '极高' },
+            { value: 'max', label: '最大' },
+          ]}
+          onChange={(value) => {
+            setSettingsEffort(value)
+            void applyRuntimeSetting({
+              effort: value === 'default' ? null : value,
+            })
+          }}
+        />
+      </label>
+      <label
+        className={`dragon-chat-runtime-control${
+          settingsMode === 'bypass' ? ' danger' : ''
+        }`}
+      >
+        <span>权限</span>
+        <Select
+          size="small"
+          variant="borderless"
+          value={settingsMode}
+          disabled={!currentConv}
+          popupMatchSelectWidth={false}
+          options={[
+            { value: 'standard', label: '标准' },
+            { value: 'auto', label: '自动' },
+            { value: 'bypass', label: 'Bypass' },
+          ]}
+          onChange={(value) => {
+            setSettingsMode(value)
+            void applyRuntimeSetting({ permission_mode: value })
+          }}
+        />
+      </label>
+      <Tooltip title="更多对话设置">
+        <Button
+          type="text"
+          size="small"
+          icon={<SlidersHorizontal size={15} />}
+          disabled={!currentConv}
+          onClick={openSettings}
+        />
+      </Tooltip>
+    </div>
+  )
+
   return (
     <div className={`dragon-chat${hideHeader ? ' dragon-chat-in-view' : ''}${embed ? ' embed' : ''}`}>
       {!hideHeader && (
@@ -716,6 +817,19 @@ export default function ChatApp({
               {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
               {socket.connected ? statusText : '离线'}
             </span>
+            {contextPath && (
+              <span className="dragon-chat-path-chip" title={contextPath}>
+                <Folder size={12} />
+                <span>{contextPath}</span>
+                <button
+                  type="button"
+                  aria-label="清除上下文"
+                  onClick={() => setContextPath(null)}
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            )}
           </div>
         </div>
         <div className="dragon-chat-header-right">
@@ -781,11 +895,6 @@ export default function ChatApp({
                   {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
                   {socket.connected ? statusText : '离线'}
                 </span>
-                {contextPath && (
-                  <Tag className="dragon-chat-context-tag" title={contextPath}>
-                    {contextPath}
-                  </Tag>
-                )}
               </div>
               <div className="dragon-chat-subheader-actions">
                 {typeof usage === 'number' && (
@@ -818,15 +927,6 @@ export default function ChatApp({
           />
         )}
 
-        {contextPath && (
-          <div className="dragon-chat-context">
-            <span>当前目录：{contextPath}</span>
-            <button type="button" onClick={() => setContextPath(null)} aria-label="清除上下文">
-              <X size={14} />
-            </button>
-          </div>
-        )}
-
         <MessageThread
           messages={messages}
           streaming={streaming}
@@ -850,6 +950,7 @@ export default function ChatApp({
             setAttachments((previous) => previous.filter((_, itemIndex) => itemIndex !== index))
           }
           connected={socket.connected}
+          settingsBar={runtimeSettings}
         />
         </main>
       </div>

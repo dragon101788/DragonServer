@@ -3,6 +3,7 @@ import { Dropdown, Input, Spin } from 'antd'
 import type { InputRef, MenuProps } from 'antd'
 import {
   ArrowLeft,
+  House,
   Images,
   LayoutGrid,
   List,
@@ -75,7 +76,7 @@ export function PathBar({
   }, [searchOpen])
 
   const segments = currentPath.split('/').filter(Boolean)
-  const crumbs: { name: string; path: string }[] = [{ name: '我的文件', path: '/' }]
+  const crumbs: { name: string; path: string }[] = []
   let accumulated = ''
   for (const segment of segments) {
     accumulated += `/${segment}`
@@ -154,6 +155,16 @@ export function PathBar({
       </button>
 
       <nav className="dragon-crumbs" aria-label="当前路径">
+        <button
+          type="button"
+          className={`dragon-crumb dragon-crumb-home${currentPath === '/' ? ' current' : ''}`}
+          aria-label="我的文件"
+          title="我的文件"
+          onClick={() => onNavigate('/')}
+        >
+          <House size={15} />
+        </button>
+        {visibleCrumbs.length > 0 && <span className="dragon-crumb-sep">/</span>}
         {visibleCrumbs.map((crumb, index) => {
           const last = index === visibleCrumbs.length - 1
           const showEllipsis = collapsed && index === 1

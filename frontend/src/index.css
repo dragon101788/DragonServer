@@ -210,6 +210,14 @@ textarea {
   max-width: 260px;
 }
 
+.dragon-crumb-home {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 5px;
+  flex: none;
+}
+
 .dragon-crumb:hover {
   background: var(--dragon-hover);
   color: var(--dragon-text);

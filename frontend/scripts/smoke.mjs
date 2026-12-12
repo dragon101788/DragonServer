@@ -292,7 +292,7 @@ try {
   const copyModal = page.getByRole('dialog', { name: /复制「/ })
   await copyModal.getByText('我的文件', { exact: true }).click()
   await page.getByRole('button', { name: '复制到这里' }).click()
-  await page.locator('.dragon-crumbs').getByText('我的文件', { exact: true }).click()
+  await page.locator('.dragon-crumb-home').click()
   await tableRow(moveSrc).waitFor({ timeout: 15_000 })
   console.log('✓ 移动/复制')
 

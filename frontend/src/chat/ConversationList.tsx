@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Button, Dropdown, Empty, Input, type MenuProps } from 'antd'
-import { MessageSquarePlus, MoreHorizontal, Search, Trash2, Pencil } from 'lucide-react'
+import { Button, Empty, Input } from 'antd'
+import { MessageSquarePlus, Search, Trash2, Pencil } from 'lucide-react'
 import type { Conversation } from './types'
 
 function formatTime(ts?: number): string {
@@ -41,22 +41,6 @@ export default function ConversationList({
     )
   }, [conversations, search])
 
-  const menuFor = (conversation: Conversation): MenuProps['items'] => [
-    {
-      key: 'rename',
-      icon: <Pencil size={14} />,
-      label: '重命名',
-      onClick: () => onRename(conversation),
-    },
-    {
-      key: 'delete',
-      icon: <Trash2 size={14} />,
-      label: '删除',
-      danger: true,
-      onClick: () => onDelete(conversation),
-    },
-  ]
-
   return (
     <div className="dragon-chat-conversations">
       <div className="dragon-chat-list-tools">
@@ -95,16 +79,32 @@ export default function ConversationList({
                   {conversation.total_cost_usd ? ` · $${Number(conversation.total_cost_usd).toFixed(3)}` : ''}
                 </div>
               </div>
-              <Dropdown menu={{ items: menuFor(conversation) }} trigger={['click']}>
+              <div className="dragon-chat-conv-actions">
                 <button
                   type="button"
-                  className="dragon-chat-conv-more"
-                  aria-label="更多操作"
-                  onClick={(event) => event.stopPropagation()}
+                  className="dragon-chat-conv-action"
+                  aria-label="重命名"
+                  title="重命名"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onRename(conversation)
+                  }}
                 >
-                  <MoreHorizontal size={16} />
+                  <Pencil size={14} />
                 </button>
-              </Dropdown>
+                <button
+                  type="button"
+                  className="dragon-chat-conv-action danger"
+                  aria-label="删除"
+                  title="删除"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onDelete(conversation)
+                  }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
             </div>
           ))
         )}

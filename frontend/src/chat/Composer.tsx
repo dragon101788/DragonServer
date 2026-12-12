@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import { Button, Input, Tooltip } from 'antd'
+import { useRef, useState, type ReactNode } from 'react'
+import { App as AntdApp, Button, Input, Tooltip } from 'antd'
 import { Paperclip, Send, Square, X } from 'lucide-react'
 import { agentFileUrl } from './api'
 import type { Attachment } from './types'
@@ -14,6 +14,7 @@ export default function Composer({
   onUpload,
   onRemoveAttachment,
   connected,
+  settingsBar,
 }: {
   value: string
   onChange: (value: string) => void
@@ -24,9 +25,11 @@ export default function Composer({
   onUpload: (files: File[]) => Promise<void>
   onRemoveAttachment: (index: number) => void
   connected: boolean
+  settingsBar?: ReactNode
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [uploading, setUploading] = useState(false)
+  const { message } = AntdApp.useApp()
 
   const pickFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return
@@ -43,6 +46,7 @@ export default function Composer({
 
   return (
     <div className="dragon-chat-composer">
+      {settingsBar && <div className="dragon-chat-runtime-settings">{settingsBar}</div>}
       {attachments.length > 0 && (
         <div className="dragon-chat-attachments">
           {attachments.map((item, index) => (
@@ -81,8 +85,26 @@ export default function Composer({
         <Input.TextArea
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          placeholder={connected ? '输入消息，Enter 发送，Shift+Enter 换行' : '正在连接 AI 服务…'}
+          placeholder={
+            connected
+              ? '输入消息，Enter 发送 · Shift+Enter 换行 · Ctrl+V 粘贴图片'
+              : '正在连接 AI 服务…'
+          }
           autoSize={{ minRows: 1, maxRows: 6 }}
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData?.items || [])
+              .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+              .map((item) => item.getAsFile())
+              .filter((file): file is File => Boolean(file))
+            if (!files.length) return
+            event.preventDefault()
+            message.loading({
+              content: `已粘贴 ${files.length} 张图片，正在上传…`,
+              key: 'chat-paste',
+              duration: 0,
+            })
+            void onUpload(files).finally(() => message.destroy('chat-paste'))
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
@@ -104,9 +126,6 @@ export default function Composer({
             />
           </Tooltip>
         )}
-      </div>
-      <div className="dragon-chat-composer-hint">
-        {busy ? 'AI 正在执行…' : uploading ? '附件上传中…' : '文件操作与命令执行会先请求确认'}
       </div>
     </div>
   )

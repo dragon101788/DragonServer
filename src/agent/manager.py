@@ -389,8 +389,7 @@ class AgentService:
         if conv is None:
             raise ValueError("会话不存在")
         current = self.active_turns.get(conversation_id)
-        if current is not None and not current.done():
-            raise RuntimeError("上一条消息仍在处理中")
+        active = current is not None and not current.done()
         if not isinstance(fields, dict):
             raise ValueError("参数错误")
 
@@ -445,7 +444,9 @@ class AgentService:
             )
         session = self.sessions.get(conversation_id)
         if session is not None:
-            await session.refresh_from_conversation(conv)
+            # 权限模式由审批回调每次从 DB 读取，可立即生效；
+            # 模型/推理深度/轮数需要重建 SDK client，当前回合结束后再应用。
+            await session.refresh_from_conversation(conv, defer=active)
         self.broker.publish(conversation_id, events.EV_CONVERSATION_UPDATED, conv)
         return conv
 

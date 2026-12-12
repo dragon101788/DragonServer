@@ -61,6 +61,7 @@ class AgentSession:
         self._streamed_text = False
         self._turn_had_output = False
         self._image_blocks_supported = True
+        self._client_stale = False
 
     # ---------- client ----------
     def _options(self):
@@ -155,6 +156,9 @@ class AgentSession:
         return options
 
     async def ensure_client(self):
+        if self.client is not None and self._client_stale:
+            await self.close()
+            self._client_stale = False
         if self.client is not None:
             return
         try:
@@ -183,14 +187,18 @@ class AgentSession:
                 pass
             self.client = None
 
-    async def refresh_from_conversation(self, conversation):
+    async def refresh_from_conversation(self, conversation, defer=False):
         """应用对话设置；下一条消息通过 resume 重连，上下文不丢。"""
         self.effort = conversation.get("effort") or None
         self.model_override = conversation.get("model") or None
         self.max_turns = conversation.get("max_turns")
         self.cli_session_id = conversation.get("cli_session_id") or self.cli_session_id
         if self.client is not None:
-            await self.close()
+            if defer:
+                # 当前回合还在跑，不能立刻 close；下一条消息 ensure_client 时重建。
+                self._client_stale = True
+            else:
+                await self.close()
 
     # ---------- turn ----------
     @staticmethod
