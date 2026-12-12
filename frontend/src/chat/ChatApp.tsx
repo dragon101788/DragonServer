@@ -21,6 +21,7 @@ import './chat.css'
 interface StreamingBlock {
   kind: string
   text: string
+  started_at?: number
 }
 
 const STATUS_TEXT: Record<string, string> = {
@@ -215,7 +216,7 @@ export default function ChatApp({
         kind: entry.kind === 'thinking' ? 'thinking' : 'text',
         content: { text: entry.text },
         complete: true,
-        created_at: Date.now(),
+        created_at: entry.started_at || Date.now(),
       },
     ])
   }, [])
@@ -270,7 +271,11 @@ export default function ChatApp({
           if (!key) return
           const next = {
             ...streamingRef.current,
-            [key]: { kind: String(body.kind || 'text'), text: '' },
+            [key]: {
+              kind: String(body.kind || 'text'),
+              text: '',
+              started_at: Date.now(),
+            },
           }
           streamingRef.current = next
           setStreaming(next)
@@ -283,6 +288,7 @@ export default function ChatApp({
           const current = streamingRef.current[key] || {
             kind: String(body.kind || 'text'),
             text: '',
+            started_at: Date.now(),
           }
           const next = {
             ...streamingRef.current,

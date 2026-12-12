@@ -10,7 +10,14 @@ import type { Approval, Message, ToolCall } from './types'
 interface StreamingBlock {
   kind: string
   text: string
+  started_at?: number
 }
+
+type TimelineEntry =
+  | { kind: 'message'; key: string; at: number; order: number; message: Message }
+  | { kind: 'stream'; key: string; at: number; order: number; block: StreamingBlock }
+  | { kind: 'tool'; key: string; at: number; order: number; tool: ToolCall }
+  | { kind: 'approval'; key: string; at: number; order: number; approval: Approval }
 
 export default function MessageThread({
   messages,
@@ -49,7 +56,138 @@ export default function MessageThread({
     onScrollState(distance < 80)
   }
 
-  const empty = messages.length === 0 && streamEntries.length === 0
+  // 把消息、流式块、工具调用、审批按发生时间交错排序，而不是把工具统一堆到最后。
+  const timeline: TimelineEntry[] = []
+  messages.forEach((message, index) => {
+    timeline.push({
+      kind: 'message',
+      key: `m-${message.id}`,
+      at: Number(message.created_at) || Number(message.ts) || 0,
+      order: Number(message.seq) || index,
+      message,
+    })
+  })
+  streamEntries.forEach(([messageId, block], index) => {
+    timeline.push({
+      kind: 'stream',
+      key: `s-${messageId}`,
+      at: Number(block.started_at) || Date.now(),
+      order: index,
+      block,
+    })
+  })
+
+  const approvalsByTool = new Map<string, Approval[]>()
+  for (const approval of approvals) {
+    const toolKey = String(approval.tool_use_id || approval.tool_call_id || '')
+    if (!toolKey) continue
+    const list = approvalsByTool.get(toolKey) || []
+    list.push(approval)
+    approvalsByTool.set(toolKey, list)
+  }
+
+  const renderedApprovals = new Set<Approval>()
+  tools.forEach((tool, index) => {
+    const at = Number(tool.started_at) || 0
+    timeline.push({
+      kind: 'tool',
+      key: `t-${tool.tool_use_id}`,
+      at,
+      order: Number(tool.id) || index,
+      tool,
+    })
+    const matched = approvalsByTool.get(tool.tool_use_id) || []
+    matched.forEach((approval, approvalIndex) => {
+      renderedApprovals.add(approval)
+      timeline.push({
+        kind: 'approval',
+        key: `a-${approval.id || approval.approval_id || approvalIndex}`,
+        at: at + 0.5 + approvalIndex * 0.001,
+        order: index * 100 + approvalIndex,
+        approval,
+      })
+    })
+  })
+  approvals.forEach((approval, index) => {
+    if (renderedApprovals.has(approval)) return
+    timeline.push({
+      kind: 'approval',
+      key: `a-u-${approval.id || approval.approval_id || index}`,
+      at: Number.MAX_SAFE_INTEGER - 1,
+      order: index,
+      approval,
+    })
+  })
+  timeline.sort((left, right) => left.at - right.at || left.order - right.order)
+
+  const renderMessage = (message: Message) => {
+    const content = message.content || {}
+    if (message.role === 'user') {
+      return (
+        <div className="dragon-msg user" key={`m-${message.id}`}>
+          <div className="dragon-msg-bubble">
+            {content.text && <div className="dragon-msg-text">{content.text}</div>}
+            {content.attachments && content.attachments.length > 0 && (
+              <div className="dragon-msg-attachments">
+                {content.attachments.map((item) =>
+                  item.kind === 'image' ? (
+                    <a
+                      key={item.stored_name}
+                      href={agentFileUrl(item.stored_name)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <img src={agentFileUrl(item.stored_name)} alt={item.name} />
+                    </a>
+                  ) : (
+                    <a
+                      key={item.stored_name}
+                      className="dragon-msg-file"
+                      href={agentFileUrl(item.stored_name, true)}
+                    >
+                      <FileDown size={15} />
+                      {item.name}
+                    </a>
+                  ),
+                )}
+              </div>
+            )}
+          </div>
+          <span className="dragon-msg-avatar user">
+            <UserRound size={16} />
+          </span>
+        </div>
+      )
+    }
+
+    if (message.role === 'system' || message.kind === 'command') {
+      return (
+        <div className="dragon-msg-notice" key={`m-${message.id}`}>
+          {content.text || ''}
+        </div>
+      )
+    }
+
+    return (
+      <div className="dragon-msg assistant" key={`m-${message.id}`}>
+        <span className="dragon-msg-avatar">
+          <Bot size={17} />
+        </span>
+        {message.kind === 'thinking' ? (
+          <details className="dragon-thinking">
+            <summary>思考过程</summary>
+            <Markdown text={content.text || ''} />
+          </details>
+        ) : (
+          <div className="dragon-msg-body">
+            <Markdown text={content.text || ''} />
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const empty = timeline.length === 0
 
   return (
     <div className="dragon-chat-messages" ref={containerRef} onScroll={handleScroll}>
@@ -75,108 +213,44 @@ export default function MessageThread({
         </div>
       ) : (
         <div className="dragon-chat-thread">
-          {messages.map((message) => {
-            const content = message.content || {}
-            if (message.role === 'user') {
+          {timeline.map((entry) => {
+            if (entry.kind === 'message') return renderMessage(entry.message)
+            if (entry.kind === 'tool') {
               return (
-                <div className="dragon-msg user" key={`m-${message.id}`}>
-                  <div className="dragon-msg-bubble">
-                    {content.text && <div className="dragon-msg-text">{content.text}</div>}
-                    {content.attachments && content.attachments.length > 0 && (
-                      <div className="dragon-msg-attachments">
-                        {content.attachments.map((item) =>
-                          item.kind === 'image' ? (
-                            <a
-                              key={item.stored_name}
-                              href={agentFileUrl(item.stored_name)}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              <img src={agentFileUrl(item.stored_name)} alt={item.name} />
-                            </a>
-                          ) : (
-                            <a
-                              key={item.stored_name}
-                              className="dragon-msg-file"
-                              href={agentFileUrl(item.stored_name, true)}
-                            >
-                              <FileDown size={15} />
-                              {item.name}
-                            </a>
-                          ),
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <span className="dragon-msg-avatar user">
-                    <UserRound size={16} />
-                  </span>
+                <div className="dragon-tool-item" key={entry.key}>
+                  <ToolCard tool={entry.tool} />
                 </div>
               )
             }
-
-            if (message.role === 'system' || message.kind === 'command') {
+            if (entry.kind === 'approval') {
               return (
-                <div className="dragon-msg-notice" key={`m-${message.id}`}>
-                  {content.text || ''}
-                </div>
+                <ApprovalCard
+                  approval={entry.approval}
+                  key={entry.key}
+                  onDecide={onDecide}
+                />
               )
             }
-
+            const block = entry.block
             return (
-              <div className="dragon-msg assistant" key={`m-${message.id}`}>
+              <div className="dragon-msg assistant" key={entry.key}>
                 <span className="dragon-msg-avatar">
                   <Bot size={17} />
                 </span>
-                {message.kind === 'thinking' ? (
-                  <details className="dragon-thinking">
+                {block.kind === 'thinking' ? (
+                  <details className="dragon-thinking" open>
                     <summary>思考过程</summary>
-                    <Markdown text={content.text || ''} />
+                    <Markdown text={block.text} />
                   </details>
                 ) : (
-                  <div className="dragon-msg-body">
-                    <Markdown text={content.text || ''} />
+                  <div className="dragon-msg-body dragon-streaming">
+                    <Markdown text={block.text} />
+                    <span className="dragon-cursor" />
                   </div>
                 )}
               </div>
             )
           })}
-
-          {streamEntries.map(([messageId, block]) => (
-            <div className="dragon-msg assistant" key={`s-${messageId}`}>
-              <span className="dragon-msg-avatar">
-                <Bot size={17} />
-              </span>
-              {block.kind === 'thinking' ? (
-                <details className="dragon-thinking" open>
-                  <summary>思考过程</summary>
-                  <Markdown text={block.text} />
-                </details>
-              ) : (
-                <div className="dragon-msg-body dragon-streaming">
-                  <Markdown text={block.text} />
-                  <span className="dragon-cursor" />
-                </div>
-              )}
-            </div>
-          ))}
-
-          {tools.length > 0 && (
-            <div className="dragon-tools">
-              <div className="dragon-tools-title">工具调用</div>
-              {tools.map((tool) => (
-                <ToolCard tool={tool} key={tool.tool_use_id} />
-              ))}
-            </div>
-          )}
-
-          {approvals.map((approval) => (
-            <ApprovalCard
-              approval={approval}
-              key={approval.id || approval.approval_id}
-              onDecide={onDecide}
-            />
-          ))}
 
           <div ref={endRef} />
         </div>
