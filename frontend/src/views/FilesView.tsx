@@ -266,6 +266,12 @@ export default function FilesView() {
   } | null>(null)
 
   const deviceMode = isDevicePath(currentPath)
+  const setSourcePath = useFilesStore((state) => state.setSourcePath)
+
+  // 记住每个来源最后浏览的目录，切换来源时回到原路径。
+  useEffect(() => {
+    setSourcePath(deviceMode ? 'device' : 'cloud', currentPath)
+  }, [currentPath, deviceMode, setSourcePath])
 
   // 未登录时访问云盘路径（旧链接/深链接）直接去登录页；本机路径不受影响。
   useEffect(() => {
@@ -419,6 +425,16 @@ export default function FilesView() {
     },
     [ensureDeviceAccess, loggedIn, navigate, searchParams, viewerPipActive],
   )
+
+  // 点击来源图标：切到另一个来源最后浏览的目录，而不是回到根目录。
+  const switchSource = useCallback(() => {
+    const { lastDevicePath, lastCloudPath } = useFilesStore.getState()
+    if (deviceMode) {
+      goTo(loggedIn ? lastCloudPath : '/')
+    } else {
+      goTo(lastDevicePath)
+    }
+  }, [deviceMode, goTo, loggedIn])
 
   const sharedPreviewEntry = useMemo(() => {
     if (!previewName) return null
@@ -1563,10 +1579,10 @@ export default function FilesView() {
           logout()
           break
         case 'source-device':
-          goTo(DEVICE_ROOT)
+          goTo(useFilesStore.getState().lastDevicePath)
           break
         case 'source-cloud':
-          if (loggedIn) goTo('/')
+          if (loggedIn) goTo(useFilesStore.getState().lastCloudPath)
           else navigate('/_login')
           break
         case 'ui-update':
@@ -1839,9 +1855,7 @@ export default function FilesView() {
       onNavigate={goTo}
       isMobile={isMobile}
       homePath={deviceMode ? DEVICE_ROOT : '/'}
-      onToggleSource={
-        isAndroidDevice() ? () => goTo(deviceMode ? '/' : DEVICE_ROOT) : undefined
-      }
+      onToggleSource={isAndroidDevice() ? switchSource : undefined}
       searchOpen={searchOpen}
       onSearchOpenChange={setSearchOpen}
       searchInput={searchInput}

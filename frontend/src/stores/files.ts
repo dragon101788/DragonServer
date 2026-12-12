@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { DEVICE_ROOT } from '../api/device'
 
 export type ViewMode = 'list' | 'grid' | 'photos' | 'chat'
 export type SortKey = 'name' | 'modified' | 'size'
@@ -10,11 +11,15 @@ interface FilesState {
   sortAsc: boolean
   photoGap: number
   photoWidth: number
+  /** 最近一次浏览本机/云盘的位置，切换来源时回到原目录。 */
+  lastDevicePath: string
+  lastCloudPath: string
   setViewMode: (mode: ViewMode) => void
   setSortKey: (key: SortKey) => void
   toggleSortAsc: () => void
   setPhotoGap: (gap: number) => void
   setPhotoWidth: (width: number) => void
+  setSourcePath: (source: 'device' | 'cloud', path: string) => void
 }
 
 export const useFilesStore = create<FilesState>()(
@@ -25,11 +30,15 @@ export const useFilesStore = create<FilesState>()(
       sortAsc: true,
       photoGap: 0,
       photoWidth: 190,
+      lastDevicePath: DEVICE_ROOT,
+      lastCloudPath: '/',
       setViewMode: (viewMode) => set({ viewMode }),
       setSortKey: (sortKey) => set({ sortKey }),
       toggleSortAsc: () => set((state) => ({ sortAsc: !state.sortAsc })),
       setPhotoGap: (photoGap) => set({ photoGap }),
       setPhotoWidth: (photoWidth) => set({ photoWidth }),
+      setSourcePath: (source, path) =>
+        set(source === 'device' ? { lastDevicePath: path } : { lastCloudPath: path }),
     }),
     {
       name: 'dragon.files',
@@ -39,6 +48,8 @@ export const useFilesStore = create<FilesState>()(
         sortAsc: state.sortAsc,
         photoGap: state.photoGap,
         photoWidth: state.photoWidth,
+        lastDevicePath: state.lastDevicePath,
+        lastCloudPath: state.lastCloudPath,
       }),
     },
   ),
