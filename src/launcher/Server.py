@@ -194,6 +194,16 @@ class LauncherServer:
             from src.agent.api import create_agent_router
 
             self.fastapi_app.include_router(create_agent_router(self.agent_service))
+        else:
+            # AI 运行时在 8800；旧启动器界面通过本机代理继续使用它。
+            from src.webdav.agent_proxy import mount_agent_proxy
+
+            mount_agent_proxy(
+                self.fastapi_app,
+                "http://127.0.0.1:8800",
+                "ws://127.0.0.1:8800",
+                rest_prefixes=("/api/agent", "/api/services", "/api/workspace"),
+            )
 
         # 服务信息（供 Electron 等客户端做健康检查，无需鉴权）
         @self.fastapi_app.get("/api/service/info")

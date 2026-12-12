@@ -8,8 +8,10 @@ from urllib3 import response
 import Resource
 import src.config as config
 import os
+import sys
 import time
 import io
+from contextlib import asynccontextmanager
 from src.server_config import *
 import timestamp
 import mimetypes
@@ -22,7 +24,57 @@ import src.webdav.WebdavService as WebdavService
 import src.webdav.ServerAPI as WebdavServiceAPI
 import src.ffmpeg.Server as FFMPEGServer
 
-app = FastAPI()
+
+def _cli_port(default=8800):
+    argv = sys.argv
+    for index, arg in enumerate(argv):
+        if arg == "--port" and index + 1 < len(argv):
+            try:
+                return int(argv[index + 1])
+            except (TypeError, ValueError):
+                pass
+        if arg.startswith("--port="):
+            try:
+                return int(arg.split("=", 1)[1])
+            except (TypeError, ValueError):
+                pass
+    return default
+
+
+_SERVER_PORT = _cli_port()
+_AGENT_HOST_PORT = int(os.environ.get("DRAGON_AGENT_HOST_PORT", "8800"))
+_IS_AGENT_HOST = _SERVER_PORT == _AGENT_HOST_PORT
+_agent_service = None
+
+
+def _get_agent_service():
+    """AI 运行时只挂在 8800，其他实例走代理，避免两套会话状态。"""
+    global _agent_service
+    if _agent_service is None:
+        from src.agent.manager import AgentService
+        from src.supervisor.facade import SupervisorProcessFacade
+
+        _agent_service = AgentService(
+            SupervisorProcessFacade(), enable_task_manager=False
+        )
+    return _agent_service
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    service = None
+    if _IS_AGENT_HOST:
+        service = _get_agent_service()
+        await service.start()
+        _app.state.agent_service = service
+    try:
+        yield
+    finally:
+        if service is not None:
+            await service.shutdown()
+
+
+app = FastAPI(lifespan=_lifespan)
 
 
 # 添加CORS中间件
@@ -44,6 +96,21 @@ templates = Jinja2Templates(Resource.path.templates)
 
 app.include_router(account_router)
 app.include_router(WebdavServiceAPI.router)
+
+if _IS_AGENT_HOST:
+    from src.agent.api import create_agent_router
+
+    app.include_router(create_agent_router(_get_agent_service()))
+else:
+    from src.webdav.agent_proxy import mount_agent_proxy
+
+    mount_agent_proxy(
+        app,
+        os.environ.get("DRAGON_AGENT_URL", f"http://127.0.0.1:{_AGENT_HOST_PORT}"),
+        os.environ.get("DRAGON_AGENT_WS_URL", f"ws://127.0.0.1:{_AGENT_HOST_PORT}"),
+        rest_prefixes=("/api/agent", "/api/services", "/api/workspace"),
+    )
+
 app.mount("/WEBDAV", WebdavService.app)
 
 # 新版文件管理器（React SPA）静态资源；构建产物由 frontend/ 复制到 src/webapp/
@@ -55,6 +122,13 @@ app.mount(
     "/files",
     StaticFiles(directory=_webapp_dir, html=True, check_dir=False),
     name="files",
+)
+_chat_dir = os.path.join(_webapp_dir, "chat")
+os.makedirs(_chat_dir, exist_ok=True)
+app.mount(
+    "/chat",
+    StaticFiles(directory=_chat_dir, html=True, check_dir=False),
+    name="chat",
 )
 
 

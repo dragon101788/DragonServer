@@ -20,7 +20,6 @@ import webbrowser
 
 from src.launcher.Process import ProcessManager
 from src.launcher.Server import LauncherServer
-from src.agent.manager import AgentService
 from src.redirect_stdout import redirect_stdout
 import Resource
 
@@ -64,7 +63,8 @@ class LauncherService:
         self._shutting_down = False
 
         self.process_manager = ProcessManager()
-        self.agent_service = AgentService(self.process_manager)
+        # AI 运行时已迁到 8800；8804 只保留监管与代理。
+        self.agent_service = None
         self.server = LauncherServer(
             None,
             self.process_manager,
@@ -98,10 +98,11 @@ class LauncherService:
         self._shutting_down = True
         print("正在关闭启动器服务...")
 
-        try:
-            self.agent_service.shutdown_sync()
-        except Exception as e:
-            print(f"关闭 Agent 服务时出错: {e}")
+        if self.agent_service is not None:
+            try:
+                self.agent_service.shutdown_sync()
+            except Exception as e:
+                print(f"关闭 Agent 服务时出错: {e}")
         try:
             self.process_manager.stop_all_running_programs()
         except Exception as e:

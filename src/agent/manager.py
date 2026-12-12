@@ -31,8 +31,9 @@ EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
 
 
 class AgentService:
-    def __init__(self, process_manager):
+    def __init__(self, process_manager, enable_task_manager=True):
         self.process_manager = process_manager
+        self.enable_task_manager = bool(enable_task_manager)
         self.config = AgentConfig()
         ensure_dirs(self.config)
         self.storage = AgentStorage(self.config.db_path)
@@ -65,12 +66,13 @@ class AgentService:
         self.approvals = ApprovalBroker(self)
         self.workspace.broker = self.broker
         self.semaphore = asyncio.Semaphore(max(1, self.config.max_concurrent_turns))
-        try:
-            self.task_manager = TaskManager(self)
-            await self.task_manager.start()
-        except Exception as exc:
-            print(f"[agent] AI 任务管理器启动失败: {exc}")
-            self.task_manager = None
+        if self.enable_task_manager:
+            try:
+                self.task_manager = TaskManager(self)
+                await self.task_manager.start()
+            except Exception as exc:
+                print(f"[agent] AI 任务管理器启动失败: {exc}")
+                self.task_manager = None
         if not self._callbacks_registered:
             self.process_manager.register_notify(self._on_service_status)
             self.process_manager.register_log_callback(self._on_service_log)
