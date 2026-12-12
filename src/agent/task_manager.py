@@ -49,7 +49,9 @@ DEFAULT_CONFIG = {
         "enabled": True,
         "model": "haiku",
         "effort": "low",
-        "max_budget_usd": 0.05,
+        # 自定义网关/别名模型会被 CLI 按高价估算，0.05 在 24KB 日志下会直接触发
+        # "Reached maximum budget"；0.5 足够覆盖单次诊断。
+        "max_budget_usd": 0.5,
         "timeout_sec": 90,
     },
     "retention_days": 90,
