@@ -18,13 +18,14 @@ import {
   Typography,
   Upload,
 } from 'antd'
-import { KeyRound, Save, Shield, UserCog } from 'lucide-react'
+import { Globe, KeyRound, Save, Shield, UserCog } from 'lucide-react'
 import { fetchProfile } from '../../api/account'
 import { API_BASE } from '../../api/http'
 import { getQuota } from '../../api/webdav'
 import { useAuthStore } from '../../stores/auth'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { formatBytes } from '../../utils/format'
+import SiteSettingsPanel from './SiteSettingsPanel'
 import {
   changeMyPassword,
   getMyWebdav,
@@ -53,13 +54,24 @@ function avatarUrl(username: string, version = 0): string {
 export default function PersonalSettingsDrawer({
   open,
   onClose,
+  initialTab = 'profile',
+  currentPath,
+  sitePrefill,
 }: {
   open: boolean
   onClose: () => void
+  initialTab?: string
+  currentPath?: string
+  sitePrefill?: string | null
 }) {
   const isMobile = useIsMobile()
   const username = useAuthStore((state) => state.username)
   const queryClient = useQueryClient()
+  const [activeTab, setActiveTab] = useState(initialTab)
+
+  useEffect(() => {
+    if (open) setActiveTab(initialTab)
+  }, [open, initialTab])
   const profileQuery = useQuery({
     queryKey: ['profile', username],
     queryFn: () => fetchProfile(username as string),
@@ -98,6 +110,8 @@ export default function PersonalSettingsDrawer({
         </div>
       ) : (
         <Tabs
+          activeKey={activeTab}
+          onChange={setActiveTab}
           items={[
             {
               key: 'profile',
@@ -195,6 +209,22 @@ export default function PersonalSettingsDrawer({
                     </>
                   )}
                 </div>
+              ),
+            },
+            {
+              key: 'site',
+              label: (
+                <span>
+                  <Globe size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
+                  网站
+                </span>
+              ),
+              children: (
+                <SiteSettingsPanel
+                  username={username}
+                  currentPath={currentPath}
+                  prefillSource={sitePrefill}
+                />
               ),
             },
             {
@@ -358,10 +388,7 @@ function SecurityPanel({ username }: { username: string }) {
         <Form.Item
           name="next"
           label="新密码"
-          rules={[
-            { required: true, message: '请输入新密码' },
-            { min: 6, message: '密码至少 6 位' },
-          ]}
+          rules={[{ required: true, message: '请输入新密码' }]}
         >
           <Input.Password autoComplete="new-password" />
         </Form.Item>

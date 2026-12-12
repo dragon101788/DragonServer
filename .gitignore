@@ -76,6 +76,7 @@ log/agent/
 
 # 启动器 UI 设置（本机）
 config/ui_settings.json
+config/site_hosting.py
 
 # 普通用户个人目录
 /users/

@@ -25,6 +25,7 @@ import {
 } from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
+  Globe,
   KeyRound,
   LogOut,
   Save,
@@ -35,6 +36,7 @@ import {
 } from 'lucide-react'
 import { fetchProfile } from '../api/account'
 import { API_BASE } from '../api/http'
+import SiteSettingsPanel from '../components/settings/SiteSettingsPanel'
 import { useAuthStore } from '../stores/auth'
 import {
   createAdminUser,
@@ -354,10 +356,7 @@ function CreateUserModal({
         <Form.Item
           name="password"
           label="初始密码"
-          rules={[
-            { required: true, message: '请输入初始密码' },
-            { min: 6, message: '密码至少 6 位' },
-          ]}
+          rules={[{ required: true, message: '请输入初始密码' }]}
         >
           <Input.Password autoComplete="new-password" />
         </Form.Item>
@@ -452,6 +451,16 @@ function UserDetail({
             key: 'webdav',
             label: 'WebDAV',
             children: <WebdavPanel username={username} webdav={webdav} onSaved={refresh} />,
+          },
+          {
+            key: 'site',
+            label: (
+              <span>
+                <Globe size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
+                网站
+              </span>
+            ),
+            children: <SiteSettingsPanel username={username} admin onSaved={refresh} />,
           },
           {
             key: 'security',
@@ -805,8 +814,8 @@ function SecurityPanel({
   const [busy, setBusy] = useState(false)
 
   const resetPassword = async () => {
-    if (password.length < 6) {
-      message.error('密码至少 6 位')
+    if (!password) {
+      message.error('请输入新密码')
       return
     }
     try {
@@ -871,7 +880,7 @@ function SecurityPanel({
       <Space.Compact style={{ width: '100%', maxWidth: 420 }}>
         <Input.Password
           value={password}
-          placeholder="新密码，至少 6 位"
+          placeholder="新密码"
           onChange={(event) => setPassword(event.target.value)}
           prefix={<KeyRound size={14} />}
         />

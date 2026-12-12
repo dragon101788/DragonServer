@@ -4,6 +4,7 @@ import {
   Download,
   Eye,
   FolderOpen,
+  Globe,
   Info,
   MoveRight,
   Pencil,
@@ -23,6 +24,7 @@ export interface FileMenuHandlers {
   onShare?: (entry: Entry) => void
   onDelete?: (entry: Entry) => void
   onProperties?: (entry: Entry) => void
+  onDeploy?: (entry: Entry) => void
 }
 
 export function buildFileMenu(
@@ -53,6 +55,9 @@ export function buildFileMenu(
   }
 
   items.push({ type: 'divider' })
+  if (entry.type === 'directory') {
+    items.push({ key: 'deploy', icon: <Globe size={14} />, label: '部署为网站' })
+  }
   items.push({ key: 'properties', icon: <Info size={14} />, label: '属性' })
 
   if (can('delete', entry)) {
@@ -86,6 +91,9 @@ export function buildFileMenu(
         break
       case 'delete':
         handlers.onDelete?.(entry)
+        break
+      case 'deploy':
+        handlers.onDeploy?.(entry)
         break
       case 'properties':
         handlers.onProperties?.(entry)

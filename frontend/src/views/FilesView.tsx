@@ -194,6 +194,8 @@ export default function FilesView() {
   const [treeOverlayOpen, setTreeOverlayOpen] = useState(false)
   const [embedBarVisible, setEmbedBarVisible] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState('profile')
+  const [sitePrefill, setSitePrefill] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
 
@@ -568,6 +570,18 @@ export default function FilesView() {
     setBlankMenu(clampMenu(event.clientX, event.clientY, 220, 300))
   }
 
+  const openSettings = (tab = 'profile') => {
+    setSettingsTab(tab)
+    if (tab !== 'site') setSitePrefill(null)
+    setSettingsOpen(true)
+  }
+
+  const deploySite = (entry: Entry) => {
+    setSettingsTab('site')
+    setSitePrefill(entry.path)
+    setSettingsOpen(true)
+  }
+
   const fileMenuHandlers = {
     onOpen: openEntry,
     onPreview: setPreviewEntry,
@@ -578,6 +592,7 @@ export default function FilesView() {
     onShare: setShareEntry,
     onDelete: confirmDelete,
     onProperties: setDetailEntry,
+    onDeploy: deploySite,
   }
 
   useEffect(() => {
@@ -886,7 +901,7 @@ export default function FilesView() {
           })
           break
         case 'settings':
-          setSettingsOpen(true)
+          openSettings()
           break
         case 'logout':
           logout()
@@ -1085,7 +1100,7 @@ export default function FilesView() {
             type="button"
             className="dragon-tree-icon-btn"
             aria-label="个人设置"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => openSettings()}
           >
             <Settings size={15} />
           </button>
@@ -1384,7 +1399,13 @@ export default function FilesView() {
         </div>
       )}
 
-      <PersonalSettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <PersonalSettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        initialTab={settingsTab}
+        currentPath={currentPath}
+        sitePrefill={sitePrefill}
+      />
       <UploadPanel />
     </div>
   )

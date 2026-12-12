@@ -253,6 +253,20 @@ def verfiy_by_userpassword(username :str ,password :str):
    
     
 async def verfiy_by_request(request):
+    # WebSocket 不受同源策略保护：用户站点可以带着主站 cookie 发起握手，
+    # 因此必须在握手阶段校验 Origin，避免子域冒充主站连接实时接口。
+    if getattr(request, "scope", {}).get("type") == "websocket":
+        origin = request.headers.get("origin")
+        if origin:
+            try:
+                from src.http_security import request_origin_ok
+            except Exception:
+                request_origin_ok = None
+            if request_origin_ok is None or not request_origin_ok(
+                origin, request.headers.get("host", "")
+            ):
+                raise HTTPException(status_code=403, detail="origin rejected")
+
     auth_header = request.headers.get("Authorization")
     
     if auth_header == "guest":

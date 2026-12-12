@@ -126,8 +126,6 @@ async def create_user(request: Request):
         username = account.validate_username(username)
     except ValueError:
         raise HTTPException(status_code=400, detail="用户名包含非法字符")
-    if len(password) < 6:
-        raise HTTPException(status_code=400, detail="密码至少 6 位")
     if os.path.exists(_user_dir(username)):
         raise HTTPException(status_code=409, detail="用户已存在")
     role = _validate_role(body.get("role")) or ["User"]
@@ -194,8 +192,6 @@ async def admin_change_password(request: Request, username: str):
         raise HTTPException(status_code=400, detail="用户名包含非法字符")
     body = await request.json()
     new_password = str(body.get("new_password") or "")
-    if len(new_password) < 6:
-        raise HTTPException(status_code=400, detail="密码至少 6 位")
     try:
         account.change_password(username, new_password)
     except Exception:
@@ -225,8 +221,6 @@ async def my_password(request: Request):
     body = await request.json()
     current = str(body.get("current_password") or "")
     new_password = str(body.get("new_password") or "")
-    if len(new_password) < 6:
-        raise HTTPException(status_code=400, detail="新密码至少 6 位")
     try:
         ok = account.verfiy_by_userpassword(username, current)
     except HTTPException:

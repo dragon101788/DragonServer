@@ -1,6 +1,6 @@
 
 from fastapi import APIRouter, FastAPI, Request, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,12 +17,15 @@ import timestamp
 import mimetypes
 import aiofiles
 from src.webdav.Thumb import ResponseThumb ,remove_cache
+from src.http_security import LOCAL_ORIGIN_RE, OriginGuardMiddleware, allowed_origins
 
 from src.account import account_router
 
 import src.webdav.WebdavService as WebdavService
 import src.webdav.ServerAPI as WebdavServiceAPI
 from src.user_manager import router as user_manager_router
+from src.site_api import router as site_router
+from src.site_hosting import SiteHostMiddleware
 import src.ffmpeg.Server as FFMPEGServer
 
 
@@ -78,14 +81,19 @@ async def _lifespan(_app):
 app = FastAPI(lifespan=_lifespan)
 
 
-# 添加CORS中间件
+# CORS 只放行主站/本机；用户站点是独立子域，不能读取主站 API 响应。
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins(),
+    allow_origin_regex=LOCAL_ORIGIN_RE.pattern,
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"]
+    allow_headers=["*"],
 )
+# 带 Origin 的写请求必须是主站同源/白名单来源，阻断用户子域的 CSRF。
+app.add_middleware(OriginGuardMiddleware)
+# 必须最后添加：<slug>.<domain> 的请求直接由静态站点处理，不进入主应用。
+app.add_middleware(SiteHostMiddleware)
 
 
 
@@ -98,6 +106,7 @@ templates = Jinja2Templates(Resource.path.templates)
 app.include_router(account_router)
 app.include_router(WebdavServiceAPI.router)
 app.include_router(user_manager_router)
+app.include_router(site_router)
 
 if _IS_AGENT_HOST:
     from src.agent.api import create_agent_router
@@ -314,8 +323,9 @@ async def check_path(path: str = ""):
 async def AccessFiles(request: Request, path: str = ""):
     try:
         if not path:
-            path = "index.html"
-        
+            # 旧个人首页已退役，主站根路径直接进入文件管理器。
+            return RedirectResponse(url="/files/", status_code=302)
+
         try:
             return await WebdavService.do_GET(request, path);
         except HTTPException as e:

@@ -2,7 +2,6 @@ import re
 import asyncio
 from fastapi import APIRouter, FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response ,StreamingResponse
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Depends
 from urllib.parse import quote ,unquote
 import mimetypes
@@ -31,14 +30,8 @@ userconfig = {}
 
 app = FastAPI()
 router = APIRouter()
-
-app.add_middleware(
-            CORSMiddleware,
-            allow_origins=["*"],
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"]
-        )
+# CORS 由主应用统一处理（WebServer.app），这里不要再放行 "*"，
+# 否则用户子域可以跨源读取主站的 WebDAV 内容。
 
 
 

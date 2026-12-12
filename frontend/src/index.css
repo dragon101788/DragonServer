@@ -1857,3 +1857,49 @@ html[data-theme='dark'] .dragon-share-note {
     opacity: 1;
   }
 }
+
+/* 个人站点设置 */
+.dragon-site-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dragon-site-url {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--dragon-surface-2, rgba(127, 127, 127, 0.08));
+}
+
+.dragon-site-url-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dragon-site-url-row code {
+  word-break: break-all;
+}
+
+.dragon-site-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dragon-site-field > span:first-child {
+  font-size: 13px;
+  color: var(--dragon-text-secondary, #666);
+}
+
+.dragon-site-field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
