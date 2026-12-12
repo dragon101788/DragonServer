@@ -575,6 +575,17 @@
   box-shadow: 0 16px 44px var(--dragon-shadow);
   backdrop-filter: blur(16px);
   overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 拖动中的悬浮播放条：跟手、不再触发过渡和点击。 */
+.dragon-mini-player.is-dragging {
+  cursor: grabbing;
+  box-shadow: 0 22px 56px var(--dragon-shadow);
 }
 
 .dragon-mini-player-progress {
