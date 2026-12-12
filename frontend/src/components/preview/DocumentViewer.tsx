@@ -81,14 +81,6 @@ export function DocumentViewer({ entry, onClose }: DocumentViewerProps) {
       )
     }
 
-    if (kind === 'audio') {
-      return (
-        <div className="dragon-doc-audio">
-          <audio src={webdavUrl(entry.path)} controls autoPlay />
-        </div>
-      )
-    }
-
     if (kind === 'pdf') {
       return (
         <iframe

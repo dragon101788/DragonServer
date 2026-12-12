@@ -1,13 +1,21 @@
 package top.dragon101788.files;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.PictureInPictureParams;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
+import android.util.Rational;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
@@ -17,28 +25,64 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.content.ContextCompat;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.Player;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
 
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
+import com.google.common.util.concurrent.ListenableFuture;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 import fi.iki.elonen.NanoHTTPD;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQUEST_STORAGE = 1001;
+    private static final int REQUEST_NOTIFICATIONS = 1002;
+
+    private static MainActivity activeInstance;
+    // 进程级单例：Activity 被销毁（切后台/划掉任务）时，音乐服务仍能读本机文件。
+    private static LocalFsServer localServer;
 
     private String loadedUrl;
-    private LocalFsServer localServer;
     private Boolean lastStorageAccess;
+
+    private ListenableFuture<MediaController> musicControllerFuture;
+    private MediaController musicController;
+    private String pendingMusicLoad;
+    private volatile String lastMusicStateJson = "{}";
+    private boolean notificationAsked;
+    private final Handler musicHandler = new Handler(Looper.getMainLooper());
+    private final Runnable musicTick = new Runnable() {
+        @Override
+        public void run() {
+            captureMusicState();
+            musicHandler.postDelayed(this, 500);
+        }
+    };
+    private final Player.Listener musicListener = new Player.Listener() {
+        @Override
+        public void onEvents(Player player, Player.Events events) {
+            notifyMusicState();
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = this;
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -56,6 +100,8 @@ public class MainActivity extends BridgeActivity {
             installSettingsBridge(getBridge().getWebView());
             applyActiveUi();
         }
+        connectMusicController();
+        musicHandler.post(musicTick);
     }
 
     /**
@@ -76,8 +122,9 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void startLocalServer() {
+        if (localServer != null) return;
         try {
-            localServer = new LocalFsServer(this);
+            localServer = new LocalFsServer(getApplicationContext());
             localServer.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false);
         } catch (IOException error) {
             localServer = null;
@@ -297,6 +344,134 @@ public class MainActivity extends BridgeActivity {
                 }
             });
         }
+
+        /* ------------------------------------------------------ 音乐控制 */
+
+        @JavascriptInterface
+        public void musicLoad(final String json) {
+            runOnUiThread(() -> {
+                pendingMusicLoad = json;
+                if (musicController != null) {
+                    pendingMusicLoad = null;
+                    loadMusic(json);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void musicPlay() {
+            runOnUiThread(() -> {
+                if (musicController == null) return;
+                if (musicController.getPlaybackState() == Player.STATE_IDLE) {
+                    musicController.prepare();
+                }
+                musicController.play();
+            });
+        }
+
+        @JavascriptInterface
+        public void musicPause() {
+            runOnUiThread(() -> {
+                if (musicController != null) musicController.pause();
+            });
+        }
+
+        @JavascriptInterface
+        public void musicPlayIndex(final int index, final boolean play) {
+            runOnUiThread(() -> {
+                if (musicController == null) return;
+                int count = musicController.getMediaItemCount();
+                if (index < 0 || index >= count) return;
+                musicController.seekToDefaultPosition(index);
+                if (play) musicController.play();
+            });
+        }
+
+        @JavascriptInterface
+        public void musicNext() {
+            runOnUiThread(() -> {
+                if (musicController != null) musicController.seekToNextMediaItem();
+            });
+        }
+
+        @JavascriptInterface
+        public void musicPrevious() {
+            runOnUiThread(() -> {
+                if (musicController != null) musicController.seekToPreviousMediaItem();
+            });
+        }
+
+        @JavascriptInterface
+        public void musicSeek(final long positionMs) {
+            runOnUiThread(() -> {
+                if (musicController != null) musicController.seekTo(Math.max(0, positionMs));
+            });
+        }
+
+        @JavascriptInterface
+        public void musicSetMode(final String mode) {
+            runOnUiThread(() -> applyMusicMode(mode));
+        }
+
+        @JavascriptInterface
+        public void musicSetVolume(final float volume) {
+            runOnUiThread(() -> {
+                if (musicController != null) {
+                    musicController.setVolume(Math.max(0, Math.min(1, volume)));
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String musicGetState() {
+            return lastMusicStateJson;
+        }
+
+        @JavascriptInterface
+        public void musicStop() {
+            runOnUiThread(() -> {
+                pendingMusicLoad = null;
+                if (musicController != null) {
+                    musicController.stop();
+                    musicController.clearMediaItems();
+                }
+                lastMusicStateJson = "{}";
+                stopService(new Intent(MainActivity.this, MusicService.class));
+                notifyMusicState();
+            });
+        }
+
+        /** 标签解析完成后更新当前曲目的标题/封面，通知栏和锁屏也会跟着变。 */
+        @JavascriptInterface
+        public void musicUpdateMetadata(final int index, final String json) {
+            runOnUiThread(() -> {
+                if (musicController == null) return;
+                try {
+                    int count = musicController.getMediaItemCount();
+                    if (index < 0 || index >= count) return;
+                    JSONObject meta = new JSONObject(json);
+                    MediaMetadata.Builder builder = new MediaMetadata.Builder()
+                            .setTitle(meta.optString("title", ""))
+                            .setArtist(meta.optString("artist", ""))
+                            .setAlbumTitle(meta.optString("album", ""))
+                            .setIsPlayable(true)
+                            .setIsBrowsable(false);
+                    String artwork = meta.optString("artwork");
+                    if (!artwork.isEmpty()) builder.setArtworkUri(Uri.parse(artwork));
+                    MediaItem existing = musicController.getMediaItemAt(index);
+                    musicController.replaceMediaItem(
+                            index,
+                            existing.buildUpon().setMediaMetadata(builder.build()).build());
+                } catch (Exception ignored) {
+                    // 元数据更新失败不影响播放
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void enterMusicPip() {
+            runOnUiThread(MainActivity.this::enterMusicPip);
+        }
     }
 
     @Override
@@ -384,10 +559,187 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
-        if (localServer != null) {
-            localServer.stop();
-            localServer = null;
+        musicHandler.removeCallbacks(musicTick);
+        if (musicController != null) {
+            musicController.removeListener(musicListener);
+            musicController = null;
         }
+        if (musicControllerFuture != null) {
+            MediaController.releaseFuture(musicControllerFuture);
+            musicControllerFuture = null;
+        }
+        if (activeInstance == this) activeInstance = null;
+        // LocalFsServer 是进程级单例：Activity 销毁后音乐服务仍要用它读本机文件。
         super.onDestroy();
+    }
+
+    /* ------------------------------------------------------------ 音乐播放 */
+
+    private void connectMusicController() {
+        if (musicControllerFuture != null) return;
+        try {
+            SessionToken token = new SessionToken(
+                    this, new ComponentName(this, MusicService.class));
+            musicControllerFuture = new MediaController.Builder(this, token).buildAsync();
+            musicControllerFuture.addListener(() -> {
+                if (isDestroyed()) return;
+                try {
+                    musicController = musicControllerFuture.get();
+                } catch (Exception error) {
+                    return;
+                }
+                musicController.addListener(musicListener);
+                if (pendingMusicLoad != null) {
+                    String pending = pendingMusicLoad;
+                    pendingMusicLoad = null;
+                    loadMusic(pending);
+                }
+                notifyMusicState();
+            }, ContextCompat.getMainExecutor(this));
+        } catch (Exception ignored) {
+            musicControllerFuture = null;
+        }
+    }
+
+    static void notifyMusicChanged() {
+        MainActivity activity = activeInstance;
+        if (activity == null) return;
+        activity.runOnUiThread(activity::notifyMusicState);
+    }
+
+    private void captureMusicState() {
+        if (musicController == null) return;
+        try {
+            JSONObject json = new JSONObject();
+            json.put("playing", musicController.isPlaying());
+            json.put("position", Math.max(0, musicController.getCurrentPosition()));
+            long duration = musicController.getDuration();
+            json.put("duration", duration == C.TIME_UNSET || duration < 0 ? 0 : duration);
+            json.put("index", Math.max(0, musicController.getCurrentMediaItemIndex()));
+            json.put("volume", musicController.getVolume());
+            json.put("mode", musicMode());
+            MediaItem item = musicController.getCurrentMediaItem();
+            json.put("mediaId", item != null && item.mediaId != null ? item.mediaId : "");
+            lastMusicStateJson = json.toString();
+        } catch (Exception ignored) {
+            // 控制器正在切换时可能短暂不可读
+        }
+    }
+
+    private void notifyMusicState() {
+        captureMusicState();
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) return;
+        webView.evaluateJavascript(
+                "window.__dragonMusicState&&window.__dragonMusicState("
+                        + JSONObject.quote(lastMusicStateJson) + ")",
+                null);
+    }
+
+    private String musicMode() {
+        if (musicController == null) return "order";
+        if (musicController.getShuffleModeEnabled()) return "shuffle";
+        int repeat = musicController.getRepeatMode();
+        if (repeat == Player.REPEAT_MODE_ONE) return "one";
+        if (repeat == Player.REPEAT_MODE_ALL) return "loop";
+        return "order";
+    }
+
+    private void applyMusicMode(String mode) {
+        if (musicController == null) return;
+        if ("shuffle".equals(mode)) {
+            musicController.setShuffleModeEnabled(true);
+            musicController.setRepeatMode(Player.REPEAT_MODE_ALL);
+        } else if ("one".equals(mode)) {
+            musicController.setShuffleModeEnabled(false);
+            musicController.setRepeatMode(Player.REPEAT_MODE_ONE);
+        } else if ("loop".equals(mode)) {
+            musicController.setShuffleModeEnabled(false);
+            musicController.setRepeatMode(Player.REPEAT_MODE_ALL);
+        } else {
+            musicController.setShuffleModeEnabled(false);
+            musicController.setRepeatMode(Player.REPEAT_MODE_OFF);
+        }
+    }
+
+    private void loadMusic(String payload) {
+        if (musicController == null) {
+            pendingMusicLoad = payload;
+            return;
+        }
+        try {
+            JSONObject root = new JSONObject(payload);
+            JSONArray array = root.optJSONArray("items");
+            if (array == null) return;
+            List<MediaItem> items = new ArrayList<>();
+            for (int index = 0; index < array.length(); index += 1) {
+                JSONObject item = array.getJSONObject(index);
+                String url = item.optString("url");
+                if (url.isEmpty()) continue;
+                MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                        .setTitle(item.optString("title"))
+                        .setArtist(item.optString("artist"))
+                        .setAlbumTitle(item.optString("album"))
+                        .setIsPlayable(true)
+                        .setIsBrowsable(false);
+                String artwork = item.optString("artwork");
+                if (!artwork.isEmpty()) metadata.setArtworkUri(Uri.parse(artwork));
+                MediaItem.Builder builder = new MediaItem.Builder()
+                        .setUri(url)
+                        .setMediaId(item.optString("path"))
+                        .setMediaMetadata(metadata.build());
+                String mime = item.optString("mime");
+                if (!mime.isEmpty()) builder.setMimeType(mime);
+                items.add(builder.build());
+            }
+            if (items.isEmpty()) return;
+            int startIndex = Math.max(0, Math.min(root.optInt("index", 0), items.size() - 1));
+            long position = Math.max(0, root.optLong("position", 0));
+            float volume = (float) root.optDouble("volume", 1);
+            applyMusicMode(root.optString("mode", "order"));
+            musicController.setVolume(volume);
+            musicController.setMediaItems(items, startIndex, position);
+            musicController.prepare();
+            if (root.optBoolean("play", false)) musicController.play();
+            requestNotificationPermission();
+        } catch (Exception ignored) {
+            // 非法播放列表时保持当前播放
+        }
+    }
+
+    private void requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33 || notificationAsked) return;
+        notificationAsked = true;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+        }
+    }
+
+    private void notifyPip(boolean active) {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) return;
+        webView.evaluateJavascript(
+                "window.__dragonPipChanged&&window.__dragonPipChanged(" + active + ")", null);
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(
+            boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        notifyPip(isInPictureInPictureMode);
+    }
+
+    private void enterMusicPip() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        try {
+            PictureInPictureParams params = new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9))
+                    .build();
+            enterPictureInPictureMode(params);
+        } catch (Exception ignored) {
+            // 系统不允许时保持全屏
+        }
     }
 }

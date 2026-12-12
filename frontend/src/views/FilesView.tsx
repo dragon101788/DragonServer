@@ -40,6 +40,7 @@ import {
   MessageCircle,
   MoreHorizontal,
   Moon,
+  Music,
   Smartphone,
   RefreshCw,
   Scissors,
@@ -77,6 +78,7 @@ import { transferEntry } from '../api/transfer'
 import { useAuthStore } from '../stores/auth'
 import { useClipboardStore, type ClipboardMode } from '../stores/clipboard'
 import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
+import { useMusicStore } from '../music/store'
 import { useUiStore } from '../stores/ui'
 import { useUploadStore } from '../stores/uploads'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -84,7 +86,7 @@ import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
 import { isSameOrInside, uniquePath } from '../utils/paths'
 import { copyToSystemClipboard, importFromSystemClipboard, isDesktop } from '../utils/desktop'
-import { isLightboxMedia, isVideoPreview } from '../utils/preview'
+import { isLightboxMedia, isVideoPreview, previewKind } from '../utils/preview'
 import { isTouchContextMenu } from '../utils/touch'
 import { FileActions } from '../components/files/FileActions'
 import { buildFileMenu } from '../components/files/fileMenu'
@@ -341,6 +343,11 @@ export default function FilesView() {
     return list
   }, [currentPath, data?.entries, loggedIn, searchActive, searchQuery.data, sortAsc, sortKey])
 
+  const audioEntries = useMemo(
+    () => entries.filter((entry) => entry.type === 'file' && previewKind(entry) === 'audio'),
+    [entries],
+  )
+
   const contentLoading = searchActive ? searchQuery.isLoading : isLoading
   const contentError = searchActive ? searchQuery.isError : isError
   const contentErrorMessage = searchActive ? searchQuery.error : error
@@ -443,6 +450,16 @@ export default function FilesView() {
 
   const previewTarget = previewEntry ?? sharedPreviewEntry
 
+  // 带 ?preview=xxx 的音频链接也交给音乐播放器，不再走文档预览。
+  useEffect(() => {
+    if (!previewTarget || previewKind(previewTarget) !== 'audio') return
+    useMusicStore
+      .getState()
+      .playEntries(entries.length ? entries : [previewTarget], previewTarget.path)
+    setPreviewEntry(null)
+    if (previewName) updateQuery((next) => next.delete('preview'))
+  }, [entries, previewName, previewTarget, updateQuery])
+
   const openEntry = (entry: Entry) => {
     if (entry.path === CLOUD_SOURCE_PATH) {
       if (loggedIn) goTo('/')
@@ -465,6 +482,9 @@ export default function FilesView() {
     setActiveEntry(entry)
     if (entry.type === 'directory') {
       goTo(entry.path)
+    } else if (previewKind(entry) === 'audio') {
+      // 音频交给全局音乐播放器，播放列表取当前目录里的全部音频。
+      useMusicStore.getState().playEntries(entries.length ? entries : [entry], entry.path)
     } else {
       setPreviewEntry(entry)
     }
@@ -1430,6 +1450,15 @@ export default function FilesView() {
         label: clipboardEntries.length ? `粘贴（${clipboardEntries.length} 项）` : '粘贴',
         disabled: !canUpload || clipboardEntries.length === 0,
       },
+      ...(audioEntries.length
+        ? [
+            {
+              key: 'play-music',
+              icon: <Music size={14} />,
+              label: `播放全部音乐（${audioEntries.length}）`,
+            },
+          ]
+        : []),
       ...(isAndroidDevice()
         ? [
             {
@@ -1544,6 +1573,9 @@ export default function FilesView() {
         case 'paste':
           void pasteClipboard()
           break
+        case 'play-music':
+          useMusicStore.getState().playEntries(entries)
+          break
         case 'sort-name':
           setSortKey('name')
           break
@@ -1572,6 +1604,7 @@ export default function FilesView() {
           openSettings()
           break
         case 'logout':
+          useMusicStore.getState().stop()
           if (isAndroidDevice()) {
             skipAuthRedirectRef.current = true
             navigate('/_device')
@@ -1837,7 +1870,10 @@ export default function FilesView() {
             type="button"
             className="dragon-tree-icon-btn"
             aria-label="退出登录"
-            onClick={logout}
+            onClick={() => {
+              useMusicStore.getState().stop()
+              logout()
+            }}
           >
             <LogOut size={15} />
           </button>

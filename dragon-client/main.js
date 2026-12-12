@@ -25,6 +25,9 @@ const APP_HOST = 'ui';
 const APP_ORIGIN = 'dragon://ui';
 const APP_URL = 'dragon://ui/';
 
+// Windows 的媒体键 / 系统媒体控制走 Chromium 的 MediaSession。
+app.commandLine.appendSwitch('enable-features', 'HardwareMediaKeyHandling,MediaSessionService');
+
 // 自定义协议必须是 standard/secure，localStorage、fetch、CORS 才会按正常源处理。
 protocol.registerSchemesAsPrivileged([
   {

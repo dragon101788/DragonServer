@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
+import { useMusicStore } from '../music/store'
 import { useUiStore } from '../stores/ui'
 import { agentApi } from './api'
 import ConversationList from './ConversationList'
@@ -746,7 +747,15 @@ export default function ChatApp({
               />
             </Tooltip>
             <Tooltip title="退出登录">
-              <Button type="text" size="small" icon={<LogOut size={15} />} onClick={logout} />
+              <Button
+                type="text"
+                size="small"
+                icon={<LogOut size={15} />}
+                onClick={() => {
+                  useMusicStore.getState().stop()
+                  logout()
+                }}
+              />
             </Tooltip>
           </div>
         </div>

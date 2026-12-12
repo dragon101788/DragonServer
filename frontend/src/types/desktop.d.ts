@@ -79,17 +79,45 @@ export interface AndroidBridge {
   requestStorageAccess?: () => void
   openLocalFile?: (absolutePath: string) => void
   shareLocalFile?: (absolutePath: string) => void
+  // 音乐播放：Media3 前台服务
+  musicLoad?: (json: string) => void
+  musicPlay?: () => void
+  musicPause?: () => void
+  musicPlayIndex?: (index: number, play: boolean) => void
+  musicNext?: () => void
+  musicPrevious?: () => void
+  musicSeek?: (positionMs: number) => void
+  musicSetMode?: (mode: string) => void
+  musicSetVolume?: (volume: number) => void
+  musicGetState?: () => string
+  musicStop?: () => void
+  musicUpdateMetadata?: (index: number, json: string) => void
+  enterMusicPip?: () => void
+}
+
+interface DocumentPictureInPictureBridge {
+  requestWindow(options?: {
+    width?: number
+    height?: number
+    disallowReturnToOpener?: boolean
+  }): Promise<Window>
+  window: Window | null
 }
 
 declare global {
   interface Window {
     dragonDesktop?: DragonDesktopBridge
     DragonAndroid?: AndroidBridge
+    documentPictureInPicture?: DocumentPictureInPictureBridge
     /** Android 原生返回键：网页返回 'handled' 表示已消费，'exit' 表示退出 App。 */
     __dragonHandleBack?: () => string
     /** 从系统设置返回后，原生通知权限状态可能已变化。 */
     __dragonStorageChanged?: () => void
     /** 界面热更新检查结果。 */
     __dragonUiUpdateResult?: (status: 'updated' | 'latest' | 'error', manual: boolean) => void
+    /** Android 音乐服务状态回调（JSON）。 */
+    __dragonMusicState?: (json: string) => void
+    /** Android 进入/退出画中画。 */
+    __dragonPipChanged?: (active: boolean) => void
   }
 }

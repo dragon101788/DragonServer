@@ -11,6 +11,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.Locale;
@@ -102,6 +103,9 @@ public class LocalFsServer extends NanoHTTPD {
             if ("/thumb".equals(route)) {
                 return serveThumb(params);
             }
+            if ("/stream".equals(route)) {
+                return serveStream(session, params);
+            }
             if (route.startsWith("/raw/")) {
                 // /raw/<绝对路径>：去掉 /raw 前缀后补回开头的 /。
                 String nativePath = "/" + uri.substring((prefix + "/raw/").length());
@@ -173,6 +177,61 @@ public class LocalFsServer extends NanoHTTPD {
             String message = error.getMessage();
             if (message == null || message.isEmpty()) message = error.getClass().getSimpleName();
             return cors(text(Response.Status.BAD_REQUEST, message));
+        }
+    }
+
+    /**
+     * 云盘媒体代理：ExoPlayer 和通知封面都从 127.0.0.1 读取，
+     * 由 App 自己的 trust-all 网络栈转发远端 HTTPS，并保留 Range。
+     */
+    private Response serveStream(IHTTPSession session, Map<String, String> params) throws Exception {
+        String target = params.get("url");
+        if (target == null || target.isEmpty()) throw new IOException("缺少 url");
+        HttpURLConnection connection = Network.open(target);
+        try {
+            String range = session.getHeaders().get("range");
+            if (range != null && !range.isEmpty()) {
+                connection.setRequestProperty("Range", range);
+            }
+            connection.setRequestProperty("Accept", "*/*");
+            int status = connection.getResponseCode();
+            if (status >= 400) {
+                throw new IOException("远端返回 HTTP " + status);
+            }
+            String mime = connection.getContentType();
+            if (mime == null || mime.isEmpty()) mime = "application/octet-stream";
+            long length = connection.getContentLengthLong();
+            String contentRange = connection.getHeaderField("Content-Range");
+            boolean partial = status == 206;
+
+            if (Method.HEAD.equals(session.getMethod())) {
+                Response head = newFixedLengthResponse(
+                        partial ? Response.Status.PARTIAL_CONTENT : Response.Status.OK, mime, "");
+                if (length >= 0) head.addHeader("Content-Length", String.valueOf(length));
+                head.addHeader("Accept-Ranges", "bytes");
+                if (contentRange != null) head.addHeader("Content-Range", contentRange);
+                connection.disconnect();
+                return cors(head);
+            }
+
+            InputStream in = connection.getInputStream();
+            Response response = length >= 0
+                    ? newFixedLengthResponse(
+                            partial ? Response.Status.PARTIAL_CONTENT : Response.Status.OK,
+                            mime,
+                            in,
+                            length)
+                    : newChunkedResponse(
+                            partial ? Response.Status.PARTIAL_CONTENT : Response.Status.OK,
+                            mime,
+                            in);
+            response.addHeader("Accept-Ranges", "bytes");
+            if (contentRange != null) response.addHeader("Content-Range", contentRange);
+            response.addHeader("Cache-Control", "no-store");
+            return cors(response);
+        } catch (Exception error) {
+            connection.disconnect();
+            throw error;
         }
     }
 
