@@ -11,4 +11,12 @@ const target = resolve(process.cwd(), '..', 'src', 'webapp')
 rmSync(target, { recursive: true, force: true })
 mkdirSync(target, { recursive: true })
 cpSync(dist, target, { recursive: true })
+
+// 独立 AI 对话入口：/chat/
+const chatSource = resolve(dist, 'chat.html')
+if (existsSync(chatSource)) {
+  const chatTarget = resolve(target, 'chat')
+  mkdirSync(chatTarget, { recursive: true })
+  cpSync(chatSource, resolve(chatTarget, 'index.html'))
+}
 console.log(`已复制 dist -> ${target}`)

@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react'
+import { resolve } from 'node:path'
 import { defineConfig, loadEnv } from 'vite'
 
 export default defineConfig(({ mode }) => {
@@ -12,7 +13,7 @@ export default defineConfig(({ mode }) => {
       host: '127.0.0.1',
       port: 5173,
       proxy: {
-        '/api': { target: proxyTarget, changeOrigin: true },
+        '/api': { target: proxyTarget, changeOrigin: true, ws: true },
         '/WEBDAV': { target: proxyTarget, changeOrigin: true },
       },
     },
@@ -20,6 +21,10 @@ export default defineConfig(({ mode }) => {
       outDir: 'dist',
       sourcemap: false,
       rolldownOptions: {
+        input: {
+          files: resolve(process.cwd(), 'index.html'),
+          chat: resolve(process.cwd(), 'chat.html'),
+        },
         output: {
           manualChunks(id: string) {
             const path = id.replace(/\\/g, '/')
