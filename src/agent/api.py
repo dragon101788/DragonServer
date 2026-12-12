@@ -10,7 +10,6 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile, WebSock
 from fastapi.responses import FileResponse
 
 from src.account import is_superadmin, verfiy_by_request
-from src.launcher import settings as launcher_settings
 
 from . import events
 from .uploads import (
@@ -77,44 +76,6 @@ def create_agent_router(service):
             info["sdk_version"] = ""
         info["started"] = service.started
         return info
-
-    # ---------- settings ----------
-    @router.get("/api/settings")
-    async def get_settings(request: Request):
-        username = await _require_superadmin(request)
-        ui = launcher_settings.read_ui_settings()
-        return {
-            "username": username,
-            "autostart": launcher_settings.get_autostart(),
-            "close_action": ui["close_action"],
-        }
-
-    @router.post("/api/settings")
-    async def update_settings(request: Request):
-        username = await _require_superadmin(request)
-        body = await request.json() if await request.body() else {}
-        if not isinstance(body, dict):
-            raise HTTPException(status_code=400, detail="请求格式错误")
-
-        if "close_action" in body:
-            if body["close_action"] not in ("tray", "quit"):
-                raise HTTPException(status_code=400, detail="close_action 只能是 tray 或 quit")
-            launcher_settings.write_ui_settings({"close_action": body["close_action"]})
-
-        if "autostart" in body:
-            try:
-                launcher_settings.set_autostart(bool(body["autostart"]))
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=f"设置开机自启失败: {e}")
-
-        service.storage.audit("settings_update", username,
-                              detail={"keys": sorted(body.keys())})
-        ui = launcher_settings.read_ui_settings()
-        return {
-            "ok": True,
-            "autostart": launcher_settings.get_autostart(),
-            "close_action": ui["close_action"],
-        }
 
     @router.get("/api/agent/conversations")
     async def list_conversations(request: Request):

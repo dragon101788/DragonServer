@@ -11,6 +11,7 @@
     "virtual-smoke": "node scripts/virtual-smoke.mjs",
     "layout-smoke": "node scripts/layout-interact.mjs",
     "chat-smoke": "node scripts/chat-smoke.mjs",
+    "supervisor-smoke": "node scripts/supervisor-smoke.mjs",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "node scripts/build-android.mjs",
     "lint": "oxlint",
