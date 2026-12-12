@@ -26,7 +26,7 @@ DEFAULT_CONFIG = {
     "idle_timeout_min": 30,
     "approval_timeout_sec": 300,
     "max_tool_output": 8192,
-    "reserved_ports": [8001, 8443, 8800, 8801, 8804, 8866, 8900, 8901, 8980],
+    "reserved_ports": [8001, 8443, 8800, 8801, 8804, 8805, 8866, 8900, 8901, 8980],
     "host_port_start": 9000,
     "host_port_end": 9999,
     "git_timeout_sec": 180,

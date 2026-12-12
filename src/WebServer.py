@@ -8,7 +8,6 @@ from urllib3 import response
 import Resource
 import src.config as config
 import os
-import sys
 import time
 import io
 from contextlib import asynccontextmanager
@@ -28,53 +27,13 @@ from src.site_hosting import SiteHostMiddleware
 import src.ffmpeg.Server as FFMPEGServer
 
 
-def _cli_port(default=8800):
-    argv = sys.argv
-    for index, arg in enumerate(argv):
-        if arg == "--port" and index + 1 < len(argv):
-            try:
-                return int(argv[index + 1])
-            except (TypeError, ValueError):
-                pass
-        if arg.startswith("--port="):
-            try:
-                return int(arg.split("=", 1)[1])
-            except (TypeError, ValueError):
-                pass
-    return default
-
-
-_SERVER_PORT = _cli_port()
-_AGENT_HOST_PORT = int(os.environ.get("DRAGON_AGENT_HOST_PORT", "8800"))
-_IS_AGENT_HOST = _SERVER_PORT == _AGENT_HOST_PORT
-_agent_service = None
-
-
-def _get_agent_service():
-    """AI 运行时只挂在 8800，其他实例走代理，避免两套会话状态。"""
-    global _agent_service
-    if _agent_service is None:
-        from src.agent.manager import AgentService
-        from src.supervisor.facade import SupervisorProcessFacade
-
-        _agent_service = AgentService(
-            SupervisorProcessFacade(), enable_task_manager=False
-        )
-    return _agent_service
+# AI 运行时独立运行在 8805（AgentApp.py），本进程只做同源反向代理。
+_AGENT_SERVICE_PORT = int(os.environ.get("DRAGON_AGENT_HOST_PORT", "8805"))
 
 
 @asynccontextmanager
 async def _lifespan(_app):
-    service = None
-    if _IS_AGENT_HOST:
-        service = _get_agent_service()
-        await service.start()
-        _app.state.agent_service = service
-    try:
-        yield
-    finally:
-        if service is not None:
-            await service.shutdown()
+    yield
 
 
 app = FastAPI(lifespan=_lifespan)
@@ -126,19 +85,14 @@ app.include_router(account_router)
 app.include_router(user_manager_router)
 app.include_router(site_router)
 
-if _IS_AGENT_HOST:
-    from src.agent.api import create_agent_router
+from src.webdav.agent_proxy import mount_agent_proxy
 
-    app.include_router(create_agent_router(_get_agent_service()))
-else:
-    from src.webdav.agent_proxy import mount_agent_proxy
-
-    mount_agent_proxy(
-        app,
-        os.environ.get("DRAGON_AGENT_URL", f"http://127.0.0.1:{_AGENT_HOST_PORT}"),
-        os.environ.get("DRAGON_AGENT_WS_URL", f"ws://127.0.0.1:{_AGENT_HOST_PORT}"),
-        rest_prefixes=("/api/agent", "/api/services", "/api/workspace"),
-    )
+mount_agent_proxy(
+    app,
+    os.environ.get("DRAGON_AGENT_URL", f"http://127.0.0.1:{_AGENT_SERVICE_PORT}"),
+    os.environ.get("DRAGON_AGENT_WS_URL", f"ws://127.0.0.1:{_AGENT_SERVICE_PORT}"),
+    rest_prefixes=("/api/agent", "/api/services", "/api/workspace"),
+)
 
 app.mount("/WEBDAV", WebdavService.app)
 

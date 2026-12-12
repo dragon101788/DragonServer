@@ -262,9 +262,13 @@ async def verfiy_by_request(request):
                 from src.http_security import request_origin_ok
             except Exception:
                 request_origin_ok = None
-            if request_origin_ok is None or not request_origin_ok(
-                origin, request.headers.get("host", "")
-            ):
+            # 反向代理会改写 Host（8800/8900 → 8805），优先用代理注入的原始 Host。
+            # WebSocket 握手的自定义头浏览器无法伪造，代理只在本机回环注入。
+            host_header = (
+                request.headers.get("x-dragon-forwarded-host")
+                or request.headers.get("host", "")
+            )
+            if request_origin_ok is None or not request_origin_ok(origin, host_header):
                 raise HTTPException(status_code=403, detail="origin rejected")
 
     auth_header = request.headers.get("Authorization")

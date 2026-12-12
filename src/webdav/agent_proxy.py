@@ -1,6 +1,6 @@
-"""AI 接口反向代理：给 8900（HTTPS 实例）和 8804（旧 UI）用。
+"""AI 接口反向代理：8800/8900 把 /api/agent 等请求转发到独立 AI 运行时（8805）。
 
-AI 运行时只有一个，放在 8800；其他入口只做同源代理，避免出现第二套
+AI 运行时只有一个，放在 8805；其他入口只做同源代理，避免出现第二套
 会话/审批/数据库状态。
 """
 
@@ -9,6 +9,7 @@ import contextlib
 
 import httpx
 from fastapi import FastAPI, Request, Response, WebSocket
+from fastapi.responses import StreamingResponse
 from websockets.asyncio.client import connect as ws_connect
 
 HOP_HEADERS = {
@@ -19,13 +20,19 @@ HOP_HEADERS = {
     "sec-websocket-protocol", "sec-websocket-accept",
 }
 
+# WebSocket 握手无法覆盖自动生成的 Host，用自定义头把原始 Host 传给 AI 运行时，
+# 让 verfiy_by_request 的同源校验仍按浏览器看到的地址判断。
+FORWARDED_HOST_HEADER = "x-dragon-forwarded-host"
+
 
 def _request_headers(request):
-    return {
+    headers = {
         key: value
         for key, value in request.headers.items()
         if key.lower() not in HOP_HEADERS
     }
+    headers[FORWARDED_HOST_HEADER] = request.headers.get("host", "")
+    return headers
 
 
 def _response_headers(response):
@@ -46,32 +53,43 @@ def mount_agent_proxy(app: FastAPI, upstream_http: str, upstream_ws: str,
         target = f"{upstream_http}{prefix}"
         if path:
             target += "/" + path
+
+        # 无请求体时不要构造 chunked 流；普通请求则边读边转发，避免 200MB 附件双份占内存。
+        content = None if request.method in ("GET", "HEAD") else request.stream()
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=10.0, read=None, write=None, pool=None)
+        )
         try:
-            body = await request.body()
-        except Exception:
-            body = b""
-        try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(300.0, connect=10.0)
-            ) as client:
-                upstream = await client.request(
+            upstream = await client.send(
+                client.build_request(
                     request.method,
                     target,
                     params=request.query_params,
                     headers=_request_headers(request),
-                    content=body,
-                )
+                    content=content,
+                ),
+                stream=True,
+            )
         except httpx.HTTPError as exc:
+            await client.aclose()
             return Response(
                 content=f"AI 服务不可用: {exc}".encode("utf-8"),
                 status_code=502,
                 media_type="text/plain; charset=utf-8",
             )
-        return Response(
-            content=upstream.content,
+
+        async def body():
+            try:
+                async for chunk in upstream.aiter_bytes():
+                    yield chunk
+            finally:
+                await upstream.aclose()
+                await client.aclose()
+
+        return StreamingResponse(
+            body(),
             status_code=upstream.status_code,
             headers=_response_headers(upstream),
-            media_type=upstream.headers.get("content-type"),
         )
 
     for prefix in rest_prefixes:
@@ -104,6 +122,9 @@ def mount_agent_proxy(app: FastAPI, upstream_http: str, upstream_ws: str,
                 for key, value in websocket.headers.items()
                 if key.lower() not in HOP_HEADERS
             ]
+            headers.append(
+                (FORWARDED_HOST_HEADER, websocket.headers.get("host", ""))
+            )
             try:
                 upstream = await ws_connect(
                     upstream_ws + "/api/agent_ws",

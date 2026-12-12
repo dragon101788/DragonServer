@@ -1,14 +1,15 @@
 # DragonServer 服务职责与边界
 
-> 更新：2026-12-12
-> 原则：控制面（监管/AI 会话）与数据面（文件/WebDAV）分开；AI 只有一套运行时；8804 只做兜底。
+> 更新：2026-12-13
+> 原则：控制面（监管）、AI 运行时、数据面分开；AI 只有一套运行时；8804 只做兜底。
 
 ## 端口与职责
 
 | 端口 | 角色 | 绑定 | 职责 |
 |---|---|---|---|
-| 8800 | 主服务（HTTP） | 公网 | 首页、账户 API、`/WEBDAV`、`/files/` 文件管理器、`/chat/` AI 对话、**唯一 AI 运行时** |
-| 8900 | 主服务（HTTPS） | 公网 | 与 8800 相同的页面与数据面；`/api/agent/*`、`/api/services/*`、`/api/workspace/*` 反向代理到 8800 |
+| 8800 | 主服务（HTTP） | 公网 | 首页、账户 API、`/WEBDAV`、`/files/` 文件管理器、`/chat/` 前端；`/api/agent/*` 等反向代理到 8805 |
+| 8900 | 主服务（HTTPS） | 公网 | 与 8800 相同的页面与数据面；`/api/agent/*`、`/api/services/*`、`/api/workspace/*` 反向代理到 8805 |
+| 8805 | AI 运行时 | `127.0.0.1` | 会话、工具、审批、附件、SQLite 状态；**唯一 AI 运行时**，入口 `AgentApp.py` |
 | 8804 | 监管服务 | `127.0.0.1` | 进程启停、健康检查、失败重启、日志、端口分配、服务配置、基础邮件告警、极简状态页 |
 | 8803 | SillyTavern | 按需 | 托管服务，由 8804 管理 |
 | 8813 | 电子课件 | 按需 | 托管服务，由 8804 管理 |
@@ -25,23 +26,23 @@
 浏览器 / RaiDrive
   │
   ├─ http://host:8800/...            → 8800 主服务
-  └─ https://host:8900/...           → 8900 主服务
-                                          ├─ /             本地页面
-                                          ├─ /WEBDAV       本地 WebDAV
-                                          ├─ /api/agent/*  代理 → 127.0.0.1:8800
-                                          └─ /api/agent_ws 代理 → 127.0.0.1:8800
+  │                                       ├─ /             本地页面
+  │                                       ├─ /WEBDAV       本地 WebDAV
+  │                                       ├─ /api/agent/*  代理 → 127.0.0.1:8805
+  │                                       └─ /api/agent_ws 代理 → 127.0.0.1:8805
+  └─ https://host:8900/...           → 8900 主服务（同上，代理 → 8805）
 
-AI 工具（8800 内）
+AI 运行时（8805 进程内）
   └─ SupervisorClient / SupervisorProcessFacade
        └─ http://127.0.0.1:8804/api/supervisor/*（token 保护）
 ```
 
 ## AI 运行时
 
-- 只有 8800 创建 `AgentService`；8900 不创建第二套会话/审批/数据库状态。
-- `WebServer.py` 根据启动端口判断角色：`--port 8800` 挂载 Agent 路由；其他端口挂载代理。
-- AI 的进程类工具不再直接持有 `ProcessManager`，统一走 `SupervisorProcessFacade` → 8804 的监管 API。
-- 会话、审批、附件、SQLite 状态都在 `log/agent/`，只由 8800 写入。
+- 只有 8805 创建 `AgentService`（`AgentApp.py` → `src/agent/server.py`）；8800/8900 只做同源反向代理，不创建第二套会话/审批/数据库状态。
+- AI 运行时独立成进程，重启 8800/8900 不会中断 AI 会话；8804 按普通托管服务对它做健康检查和失败重启。
+- AI 的进程类工具不直接持有 `ProcessManager`，统一走 `SupervisorProcessFacade` → 8804 的监管 API。
+- 会话、审批、附件、SQLite 状态都在 `log/agent/` 与 `account/<用户名>/agent.db`，只由 8805 写入。
 - 普通用户当前是只读文件工具；后续开放写操作时必须复用 WebDAV 的 `readonly`/`limits`/配额判定，不能直接 `os.remove`。
 
 ## 8804 监管服务
@@ -81,8 +82,8 @@ AI 工具（8800 内）
 
 - 8804 只绑定 `127.0.0.1`；如需局域网访问，显式设置 `LAUNCHER_HOST`，并自行承担风险。
 - 状态页在渲染时注入本机监管 token；因此不要把 8804 暴露到不可信网络。
-- 监管 API 使用 `config/supervisor_token`（gitignored）；8800 读取同一个 token。
-- AI 运行时只有一个；8900/8804 只做代理，浏览器不直连 8804。
+- 监管 API 使用 `config/supervisor_token`（gitignored）；8805 读取同一个 token。
+- AI 运行时只有一个，绑定 `127.0.0.1:8805`；8800/8900 只做代理，浏览器不直连 8804/8805。
 - 8800 是公网进程，AI 的主机工具受 SuperAdmin 限制；普通用户只能使用文件类工具。
 - SMTP 凭据只在 gitignored 的 `config/task_manager.py`，不进入仓库和接口响应。
 - 用户管理/WebDAV 映射只有 SuperAdmin 能改；普通用户只能看自己的虚拟目录名称、权限和配额，接口不返回主机绝对路径。
