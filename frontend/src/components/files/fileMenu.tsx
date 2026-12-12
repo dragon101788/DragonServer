@@ -12,6 +12,7 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react'
+import { isDevicePath } from '../../api/device'
 import type { Entry } from '../../api/types'
 import { can } from '../../utils/permissions'
 
@@ -41,7 +42,11 @@ export function buildFileMenu(
   } else {
     items.push({ key: 'preview', icon: <Eye size={14} />, label: '预览' })
     if (can('download', entry)) {
-      items.push({ key: 'download', icon: <Download size={14} />, label: '下载' })
+      items.push({
+        key: 'download',
+        icon: <Download size={14} />,
+        label: isDevicePath(entry.path) ? '打开方式' : '下载',
+      })
     }
   }
 
@@ -64,7 +69,7 @@ export function buildFileMenu(
   }
 
   items.push({ type: 'divider' })
-  if (entry.type === 'directory') {
+  if (entry.type === 'directory' && !isDevicePath(entry.path)) {
     items.push({ key: 'deploy', icon: <Globe size={14} />, label: '部署为网站' })
   }
   items.push({ key: 'properties', icon: <Info size={14} />, label: '属性' })

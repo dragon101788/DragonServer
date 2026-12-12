@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Breadcrumb, Button, Empty, Modal, Skeleton, Typography } from 'antd'
 import { ArrowLeft, Folder } from 'lucide-react'
+import { deviceCrumbLabel, isDevicePath } from '../../api/device'
 import type { Entry } from '../../api/types'
 import { dirname, joinPath, listDirectory, normalizePath } from '../../api/webdav'
 
@@ -48,12 +49,13 @@ export function DestinationModal({ entry, mode, onCancel, onConfirm }: Destinati
       accumulated += `/${segment}`
       const target = accumulated
       const isLast = index === segments.length - 1
+      const label = isDevicePath(target) ? deviceCrumbLabel(segment, target) : segment
       items.push({
         title: isLast ? (
-          <span style={{ fontSize: 13 }}>{segment}</span>
+          <span style={{ fontSize: 13 }}>{label}</span>
         ) : (
           <Typography.Link onClick={() => setPath(target)} style={{ fontSize: 13 }}>
-            {segment}
+            {label}
           </Typography.Link>
         ),
       })

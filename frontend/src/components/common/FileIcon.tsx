@@ -4,13 +4,21 @@ import {
   FileCode2,
   FileText,
   Folder,
+  HardDrive,
   Image,
   Music,
+  Smartphone,
   Video,
 } from 'lucide-react'
+import { isDeviceRoot } from '../../api/device'
 import type { Entry } from '../../api/types'
 
 function Glyph({ entry, size }: { entry: Entry; size: number }) {
+  if (isDeviceRoot(entry.path)) {
+    return entry.path.startsWith('/_sdcard')
+      ? <HardDrive size={size} strokeWidth={1.8} />
+      : <Smartphone size={size} strokeWidth={1.8} />
+  }
   if (entry.type === 'directory') return <Folder size={size} strokeWidth={1.8} />
   const type = entry.contentType.toLowerCase()
   if (type.startsWith('image/')) return <Image size={size} strokeWidth={1.8} />

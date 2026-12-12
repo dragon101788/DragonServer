@@ -23,6 +23,7 @@ import {
   Input,
   Menu,
   Modal,
+  Progress,
   Result,
   Skeleton,
 } from 'antd'
@@ -61,6 +62,8 @@ import {
   searchFiles,
 } from '../api/webdav'
 import type { Entry } from '../api/types'
+import { DEVICE_ROOT, hasStorageAccess, isDevicePath, requestStorageAccess } from '../api/device'
+import { transferEntry } from '../api/transfer'
 import { useAuthStore } from '../stores/auth'
 import { useClipboardStore, type ClipboardMode } from '../stores/clipboard'
 import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
@@ -72,6 +75,7 @@ import { formatBytes, formatDate, typeLabel } from '../utils/format'
 import { isSameOrInside, uniquePath } from '../utils/paths'
 import { copyToSystemClipboard, importFromSystemClipboard, isDesktop } from '../utils/desktop'
 import { isLightboxMedia, isVideoPreview } from '../utils/preview'
+import { isTouchContextMenu } from '../utils/touch'
 import { FileActions } from '../components/files/FileActions'
 import { buildFileMenu } from '../components/files/fileMenu'
 import { PhotoWall } from '../components/files/PhotoWall'
@@ -143,6 +147,12 @@ function clampMenu(x: number, y: number, width: number, height: number) {
   }
 }
 
+// SD 卡根目录的上级是「本机存储」，而不是虚拟的 /_sdcard 列表页。
+function parentPath(path: string): string {
+  if (/^\/_sdcard\/[^/]+$/.test(path)) return DEVICE_ROOT
+  return dirname(path)
+}
+
 export default function FilesView() {
   const params = useParams()
   const navigate = useNavigate()
@@ -179,6 +189,19 @@ export default function FilesView() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
+  // 从系统设置授权「所有文件访问权限」返回后，重新拉取目录。
+  useEffect(() => {
+    const onStorageChanged = () => {
+      void queryClient.invalidateQueries({ queryKey: ['dir'] })
+    }
+    window.__dragonStorageChanged = onStorageChanged
+    return () => {
+      if (window.__dragonStorageChanged === onStorageChanged) {
+        delete window.__dragonStorageChanged
+      }
+    }
+  }, [queryClient])
+
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([])
   const [folderOpen, setFolderOpen] = useState(false)
   const [folderName, setFolderName] = useState('')
@@ -210,6 +233,14 @@ export default function FilesView() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
   const pastingRef = useRef(false)
+  const transferAbortRef = useRef<AbortController | null>(null)
+  const [transfer, setTransfer] = useState<{
+    title: string
+    name: string
+    percent: number
+  } | null>(null)
+
+  const deviceMode = isDevicePath(currentPath)
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['dir', currentPath],
@@ -219,6 +250,7 @@ export default function FilesView() {
     queryKey: ['quota'],
     queryFn: getQuota,
     staleTime: 60_000,
+    enabled: !deviceMode,
   })
 
   const effectiveSearch =
@@ -240,6 +272,9 @@ export default function FilesView() {
     const list = searchActive ? [...source].slice(0, 500) : [...source]
     const sign = sortAsc ? 1 : -1
     list.sort((a, b) => {
+      // 「本机存储」固定排在云盘根目录最前面
+      if (a.path === DEVICE_ROOT && b.path !== DEVICE_ROOT) return -1
+      if (b.path === DEVICE_ROOT && a.path !== DEVICE_ROOT) return 1
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
       if (sortKey === 'size') return (a.size - b.size) * sign
       if (sortKey === 'modified') {
@@ -289,8 +324,25 @@ export default function FilesView() {
     updateQuery((next) => next.set('view', mode))
   }
 
+  const ensureDeviceAccess = useCallback(
+    (path: string): boolean => {
+      if (!isDevicePath(path) || hasStorageAccess()) return true
+      modal.confirm({
+        title: '需要文件访问权限',
+        content:
+          '浏览手机内部存储和 SD 卡需要开启「所有文件访问权限」。授权后返回 App 即可继续浏览；系统分区和部分应用目录始终不可访问。',
+        okText: '去授权',
+        cancelText: '取消',
+        onOk: () => requestStorageAccess(),
+      })
+      return false
+    },
+    [modal],
+  )
+
   const goTo = useCallback(
     (path: string) => {
+      if (!ensureDeviceAccess(path)) return
       setSelectedRowKeys([])
       setActiveSearch(null)
       setSearchInput('')
@@ -311,7 +363,7 @@ export default function FilesView() {
         search: search ? `?${search}` : '',
       })
     },
-    [navigate, searchParams, viewerPipActive],
+    [ensureDeviceAccess, navigate, searchParams, viewerPipActive],
   )
 
   const sharedPreviewEntry = useMemo(() => {
@@ -322,6 +374,19 @@ export default function FilesView() {
   const previewTarget = previewEntry ?? sharedPreviewEntry
 
   const openEntry = (entry: Entry) => {
+    if (entry.type === 'directory' && !ensureDeviceAccess(entry.path)) return
+    const isVolumeRoot =
+      entry.path === DEVICE_ROOT || /^\/_sdcard\/[^/]+$/.test(entry.path)
+    if (
+      entry.type === 'directory' &&
+      isDevicePath(entry.path) &&
+      entry.limits.length === 0 &&
+      !isVolumeRoot
+    ) {
+      // /Android/data、/Android/obb 等受系统限制的目录
+      message.warning('系统限制访问该目录')
+      return
+    }
     setActiveEntry(entry)
     if (entry.type === 'directory') {
       goTo(entry.path)
@@ -396,6 +461,97 @@ export default function FilesView() {
 
   const copySelection = (mode: ClipboardMode) => copyEntries(currentSelection(), mode)
 
+  const runTransfers = async (
+    title: string,
+    items: { entry: Entry; target: string; mode: 'copy' | 'cut' }[],
+  ): Promise<{ success: number; failed: number; aborted: boolean }> => {
+    const controller = new AbortController()
+    transferAbortRef.current = controller
+    let success = 0
+    let failed = 0
+    let aborted = false
+    try {
+      for (const item of items) {
+        setTransfer({ title, name: item.entry.name, percent: 0 })
+        try {
+          await transferEntry(
+            {
+              source: item.entry.path,
+              target: item.target,
+              mode: item.mode,
+              type: item.entry.type,
+              size: item.entry.size,
+            },
+            (progress) =>
+              setTransfer({ title, name: item.entry.name, percent: progress.percent }),
+            controller.signal,
+          )
+          success += 1
+        } catch {
+          if (controller.signal.aborted) {
+            aborted = true
+            break
+          }
+          failed += 1
+        }
+      }
+    } finally {
+      transferAbortRef.current = null
+      setTransfer(null)
+      void queryClient.invalidateQueries({ queryKey: ['dir'] })
+    }
+    return { success, failed, aborted }
+  }
+
+  // 云盘与手机之间的粘贴：逐项分块传输，剪切在全部成功后再删除源。
+  const pasteAcrossBackends = async () => {
+    const clip = useClipboardStore.getState()
+    const action = clip.mode === 'cut' ? '移动' : '复制'
+    pastingRef.current = true
+    const items: { entry: Entry; target: string; mode: 'copy' | 'cut' }[] = []
+    const remaining: Entry[] = []
+    try {
+      for (const entry of clip.entries) {
+        if (clip.mode === 'cut' ? !can('delete', entry) : !can('download', entry)) {
+          remaining.push(entry)
+          continue
+        }
+        try {
+          const target = await uniquePath(
+            joinPath(currentPath, entry.name),
+            entry.type === 'directory',
+          )
+          items.push({ entry, target, mode: clip.mode === 'cut' ? 'cut' : 'copy' })
+        } catch {
+          remaining.push(entry)
+        }
+      }
+      const result = items.length
+        ? await runTransfers(`正在${action}到${isDevicePath(currentPath) ? '手机' : '云盘'}`, items)
+        : { success: 0, failed: clip.entries.length, aborted: false }
+      if (clip.mode === 'cut') {
+        if (result.aborted || result.failed || remaining.length) {
+          // 有失败/取消时保留整个剪贴板，避免漏掉未传输成功的项。
+          setClipboard('cut', clip.entries, clip.sourcePath)
+        } else {
+          clearClipboard()
+        }
+      }
+      refresh()
+      if (!result.success) {
+        message.error(`跨端${action}失败`)
+      } else if (result.aborted) {
+        message.warning(`已取消，成功 ${result.success} 项`)
+      } else if (result.failed) {
+        message.warning(`已${action} ${result.success} 项，失败 ${result.failed} 项`)
+      } else {
+        message.success(`已${action} ${result.success} 项`)
+      }
+    } finally {
+      pastingRef.current = false
+    }
+  }
+
   const pasteFromInternalClipboard = async () => {
     if (pastingRef.current) return
     const clip = useClipboardStore.getState()
@@ -405,6 +561,10 @@ export default function FilesView() {
     }
     if (!canUpload) {
       message.warning('当前目录不允许写入')
+      return
+    }
+    if (isDevicePath(clip.sourcePath) !== isDevicePath(currentPath)) {
+      await pasteAcrossBackends()
       return
     }
 
@@ -521,7 +681,7 @@ export default function FilesView() {
     () => entries.reduce((sum, entry) => (entry.type === 'file' ? sum + entry.size : sum), 0),
     [entries],
   )
-  const quota = quotaQuery.data
+  const quota = deviceMode ? null : quotaQuery.data
   const quotaPercent =
     quota && quota.total > 0 ? Math.min(100, Math.round((quota.used / quota.total) * 100)) : 0
   const statusText =
@@ -706,7 +866,28 @@ export default function FilesView() {
     if (!destination) return
     const { entry, mode } = destination
     const target = joinPath(destinationDir, entry.name)
+    const cross = isDevicePath(entry.path) !== isDevicePath(destinationDir)
     try {
+      if (cross) {
+        const uniqueTarget = await uniquePath(target, entry.type === 'directory')
+        setDestination(null)
+        const action = mode === 'move' ? '移动' : '复制'
+        const result = await runTransfers(`正在${action}到${isDevicePath(destinationDir) ? '手机' : '云盘'}`, [
+          { entry, target: uniqueTarget, mode: mode === 'move' ? 'cut' : 'copy' },
+        ])
+        if (result.aborted) {
+          message.warning('已取消传输')
+        } else if (result.failed) {
+          message.error(`${action}失败`)
+        } else {
+          message.success(`已${action}`)
+          setSelectedRowKeys((keys) => keys.filter((key) => key !== entry.path))
+        }
+        void queryClient.invalidateQueries({ queryKey: ['dir', destinationDir] })
+        void queryClient.invalidateQueries({ queryKey: ['dir', dirname(entry.path)] })
+        refresh()
+        return
+      }
       if (mode === 'move') {
         await move(entry.path, target)
       } else {
@@ -772,7 +953,9 @@ export default function FilesView() {
     ) {
       return
     }
+    // 触摸长按空白处只用于滚动/多选，不弹桌面风格菜单，也不弹系统菜单。
     event.preventDefault()
+    if (isTouchContextMenu(event)) return
     setContextMenu(null)
     setBlankMenu(clampMenu(event.clientX, event.clientY, 220, 300))
   }
@@ -833,6 +1016,10 @@ export default function FilesView() {
       })
 
     const handleBack = (): string => {
+      if (transfer) {
+        transferAbortRef.current?.abort()
+        return 'handled'
+      }
       if (contextMenu || blankMenu) {
         setContextMenu(null)
         setBlankMenu(null)
@@ -887,7 +1074,7 @@ export default function FilesView() {
         return 'handled'
       }
       if (currentPath !== '/') {
-        goTo(dirname(currentPath))
+        goTo(parentPath(currentPath))
         return 'handled'
       }
       // 主页（文件根目录）：返回键不退出、不跳转，保持不动。
@@ -905,6 +1092,7 @@ export default function FilesView() {
     blankMenu,
     previewTarget,
     shareEntry,
+    transfer,
     destination,
     detailEntry,
     renameEntry,
@@ -1212,9 +1400,11 @@ export default function FilesView() {
       {
         key: 'quota',
         icon: <HardDrive size={14} />,
-        label: quota
-          ? `存储 ${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
-          : '正在读取配额…',
+        label: deviceMode
+          ? '本机存储 · 不计入云盘配额'
+          : quota
+            ? `存储 ${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
+            : '正在读取配额…',
         disabled: true,
       },
       {
@@ -1525,7 +1715,7 @@ export default function FilesView() {
     <PathBar
       currentPath={currentPath}
       canGoBack={currentPath !== '/'}
-      onBack={() => goTo(dirname(currentPath))}
+      onBack={() => goTo(parentPath(currentPath))}
       onNavigate={goTo}
       isMobile={isMobile}
       searchOpen={searchOpen}
@@ -1543,7 +1733,7 @@ export default function FilesView() {
       selectMode={selectMode}
       onToggleSelectMode={toggleSelectMode}
       moreMenu={moreMenu}
-      treeAvailable={viewMode === 'grid' && !isMobile && embed}
+      treeAvailable={viewMode === 'grid' && !isMobile && embed && !deviceMode}
       onToggleTree={() => setTreeOverlayOpen(true)}
       statusText={statusText}
     />
@@ -1831,6 +2021,27 @@ export default function FilesView() {
           <div className="dragon-drop-overlay-box">松开以上传到「{currentPath}」</div>
         </div>
       )}
+
+      <Modal
+        open={Boolean(transfer)}
+        title={transfer?.title}
+        footer={null}
+        closable={false}
+        maskClosable={false}
+        keyboard={false}
+      >
+        <div className="dragon-transfer-body">
+          <div className="dragon-transfer-name" title={transfer?.name}>
+            {transfer?.name}
+          </div>
+          <Progress percent={transfer?.percent ?? 0} status="active" />
+          <div className="dragon-transfer-actions">
+            <Button size="small" onClick={() => transferAbortRef.current?.abort()}>
+              取消
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <PersonalSettingsDrawer
         open={settingsOpen}

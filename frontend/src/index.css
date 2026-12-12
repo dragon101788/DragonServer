@@ -102,6 +102,8 @@ textarea {
 
 /* 触摸长按只进入选中态：禁止 WebView 原生文本选择和翻译/拷贝菜单。 */
 .dragon-file-area,
+.dragon-pathbar,
+.dragon-mobile-nav,
 .dragon-list-row,
 .dragon-file-card,
 .dragon-photo-card,
@@ -110,6 +112,14 @@ textarea {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* 路径栏里的搜索框仍要能选中/编辑文本。 */
+.dragon-pathbar input,
+.dragon-pathbar textarea {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .dragon-state {
@@ -2087,4 +2097,25 @@ html[data-theme='dark'] .dragon-share-note {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+/* 云盘 <-> 手机 跨端传输 */
+.dragon-transfer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.dragon-transfer-name {
+  font-size: 13px;
+  color: var(--dragon-text-secondary, #666);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dragon-transfer-actions {
+  display: flex;
+  justify-content: flex-end;
 }

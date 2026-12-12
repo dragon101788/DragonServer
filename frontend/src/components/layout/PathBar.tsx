@@ -9,6 +9,7 @@ import {
   PanelLeft,
   Search,
 } from 'lucide-react'
+import { deviceCrumbLabel, isDevicePath } from '../../api/device'
 import type { ViewMode } from '../../stores/files'
 import { VIEW_META, VIEW_ORDER } from './viewMeta'
 
@@ -82,7 +83,10 @@ export function PathBar({
   let accumulated = ''
   for (const segment of segments) {
     accumulated += `/${segment}`
-    crumbs.push({ name: segment, path: accumulated })
+    crumbs.push({
+      name: isDevicePath(accumulated) ? deviceCrumbLabel(segment, accumulated) : segment,
+      path: accumulated,
+    })
   }
 
   const closeSearch = () => {

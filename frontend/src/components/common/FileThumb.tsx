@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { isDeviceRoot } from '../../api/device'
 import { thumbUrl } from '../../api/webdav'
 import type { Entry } from '../../api/types'
 import { FileIcon } from './FileIcon'
@@ -19,7 +20,7 @@ export function FileThumb({ entry, size = 256, iconSize, className }: FileThumbP
     (entry.type === 'file' &&
       (entry.contentType.startsWith('image/') || entry.contentType.startsWith('video/')))
 
-  if (!canThumbnail || failed) {
+  if (!canThumbnail || failed || isDeviceRoot(entry.path)) {
     return <FileIcon entry={entry} size={iconSize ?? (size >= 128 ? 34 : 18)} />
   }
 

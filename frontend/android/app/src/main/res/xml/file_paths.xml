@@ -2,4 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-path name="my_images" path="." />
     <cache-path name="my_cache_images" path="." />
+    <!-- 本机文件“打开方式/分享”需要任意共享存储路径的临时 URI 授权 -->
+    <root-path name="dragon_root" path="/" />
 </paths>

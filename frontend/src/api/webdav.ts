@@ -1,5 +1,20 @@
 import { apiFetch, API_BASE } from './http'
 import { getStoredToken } from './token'
+import {
+  deviceCopy,
+  deviceList,
+  deviceMkdir,
+  deviceMove,
+  deviceOpen,
+  devicePut,
+  deviceRawUrl,
+  deviceRemove,
+  deviceRootEntry,
+  deviceSearch,
+  deviceStat,
+  deviceThumbUrl,
+  isDevicePath,
+} from './device'
 import type { Capability, DirectoryListing, Entry, Quota } from './types'
 
 const DAV_NS = 'DAV:'
@@ -59,6 +74,7 @@ export function webdavPath(value: string): string {
 }
 
 export function webdavUrl(value: string): string {
+  if (isDevicePath(value)) return deviceRawUrl(value)
   return `${API_BASE}/WEBDAV${webdavPath(value)}`
 }
 
@@ -68,6 +84,7 @@ export function thumbUrl(
   version?: string,
   folderShallow = false,
 ): string {
+  if (isDevicePath(value)) return deviceThumbUrl(value, size, version)
   const params = new URLSearchParams({ thumb: String(size) })
   if (version) params.set('v', version)
   if (folderShallow) {
@@ -214,11 +231,16 @@ export async function listDirectory(
   signal?: AbortSignal,
 ): Promise<DirectoryListing> {
   const normalized = normalizePath(path)
+  if (isDevicePath(normalized)) return deviceList(normalized, signal)
+
   const doc = await propfind(normalized, '1', signal)
   const { entries, quota } = parsePropfind(doc)
   const self = entries.find((entry) => entry.path === normalized) ?? null
+  const children = entries.filter((entry) => entry.path !== normalized)
+  // 云盘根目录顶部提供「本机存储」入口；桌面端/浏览器没有原生桥，不会出现。
+  const deviceEntry = normalized === '/' ? deviceRootEntry() : null
   return {
-    entries: entries.filter((entry) => entry.path !== normalized),
+    entries: deviceEntry ? [deviceEntry, ...children] : children,
     self,
     quota,
   }
@@ -226,6 +248,8 @@ export async function listDirectory(
 
 export async function getEntry(path: string): Promise<Entry | null> {
   const normalized = normalizePath(path)
+  if (isDevicePath(normalized)) return deviceStat(normalized)
+
   const doc = await propfind(normalized, '0')
   const { entries } = parsePropfind(doc)
   return entries.find((entry) => entry.path === normalized) ?? entries[0] ?? null
@@ -242,6 +266,7 @@ export async function searchFiles(
   signal?: AbortSignal,
 ): Promise<Entry[]> {
   const normalized = normalizePath(path)
+  if (isDevicePath(normalized)) return deviceSearch(normalized, query, signal)
   const response = await apiFetch(
     `/WEBDAV${webdavPath(normalized)}`,
     {
@@ -267,7 +292,12 @@ export async function searchFiles(
 }
 
 export async function fetchText(path: string, maxBytes = 2 * 1024 * 1024): Promise<string> {
-  const response = await apiFetch(`/WEBDAV${webdavPath(path)}`)
+  const response = isDevicePath(path)
+    ? await fetch(webdavUrl(path))
+    : await apiFetch(`/WEBDAV${webdavPath(path)}`)
+  if (!response.ok) {
+    throw new Error(`读取文件失败（HTTP ${response.status}）`)
+  }
   const length = Number(response.headers.get('content-length') || 0)
   if (length > maxBytes) {
     throw new Error('文件过大，无法在线预览，请下载后查看')
@@ -290,10 +320,18 @@ export function basename(path: string): string {
 }
 
 export async function mkdir(path: string): Promise<void> {
+  if (isDevicePath(path)) {
+    await deviceMkdir(path)
+    return
+  }
   await apiFetch(`/WEBDAV${webdavPath(path)}`, { method: 'MKCOL' })
 }
 
 export async function remove(path: string): Promise<void> {
+  if (isDevicePath(path)) {
+    await deviceRemove(path)
+    return
+  }
   await apiFetch(`/WEBDAV${webdavPath(path)}`, { method: 'DELETE' })
 }
 
@@ -307,6 +345,13 @@ export async function move(
   overwrite = false,
   timeoutMs = 30_000,
 ): Promise<void> {
+  const sourceDevice = isDevicePath(source)
+  const targetDevice = isDevicePath(destination)
+  if (sourceDevice || targetDevice) {
+    if (!sourceDevice || !targetDevice) throw new Error('跨端移动需要使用传输流程')
+    await deviceMove(source, destination)
+    return
+  }
   await apiFetch(
     `/WEBDAV${webdavPath(source)}`,
     {
@@ -326,6 +371,13 @@ export async function copy(
   overwrite = false,
   timeoutMs = 30_000,
 ): Promise<void> {
+  const sourceDevice = isDevicePath(source)
+  const targetDevice = isDevicePath(destination)
+  if (sourceDevice || targetDevice) {
+    if (!sourceDevice || !targetDevice) throw new Error('跨端复制需要使用传输流程')
+    await deviceCopy(source, destination)
+    return
+  }
   await apiFetch(
     `/WEBDAV${webdavPath(source)}`,
     {
@@ -351,6 +403,7 @@ export function putFile(
   onProgress?: (progress: UploadProgress) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (isDevicePath(path)) return devicePut(path, file, onProgress, signal)
   const url = webdavUrl(path)
   const token = getStoredToken()
   const total = file.size
@@ -430,6 +483,10 @@ export function putFile(
 }
 
 export function download(path: string): void {
+  if (isDevicePath(path)) {
+    deviceOpen(path)
+    return
+  }
   const anchor = document.createElement('a')
   anchor.href = webdavUrl(path)
   anchor.download = basename(path)

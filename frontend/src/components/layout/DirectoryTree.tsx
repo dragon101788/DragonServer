@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
+import { isDevicePath } from '../../api/device'
 import { listDirectory } from '../../api/webdav'
 import type { Entry } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
@@ -80,7 +81,10 @@ function TreeNode({
     retry: 0,
   })
   const children = useMemo(
-    () => (data?.entries ?? []).filter((child) => child.type === 'directory'),
+    () =>
+      (data?.entries ?? []).filter(
+        (child) => child.type === 'directory' && !isDevicePath(child.path),
+      ),
     [data?.entries],
   )
 
