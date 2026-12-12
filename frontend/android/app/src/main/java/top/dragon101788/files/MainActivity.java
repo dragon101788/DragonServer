@@ -54,6 +54,24 @@ public class MainActivity extends BridgeActivity {
                     new TrustAllWebViewClient(getBridge(), getApplicationContext()));
             configureWebView(getBridge().getWebView());
             installSettingsBridge(getBridge().getWebView());
+            applyActiveUi();
+        }
+    }
+
+    /**
+     * Capacitor 在 super.onCreate 里就发起了首次加载，那时热更新客户端还没装上，
+     * 首帧会用 APK 内置的旧界面。这里按活动版本重新指向本地服务（已在正确版本时不会重载）。
+     */
+    private void applyActiveUi() {
+        Bridge bridge = getBridge();
+        if (bridge == null) return;
+        File dir = UiUpdater.activeDir(this);
+        String wanted = dir == null ? Bridge.DEFAULT_WEB_ASSET_DIR : dir.getAbsolutePath();
+        if (wanted.equals(bridge.getServerBasePath())) return;
+        if (dir == null) {
+            bridge.setServerAssetPath(Bridge.DEFAULT_WEB_ASSET_DIR);
+        } else {
+            bridge.setServerBasePath(dir.getAbsolutePath());
         }
     }
 

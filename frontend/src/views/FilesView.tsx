@@ -37,6 +37,7 @@ import {
   FolderUp,
   HardDrive,
   LogOut,
+  MessageCircle,
   MoreHorizontal,
   Moon,
   Smartphone,
@@ -137,7 +138,9 @@ type PointEvent = {
 }
 
 function parseView(value: string | null): ViewMode | null {
-  return value === 'list' || value === 'grid' || value === 'photos' ? value : null
+  return value === 'list' || value === 'grid' || value === 'photos' || value === 'chat'
+    ? value
+    : null
 }
 
 function pathView(): ViewMode | null {
@@ -194,7 +197,15 @@ export default function FilesView() {
   const toggleTheme = useUiStore((state) => state.toggleTheme)
 
   const [routeMode, setRouteMode] = useState<ViewMode | null>(() => pathView())
-  const viewMode = routeMode ?? parseView(searchParams.get('view')) ?? storedView
+  const requestedView = routeMode ?? parseView(searchParams.get('view')) ?? storedView
+  // 未登录时没有 AI 对话入口；如果停留在聊天视图，退回列表。
+  const viewMode: ViewMode = !loggedIn && requestedView === 'chat' ? 'list' : requestedView
+  useEffect(() => {
+    if (loggedIn || requestedView !== 'chat') return
+    // 同步掉持久化的 chat，避免下次登录后直接落到聊天视图。
+    storeSetView('list')
+    setRouteMode('list')
+  }, [loggedIn, requestedView, storeSetView])
 
   useEffect(() => {
     const onPopState = () => setRouteMode(pathView())
@@ -1603,9 +1614,24 @@ export default function FilesView() {
 
   const renderContent = () => {
     if (viewMode === 'chat') {
-      return (
-        <ChatApp hideHeader contextPath={currentPath} />
-      )
+      if (!loggedIn) {
+        return (
+          <div className="dragon-state">
+            <Result
+              icon={<MessageCircle size={42} />}
+              title="登录后使用 AI 对话"
+              subTitle="AI 对话运行在云盘服务器上，登录后即可开始。本机文件仍可离线浏览。"
+              extra={
+                <Button type="primary" onClick={() => navigate('/_login')}>
+                  登录云盘
+                </Button>
+              }
+            />
+          </div>
+        )
+      }
+      // 本机路径在服务器上不存在，不作为 AI 的工作目录。
+      return <ChatApp hideHeader contextPath={deviceMode ? null : currentPath} />
     }
     if (contentError) {
       return (
@@ -1813,7 +1839,9 @@ export default function FilesView() {
       onNavigate={goTo}
       isMobile={isMobile}
       homePath={deviceMode ? DEVICE_ROOT : '/'}
-      homeLabel="根目录"
+      onToggleSource={
+        isAndroidDevice() ? () => goTo(deviceMode ? '/' : DEVICE_ROOT) : undefined
+      }
       searchOpen={searchOpen}
       onSearchOpenChange={setSearchOpen}
       searchInput={searchInput}
@@ -1879,7 +1907,9 @@ export default function FilesView() {
         </div>
       </div>
 
-      {showMobileNav && <MobileViewNav viewMode={viewMode} onChange={changeView} />}
+      {showMobileNav && (
+        <MobileViewNav viewMode={viewMode} onChange={changeView} showChat={loggedIn} />
+      )}
 
       {selectedEntries.length > 0 && !contextMenu && !blankMenu && (
         <div className="dragon-selection-bar">

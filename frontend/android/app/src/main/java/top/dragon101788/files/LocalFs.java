@@ -5,7 +5,11 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.media.ExifInterface;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
@@ -302,11 +306,9 @@ public final class LocalFs {
     /* ---------------------------------------------------------------- 缩略图 */
 
     public static synchronized File thumbnail(Context context, File file, int size) throws IOException {
+        if (file.isDirectory()) return folderThumbnail(context, file, size);
         int target = Math.max(48, Math.min(size, 1024));
-        File cacheDir = new File(context.getCacheDir(), "thumbs");
-        if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) {
-            throw new IOException("无法创建缩略图缓存目录");
-        }
+        File cacheDir = thumbCacheDir(context);
         String key = file.getAbsolutePath() + "|" + file.length() + "|" + file.lastModified() + "|" + target;
         File cached = new File(cacheDir, sha1(key) + ".jpg");
         if (cached.isFile() && cached.length() > 0) return cached;
@@ -337,6 +339,143 @@ public final class LocalFs {
         }
         if (!tmp.renameTo(cached)) throw new IOException("缩略图缓存写入失败");
         return cached;
+    }
+
+    /**
+     * 文件夹缩略图：和云盘一样，用目录里最多 4 个图片/视频拼成马赛克。
+     * 只扫描当前目录（不递归），避免在手机上遍历整棵目录树。
+     */
+    private static File folderThumbnail(Context context, File dir, int size) throws IOException {
+        int target = Math.max(64, Math.min(size, 512));
+        File cacheDir = thumbCacheDir(context);
+        String key = "folder|" + dir.getAbsolutePath() + "|" + dir.lastModified() + "|" + target;
+        File cached = new File(cacheDir, sha1(key) + ".jpg");
+        if (cached.isFile() && cached.length() > 0) return cached;
+
+        // 空目录负缓存：目录 mtime 一变 key 就变，不会挡住后来新增的图片。
+        File emptyMarker = new File(cacheDir, sha1(key) + ".none");
+        if (emptyMarker.isFile()) throw new IOException("目录里没有可用的图片或视频");
+
+        List<Bitmap> tiles = new ArrayList<>();
+        try {
+            for (File child : folderMediaCandidates(dir)) {
+                if (tiles.size() >= 4) break;
+                String name = child.getName().toLowerCase(Locale.ROOT);
+                Bitmap bitmap = isFolderImage(name)
+                        ? decodeImage(child, target)
+                        : decodeVideo(child, target);
+                if (bitmap != null) tiles.add(bitmap);
+            }
+            if (tiles.isEmpty()) {
+                try {
+                    //noinspection ResultOfMethodCallIgnored
+                    emptyMarker.createNewFile();
+                } catch (IOException ignored) {
+                    // 负缓存写不进去也不影响返回错误
+                }
+                throw new IOException("目录里没有可用的图片或视频");
+            }
+
+            Bitmap mosaic = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888);
+            try {
+                Canvas canvas = new Canvas(mosaic);
+                canvas.drawColor(Color.rgb(240, 240, 240));
+                for (int index = 0; index < tiles.size(); index += 1) {
+                    drawCenterCrop(canvas, tiles.get(index), folderTile(index, tiles.size(), target));
+                }
+                File tmp = new File(cacheDir, cached.getName() + ".tmp");
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    if (!mosaic.compress(Bitmap.CompressFormat.JPEG, 82, out)) {
+                        throw new IOException("缩略图编码失败");
+                    }
+                }
+                if (cached.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    cached.delete();
+                }
+                if (!tmp.renameTo(cached)) throw new IOException("缩略图缓存写入失败");
+            } finally {
+                mosaic.recycle();
+            }
+        } finally {
+            for (Bitmap tile : tiles) tile.recycle();
+        }
+        //noinspection ResultOfMethodCallIgnored
+        emptyMarker.delete();
+        return cached;
+    }
+
+    /** 目录内按名称排序的图片/视频候选，最多检查 24 个，避免大目录拖慢列表。 */
+    private static List<File> folderMediaCandidates(File dir) {
+        File[] children = dir.listFiles();
+        if (children == null) return new ArrayList<>();
+        Arrays.sort(children, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        List<File> candidates = new ArrayList<>();
+        for (File child : children) {
+            if (!child.isFile()) continue;
+            String name = child.getName().toLowerCase(Locale.ROOT);
+            if (!isFolderImage(name) && !isFolderVideo(name)) continue;
+            candidates.add(child);
+            if (candidates.size() >= 24) break;
+        }
+        return candidates;
+    }
+
+    private static boolean isFolderImage(String name) {
+        return name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png")
+                || name.endsWith(".gif") || name.endsWith(".bmp") || name.endsWith(".webp")
+                || name.endsWith(".heic") || name.endsWith(".heif") || name.endsWith(".avif");
+    }
+
+    private static boolean isFolderVideo(String name) {
+        return name.endsWith(".mp4") || name.endsWith(".m4v") || name.endsWith(".mov")
+                || name.endsWith(".mkv") || name.endsWith(".avi") || name.endsWith(".flv")
+                || name.endsWith(".wmv") || name.endsWith(".webm") || name.endsWith(".3gp");
+    }
+
+    /** 1 张铺满；2 张左右；3 张左大右两小；4 张 2x2。 */
+    private static RectF folderTile(int index, int count, int size) {
+        float half = size / 2f;
+        switch (count) {
+            case 1:
+                return new RectF(0, 0, size, size);
+            case 2:
+                return new RectF(index * half, 0, (index + 1) * half, size);
+            case 3:
+                if (index == 0) return new RectF(0, 0, half, size);
+                return new RectF(half, (index - 1) * half, size, index * half);
+            default:
+                return new RectF(
+                        (index % 2) * half,
+                        (index / 2) * half,
+                        (index % 2 + 1) * half,
+                        (index / 2 + 1) * half);
+        }
+    }
+
+    private static void drawCenterCrop(Canvas canvas, Bitmap bitmap, RectF dst) {
+        if (bitmap.getWidth() <= 0 || bitmap.getHeight() <= 0) return;
+        float scale = Math.max(dst.width() / bitmap.getWidth(), dst.height() / bitmap.getHeight());
+        float width = bitmap.getWidth() * scale;
+        float height = bitmap.getHeight() * scale;
+        RectF target = new RectF(
+                dst.left + (dst.width() - width) / 2f,
+                dst.top + (dst.height() - height) / 2f,
+                dst.left + (dst.width() + width) / 2f,
+                dst.top + (dst.height() + height) / 2f);
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        canvas.save();
+        canvas.clipRect(dst);
+        canvas.drawBitmap(bitmap, null, target, paint);
+        canvas.restore();
+    }
+
+    private static File thumbCacheDir(Context context) throws IOException {
+        File cacheDir = new File(context.getCacheDir(), "thumbs");
+        if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) {
+            throw new IOException("无法创建缩略图缓存目录");
+        }
+        return cacheDir;
     }
 
     private static Bitmap decodeImage(File file, int target) {

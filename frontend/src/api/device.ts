@@ -156,11 +156,17 @@ export function fromNativePath(path: string): string {
   return path
 }
 
+/** 可移除存储卷的名称（SD 卡）；根目录还没加载过时退回卷 ID。 */
+export function deviceVolumeLabel(id: string): string {
+  const volume = rootsCache?.value.volumes.find((item) => item.id === id)
+  return volume?.label || id
+}
+
 export function deviceCrumbLabel(segment: string, path: string): string {
   if (segment === '_device') return '本机存储'
   if (segment === '_sdcard') return 'SD 卡'
   if (path.startsWith(`${SDCARD_ROOT}/`) && !path.slice(SDCARD_ROOT.length + 1).includes('/')) {
-    return segment
+    return `SD 卡 · ${deviceVolumeLabel(segment)}`
   }
   return segment
 }

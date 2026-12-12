@@ -4,12 +4,13 @@ import type { InputRef, MenuProps } from 'antd'
 import {
   ArrowLeft,
   CheckSquare,
-  House,
+  Cloud,
   MoreHorizontal,
   PanelLeft,
   Search,
+  Smartphone,
 } from 'lucide-react'
-import { deviceCrumbLabel, isDevicePath } from '../../api/device'
+import { DEVICE_ROOT, SDCARD_ROOT, deviceVolumeLabel, isDevicePath } from '../../api/device'
 import type { ViewMode } from '../../stores/files'
 import { VIEW_META, VIEW_ORDER } from './viewMeta'
 
@@ -19,9 +20,10 @@ interface PathBarProps {
   onBack: () => void
   onNavigate: (path: string) => void
   isMobile: boolean
-  /** 首页按钮目标；离线本机模式指向 /_device。 */
+  /** 根目录按钮目标；离线本机模式指向 /_device。 */
   homePath?: string
-  homeLabel?: string
+  /** 安卓端点击来源图标时在本地/云盘之间切换。 */
+  onToggleSource?: () => void
 
   searchOpen: boolean
   onSearchOpenChange: (open: boolean) => void
@@ -49,7 +51,7 @@ export function PathBar({
   onNavigate,
   isMobile,
   homePath = '/',
-  homeLabel = '我的文件',
+  onToggleSource,
   searchOpen,
   onSearchOpenChange,
   searchInput,
@@ -83,15 +85,48 @@ export function PathBar({
     element.scrollLeft = element.scrollWidth
   }, [currentPath, isMobile])
 
+  // 根入口按来源显示：本机存储 / 云盘，切换来源时 header 能一眼看出当前在哪。
+  const deviceSource = isDevicePath(currentPath)
+  const rootLabel = deviceSource ? '本机存储' : '云盘'
+  // 安卓端图标兼作来源切换：点本机图标去云盘，点云盘图标去本机存储。
+  const rootTitle = onToggleSource
+    ? `切换到${deviceSource ? '云盘' : '本机存储'}`
+    : rootLabel
+  const rootIcon = deviceSource ? (
+    <Smartphone size={isMobile ? 16 : 15} />
+  ) : (
+    <Cloud size={isMobile ? 16 : 15} />
+  )
+
   const segments = currentPath.split('/').filter(Boolean)
   const crumbs: { name: string; path: string }[] = []
-  let accumulated = ''
-  for (const segment of segments) {
-    accumulated += `/${segment}`
-    crumbs.push({
-      name: isDevicePath(accumulated) ? deviceCrumbLabel(segment, accumulated) : segment,
-      path: accumulated,
-    })
+  if (deviceSource) {
+    if (segments[0] === '_sdcard') {
+      const volume = segments[1]
+      if (volume) {
+        const volumePath = `${SDCARD_ROOT}/${volume}`
+        crumbs.push({ name: `SD 卡 · ${deviceVolumeLabel(volume)}`, path: volumePath })
+        let accumulated = volumePath
+        for (const segment of segments.slice(2)) {
+          accumulated += `/${segment}`
+          crumbs.push({ name: segment, path: accumulated })
+        }
+      } else {
+        crumbs.push({ name: 'SD 卡', path: SDCARD_ROOT })
+      }
+    } else {
+      let accumulated = DEVICE_ROOT
+      for (const segment of segments.slice(1)) {
+        accumulated += `/${segment}`
+        crumbs.push({ name: segment, path: accumulated })
+      }
+    }
+  } else {
+    let accumulated = ''
+    for (const segment of segments) {
+      accumulated += `/${segment}`
+      crumbs.push({ name: segment, path: accumulated })
+    }
   }
 
   const closeSearch = () => {
@@ -156,11 +191,11 @@ export function PathBar({
         <button
           type="button"
           className={`dragon-crumb dragon-crumb-home${currentPath === homePath ? ' current' : ''}`}
-          aria-label={homeLabel}
-          title={homeLabel}
-          onClick={() => onNavigate(homePath)}
+          aria-label={rootTitle}
+          title={rootTitle}
+          onClick={() => (onToggleSource ? onToggleSource() : onNavigate(homePath))}
         >
-          <House size={15} />
+          {rootIcon}
         </button>
         {crumbs.length > 0 && <span className="dragon-crumb-sep">/</span>}
         {crumbs.map((crumb, index) => {

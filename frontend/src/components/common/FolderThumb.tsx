@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Folder } from 'lucide-react'
 import { CLOUD_SOURCE_PATH, isDeviceRoot } from '../../api/device'
 import { thumbUrl } from '../../api/webdav'
@@ -29,6 +29,17 @@ export function FolderThumb({
   outlined = false,
 }: FolderThumbProps) {
   const [failed, setFailed] = useState(false)
+  const src = thumbUrl(
+    entry.path,
+    size && size <= 64 ? 128 : 512,
+    entry.modified || String(entry.size),
+    true,
+  )
+
+  // 目录内容变化（版本号变化）后重新尝试，而不是一直停留在失败态。
+  useEffect(() => {
+    setFailed(false)
+  }, [src])
 
   // 「本机存储」/SD 卡根目录用设备图标，不请求文件夹缩略图。
   if (isDeviceRoot(entry.path) || entry.path === CLOUD_SOURCE_PATH) {
@@ -49,12 +60,7 @@ export function FolderThumb({
   const content = (
     <>
       <img
-        src={thumbUrl(
-          entry.path,
-          size && size <= 64 ? 128 : 512,
-          entry.modified || String(entry.size),
-          true,
-        )}
+        src={src}
         alt=""
         loading="lazy"
         decoding="async"

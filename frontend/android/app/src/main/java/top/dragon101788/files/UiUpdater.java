@@ -49,6 +49,10 @@ public final class UiUpdater {
     private static final String KEY_BUILT = "active_built_at";
     private static final String WEBUI_DIR = "webui";
     private static final String BASELINE_ASSET = "public/version.json";
+    // Capacitor 的本地服务路径。冷启动时 Bridge 构造阶段就会读它，
+    // 提前指向热更新目录，首帧才不会再回落到 APK 内置的旧界面。
+    private static final String CAP_PREFS = "CapWebViewSettings";
+    private static final String CAP_SERVER_PATH = "serverBasePath";
     private static final Object LOCK = new Object();
 
     private UiUpdater() {}
@@ -107,6 +111,16 @@ public final class UiUpdater {
         if (missing || olderThanApk) {
             prefs.edit().remove(KEY_VERSION).remove(KEY_BUILT).apply();
         }
+        persistServerPath(context);
+    }
+
+    /** 把当前活动版本写给 Capacitor，下次冷启动直接加载热更新界面。 */
+    public static void persistServerPath(Context context) {
+        File dir = activeDir(context);
+        context.getSharedPreferences(CAP_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(CAP_SERVER_PATH, dir == null ? "" : dir.getAbsolutePath())
+                .apply();
     }
 
     public static File activeDir(Context context) {
@@ -164,6 +178,7 @@ public final class UiUpdater {
                 .putLong(KEY_BUILT, server.builtAt)
                 .apply();
         cleanupOld(context, server.version);
+        persistServerPath(context);
         return STATUS_UPDATED;
     }
 
