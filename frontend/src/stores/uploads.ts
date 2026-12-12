@@ -23,6 +23,7 @@ interface UploadState {
   retry: (id: string) => void
   remove: (id: string) => void
   clearFinished: () => void
+  reset: () => void
 }
 
 const MAX_ACTIVE = 2
@@ -194,6 +195,13 @@ export const useUploadStore = create<UploadState>((set, get) => {
           (task) => task.status === 'queued' || task.status === 'uploading',
         ),
       }))
+    },
+
+    // 切换账号时清空：任务里带着上一个用户的文件对象和目标路径。
+    reset: () => {
+      for (const controller of controllers.values()) controller.abort()
+      controllers.clear()
+      set({ tasks: [] })
     },
   }
 })

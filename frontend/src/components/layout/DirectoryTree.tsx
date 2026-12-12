@@ -3,13 +3,15 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
 import { listDirectory } from '../../api/webdav'
 import type { Entry } from '../../api/types'
+import { useAuthStore } from '../../stores/auth'
 
 interface DirectoryTreeProps {
   currentPath: string
   onNavigate: (path: string) => void
 }
 
-const STORAGE_KEY = 'dragon.treeExpanded'
+// 展开状态按用户隔离，避免切换账号后看到上一个用户的目录展开项。
+const STORAGE_PREFIX = 'dragon.treeExpanded'
 const ROOT: Entry = {
   path: '/',
   name: '我的文件',
@@ -22,9 +24,13 @@ const ROOT: Entry = {
   limits: [],
 }
 
-function readExpanded(): Set<string> {
+function storageKey(username: string | null): string {
+  return username ? `${STORAGE_PREFIX}:${username}` : STORAGE_PREFIX
+}
+
+function readExpanded(username: string | null): Set<string> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(storageKey(username))
     if (!raw) return new Set(['/'])
     const parsed = JSON.parse(raw) as unknown
     if (Array.isArray(parsed)) {
@@ -134,7 +140,8 @@ function TreeNode({
 }
 
 export function DirectoryTree({ currentPath, onNavigate }: DirectoryTreeProps) {
-  const [expanded, setExpanded] = useState<Set<string>>(readExpanded)
+  const username = useAuthStore((state) => state.username)
+  const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded(username))
 
   useEffect(() => {
     // 路由跳转后自动展开当前路径的祖先节点。
@@ -154,11 +161,11 @@ export function DirectoryTree({ currentPath, onNavigate }: DirectoryTreeProps) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify([...expanded]))
+      localStorage.setItem(storageKey(username), JSON.stringify([...expanded]))
     } catch {
       /* 存不下时忽略 */
     }
-  }, [expanded])
+  }, [expanded, username])
 
   const onToggle = (path: string) => {
     setExpanded((previous) => {

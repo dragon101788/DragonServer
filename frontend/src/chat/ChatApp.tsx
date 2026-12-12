@@ -163,9 +163,22 @@ export default function ChatApp({
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const bootRef = useRef(false)
+  const subscribedIdRef = useRef<string | null>(null)
   const sendRef = useRef<(tag: string, body?: Record<string, unknown>) => boolean>(
     () => false,
   )
+
+  // 只订阅当前对话；旧对话必须退订，否则会在本页收到其他对话的回合/状态事件。
+  const subscribeConversation = useCallback((conversationId: string | null) => {
+    const previous = subscribedIdRef.current
+    if (previous && previous !== conversationId) {
+      sendRef.current('agent_unsubscribe', { conversation_id: previous })
+    }
+    if (conversationId) {
+      sendRef.current('agent_subscribe', { conversation_id: conversationId })
+    }
+    subscribedIdRef.current = conversationId
+  }, [])
 
   const upsertConversation = useCallback((conversation: Conversation) => {
     if (!conversation?.id) return
@@ -179,6 +192,7 @@ export default function ChatApp({
   }, [])
 
   const resetConversationState = useCallback(() => {
+    subscribeConversation(null)
     currentIdRef.current = null
     setCurrentId(null)
     setCurrentConv(null)
@@ -191,7 +205,7 @@ export default function ChatApp({
     setContextUsage(null)
     setError(null)
     syncHash(null, contextPath)
-  }, [contextPath, syncHash])
+  }, [contextPath, subscribeConversation, syncHash])
 
   const finalizeStreaming = useCallback((messageId: number) => {
     const entry = streamingRef.current[String(messageId)]
@@ -258,11 +272,13 @@ export default function ChatApp({
           break
         }
         case 'agent_turn_started':
+          if (!belongs) break
           setBusy(true)
           setStatus('running')
           setError(null)
           break
         case 'agent_status':
+          if (!belongs) break
           setStatus(String(body.status || 'idle'))
           break
         case 'agent_block_start': {
@@ -368,6 +384,7 @@ export default function ChatApp({
           )
           break
         case 'agent_turn_complete':
+          if (!belongs) break
           setBusy(false)
           setStatus('idle')
           void agentApi
@@ -376,10 +393,12 @@ export default function ChatApp({
             .catch(() => undefined)
           break
         case 'agent_error':
+          if (!belongs) break
           setError(String(body.message || 'AI 请求失败'))
           message.error(String(body.message || 'AI 请求失败'))
           break
         case 'agent_context_usage':
+          if (!belongs) break
           setContextUsage(body as ContextUsage)
           break
         case 'pong':
@@ -395,6 +414,16 @@ export default function ChatApp({
   useEffect(() => {
     sendRef.current = socket.send
   }, [socket.send])
+
+  useEffect(() => {
+    if (!socket.connected) {
+      // 断线后服务端订阅已丢失，重连时需要重新订阅当前对话。
+      subscribedIdRef.current = null
+      return
+    }
+    const activeId = currentIdRef.current
+    if (activeId) subscribeConversation(activeId)
+  }, [socket.connected, subscribeConversation])
 
   const selectConversation = useCallback(
     async (conversation: Conversation) => {
@@ -426,9 +455,9 @@ export default function ChatApp({
       } catch (reason) {
         setError(errorText(reason))
       }
-      sendRef.current('agent_subscribe', { conversation_id: conversation.id })
+      subscribeConversation(conversation.id)
     },
-    [isMobile, contextPath, syncHash],
+    [isMobile, contextPath, subscribeConversation, syncHash],
   )
 
   useEffect(() => {
@@ -504,7 +533,7 @@ export default function ChatApp({
         setCurrentConv(created)
         upsertConversation(created)
         syncHash(created.id, contextPath)
-        sendRef.current('agent_subscribe', { conversation_id: created.id })
+        subscribeConversation(created.id)
       }
       const composed = contextPath ? `当前目录：${contextPath}\n${text}` : text
       const ok = sendRef.current('agent_send', {
@@ -524,7 +553,10 @@ export default function ChatApp({
     } finally {
       setSending(false)
     }
-  }, [attachments, contextPath, draft, message, socket.connected, syncHash, upsertConversation])
+  }, [
+    attachments, contextPath, draft, message, socket.connected, subscribeConversation,
+    syncHash, upsertConversation,
+  ])
 
   const stopTurn = useCallback(() => {
     if (!currentIdRef.current) return

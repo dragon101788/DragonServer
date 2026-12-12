@@ -1,6 +1,27 @@
 import { create } from 'zustand'
 import { login as loginRequest, loadSession, logout as logoutRequest } from '../api/account'
 import type { TokenPayload } from '../api/token'
+import { queryClient } from '../queryClient'
+import { useUploadStore } from './uploads'
+
+// 查询缓存按“路径”而不是“用户”做 key，切换账号时必须整体丢弃，
+// 否则新用户会先看到上一个用户的目录树/配额等内容（staleTime 内还不会重新请求）。
+function clearUserScopedCache() {
+  void queryClient.cancelQueries()
+  queryClient.clear()
+  useUploadStore.getState().reset()
+  try {
+    // 兼容旧版键名，并清掉所有用户命名空间下的展开状态。
+    const keys: string[] = []
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)
+      if (key?.startsWith('dragon.treeExpanded')) keys.push(key)
+    }
+    for (const key of keys) localStorage.removeItem(key)
+  } catch {
+    /* 隐私模式/配额满时忽略 */
+  }
+}
 
 interface AuthState {
   token: string | null
@@ -36,6 +57,8 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   login: async (username, password) => {
     const result = await loginRequest(username, password)
+    // 上一个账号的响应可能还在飞，先取消并清空，再写入新身份。
+    clearUserScopedCache()
     set({
       token: result.token,
       username: result.payload.username,
@@ -46,6 +69,7 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   logout: () => {
     logoutRequest()
+    clearUserScopedCache()
     set({ token: null, username: null, payload: null })
   },
 }))
