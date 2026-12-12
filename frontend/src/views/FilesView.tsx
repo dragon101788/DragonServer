@@ -25,10 +25,12 @@ import {
   Modal,
   Progress,
   Result,
+  Select,
   Skeleton,
 } from 'antd'
 import type { MenuProps } from 'antd'
 import {
+  Archive,
   CheckSquare,
   ClipboardPaste,
   Cloud,
@@ -51,6 +53,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  basename,
   copy,
   dirname,
   download,
@@ -65,6 +68,12 @@ import {
   searchFiles,
 } from '../api/webdav'
 import type { Entry } from '../api/types'
+import {
+  compressEntries,
+  extractArchive,
+  stripArchiveExtension,
+  type ArchiveFormat,
+} from '../api/archive'
 import {
   CLOUD_SOURCE_PATH,
   DEVICE_ROOT,
@@ -239,6 +248,14 @@ export default function FilesView() {
   const [folderName, setFolderName] = useState('')
   const [renameEntry, setRenameEntry] = useState<Entry | null>(null)
   const [renameName, setRenameName] = useState('')
+  const [extractEntry, setExtractEntry] = useState<Entry | null>(null)
+  const [extractName, setExtractName] = useState('')
+  const [extractPassword, setExtractPassword] = useState('')
+  const [compressTargets, setCompressTargets] = useState<Entry[] | null>(null)
+  const [compressName, setCompressName] = useState('')
+  const [compressFormat, setCompressFormat] = useState<ArchiveFormat>('zip')
+  const [compressPassword, setCompressPassword] = useState('')
+  const [archiveBusy, setArchiveBusy] = useState(false)
   const [detailEntry, setDetailEntry] = useState<Entry | null>(null)
   const [previewEntry, setPreviewEntry] = useState<Entry | null>(null)
   const [viewerPipActive, setViewerPipActive] = useState(false)
@@ -903,6 +920,119 @@ export default function FilesView() {
     }
   }
 
+  const openExtract = (entry: Entry) => {
+    if (!canUpload) {
+      message.warning('当前目录不允许写入')
+      return
+    }
+    setExtractEntry(entry)
+    setExtractName(stripArchiveExtension(entry.name))
+    setExtractPassword('')
+  }
+
+  const handleExtract = async () => {
+    if (!extractEntry) return
+    const folder = extractName.trim()
+    if (!folder) {
+      message.warning('请输入解压后的文件夹名称')
+      return
+    }
+    if (/[\\/]/.test(folder)) {
+      message.warning('名称不能包含斜杠')
+      return
+    }
+    setArchiveBusy(true)
+    const key = 'dragon-archive'
+    message.loading({ content: '正在解压…', key, duration: 0 })
+    try {
+      const result = await extractArchive(
+        extractEntry.path,
+        joinPath(currentPath, folder),
+        extractPassword.trim() || undefined,
+      )
+      message.success({
+        content: `已解压 ${result.files} 个文件到「${basename(result.path)}」`,
+        key,
+      })
+      setExtractEntry(null)
+      refresh()
+    } catch (error) {
+      message.error({
+        content: error instanceof Error ? error.message : '解压失败',
+        key,
+      })
+    } finally {
+      setArchiveBusy(false)
+    }
+  }
+
+  const openCompress = (items: Entry[]) => {
+    const cloudItems = items.filter((entry) => !isDevicePath(entry.path))
+    if (!cloudItems.length) {
+      message.warning('手机本机文件暂不支持压缩')
+      return
+    }
+    if (cloudItems.length !== items.length) {
+      message.warning(`已忽略 ${items.length - cloudItems.length} 个本机文件`)
+    }
+    if (!canUpload) {
+      message.warning('当前目录不允许写入')
+      return
+    }
+    const base =
+      cloudItems.length === 1 ? stripArchiveExtension(cloudItems[0].name) : '新建压缩包'
+    setCompressTargets(cloudItems)
+    setCompressName(`${base}.zip`)
+    setCompressFormat('zip')
+    setCompressPassword('')
+  }
+
+  const changeCompressFormat = (format: ArchiveFormat) => {
+    setCompressFormat(format)
+    // 用户没改过扩展名时跟着格式走，避免出现 “xxx.zip” 里装 7z 数据。
+    setCompressName((current) => {
+      const base = current.replace(/\.(zip|7z)$/i, '')
+      return `${base || '新建压缩包'}.${format}`
+    })
+  }
+
+  const handleCompress = async () => {
+    if (!compressTargets?.length) return
+    let name = compressName.trim()
+    if (!name) {
+      message.warning('请输入压缩包名称')
+      return
+    }
+    if (/[\\/]/.test(name)) {
+      message.warning('名称不能包含斜杠')
+      return
+    }
+    const extension = `.${compressFormat}`
+    if (!name.toLowerCase().endsWith(extension)) name += extension
+
+    setArchiveBusy(true)
+    const key = 'dragon-archive'
+    message.loading({ content: '正在压缩…', key, duration: 0 })
+    try {
+      const result = await compressEntries(
+        compressTargets.map((entry) => entry.path),
+        joinPath(currentPath, name),
+        compressFormat,
+        compressFormat === '7z' ? compressPassword.trim() || undefined : undefined,
+      )
+      message.success({ content: `已创建「${basename(result.path)}」`, key })
+      setCompressTargets(null)
+      refresh()
+    } catch (error) {
+      message.error({
+        content: error instanceof Error ? error.message : '压缩失败',
+        key,
+      })
+    } finally {
+      setArchiveBusy(false)
+    }
+  }
+
   const confirmDelete = (entry: Entry) => {
     modal.confirm({
       title: `删除「${entry.name}」？`,
@@ -1016,7 +1146,7 @@ export default function FilesView() {
     setBlankMenu(null)
     setActiveEntry(entry)
     // 右键只打开该项的操作菜单，不进入选中态；多选走 header「多选」按钮、Ctrl+点击或「更多 → 多选」。
-    setContextMenu({ entry, ...clampMenu(event.clientX, event.clientY, 210, 360) })
+    setContextMenu({ entry, ...clampMenu(event.clientX, event.clientY, 210, 460) })
   }
 
   const toggleEntrySelection = (entry: Entry) => {
@@ -1087,6 +1217,8 @@ export default function FilesView() {
     onDelete: confirmDelete,
     onProperties: setDetailEntry,
     onDeploy: deploySite,
+    onExtract: openExtract,
+    onCompress: openCompress,
   }
 
   useEffect(() => {
@@ -1148,6 +1280,14 @@ export default function FilesView() {
         setRenameEntry(null)
         return 'handled'
       }
+      if (extractEntry) {
+        setExtractEntry(null)
+        return 'handled'
+      }
+      if (compressTargets) {
+        setCompressTargets(null)
+        return 'handled'
+      }
       if (folderOpen) {
         setFolderOpen(false)
         return 'handled'
@@ -1197,6 +1337,8 @@ export default function FilesView() {
     destination,
     detailEntry,
     renameEntry,
+    extractEntry,
+    compressTargets,
     folderOpen,
     settingsOpen,
     treeOverlayOpen,
@@ -1218,7 +1360,14 @@ export default function FilesView() {
     searchActive,
     searchOpen,
     modalOpen: Boolean(
-      folderOpen || renameEntry || detailEntry || previewTarget || shareEntry || destination,
+      folderOpen ||
+        renameEntry ||
+        extractEntry ||
+        compressTargets ||
+        detailEntry ||
+        previewTarget ||
+        shareEntry ||
+        destination,
     ),
     openEntry,
     openRename,
@@ -1983,6 +2132,17 @@ export default function FilesView() {
           >
             粘贴
           </Button>
+          {selectedEntries.every(
+            (entry) => !isDevicePath(entry.path) && can('download', entry),
+          ) && (
+            <Button
+              size="small"
+              icon={<Archive size={14} />}
+              onClick={() => openCompress(selectedEntries)}
+            >
+              压缩
+            </Button>
+          )}
           {selectedEntries.length === 1 && (
             <Button
               size="small"
@@ -2029,6 +2189,73 @@ export default function FilesView() {
         {...directoryInputProps}
         onChange={onFileInputChange}
       />
+
+      <Modal
+        open={extractEntry !== null}
+        title={`解压「${extractEntry?.name ?? ''}」`}
+        okText="解压"
+        cancelText="取消"
+        confirmLoading={archiveBusy}
+        onOk={handleExtract}
+        onCancel={() => setExtractEntry(null)}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ color: 'var(--dragon-muted, #888)' }}>解压到：{currentPath}</div>
+          <Input
+            value={extractName}
+            onChange={(event) => setExtractName(event.target.value)}
+            placeholder="解压后的文件夹名称"
+            autoFocus
+            onPressEnter={handleExtract}
+          />
+          <Input.Password
+            value={extractPassword}
+            onChange={(event) => setExtractPassword(event.target.value)}
+            placeholder="压缩包密码（没有密码可留空）"
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={compressTargets !== null}
+        title={`压缩 ${compressTargets?.length ?? 0} 项`}
+        okText="压缩"
+        cancelText="取消"
+        confirmLoading={archiveBusy}
+        onOk={handleCompress}
+        onCancel={() => setCompressTargets(null)}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div
+            style={{ color: 'var(--dragon-muted, #888)', wordBreak: 'break-all' }}
+            title={compressTargets?.map((entry) => entry.name).join('、')}
+          >
+            {compressTargets?.map((entry) => entry.name).join('、')}
+          </div>
+          <Input
+            value={compressName}
+            onChange={(event) => setCompressName(event.target.value)}
+            placeholder="压缩包名称"
+            autoFocus
+            onPressEnter={handleCompress}
+          />
+          <Select
+            value={compressFormat}
+            onChange={(value) => changeCompressFormat(value as ArchiveFormat)}
+            options={[
+              { value: 'zip', label: 'ZIP（兼容性最好）' },
+              { value: '7z', label: '7Z（压缩率更高）' },
+            ]}
+          />
+          {compressFormat === '7z' && (
+            <Input.Password
+              value={compressPassword}
+              onChange={(event) => setCompressPassword(event.target.value)}
+              placeholder="密码（可选）"
+            />
+          )}
+        </div>
+      </Modal>
 
       <Modal
         open={folderOpen}

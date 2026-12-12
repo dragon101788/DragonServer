@@ -1,8 +1,10 @@
 import type { MenuProps } from 'antd'
 import {
+  Archive,
   Copy,
   Download,
   Eye,
+  FileArchive,
   FolderOpen,
   Globe,
   Info,
@@ -12,6 +14,7 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react'
+import { archiveFormatOf } from '../../api/archive'
 import { isDevicePath } from '../../api/device'
 import type { Entry } from '../../api/types'
 import { can } from '../../utils/permissions'
@@ -29,6 +32,8 @@ export interface FileMenuHandlers {
   onDelete?: (entry: Entry) => void
   onProperties?: (entry: Entry) => void
   onDeploy?: (entry: Entry) => void
+  onExtract?: (entry: Entry) => void
+  onCompress?: (entries: Entry[]) => void
 }
 
 export function buildFileMenu(
@@ -48,6 +53,10 @@ export function buildFileMenu(
         label: isDevicePath(entry.path) ? '打开方式' : '下载',
       })
     }
+    // 服务器端解压只支持云盘路径；手机本机文件不在此处理。
+    if (archiveFormatOf(entry) && !isDevicePath(entry.path) && can('download', entry)) {
+      items.push({ key: 'extract', icon: <FileArchive size={14} />, label: '解压到当前文件夹…' })
+    }
   }
 
   if (items.length) items.push({ type: 'divider' })
@@ -63,6 +72,9 @@ export function buildFileMenu(
   }
   if (can('download', entry)) {
     items.push({ key: 'copy', icon: <Copy size={14} />, label: '复制到…' })
+  }
+  if (can('download', entry) && !isDevicePath(entry.path)) {
+    items.push({ key: 'compress', icon: <Archive size={14} />, label: '压缩为 zip/7z…' })
   }
   if (can('share', entry)) {
     items.push({ key: 'share', icon: <Share2 size={14} />, label: '分享' })
@@ -99,6 +111,12 @@ export function buildFileMenu(
         break
       case 'copy':
         handlers.onCopy?.(entry)
+        break
+      case 'extract':
+        handlers.onExtract?.(entry)
+        break
+      case 'compress':
+        handlers.onCompress?.([entry])
         break
       case 'clipboard-copy':
         handlers.onCopyToClipboard?.(entry)

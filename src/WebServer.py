@@ -21,6 +21,7 @@ from src.http_security import LOCAL_ORIGIN_RE, OriginGuardMiddleware, allowed_or
 from src.account import account_router
 
 import src.webdav.WebdavService as WebdavService
+from src.webdav.archive_api import router as archive_router
 from src.user_manager import router as user_manager_router
 from src.site_api import router as site_router
 from src.site_hosting import SiteHostMiddleware
@@ -84,6 +85,8 @@ templates = Jinja2Templates(Resource.path.templates)
 app.include_router(account_router)
 app.include_router(user_manager_router)
 app.include_router(site_router)
+# 压缩/解压接口要在下面的 catch-all GET 和 WebDAV 路由之前注册。
+app.include_router(archive_router)
 
 from src.webdav.agent_proxy import mount_agent_proxy
 
