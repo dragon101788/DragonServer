@@ -14,6 +14,7 @@
     --muted: #6b7280;
     --primary: #165dff;
     --primary-weak: rgba(22, 93, 255, 0.1);
+    --hover: #f3f5f8;
     --green: #16a34a;
     --red: #dc2626;
     --amber: #d97706;
@@ -30,6 +31,7 @@
       --muted: #9ca3af;
       --primary: #4c8dff;
       --primary-weak: rgba(76, 141, 255, 0.14);
+      --hover: #222b35;
       --green: #22c55e;
       --red: #f87171;
       --amber: #fbbf24;
@@ -37,42 +39,44 @@
     }
   }
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
     margin: 0;
-    min-height: 100dvh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     background: var(--bg);
     color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
     font-size: 14px;
   }
   button, input, select, textarea { font: inherit; }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 18px 36px; }
 
   header {
-    position: sticky; top: 0; z-index: 20;
-    background: color-mix(in srgb, var(--bg) 88%, transparent);
-    backdrop-filter: blur(12px);
+    flex: 0 0 auto;
+    background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
   .header-inner {
-    max-width: 1180px; margin: 0 auto; padding: 14px 18px;
+    max-width: 1400px; margin: 0 auto; padding: 11px 18px;
     display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
   }
-  .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .logo {
-    width: 36px; height: 36px; border-radius: 10px; color: #fff;
+    width: 34px; height: 34px; border-radius: 10px; color: #fff;
     background: linear-gradient(135deg, #165dff, #7c3aed);
     display: inline-flex; align-items: center; justify-content: center;
-    font-weight: 700; box-shadow: 0 6px 16px rgba(22, 93, 255, 0.25);
+    font-weight: 700; box-shadow: 0 6px 16px rgba(22, 93, 255, 0.22);
   }
-  .brand h1 { margin: 0; font-size: 16px; }
-  .brand p { margin: 2px 0 0; color: var(--muted); font-size: 11px; }
+  .brand h1 { margin: 0; font-size: 15px; }
+  .brand p { margin: 1px 0 0; color: var(--muted); font-size: 11px; }
   .header-actions { margin-left: auto; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .chip {
     display: inline-flex; align-items: center; gap: 5px;
     border: 1px solid var(--border); border-radius: 999px;
     padding: 4px 9px; color: var(--muted); font-size: 11px;
-    background: var(--surface);
+    background: var(--bg);
   }
   .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .chip.ok .dot { background: var(--green); }
@@ -86,82 +90,99 @@
     transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
   }
   .btn:hover { border-color: var(--primary); color: var(--primary); }
-  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
   .btn.primary:hover { opacity: 0.9; color: #fff; }
   .btn.danger { color: var(--red); }
   .btn.danger:hover { border-color: var(--red); }
   .btn.small { padding: 4px 8px; font-size: 11px; }
 
-  main { padding-top: 18px; }
-  .toolbar {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    margin-bottom: 12px; color: var(--muted); font-size: 12px;
+  main.wrap {
+    flex: 1; min-height: 0; width: 100%; max-width: 1400px;
+    margin: 0 auto; padding: 12px 18px 16px;
+    display: flex; flex-direction: column;
   }
-  .toolbar strong { color: var(--text); font-size: 16px; }
-  .content {
-    display: grid; grid-template-columns: minmax(0, 1fr) 390px;
-    gap: 12px; align-items: start;
-  }
-  .services-column { min-width: 0; }
-  .grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+  .workspace {
+    flex: 1; min-height: 0;
+    display: grid; grid-template-columns: 300px minmax(0, 1fr);
     gap: 12px;
   }
-  .live-panel {
-    position: sticky; top: 76px;
-    height: calc(100dvh - 96px); min-height: 360px;
-    display: flex; flex-direction: column;
+
+  .service-pane {
+    min-height: 0; display: flex; flex-direction: column;
     background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--radius); box-shadow: var(--shadow);
-    overflow: hidden;
+    border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
   }
-  .live-head {
+  .pane-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
   }
-  .live-head strong { font-size: 13px; }
-  .live-conn {
-    margin-left: 6px; font-size: 11px; color: var(--muted);
+  .pane-head strong { font-size: 13px; }
+  .pane-head .count { color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .service-list {
+    flex: 1; min-height: 0; overflow-y: auto;
+    padding: 7px; display: flex; flex-direction: column; gap: 2px;
   }
-  .live-conn::before {
-    content: ''; display: inline-block; width: 7px; height: 7px;
-    border-radius: 50%; background: var(--muted); margin-right: 4px;
+  .service-item {
+    width: 100%; display: flex; align-items: flex-start; gap: 8px;
+    padding: 9px 9px; border: 1px solid transparent; border-radius: 9px;
+    background: transparent; color: var(--text); cursor: pointer;
+    text-align: left; transition: background 0.12s ease, border-color 0.12s ease;
   }
-  .live-conn.online::before { background: var(--green); }
-  .live-conn.offline::before { background: var(--red); }
-  .live-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-  .live-actions select {
-    border: 1px solid var(--border); background: var(--bg); color: var(--text);
-    border-radius: 7px; padding: 4px 6px; font-size: 11px; max-width: 150px;
+  .service-item:hover { background: var(--hover); }
+  .service-item.active {
+    background: var(--primary-weak);
+    border-color: color-mix(in srgb, var(--primary) 30%, transparent);
   }
-  .live-log {
-    flex: 1; margin: 0; padding: 8px 10px; overflow: auto;
-    background: var(--bg);
-    font: 11.5px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
-    white-space: pre-wrap; word-break: break-word;
-  }
-  .live-log .line { display: block; }
-  .live-log .line .svc { color: var(--primary); }
-  .live-empty { color: var(--muted); padding: 18px 12px; font-size: 12px; text-align: center; }
-  .card {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--radius); box-shadow: var(--shadow);
-    padding: 14px 15px; display: flex; flex-direction: column; gap: 10px;
-    min-width: 0;
-  }
-  .card-head { display: flex; align-items: flex-start; gap: 9px; }
   .status-dot {
-    width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex: 0 0 auto;
+    width: 9px; height: 9px; border-radius: 50%; margin-top: 5px; flex: 0 0 auto;
     background: var(--muted);
   }
-  .status-dot.running { background: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 16%, transparent); }
-  .status-dot.unhealthy { background: var(--amber); box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 16%, transparent); }
+  .status-dot.running { background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 16%, transparent); }
+  .status-dot.unhealthy { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 16%, transparent); }
   .status-dot.stopped { background: var(--red); }
-  .card-title { min-width: 0; flex: 1; }
-  .card-title h2 { margin: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card-title p { margin: 3px 0 0; color: var(--muted); font-size: 11px; word-break: break-all; }
+  .service-item-main {
+    min-width: 0; flex: 1;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .service-item-name {
+    display: block; font-size: 13px; font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .service-item-meta {
+    display: block; color: var(--muted); font-size: 11px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .service-item-state {
+    font-size: 10px; color: var(--muted); flex: 0 0 auto;
+    margin-top: 2px; white-space: nowrap;
+  }
+  .empty {
+    text-align: center; color: var(--muted); padding: 26px 12px; font-size: 12px;
+  }
+  .error {
+    color: var(--red); font-size: 12px; padding: 8px 10px;
+    border: 1px dashed color-mix(in srgb, var(--red) 35%, var(--border));
+    border-radius: 9px; margin-bottom: 10px;
+  }
+  .hidden { display: none !important; }
+
+  .log-panel {
+    min-height: 0; display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
+  }
+  .log-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap; padding: 10px 13px;
+    border-bottom: 1px solid var(--border);
+  }
+  .log-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .log-title h2 {
+    margin: 0; font-size: 14px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .log-title p { margin: 2px 0 0; color: var(--muted); font-size: 11px; }
   .badge {
     border-radius: 999px; padding: 3px 8px; font-size: 10px; white-space: nowrap;
     background: var(--primary-weak); color: var(--primary);
@@ -169,20 +190,36 @@
   .badge.ok { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
   .badge.warn { background: color-mix(in srgb, var(--amber) 16%, transparent); color: var(--amber); }
   .badge.bad { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
-  .meta {
-    display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--muted);
-    font-size: 11px; border-top: 1px dashed var(--border); padding-top: 8px;
-  }
-  .meta a { color: var(--primary); text-decoration: none; }
-  .meta a:hover { text-decoration: underline; }
-  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+  .log-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 
-  .empty, .error {
-    text-align: center; color: var(--muted); padding: 36px 16px;
-    border: 1px dashed var(--border); border-radius: var(--radius);
+  .log-toolbar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 6px 13px; border-bottom: 1px solid var(--border);
+    color: var(--muted); font-size: 11px; background: var(--surface);
   }
-  .error { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
-  .hidden { display: none !important; }
+  .live-conn::before {
+    content: ''; display: inline-block; width: 7px; height: 7px;
+    border-radius: 50%; background: var(--muted); margin-right: 4px;
+  }
+  .live-conn.online::before { background: var(--green); }
+  .live-conn.offline::before { background: var(--red); }
+  .log-stats { margin-left: auto; }
+  .log-tools { display: flex; gap: 5px; }
+
+  .log-console {
+    flex: 1; min-height: 0; margin: 0; padding: 10px 12px;
+    overflow: auto; background: #070a0f; color: #d6dee8;
+    font: 12px/1.55 ui-monospace, SFMono-Regular, Consolas, "Cascadia Mono", monospace;
+    white-space: pre-wrap; word-break: break-word;
+    outline: none;
+  }
+  .log-console * { outline: none; }
+  .log-console .line { display: block; border: 0; }
+  .log-console .line .ts { color: #5f6b7a; }
+  .log-console .line.error { color: #ff7b72; }
+  .log-console .console-empty {
+    display: block; color: #5f6b7a; padding-top: 8px; font-style: italic;
+  }
 
   .modal {
     position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.45);
@@ -193,7 +230,6 @@
     background: var(--surface); border: 1px solid var(--border);
     border-radius: 14px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
   }
-  .modal-panel.narrow { width: min(560px, 100%); }
   .modal-head {
     display: flex; align-items: center; justify-content: space-between;
     padding: 14px 16px; border-bottom: 1px solid var(--border);
@@ -204,12 +240,6 @@
   .modal-foot {
     display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px;
     border-top: 1px solid var(--border); position: sticky; bottom: 0; background: var(--surface);
-  }
-  .logs-pre {
-    margin: 0; padding: 10px 12px; min-height: 280px; max-height: 58dvh; overflow: auto;
-    background: var(--bg); border: 1px solid var(--border); border-radius: 9px;
-    font: 12px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
-    white-space: pre-wrap; word-break: break-word;
   }
   .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
   .form-grid .full { grid-column: 1 / -1; }
@@ -233,19 +263,15 @@
     max-width: 90vw;
   }
   .toast.error { background: #b91c1c; }
-  .footer-note { color: var(--muted); font-size: 11px; margin-top: 18px; text-align: center; }
 
-  @media (max-width: 1100px) {
-    .content { grid-template-columns: 1fr; }
-    .live-panel { position: static; height: 440px; }
-  }
-
-  @media (max-width: 640px) {
+  @media (max-width: 900px) {
+    body { overflow: auto; height: auto; min-height: 100dvh; }
+    main.wrap { height: auto; min-height: 0; }
+    .workspace { grid-template-columns: 1fr; }
+    .service-pane { max-height: 34dvh; }
+    .log-panel { height: 58dvh; }
     .header-actions { width: 100%; margin-left: 0; }
-    .grid { grid-template-columns: 1fr; }
     .form-grid { grid-template-columns: 1fr; }
-    .wrap { padding-inline: 12px; }
-    .header-inner { padding-inline: 12px; }
   }
 </style>
 </head>
@@ -256,46 +282,58 @@
       <span class="logo">D</span>
       <div>
         <h1>DragonServer 监管</h1>
-        <p>127.0.0.1:8804 · 进程、健康、日志与基础告警</p>
+        <p>127.0.0.1:8804</p>
       </div>
     </div>
     <div class="header-actions">
       <span id="email-chip" class="chip"><span class="dot"></span>邮件检查中…</span>
       <button id="test-email" class="btn small" type="button">测试邮件</button>
-      <a id="files-link" class="btn small" href="#">文件</a>
-      <a id="chat-link" class="btn small" href="#">AI 对话</a>
       <button id="refresh" class="btn small" type="button">刷新</button>
     </div>
   </div>
 </header>
 
 <main class="wrap">
-  <div class="toolbar">
-    <div><strong id="service-count">0</strong> 个服务</div>
-    <div><button id="add-service" class="btn primary" type="button">添加服务</button></div>
-  </div>
   <p id="page-error" class="error hidden"></p>
-  <div class="content">
-    <section class="services-column">
-      <section id="services" class="grid"></section>
+  <div class="workspace">
+    <aside class="service-pane">
+      <div class="pane-head">
+        <strong>服务 <span id="service-count" class="count">0</span></strong>
+        <button id="add-service" class="btn primary small" type="button">添加</button>
+      </div>
+      <div id="service-list" class="service-list"></div>
       <p id="empty" class="empty hidden">暂无托管服务</p>
-    </section>
+    </aside>
 
-    <aside class="live-panel">
-      <div class="live-head">
-        <div><strong>实时流</strong><span id="live-conn" class="live-conn offline">连接中…</span></div>
-        <div class="live-actions">
-          <select id="live-filter" aria-label="日志过滤">
-            <option value="">全部服务</option>
-          </select>
+    <section class="log-panel">
+      <div class="log-head">
+        <div class="log-title">
+          <span id="log-dot" class="status-dot"></span>
+          <div>
+            <h2 id="log-name">选择服务</h2>
+            <p id="log-meta">左侧选择服务查看实时日志</p>
+          </div>
+          <span id="log-badge" class="badge hidden"></span>
+        </div>
+        <div id="log-actions" class="log-actions hidden">
+          <button class="btn small" type="button" data-log-action="start">启动</button>
+          <button class="btn small" type="button" data-log-action="stop">停止</button>
+          <button class="btn small" type="button" data-log-action="restart">重启</button>
+          <button class="btn small" type="button" data-log-action="edit">编辑</button>
+          <button class="btn small danger" type="button" data-log-action="delete">删除</button>
+        </div>
+      </div>
+      <div class="log-toolbar">
+        <span id="live-conn" class="live-conn offline">连接中…</span>
+        <span id="log-stats" class="log-stats"></span>
+        <div class="log-tools">
           <button id="live-pause" class="btn small" type="button">暂停</button>
           <button id="live-clear" class="btn small" type="button">清空</button>
         </div>
       </div>
-      <pre id="live-log" class="live-log"></pre>
-    </aside>
+      <pre id="log-console" class="log-console"><span class="console-empty">选择左侧服务查看实时日志</span></pre>
+    </section>
   </div>
-  <p class="footer-note">监管服务只绑定本机；AI 运行时在 8800，文件与 WebDAV 也在 8800。</p>
 </main>
 
 <!-- 编辑 / 添加 -->
@@ -372,8 +410,17 @@
 <script>
 const TOKEN = __SUPERVISOR_TOKEN__;
 const API = '/api/supervisor';
-const state = { services: [], programs: new Map(), editing: null, loading: false };
-const live = { paused: false, filter: '', source: null, loadTimer: null };
+const state = {
+  services: [],
+  programs: new Map(),
+  editing: null,
+  selected: null,
+  logsFor: null,
+  logEpoch: 0,
+  logCount: 0,
+  loadSeq: 0,
+};
+const live = { paused: false, source: null, loadTimer: null };
 
 const $ = (id) => document.getElementById(id);
 
@@ -407,12 +454,8 @@ async function api(path, options = {}) {
   return response.json();
 }
 
-function openModal(id) {
-  $(id).classList.remove('hidden');
-}
-function closeModal(id) {
-  $(id).classList.add('hidden');
-}
+function openModal(id) { $(id).classList.remove('hidden'); }
+function closeModal(id) { $(id).classList.add('hidden'); }
 document.querySelectorAll('[data-close]').forEach((button) => {
   button.addEventListener('click', () => closeModal(button.dataset.close));
 });
@@ -423,216 +466,197 @@ document.querySelectorAll('.modal').forEach((modal) => {
 });
 
 function statusClass(service) {
-  if (!service.running) return 'stopped';
+  if (!service || !service.running) return service ? 'stopped' : '';
   if (service.healthy === false) return 'unhealthy';
   return 'running';
 }
 function statusText(service) {
+  if (!service) return ['—', ''];
   if (!service.running) return ['已停止', 'bad'];
   if (service.healthy === false) return ['异常', 'warn'];
   if (service.healthy === null || service.healthy === undefined) return ['运行中', 'ok'];
   return ['正常', 'ok'];
 }
+function serviceByName(name) {
+  return state.services.find((item) => item.name === name) || null;
+}
 
-function render() {
-  const grid = $('services');
-  grid.replaceChildren();
-  const list = [...state.services].sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  $('service-count').textContent = String(list.length);
-  $('empty').classList.toggle('hidden', list.length > 0);
+function renderServiceList() {
+  const list = $('service-list');
+  list.replaceChildren();
+  const services = [...state.services].sort((a, b) =>
+    String(a.name).localeCompare(String(b.name)),
+  );
+  $('service-count').textContent = String(services.length);
+  $('empty').classList.toggle('hidden', services.length > 0);
 
-  for (const service of list) {
-    const card = document.createElement('article');
-    card.className = 'card';
-    card.dataset.name = service.name;
+  for (const service of services) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `service-item${service.name === state.selected ? ' active' : ''}`;
+    button.dataset.name = service.name;
+    button.setAttribute('aria-pressed', service.name === state.selected ? 'true' : 'false');
 
-    const head = document.createElement('div');
-    head.className = 'card-head';
     const dot = document.createElement('span');
     dot.className = `status-dot ${statusClass(service)}`;
-    head.appendChild(dot);
+    button.appendChild(dot);
 
-    const title = document.createElement('div');
-    title.className = 'card-title';
-    const h2 = document.createElement('h2');
-    h2.textContent = service.display_name || service.name;
-    const sub = document.createElement('p');
-    sub.textContent = `${service.name} · ${service.kind || 'unknown'}`;
-    title.append(h2, sub);
-    head.appendChild(title);
+    const main = document.createElement('span');
+    main.className = 'service-item-main';
+    const name = document.createElement('span');
+    name.className = 'service-item-name';
+    name.textContent = service.display_name || service.name;
+    const meta = document.createElement('span');
+    meta.className = 'service-item-meta';
+    meta.textContent = [
+      service.name,
+      service.port ? '端口 ' + service.port : '',
+      !service.running ? '已停止' : (service.healthy === false ? '异常' : '运行中'),
+    ].filter(Boolean).join(' · ');
+    main.append(name, meta);
+    button.appendChild(main);
 
-    const [text, tone] = statusText(service);
-    const badge = document.createElement('span');
-    badge.className = `badge ${tone}`;
-    badge.textContent = text;
-    head.appendChild(badge);
-    card.appendChild(head);
+    const [text] = statusText(service);
+    const stateText = document.createElement('span');
+    stateText.className = 'service-item-state';
+    stateText.textContent = text;
+    button.appendChild(stateText);
 
-    const meta = document.createElement('div');
-    meta.className = 'meta';
-    const parts = [];
-    if (service.port) parts.push(`端口 ${service.port}`);
-    if (service.running && service.pid) parts.push(`PID ${service.pid}`);
-    if (service.url) {
-      const link = document.createElement('a');
-      link.href = service.url;
-      link.target = '_blank';
-      link.rel = 'noreferrer';
-      link.textContent = service.url;
-      meta.appendChild(link);
-    }
-    for (const textItem of parts) {
-      const span = document.createElement('span');
-      span.textContent = textItem;
-      meta.appendChild(span);
-    }
-    if (meta.childNodes.length) card.appendChild(meta);
-
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    const make = (label, action, options = {}) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = `btn small${options.danger ? ' danger' : ''}`;
-      button.textContent = label;
-      button.dataset.action = action;
-      button.disabled = Boolean(options.disabled);
-      actions.appendChild(button);
-    };
-    make('启动', 'start', { disabled: service.running });
-    make('停止', 'stop', { disabled: !service.running });
-    make('重启', 'restart');
-    make('日志', 'logs');
-    make('编辑', 'edit');
-    make('删除', 'delete', { danger: true });
-    card.appendChild(actions);
-
-    grid.appendChild(card);
+    button.addEventListener('click', () => void selectService(service.name));
+    list.appendChild(button);
   }
 }
 
-async function load() {
-  if (state.loading) return;
-  state.loading = true;
-  try {
-    const [services, programs] = await Promise.all([
-      api('/services'),
-      api('/programs'),
-    ]);
-    state.services = services.services || [];
-    state.programs = new Map((programs.programs || []).map((item) => [item.name, item]));
-    $('page-error').classList.add('hidden');
-    populateLiveFilter(state.services);
-    render();
-  } catch (error) {
-    const node = $('page-error');
-    node.textContent = `监管 API 请求失败：${error.message}`;
-    node.classList.remove('hidden');
-  } finally {
-    state.loading = false;
-  }
-}
+function updateLogHeader() {
+  const service = serviceByName(state.selected);
+  const actions = $('log-actions');
+  const badge = $('log-badge');
+  const dot = $('log-dot');
 
-async function act(name, action) {
-  if (action === 'delete') {
-    if (!confirm(`删除服务「${name}」？只会移除配置，不会删除项目文件。`)) return;
-    try {
-      await api(`/programs/${encodeURIComponent(name)}`, { method: 'DELETE' });
-      toast(`已删除 ${name}`);
-      await load();
-    } catch (error) {
-      toast(`删除失败：${error.message}`, true);
-    }
+  if (!service) {
+    $('log-name').textContent = '选择服务';
+    $('log-meta').textContent = '左侧选择服务查看实时日志';
+    actions.classList.add('hidden');
+    badge.classList.add('hidden');
+    dot.className = 'status-dot';
     return;
   }
-  if (action === 'logs') {
-    void focusLive(name);
-    return;
-  }
-  if (action === 'edit') {
-    openEdit(name);
-    return;
-  }
-  const labels = { start: '启动', stop: '停止', restart: '重启' };
-  try {
-    const result = await api(`/services/${encodeURIComponent(name)}/action`, {
-      method: 'POST',
-      body: JSON.stringify({ action }),
-    });
-    toast(`${labels[action] || action}${result.ok ? '成功' : '未执行'}：${name}`, !result.ok);
-    await load();
-  } catch (error) {
-    toast(`${labels[action] || action}失败：${error.message}`, true);
-  }
+
+  $('log-name').textContent = service.display_name || service.name;
+  $('log-meta').textContent = [
+    service.name,
+    service.kind,
+    service.port ? '端口 ' + service.port : '',
+    service.url || '',
+  ].filter(Boolean).join(' · ');
+  dot.className = `status-dot ${statusClass(service)}`;
+  const [text, tone] = statusText(service);
+  badge.className = `badge ${tone}`;
+  badge.textContent = text;
+  badge.classList.remove('hidden');
+  actions.classList.remove('hidden');
+
+  const start = actions.querySelector('[data-log-action="start"]');
+  const stop = actions.querySelector('[data-log-action="stop"]');
+  if (start) start.disabled = Boolean(service.running);
+  if (stop) stop.disabled = !service.running;
 }
 
-$('services').addEventListener('click', (event) => {
-  const button = event.target.closest('button[data-action]');
-  if (!button) return;
-  const card = button.closest('.card');
-  if (!card) return;
-  void act(card.dataset.name, button.dataset.action);
-});
+function setLiveConn(ok) {
+  const node = $('live-conn');
+  node.className = `live-conn ${ok ? 'online' : 'offline'}`;
+  node.textContent = ok ? '实时连接' : '重连中…';
+}
 
-// ---------- live stream ----------
-function nowTime(ts) {
-  try {
-    return new Date(ts || Date.now()).toLocaleTimeString('zh-CN', { hour12: false });
-  } catch (_) {
-    return '';
-  }
-}
-function liveScroll() {
-  const pre = $('live-log');
-  if (pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60) {
-    pre.scrollTop = pre.scrollHeight;
-  }
-}
-function appendLiveLine(text, service, ts) {
-  const pre = $('live-log');
-  const hint = pre.querySelector('.live-empty');
-  if (hint) hint.remove();
-  const line = document.createElement('span');
-  line.className = 'line';
-  const meta = document.createElement('span');
-  meta.style.color = 'var(--muted)';
-  meta.textContent = `[${nowTime(ts)}] `;
-  line.appendChild(meta);
-  if (service) {
-    const svc = document.createElement('span');
-    svc.className = 'svc';
-    svc.textContent = `[${service}] `;
-    line.appendChild(svc);
-  }
-  line.appendChild(document.createTextNode(text));
-  pre.appendChild(line);
-  while (pre.childElementCount > 600) pre.firstElementChild.remove();
-  liveScroll();
-}
-function showLiveHint(text) {
-  const pre = $('live-log');
-  pre.replaceChildren();
-  const hint = document.createElement('div');
-  hint.className = 'live-empty';
-  hint.textContent = text;
-  pre.appendChild(hint);
-}
 function scheduleLoad() {
   clearTimeout(live.loadTimer);
   live.loadTimer = setTimeout(() => void load(), 250);
 }
+
+function showLogHint(text) {
+  const consoleNode = $('log-console');
+  consoleNode.replaceChildren();
+  const hint = document.createElement('span');
+  hint.className = 'console-empty';
+  hint.textContent = text;
+  consoleNode.appendChild(hint);
+  state.logCount = 0;
+  updateLogStats();
+}
+function updateLogStats() {
+  const service = serviceByName(state.selected);
+  $('log-stats').textContent = service
+    ? `${state.logCount} 行${live.paused ? ' · 已暂停' : ' · 实时'}`
+    : '';
+}
+function scrollLog(force = false) {
+  const node = $('log-console');
+  if (force || node.scrollHeight - node.scrollTop - node.clientHeight < 80) {
+    node.scrollTop = node.scrollHeight;
+  }
+}
+function cleanLogText(value) {
+  return String(value || '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .replace(/\r/g, '');
+}
+function appendLogLine(text, ts) {
+  const consoleNode = $('log-console');
+  const hint = consoleNode.querySelector('.console-empty');
+  if (hint) hint.remove();
+  const clean = cleanLogText(text);
+  const line = document.createElement('span');
+  line.className = 'line';
+  if (/error|traceback|exception|failed/i.test(clean)) line.classList.add('error');
+  const meta = document.createElement('span');
+  meta.className = 'ts';
+  let timeText = '';
+  try {
+    timeText = new Date(ts || Date.now()).toLocaleTimeString('zh-CN', { hour12: false });
+  } catch (_) { /* ignore */ }
+  meta.textContent = timeText ? `[${timeText}] ` : '';
+  line.appendChild(meta);
+  line.appendChild(document.createTextNode(clean));
+  consoleNode.appendChild(line);
+  while (consoleNode.childElementCount > 1200) consoleNode.firstElementChild.remove();
+  state.logCount += 1;
+  updateLogStats();
+  scrollLog();
+}
+
+async function selectService(name) {
+  if (!name) return;
+  state.selected = name;
+  state.logsFor = name;
+  state.logEpoch += 1;
+  const epoch = state.logEpoch;
+  renderServiceList();
+  updateLogHeader();
+  showLogHint('加载最近日志…');
+  try {
+    const data = await api(`/services/${encodeURIComponent(name)}/logs?lines=500`);
+    if (epoch !== state.logEpoch || state.selected !== name) return;
+    const lines = data.lines || [];
+    $('log-console').replaceChildren();
+    state.logCount = 0;
+    for (const line of lines) appendLogLine(line, null);
+    scrollLog(true);
+    if (!lines.length) showLogHint('（暂无日志，等待实时输出…）');
+    updateLogStats();
+  } catch (error) {
+    if (epoch === state.logEpoch) showLogHint(`读取日志失败：${error.message}`);
+  }
+}
+
 function connectLive() {
   if (live.source) return;
-  const source = new EventSource(`/api/supervisor/events/stream?token=${encodeURIComponent(TOKEN)}`);
+  const source = new EventSource(
+    `/api/supervisor/events/stream?token=${encodeURIComponent(TOKEN)}`,
+  );
   live.source = source;
-  source.onopen = () => {
-    $('live-conn').className = 'live-conn online';
-    $('live-conn').textContent = '实时连接';
-  };
-  source.onerror = () => {
-    $('live-conn').className = 'live-conn offline';
-    $('live-conn').textContent = '重连中…';
-  };
+  source.onopen = () => setLiveConn(true);
+  source.onerror = () => setLiveConn(false);
   source.onmessage = (event) => {
     let item;
     try {
@@ -645,69 +669,100 @@ function connectLive() {
       return;
     }
     if (item.type !== 'log' || live.paused) return;
-    if (live.filter && item.name !== live.filter) return;
-    appendLiveLine(item.line || '', live.filter ? '' : item.name, item.ts);
+    if (!state.selected || item.name !== state.selected) return;
+    appendLogLine(item.line || '', item.ts);
   };
 }
-function populateLiveFilter(services) {
-  const select = $('live-filter');
-  const names = services.map((item) => item.name).sort();
-  const signature = names.join('\u0000');
-  if (select.dataset.signature === signature) {
-    live.filter = select.value;
+
+async function load() {
+  const requestId = ++state.loadSeq;
+  try {
+    const [services, programs] = await Promise.all([
+      api('/services'),
+      api('/programs'),
+    ]);
+    if (requestId !== state.loadSeq) return;
+    state.services = services.services || [];
+    state.programs = new Map((programs.programs || []).map((item) => [item.name, item]));
+    $('page-error').classList.add('hidden');
+
+    const names = new Set(state.services.map((item) => item.name));
+    if (!state.selected || !names.has(state.selected)) {
+      const ordered = [...state.services].sort((a, b) =>
+        String(a.name).localeCompare(String(b.name)),
+      );
+      const preferred = ordered.find((item) => item.running) || ordered[0];
+      state.selected = preferred ? preferred.name : null;
+      state.logsFor = null;
+    }
+    renderServiceList();
+    updateLogHeader();
+
+    if (!state.selected) {
+      state.logsFor = null;
+      showLogHint('选择左侧服务查看实时日志');
+    } else if (state.logsFor !== state.selected) {
+      void selectService(state.selected);
+    }
+  } catch (error) {
+    if (requestId !== state.loadSeq) return;
+    const node = $('page-error');
+    node.textContent = `监管 API 请求失败：${error.message}`;
+    node.classList.remove('hidden');
+  }
+}
+
+async function act(name, action, button = null) {
+  if (!name) return;
+  if (action === 'edit') {
+    openEdit(name);
     return;
   }
-  select.dataset.signature = signature;
-  const current = select.value;
-  select.replaceChildren();
-  const all = document.createElement('option');
-  all.value = '';
-  all.textContent = '全部服务';
-  select.appendChild(all);
-  for (const name of names) {
-    const option = document.createElement('option');
-    option.value = name;
-    option.textContent = name;
-    select.appendChild(option);
-  }
-  select.value = names.includes(current) ? current : '';
-  live.filter = select.value;
-}
-async function focusLive(name) {
-  live.filter = name || '';
-  $('live-filter').value = live.filter;
-  if (!name) {
-    showLiveHint('实时日志会在这里滚动');
-  } else {
-    showLiveHint('加载最近日志…');
+  if (action === 'delete') {
+    if (!confirm(`删除服务「${name}」？只会移除配置，不会删除项目文件。`)) return;
     try {
-      const data = await api(`/services/${encodeURIComponent(name)}/logs?lines=200`);
-      $('live-log').replaceChildren();
-      const lines = data.lines || [];
-      if (!lines.length) showLiveHint('（暂无日志）');
-      for (const line of lines) appendLiveLine(line, '', Date.now());
-      $('live-log').scrollTop = $('live-log').scrollHeight;
+      await api(`/programs/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      toast(`已删除 ${name}`);
+      state.selected = null;
+      state.logsFor = null;
+      state.logEpoch += 1;
+      await load();
     } catch (error) {
-      showLiveHint(`读取日志失败：${error.message}`);
+      toast(`删除失败：${error.message}`, true);
     }
+    return;
   }
-  const panel = document.querySelector('.live-panel');
-  if (panel && window.matchMedia('(max-width: 1100px)').matches) {
-    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  const labels = { start: '启动', stop: '停止', restart: '重启' };
+  if (button) button.disabled = true;
+  try {
+    const result = await api(`/services/${encodeURIComponent(name)}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    });
+    toast(`${labels[action] || action}${result.ok ? '成功' : '未执行'}：${name}`, !result.ok);
+    await load();
+  } catch (error) {
+    toast(`${labels[action] || action}失败：${error.message}`, true);
+  } finally {
+    if (button) button.disabled = false;
   }
 }
-$('live-filter').addEventListener('change', (event) => {
-  live.filter = event.target.value;
-  if (live.filter) void focusLive(live.filter);
-  else showLiveHint('实时日志会在这里滚动');
+
+$('log-actions').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-log-action]');
+  if (!button || !state.selected) return;
+  void act(state.selected, button.dataset.logAction, button);
 });
+
 $('live-pause').addEventListener('click', () => {
   live.paused = !live.paused;
   $('live-pause').textContent = live.paused ? '继续' : '暂停';
-  toast(live.paused ? '实时流已暂停' : '实时流已继续');
+  updateLogStats();
+  toast(live.paused ? '实时日志已暂停' : '实时日志已继续');
 });
 $('live-clear').addEventListener('click', () => {
-  showLiveHint('实时日志会在这里滚动');
+  showLogHint(state.selected ? '等待实时输出…' : '选择左侧服务查看实时日志');
 });
 
 // ---------- edit ----------
@@ -734,8 +789,7 @@ function openEdit(name = null) {
   $('f-cwd').value = program.cwd || '';
   $('f-port').value = program.port || '';
   $('f-url').value = program.url || '';
-  const mode = program.command && !program.path ? 'command' : 'path';
-  setMode(mode);
+  setMode(program.command && !program.path ? 'command' : 'path');
   const health = program.health || {};
   $('f-health-type').value = health.type || 'tcp';
   $('f-health-path').value = health.path || '/';
@@ -743,7 +797,6 @@ function openEdit(name = null) {
   $('f-env').value = program.env && Object.keys(program.env).length
     ? JSON.stringify(program.env, null, 2)
     : '';
-  setMode(mode);
   openModal('edit-modal');
 }
 
@@ -822,7 +875,11 @@ async function saveEdit() {
       toast(`已添加 ${name}`);
     }
     closeModal('edit-modal');
+    state.selected = name;
+    state.logsFor = null;
+    state.logEpoch += 1;
     await load();
+    await selectService(name);
   } catch (error) {
     showEditError(error.message);
   } finally {
@@ -879,19 +936,12 @@ $('test-email').addEventListener('click', async () => {
 });
 
 // ---------- boot ----------
-function updateLinks() {
-  const host = location.hostname || '127.0.0.1';
-  $('files-link').href = `http://${host}:8800/files/`;
-  $('chat-link').href = `http://${host}:8800/chat/`;
-}
 $('refresh').addEventListener('click', () => void load());
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) void load();
 });
 
-updateLinks();
 setMode('path');
-showLiveHint('实时日志会在这里滚动');
 connectLive();
 void load();
 void loadEmail();

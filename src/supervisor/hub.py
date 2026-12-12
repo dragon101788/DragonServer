@@ -1,8 +1,12 @@
 """监管事件总线：把 ProcessManager 的状态/日志推给 SSE 客户端。"""
 
 import asyncio
+import re
 import threading
 import time
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 class SupervisorEventHub:
@@ -64,9 +68,11 @@ class SupervisorEventHub:
         })
 
     def _on_log(self, name, line):
+        clean = ANSI_RE.sub("", str(line))
+        clean = CONTROL_RE.sub("", clean).replace("\r", "")[:2000]
         self._call_in_loop({
             "type": "log",
             "ts": int(time.time() * 1000),
             "name": str(name),
-            "line": str(line)[:2000],
+            "line": clean,
         })

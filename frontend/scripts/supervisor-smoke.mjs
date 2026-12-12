@@ -16,7 +16,7 @@ const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
 })
-const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+const page = await browser.newPage({ viewport: { width: 1360, height: 900 } })
 const errors = []
 page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
 page.on('console', (msg) => {
@@ -44,9 +44,9 @@ async function cleanup() {
 
 try {
   await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' })
-  await page.waitForSelector('.card', { timeout: 15000 })
-  const cards = await page.locator('.card').count()
-  check('状态页加载', cards >= 2, `${cards} 个服务卡片`)
+  await page.waitForSelector('.service-item', { timeout: 15000 })
+  const count = await page.locator('.service-item').count()
+  check('状态页加载', count >= 2, `${count} 个服务`)
   check('Token 已注入', (await page.content()).includes('const TOKEN = "'), '监管 API 可用')
 
   const emailText = await page.locator('#email-chip').innerText()
@@ -55,22 +55,22 @@ try {
   await page.waitForSelector('#live-conn.online', { timeout: 15000 })
   check('实时流连接', true)
 
-  await page.locator('#services .card[data-name="DragonServer8800"] button[data-action="logs"]').click()
+  await page.locator('.service-item[data-name="DragonServer8800"]').click()
   await page.waitForFunction(
-    () => document.querySelector('#live-filter')?.value === 'DragonServer8800',
+    () => (document.querySelector('#log-meta')?.textContent || '').includes('DragonServer8800'),
     null,
     { timeout: 5000 },
   )
   await page.waitForFunction(
     () => {
-      const el = document.querySelector('#live-log')
-      return el && !el.querySelector('.live-empty') && el.innerText.trim().length > 0
+      const el = document.querySelector('#log-console')
+      return el && !el.querySelector('.console-empty') && el.innerText.trim().length > 0
     },
     null,
     { timeout: 10000 },
   )
-  const liveText = await page.locator('#live-log').innerText()
-  check('实时日志面板', liveText.length > 0, `${liveText.slice(0, 60)}`)
+  const logText = await page.locator('#log-console').innerText()
+  check('选中服务切换日志', logText.length > 0, `${logText.slice(0, 60)}`)
 
   // 添加临时服务
   await page.locator('#add-service').click()
@@ -81,35 +81,34 @@ try {
   await page.locator('#f-command').fill('ping -n 120 127.0.0.1')
   await page.locator('#f-health-type').selectOption('none')
   await page.locator('#edit-save').click()
-  const card = page.locator('#services .card[data-name="StatusSmoke"]')
-  await card.waitFor({ timeout: 10000 })
-  check('添加服务', true)
-
-  await card.locator('button[data-action="start"]').click()
+  const item = page.locator('.service-item[data-name="StatusSmoke"]')
+  await item.waitFor({ timeout: 10000 })
   await page.waitForFunction(
-    () => {
-      const el = document.querySelector('#services .card[data-name="StatusSmoke"] .badge')
-      return el && /正常|运行中/.test(el.textContent || '')
-    },
+    () => document.querySelector('.service-item[data-name="StatusSmoke"]')?.classList.contains('active'),
+    null,
+    { timeout: 10000 },
+  )
+  check('添加服务并选中', true)
+
+  await page.locator('#log-actions button[data-log-action="start"]').click()
+  await page.waitForFunction(
+    () => /正常|运行中/.test(document.querySelector('#log-badge')?.textContent || ''),
     null,
     { timeout: 20000 },
   )
   check('启动服务', true)
 
-  await card.locator('button[data-action="stop"]').click()
+  await page.locator('#log-actions button[data-log-action="stop"]').click()
   await page.waitForFunction(
-    () => {
-      const el = document.querySelector('#services .card[data-name="StatusSmoke"] .badge')
-      return el && el.textContent === '已停止'
-    },
+    () => document.querySelector('#log-badge')?.textContent === '已停止',
     null,
     { timeout: 20000 },
   )
   check('停止服务', true)
 
-  await card.locator('button[data-action="delete"]').click()
+  await page.locator('#log-actions button[data-log-action="delete"]').click()
   await page.waitForFunction(
-    () => !document.querySelector('#services .card[data-name="StatusSmoke"]'),
+    () => !document.querySelector('.service-item[data-name="StatusSmoke"]'),
     null,
     { timeout: 10000 },
   )

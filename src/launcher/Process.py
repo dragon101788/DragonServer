@@ -23,6 +23,18 @@ import Resource
 from src.config import PythonConfig
 
 
+def _decode_output(data):
+    """子进程输出统一转文本：优先 UTF-8，回退 GBK，最后 latin-1。"""
+    if isinstance(data, str):
+        return data
+    for encoding in ("utf-8", "gbk", "latin-1"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def _rewrite_port_tokens(tokens, new_port):
     """把 --port N / --port=N / -pN 里的端口替换成 new_port。"""
     result = [str(token) for token in tokens]
@@ -340,9 +352,6 @@ class ProcessManager:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
-                errors="replace",
-                bufsize=1,
                 creationflags=creationflags,
             )
             self.child_processes[name] = popen
@@ -373,10 +382,10 @@ class ProcessManager:
         buffer = self.log_buffers.setdefault(name, collections.deque(maxlen=2000))
         try:
             with open(log_path, "a", encoding="utf-8", errors="replace") as fh:
-                for line in iter(popen.stdout.readline, ""):
-                    if not line:
+                for raw in iter(popen.stdout.readline, b""):
+                    if not raw:
                         break
-                    line = line.rstrip("\r\n")
+                    line = _decode_output(raw).rstrip("\r\n")
                     buffer.append(line)
                     fh.write(line + "\n")
                     fh.flush()
