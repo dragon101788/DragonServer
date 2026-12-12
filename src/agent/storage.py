@@ -388,6 +388,28 @@ class AgentStorage:
             self._conn.execute("DELETE FROM conversations WHERE id=?", (conversation_id,))
             self._conn.commit()
 
+    def count_messages(self, conversation_id):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS n FROM messages WHERE conversation_id=?",
+                (conversation_id,),
+            ).fetchone()
+        return int(row["n"] or 0) if row else 0
+
+    def prune_empty_conversations(self, retention_hours=24):
+        """删除长期没有任何消息的会话（新建后从未发送过消息的草稿）。"""
+        cutoff = now_ms() - int(max(0.0, float(retention_hours)) * 3600 * 1000)
+        with self._lock:
+            ids = [row["id"] for row in self._conn.execute(
+                "SELECT c.id FROM conversations c WHERE c.updated_at < ? "
+                "AND NOT EXISTS (SELECT 1 FROM messages m "
+                "WHERE m.conversation_id = c.id)",
+                (cutoff,),
+            )]
+        for conversation_id in ids:
+            self.delete_conversation(conversation_id)
+        return ids
+
     # ---------- messages ----------
     def _next_seq(self, conversation_id):
         row = self._conn.execute(

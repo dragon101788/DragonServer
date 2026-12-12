@@ -871,13 +871,13 @@ export default function ChatApp({
     setSending(true)
     try {
       let conversationId = currentIdRef.current
+      let created: Conversation | null = null
       if (!conversationId) {
-        const created = await agentApi.createConversation(contextTitle(contextPath), contextPath)
+        created = await agentApi.createConversation(contextTitle(contextPath), contextPath)
         conversationId = created.id
         currentIdRef.current = created.id
         setCurrentId(created.id)
         setCurrentConv(created)
-        upsertConversation(created)
         syncHash(created.id, contextPath)
         subscribeConversation(created.id)
       }
@@ -891,6 +891,15 @@ export default function ChatApp({
         })),
       })
       if (!ok) throw new Error('WebSocket 未连接')
+      // 发出第一条消息后会话才算有效（空会话不显示在列表里），这里立即补进列表。
+      const known =
+        created || conversationsRef.current.find((item) => item.id === conversationId)
+      if (known) {
+        upsertConversation({
+          ...known,
+          message_count: Math.max(1, Number(known.message_count) || 0),
+        })
+      }
       setDraft('')
       setAttachments([])
       setAutoScroll(true)
@@ -1113,6 +1122,12 @@ export default function ChatApp({
 
   const deleteConversation = useCallback(
     async (conversation: Conversation) => {
+      // 运行中的回合删除会丢失结果；服务端也会拒绝，这里提前提示。
+      const state = activity[conversation.id]
+      if (state?.running || conversation.running) {
+        message.warning('对话正在运行，结束后才能删除')
+        return
+      }
       try {
         await agentApi.remove(conversation.id)
         setConversations((previous) =>
@@ -1124,7 +1139,7 @@ export default function ChatApp({
         message.error(`删除失败：${errorText(reason)}`)
       }
     },
-    [message, resetConversationState],
+    [activity, message, resetConversationState],
   )
 
   const statusText = STATUS_TEXT[status] || status

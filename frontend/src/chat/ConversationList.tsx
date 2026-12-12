@@ -37,10 +37,12 @@ export default function ConversationList({
   const [search, setSearch] = useState('')
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase()
-    if (!keyword) return conversations
-    return conversations.filter((item) =>
-      String(item.title || '').toLowerCase().includes(keyword),
-    )
+    return conversations.filter((item) => {
+      // 还没发过消息的会话（新建后未发送的草稿）不进入列表。
+      if (item.message_count === 0) return false
+      if (!keyword) return true
+      return String(item.title || '').toLowerCase().includes(keyword)
+    })
   }, [conversations, search])
 
   return (
@@ -65,7 +67,8 @@ export default function ConversationList({
         ) : (
           filtered.map((conversation) => {
             const state = activity[conversation.id]
-            const running = Boolean(state?.running)
+            // 服务端 running 和实时活动状态任一为真都视为运行中，避免列表刷新滞后。
+            const running = Boolean(state?.running || conversation.running)
             return (
             <div
               key={conversation.id}
@@ -114,10 +117,12 @@ export default function ConversationList({
                 <button
                   type="button"
                   className="dragon-chat-conv-action danger"
-                  aria-label="删除"
-                  title="删除"
+                  aria-label={running ? '运行中的对话不能删除' : '删除'}
+                  title={running ? '对话正在运行，结束后才能删除' : '删除'}
+                  disabled={running}
                   onClick={(event) => {
                     event.stopPropagation()
+                    if (running) return
                     onDelete(conversation)
                   }}
                 >

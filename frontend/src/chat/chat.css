@@ -281,6 +281,16 @@
   color: #f87171;
 }
 
+.dragon-chat-conv-action:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.dragon-chat-conv-action:disabled:hover {
+  background: transparent;
+  color: #94a3b8;
+}
+
 .dragon-chat-sidebar-footer {
   border-top: 1px solid rgba(148, 163, 184, 0.14);
   padding: 10px 12px calc(12px + env(safe-area-inset-bottom));

@@ -77,6 +77,10 @@ class AgentService:
             self.process_manager.register_notify(self._on_service_status)
             self.process_manager.register_log_callback(self._on_service_log)
             self._callbacks_registered = True
+        try:
+            self._prune_empty_conversations()
+        except Exception as exc:
+            print(f"[agent] 清理空会话失败: {exc}")
         self._reaper = asyncio.create_task(self._reap_sessions())
         self.started = True
 
@@ -207,6 +211,32 @@ class AgentService:
         except OSError:
             pass
         return result
+
+    def _prune_empty_conversations(self, retention_hours=24):
+        """启动时清理长期没有任何消息的会话，避免列表被空草稿占满。"""
+        storages = [self.storage]
+        account_dir = os.path.join(self.config.project_root, "account")
+        try:
+            names = os.listdir(account_dir)
+        except OSError:
+            names = []
+        for name in names:
+            try:
+                path = self.config.user_db_path(name)
+            except Exception:
+                continue
+            if not os.path.isfile(path):
+                continue
+            try:
+                storages.append(self.storage_for(name))
+            except Exception:
+                continue
+        for storage in storages:
+            try:
+                for conversation_id in storage.prune_empty_conversations(retention_hours):
+                    self._conversation_users.pop(conversation_id, None)
+            except Exception:
+                continue
 
     def storage_for(self, username):
         name = str(username)
@@ -365,13 +395,20 @@ class AgentService:
             model=None, permission_mode="standard",
         )
         self._conversation_users[conv["id"]] = username
+        self._decorate_conversation(conv, storage)
         return conv
 
-    def _decorate_conversation(self, conv):
-        """给会话补上运行状态，供前端会话列表显示进行中的圈圈。"""
+    def _decorate_conversation(self, conv, storage=None):
+        """给会话补上运行状态和消息数，供前端会话列表显示与过滤。"""
         if not conv:
             return conv
         conversation_id = conv.get("id")
+        if storage is None:
+            storage = self.storage_for_conversation(conversation_id)
+        try:
+            conv["message_count"] = storage.count_messages(conversation_id)
+        except Exception:
+            pass
         task = self.active_turns.get(conversation_id)
         running = bool(task is not None and not task.done())
         conv["running"] = running
@@ -379,7 +416,6 @@ class AgentService:
             conv["waiting_approval"] = False
             return conv
         try:
-            storage = self.storage_for_conversation(conversation_id)
             conv["waiting_approval"] = bool(
                 storage.get_pending_approvals(conversation_id)
             )
@@ -388,9 +424,10 @@ class AgentService:
         return conv
 
     def list_conversations(self, username):
-        items = self.storage_for(username).list_conversations(username)
+        storage = self.storage_for(username)
+        items = storage.list_conversations(username)
         for item in items:
-            self._decorate_conversation(item)
+            self._decorate_conversation(item, storage)
         return items
 
     def get_history(self, username, conversation_id):
@@ -398,7 +435,7 @@ class AgentService:
         conv = storage.get_conversation(conversation_id, username)
         if conv is None:
             raise ValueError("会话不存在")
-        self._decorate_conversation(conv)
+        self._decorate_conversation(conv, storage)
         return {
             "conversation": conv,
             "messages": storage.get_messages(conversation_id),
@@ -456,6 +493,7 @@ class AgentService:
             # 权限模式由审批回调每次从 DB 读取，可立即生效；
             # 模型/推理深度需要重建 SDK client，当前回合结束后再应用。
             await session.refresh_from_conversation(conv, defer=active)
+        self._decorate_conversation(conv, storage)
         self.broker.publish(conversation_id, events.EV_CONVERSATION_UPDATED, conv)
         return conv
 
@@ -479,7 +517,8 @@ class AgentService:
             raise ValueError("会话不存在")
         title = (title or "").strip()[:120] or "新对话"
         storage.update_conversation(conversation_id, title=title)
-        return storage.get_conversation(conversation_id)
+        updated = storage.get_conversation(conversation_id)
+        return self._decorate_conversation(updated, storage)
 
     def delete_conversation(self, username, conversation_id):
         storage = self.storage_for(username)
@@ -487,8 +526,9 @@ class AgentService:
         if conv is None:
             raise ValueError("会话不存在")
         task = self.active_turns.get(conversation_id)
-        if task and not task.done():
-            task.cancel()
+        # 运行中的会话允许继续执行；删除会中断回合并丢失结果，先让用户等它结束或手动停止。
+        if task is not None and not task.done():
+            raise RuntimeError("会话正在运行，结束后才能删除")
         session = self.sessions.pop(conversation_id, None)
         if session is not None:
             asyncio.create_task(session.close())
@@ -545,7 +585,9 @@ class AgentService:
             self.broker.publish(
                 conversation_id,
                 events.EV_CONVERSATION_UPDATED,
-                storage.get_conversation(conversation_id),
+                self._decorate_conversation(
+                    storage.get_conversation(conversation_id), storage
+                ),
             )
         self.broker.publish(conversation_id, events.EV_TURN_STARTED, {
             "turn_id": turn_id, "message_id": message["id"],
@@ -698,7 +740,9 @@ class AgentService:
             pass
         self.context_usage_cache.pop(conversation_id, None)
 
-        updated = storage.get_conversation(conversation_id)
+        updated = self._decorate_conversation(
+            storage.get_conversation(conversation_id), storage
+        )
         self.broker.publish(conversation_id, events.EV_CONVERSATION_UPDATED, updated)
         self.broker.publish(conversation_id, events.EV_STATUS, {"status": "idle"})
         storage.audit(

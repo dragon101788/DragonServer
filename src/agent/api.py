@@ -159,6 +159,8 @@ def create_agent_router(service):
             service.delete_conversation(username, conversation_id)
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
+        except RuntimeError as e:
+            raise HTTPException(status_code=409, detail=str(e))
         service.broker.publish_user(username, events.EV_CONVERSATION_DELETED,
                                    {"conversation_id": conversation_id})
         return {"ok": True}
@@ -603,7 +605,7 @@ async def _dispatch(service, conn, tag, body):
     if tag == events.CMD_DELETE:
         try:
             service.delete_conversation(username, body.get("conversation_id"))
-        except ValueError as e:
+        except (ValueError, RuntimeError) as e:
             _push(conn, events.EV_ERROR, {"code": "DELETE_FAILED", "message": str(e)})
             return
         service.broker.publish_user(username, events.EV_CONVERSATION_DELETED,

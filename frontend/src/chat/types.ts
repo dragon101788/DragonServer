@@ -15,6 +15,8 @@ export interface Conversation {
   permission_mode?: string | null
   total_cost_usd?: number | null
   last_error?: string | null
+  /** 服务端补充：该会话的消息条数；为 0 说明还没发过消息，不进入列表。 */
+  message_count?: number
   /** 服务端补充：该会话是否有正在执行的回合。 */
   running?: boolean
   /** 服务端补充：该会话是否有等待用户确认的审批。 */
