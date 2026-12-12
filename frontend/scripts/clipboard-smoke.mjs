@@ -102,11 +102,13 @@ async function goTo(...parts) {
 }
 
 async function checkRow(name) {
-  await page
-    .locator('.dragon-list-row', { hasText: name })
-    .first()
-    .locator('.ant-checkbox-input')
-    .check({ force: true })
+  const row = page.locator('.dragon-list-row', { hasText: name }).first()
+  // 列表复选框只在多选模式出现；进入目录后 goTo 会退出多选模式。
+  if ((await page.locator('.dragon-list-row .ant-checkbox-input').count()) === 0) {
+    await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).click()
+    await row.locator('.ant-checkbox-input').waitFor({ state: 'visible' })
+  }
+  await row.locator('.ant-checkbox-input').check({ force: true })
 }
 
 await page.goto(`${base}/files/?token=${encodeURIComponent(token)}#/${hashOf(demo, 'src')}`, {
@@ -169,7 +171,7 @@ try {
 
   // 7. 顶部菜单出现粘贴项
   await goTo(demo, 'dest')
-  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await page.locator('.dragon-pathbar').getByRole('button', { name: '更多', exact: true }).click()
   await page.waitForTimeout(300)
   const menuText = await page.locator('.ant-dropdown:visible').innerText()
   check('更多菜单包含粘贴', menuText.includes('粘贴'), menuText.replace(/\s+/g, ' ').slice(0, 60))

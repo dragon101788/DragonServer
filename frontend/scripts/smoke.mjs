@@ -299,6 +299,7 @@ try {
   // 多选批量删除
   await createFolder(batchA)
   await createFolder(batchB)
+  await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).click()
   await tableRow(batchA).getByRole('checkbox').check({ force: true })
   await tableRow(batchB).getByRole('checkbox').check({ force: true })
   await page.locator('.dragon-selection-bar').getByRole('button', { name: /删\s*除/ }).click()

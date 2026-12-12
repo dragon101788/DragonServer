@@ -66,6 +66,25 @@ def _within(base, candidate):
     return candidate == base or candidate.startswith(prefix)
 
 
+def _path_within(src_path, dest_path):
+    """目标是否等于源目录或位于其内部（同时检查 junction/symlink 实体路径）。"""
+    if _within(src_path, dest_path):
+        return True
+    try:
+        return _within(os.path.realpath(src_path), os.path.realpath(dest_path))
+    except OSError:
+        return False
+
+
+def _is_mount_root(request, webpath):
+    """webpath 是否正好是 virtual_paths 里的磁盘映射根（如 D:/ 映射的“常规数据”）。
+
+    这类目录代表整块磁盘，整体复制/移动会遍历并复制整个盘，必须拒绝。
+    """
+    config, rest = _split_webpath(request, webpath)
+    return config is not get_user_config(request.username) and not rest.strip("/")
+
+
 def _safe_webpath(webpath):
     """规范化 web 路径；只返回相对于某个根的剩余部分，拒绝穿越/盘符/控制字符。"""
     raw = str(webpath or "").replace("\\", "/").lstrip("/")
@@ -405,6 +424,11 @@ async def do_MOVE(request: Request, path: str):
     if not path_has_limit(request, web_dest_path, "upload"):
         raise HTTPException(status_code=405, detail="目标目录不允许写入")
 
+    if _is_mount_root(request, path):
+        raise HTTPException(status_code=409, detail="不能移动磁盘映射目录本身")
+    if os.path.isdir(src_path) and _path_within(src_path, dest_path):
+        raise HTTPException(status_code=409, detail="不能移动目录到自身或其子目录")
+
     if not os.path.exists(src_path):
         raise HTTPException(status_code=404, detail="Not Found")
     if os.path.exists(dest_path) and not overwrite:
@@ -460,6 +484,11 @@ async def do_COPY(request: Request, path: str):
     dest_web = decoded_destination.replace(request.url.scheme + "://" + request.url.netloc + "/", "")
     if not path_has_limit(request, dest_web, "upload"):
         raise HTTPException(status_code=405, detail="目标目录不允许写入")
+
+    if _is_mount_root(request, path):
+        raise HTTPException(status_code=409, detail="不能复制磁盘映射目录本身")
+    if os.path.isdir(src_path) and _path_within(src_path, dest_path):
+        raise HTTPException(status_code=409, detail="不能复制目录到自身或其子目录")
 
     # 从请求头中获取 Overwrite 字段，默认为 T
     overwrite = request.headers.get("Overwrite", "T").upper() == "T"

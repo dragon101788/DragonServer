@@ -2,18 +2,25 @@ import {
   useEffect,
   useRef,
   useState,
+  type Key,
   type MouseEvent,
   type TouchEvent,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { Checkbox } from 'antd'
 import type { Entry } from '../../api/types'
 import { FileThumb } from '../common/FileThumb'
 import { FolderThumb } from '../common/FolderThumb'
+import { isTouchContextMenu } from '../../utils/touch'
 
 interface MobileFileGridProps {
   entries: Entry[]
   activePath?: string | null
+  selectMode: boolean
+  selectedKeys: Key[]
+  onToggleSelect: (entry: Entry) => void
   onOpen: (entry: Entry) => void
+  onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
 }
 
@@ -26,16 +33,25 @@ const LONG_PRESS_MS = 480
 function Card({
   entry,
   active,
+  selected,
+  selectMode,
+  onToggleSelect,
   onOpen,
+  onLongPress,
   onContextMenu,
 }: {
   entry: Entry
   active: boolean
+  selected: boolean
+  selectMode: boolean
+  onToggleSelect: (entry: Entry) => void
   onOpen: (entry: Entry) => void
+  onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
 }) {
   const timer = useRef<number | null>(null)
   const startPoint = useRef<{ x: number; y: number } | null>(null)
+  const touchActive = useRef(false)
   const suppressClickUntil = useRef(0)
 
   const clear = () => {
@@ -49,14 +65,11 @@ function Card({
     const touch = event.touches[0]
     if (!touch) return
     clear()
+    touchActive.current = true
     startPoint.current = { x: touch.clientX, y: touch.clientY }
     timer.current = window.setTimeout(() => {
       suppressClickUntil.current = Date.now() + 500
-      onContextMenu(entry, {
-        clientX: touch.clientX,
-        clientY: touch.clientY,
-        preventDefault: () => {},
-      } as unknown as MouseEvent<HTMLElement>)
+      onLongPress(entry)
     }, LONG_PRESS_MS)
   }
 
@@ -71,33 +84,56 @@ function Card({
 
   return (
     <div
-      className={`dragon-m-grid-card${active ? ' active' : ''}`}
+      className={`dragon-m-grid-card${active ? ' active' : ''}${selected ? ' selected' : ''}`}
       role="button"
       tabIndex={0}
-      onClick={() => {
+      onClick={(event) => {
         if (Date.now() < suppressClickUntil.current) return
-        onOpen(entry)
+        if (event.ctrlKey || event.metaKey) {
+          onToggleSelect(entry)
+          return
+        }
+        if (selectMode) onToggleSelect(entry)
+        else onOpen(entry)
       }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
-          onOpen(entry)
+          if (selectMode) onToggleSelect(entry)
+          else onOpen(entry)
         }
       }}
       onContextMenu={(event) => {
         event.preventDefault()
+        // 触摸长按已经由上面的定时器处理，这里只拦截原生菜单。
+        if (touchActive.current || isTouchContextMenu(event)) return
         onContextMenu(entry, event)
       }}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
-      onTouchEnd={clear}
-      onTouchCancel={clear}
+      onTouchEnd={() => {
+        touchActive.current = false
+        clear()
+      }}
+      onTouchCancel={() => {
+        touchActive.current = false
+        clear()
+      }}
     >
       <div className="dragon-m-grid-visual">
         {entry.type === 'directory' ? (
           <FolderThumb entry={entry} className="dragon-m-grid-folder" />
         ) : (
           <FileThumb entry={entry} size={256} />
+        )}
+        {selectMode && (
+          <span className="dragon-m-grid-check" onClick={(event) => event.stopPropagation()}>
+            <Checkbox
+              aria-label={`选择 ${entry.name}`}
+              checked={selected}
+              onChange={() => onToggleSelect(entry)}
+            />
+          </span>
         )}
       </div>
       <span className="dragon-m-grid-name" title={entry.name}>
@@ -110,11 +146,16 @@ function Card({
 export function MobileFileGrid({
   entries,
   activePath,
+  selectMode,
+  selectedKeys,
+  onToggleSelect,
   onOpen,
+  onLongPress,
   onContextMenu,
 }: MobileFileGridProps) {
   const parentRef = useRef<HTMLDivElement>(null)
   const [metrics, setMetrics] = useState({ columns: 3, cardWidth: 110 })
+  const selected = new Set(selectedKeys.map(String))
 
   useEffect(() => {
     const element = parentRef.current
@@ -178,7 +219,11 @@ export function MobileFileGrid({
                   key={entry.path}
                   entry={entry}
                   active={entry.path === activePath}
+                  selected={selected.has(entry.path)}
+                  selectMode={selectMode}
+                  onToggleSelect={onToggleSelect}
                   onOpen={onOpen}
+                  onLongPress={onLongPress}
                   onContextMenu={onContextMenu}
                 />
               ))}

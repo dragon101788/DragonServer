@@ -100,6 +100,18 @@ textarea {
   overflow: hidden;
 }
 
+/* 触摸长按只进入选中态：禁止 WebView 原生文本选择和翻译/拷贝菜单。 */
+.dragon-file-area,
+.dragon-list-row,
+.dragon-file-card,
+.dragon-photo-card,
+.dragon-m-list-row,
+.dragon-m-grid-card {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .dragon-state {
   flex: 1;
   min-height: 0;
@@ -1270,6 +1282,36 @@ html[data-theme='dark'] .dragon-photo-plain.folder {
 }
 
 /* ============================================================
+   网格 / 照片墙多选
+   ============================================================ */
+.dragon-card-check,
+.dragon-photo-check,
+.dragon-m-grid-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dragon-file-card.selected .dragon-card-visual {
+  box-shadow: 0 0 0 2px var(--dragon-primary);
+}
+
+.dragon-photo-card.selected {
+  box-shadow: inset 0 0 0 2px var(--dragon-primary);
+}
+
+.dragon-m-grid-card.selected .dragon-m-grid-visual {
+  box-shadow: 0 0 0 2px var(--dragon-primary);
+}
+
+/* ============================================================
    状态胶囊 / 选择操作条
    ============================================================ */
 .dragon-pathbar-status {
@@ -1678,16 +1720,25 @@ html[data-theme='dark'] .dragon-share-note {
   transform: translate(-50%, -50%) rotate(90deg);
 }
 
+/* 标题栏浮在视频上方，不占布局高度：全屏播放时视频顶到屏幕上沿。 */
 .dragon-video-header {
-  flex: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* ArtPlayer 控件最高用到 z-index: 9999，标题栏必须盖在播放器之上，关闭按钮才能点到。 */
+  z-index: 10000;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: calc(env(safe-area-inset-top) + 8px) 12px 8px 16px;
   color: #fff;
-  background: #000;
-  position: relative;
-  z-index: 2;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0));
+  pointer-events: none;
+}
+
+.dragon-video-header > * {
+  pointer-events: auto;
 }
 
 .dragon-video-title {
@@ -1729,11 +1780,78 @@ html[data-theme='dark'] .dragon-share-note {
   min-height: 0;
   position: relative;
   background: #000;
+  overflow: hidden;
+  touch-action: none;
+}
+
+/* 播放中空闲时彻底收起双行控制条（默认只滑下去一半）。 */
+.dragon-video-player .art-video-player.art-mini-progress-bar .art-bottom .art-controls {
+  opacity: 0 !important;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 自定义旋转播放时，播放器的底边对应机身底部，不该再按竖屏安全区垫高。 */
+.dragon-video-viewer.rotated .dragon-video-player .art-bottom {
+  padding-bottom: 4px !important;
+}
+
+.dragon-video-gesture-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 10001;
+  transform: translate(-50%, -50%);
+  min-width: 92px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.dragon-video-gesture-hint.dragon-visible {
+  opacity: 1;
 }
 
 .dragon-video-player .art-video-player {
   width: 100% !important;
   height: 100% !important;
+}
+
+/* 底部控制条避开 Android 手势/三键导航栏（WebView 是 edge-to-edge）。
+   ArtPlayer 的 .art-mini-progress-bar 规则会 padding:0，这里必须 !important。 */
+.dragon-video-player .art-bottom {
+  padding-bottom: calc(env(safe-area-inset-bottom) + 4px) !important;
+  /* 横屏时系统状态栏/导航栏在左右两侧，左右也留出安全区，避免挡住最左/最右按钮。 */
+  padding-left: calc(var(--art-padding, 10px) + env(safe-area-inset-left)) !important;
+  padding-right: calc(var(--art-padding, 10px) + env(safe-area-inset-right)) !important;
+}
+
+/* 竖屏一行放不下全部按钮：左侧播放控制一行，右侧操作按钮一行。 */
+@media (orientation: portrait) {
+  .dragon-video-viewer:not(.rotated) .dragon-video-player .art-controls {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 2px;
+  }
+
+  .dragon-video-viewer:not(.rotated) .dragon-video-player .art-controls-left {
+    flex: 1 0 100%;
+    height: var(--art-control-height);
+  }
+
+  .dragon-video-viewer:not(.rotated) .dragon-video-player .art-controls-right {
+    flex: 1 0 100%;
+    height: var(--art-control-height);
+    justify-content: flex-end;
+  }
 }
 
 .dragon-lightbox .yarl__toolbar {
@@ -1790,14 +1908,79 @@ html[data-theme='dark'] .dragon-share-note {
     border-radius: 10px;
   }
 
+  .dragon-crumbs {
+    flex: 1 1 auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dragon-crumbs::-webkit-scrollbar {
+    display: none;
+  }
+
   .dragon-crumb {
     font-size: 13px;
-    max-width: 120px;
+    max-width: 56vw;
     padding: 4px 4px;
   }
 
   .dragon-crumb.current {
-    max-width: 150px;
+    max-width: 70vw;
+  }
+
+  .dragon-mobile-nav {
+    flex: none;
+    display: flex;
+    align-items: stretch;
+    height: calc(52px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--dragon-surface);
+    border-top: 1px solid var(--dragon-border);
+    z-index: 30;
+  }
+
+  .dragon-mobile-nav button {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 0 5px;
+    border: 0;
+    background: transparent;
+    color: var(--dragon-muted);
+    font-size: 10.5px;
+    line-height: 1;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .dragon-mobile-nav button span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dragon-mobile-nav button.active {
+    color: var(--dragon-primary);
+  }
+
+  /* 底部导航已经吃掉安全区，内容区里的浮动元素避免重复垫高。 */
+  .dragon-app.with-mobile-nav .dragon-chat-composer {
+    padding-bottom: 8px;
+  }
+
+  .dragon-app.with-mobile-nav .dragon-photo-settings-btn {
+    bottom: 12px;
+  }
+
+  .dragon-app.with-mobile-nav .dragon-upload-panel {
+    bottom: calc(52px + env(safe-area-inset-bottom) + 10px);
   }
 
   .dragon-pathbar-search-wrap {

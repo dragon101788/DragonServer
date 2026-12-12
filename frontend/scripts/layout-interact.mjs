@@ -81,6 +81,30 @@ await page.getByRole('button', { name: '网格' }).click()
 await page.waitForSelector('.dragon-file-card')
 check('视图切换写入 URL', page.url().includes('view=grid'), page.url().split('#')[1])
 
+// 网格多选：点击 header「多选」按钮，勾选两项
+await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).click()
+await page.waitForSelector('.dragon-card-check')
+await page.locator('.dragon-file-card .ant-checkbox-input').nth(0).check({ force: true })
+await page.locator('.dragon-file-card .ant-checkbox-input').nth(1).check({ force: true })
+await page.waitForFunction(
+  () => document.querySelector('.dragon-selection-bar')?.textContent?.includes('2 项'),
+  null,
+  { timeout: 10_000 },
+)
+check('网格多选', (await page.locator('.dragon-selection-bar').count()) === 1)
+await page.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*消/ }).click()
+
+// Ctrl+点击卡片直接加选
+await page.locator('.dragon-file-card').nth(0).click({ modifiers: ['Control'] })
+await page.locator('.dragon-file-card').nth(1).click({ modifiers: ['Control'] })
+await page.waitForFunction(
+  () => document.querySelector('.dragon-selection-bar')?.textContent?.includes('2 项'),
+  null,
+  { timeout: 10_000 },
+)
+check('Ctrl+点击多选', (await page.locator('.dragon-selection-bar').count()) === 1)
+await page.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*消/ }).click()
+
 await page.getByRole('button', { name: '照片墙' }).click()
 await page.waitForSelector('.dragon-photo-card')
 check('照片墙无侧栏', (await page.locator('.dragon-tree').count()) === 0)
@@ -105,6 +129,19 @@ if (folderImgs > 0) {
   check('照片墙有子图的文件夹正常显示缩略图', Boolean(realSrc), realSrc ?? '')
 }
 
+// 照片墙多选：点击 header「多选」按钮，勾选两项
+await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).click()
+await page.waitForSelector('.dragon-photo-check')
+await page.locator('.dragon-photo-card .ant-checkbox-input').nth(0).check({ force: true })
+await page.locator('.dragon-photo-card .ant-checkbox-input').nth(1).check({ force: true })
+await page.waitForFunction(
+  () => document.querySelector('.dragon-selection-bar')?.textContent?.includes('2 项'),
+  null,
+  { timeout: 10_000 },
+)
+check('照片墙多选', (await page.locator('.dragon-selection-bar').count()) === 1)
+await page.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*消/ }).click()
+
 await page.getByRole('button', { name: '列表' }).click()
 await page.waitForSelector('.dragon-list-row')
 
@@ -123,22 +160,35 @@ await search.press('Escape')
 await page.waitForSelector('.dragon-list-row')
 check('退出搜索恢复目录', (await page.locator('.dragon-list-row').count()) > 10)
 
-// 多选
+// 多选（列表复选框只在多选模式出现）
+await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).click()
 const boxes = page.locator('.dragon-list-row .ant-checkbox-input')
+await boxes.first().waitFor({ state: 'visible' })
 await boxes.nth(0).check({ force: true })
 await boxes.nth(1).check({ force: true })
 await page.waitForSelector('.dragon-selection-bar')
 check('多选操作条出现', (await page.locator('.dragon-selection-bar').count()) === 1)
+
+// 已有选中时右键：选中条临时隐藏，关闭菜单后恢复
+await page.locator('.dragon-list-row').first().click({ button: 'right' })
+await page.waitForSelector('.dragon-context-menu')
+check('右键打开时隐藏选中条', (await page.locator('.dragon-selection-bar').count()) === 0)
+await page.keyboard.press('Escape')
+await page.waitForSelector('.dragon-selection-bar')
+check('关闭右键菜单后选中条恢复', (await page.locator('.dragon-selection-bar').count()) === 1)
 await page.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*消/ }).click()
 
-// 行右键菜单
+// 行右键菜单（无选中）
 await page.locator('.dragon-list-row').first().click({ button: 'right' })
 await page.waitForSelector('.dragon-context-menu')
 check('右键菜单出现', (await page.locator('.dragon-context-menu').count()) === 1)
+check('右键不同时弹出选中条', (await page.locator('.dragon-selection-bar').count()) === 0)
 await page.keyboard.press('Escape')
+await page.waitForTimeout(300)
+check('关闭菜单后仍无选中条', (await page.locator('.dragon-selection-bar').count()) === 0)
 
 // 更多菜单
-await page.getByRole('button', { name: '更多', exact: true }).click()
+await page.locator('.dragon-pathbar').getByRole('button', { name: '更多', exact: true }).click()
 await page.waitForTimeout(400)
 const menuText = await page.locator('.ant-dropdown:visible').innerText()
 check(
@@ -217,16 +267,20 @@ await mobile.waitForSelector('.dragon-m-list-row', { timeout: 20_000 })
 
 const crumbText = await mobile.locator('.dragon-crumbs').innerText()
 check('移动端面包屑不裁切当前目录', crumbText.includes('layout-ui') || crumbText.includes('相册'), crumbText.replace(/\s+/g, ' '))
+check('移动端底部视图导航', (await mobile.locator('.dragon-mobile-nav').count()) === 1)
 
 // 进入多选
-await mobile.getByRole('button', { name: '更多', exact: true }).click()
-await mobile.getByText('选择文件', { exact: true }).click()
+await mobile.locator('.dragon-pathbar').getByRole('button', { name: '更多', exact: true }).click()
+await mobile.getByText('多选', { exact: true }).click()
 await mobile.waitForSelector('.dragon-m-check')
 check('移动端多选模式', (await mobile.locator('.dragon-m-check').count()) > 0)
 await mobile.locator('.dragon-m-list-row').first().click()
 await mobile.waitForSelector('.dragon-selection-bar')
 check('移动端选择后出现操作条', (await mobile.locator('.dragon-selection-bar').count()) === 1)
+check('选中后底部导航隐藏', (await mobile.locator('.dragon-mobile-nav').count()) === 0)
 await mobile.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*消/ }).click()
+await mobile.waitForSelector('.dragon-mobile-nav')
+check('取消后底部导航恢复', (await mobile.locator('.dragon-mobile-nav').count()) === 1)
 
 // 长按菜单（模拟 touch 事件）
 await mobile.evaluate(() => {
@@ -248,11 +302,10 @@ await mobile.evaluate(() => {
   )
 })
 await mobile.waitForTimeout(700)
-check('移动端长按菜单', (await mobile.locator('.dragon-context-menu').count()) === 1)
-await mobile.keyboard.press('Escape')
-if (await mobile.locator('.dragon-selection-bar').count()) {
-  await mobile.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*消/ }).click()
-}
+check('移动端长按进入选中', (await mobile.locator('.dragon-selection-bar').count()) === 1)
+check('移动端长按显示复选框', (await mobile.locator('.dragon-m-check').count()) > 0)
+check('移动端长按不弹浮动菜单', (await mobile.locator('.dragon-context-menu').count()) === 0)
+await mobile.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*消/ }).click()
 await mobile.waitForTimeout(900)
 
 // 进入子目录后，移动端面包屑应保留当前目录
@@ -271,11 +324,25 @@ await mobile.waitForFunction(
 const deepCrumb = await mobile.locator('.dragon-crumb.current').innerText()
 check('移动端深层目录面包屑', deepCrumb.includes('相册'), deepCrumb)
 
-// 移动端视图切换
-await mobile.getByRole('button', { name: '切换视图' }).click()
-await mobile.getByText('网格', { exact: true }).click()
+// 移动端视图切换（底部导航）
+await mobile.locator('.dragon-mobile-nav').getByRole('button', { name: '网格', exact: true }).click()
 await mobile.waitForSelector('.dragon-m-grid-card')
 check('移动端独立网格', (await mobile.locator('.dragon-m-grid-card').count()) > 0)
+check(
+  '移动端底部导航 active 状态',
+  (await mobile.locator('.dragon-mobile-nav button.active').getAttribute('aria-label')) === '网格',
+)
+
+// 移动端网格多选
+await mobile.locator('.dragon-pathbar').getByRole('button', { name: '更多', exact: true }).click()
+await mobile.getByText('多选', { exact: true }).click()
+await mobile.waitForSelector('.dragon-m-grid-check')
+check('移动端网格多选复选框', (await mobile.locator('.dragon-m-grid-check').count()) > 0)
+await mobile.locator('.dragon-m-grid-card').first().click()
+await mobile.waitForSelector('.dragon-selection-bar')
+check('移动端网格选中', (await mobile.locator('.dragon-selection-bar').count()) === 1)
+await mobile.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*消/ }).click()
+await mobile.waitForTimeout(300)
 
 check('移动端无页面异常', mobileErrors.length === 0, mobileErrors.join(' | '))
 await mobile.close()

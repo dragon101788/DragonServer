@@ -127,8 +127,19 @@ export function VideoViewer({
   const { modal, message } = AntdApp.useApp()
   const [pipActive, setPipActive] = useState(false)
   const [rotated, setRotated] = useState(false)
+  // 原生 App：横屏使用系统横屏，背光使用 WindowManager；浏览器里没有这两个桥。
+  const nativeOrientation =
+    typeof window !== 'undefined' &&
+    typeof window.DragonAndroid?.setOrientation === 'function'
+  const nativeBrightness =
+    typeof window !== 'undefined' &&
+    typeof window.DragonAndroid?.setBrightness === 'function'
+  const rotatedRef = useRef(false)
   const wasPipActiveRef = useRef(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const gestureHintRef = useRef<HTMLDivElement>(null)
+  const zoomRef = useRef(1)
+  const brightnessRef = useRef(1)
   const rotateControlRef = useRef<HTMLElement | null>(null)
   const artRef = useRef<Artplayer | null>(null)
   const loadedPathRef = useRef(entry.path)
@@ -454,7 +465,7 @@ export function VideoViewer({
       },
     })
 
-    if (IS_MOBILE_DEVICE) {
+    if (IS_MOBILE_DEVICE && nativeOrientation) {
       art.controls.add({
         name: 'dragon-rotate',
         position: 'right',
@@ -463,13 +474,18 @@ export function VideoViewer({
         tooltip: '横屏/竖屏播放',
         mounted: (element) => {
           rotateControlRef.current = element
-          element.style.color = rotated ? '#4c9aff' : ''
+          element.style.color = rotatedRef.current ? '#4c9aff' : ''
         },
         click: () => {
-          setRotated((value) => !value)
+          const next = !rotatedRef.current
+          rotatedRef.current = next
+          setRotated(next)
+          window.DragonAndroid?.setOrientation?.(next ? 'landscape' : 'portrait')
         },
       })
     }
+
+    let wheelHintTimer: number | undefined
 
     const handleWheel = (event: WheelEvent) => {
       const target = event.target as HTMLElement | null
@@ -477,9 +493,169 @@ export function VideoViewer({
       event.preventDefault()
       const step = event.deltaY < 0 ? 0.05 : -0.05
       art.volume = Math.min(1, Math.max(0, art.volume + step))
-      art.notice.show = `音量 ${Math.round(art.volume * 100)}%`
+      // 桌面端滚轮调音量时，复用播放器中央的提示浮层。
+      const hint = gestureHintRef.current
+      if (hint) {
+        hint.textContent = `音量 ${Math.round(art.volume * 100)}%`
+        hint.classList.add('dragon-visible')
+        window.clearTimeout(wheelHintTimer)
+        wheelHintTimer = window.setTimeout(() => {
+          hint.classList.remove('dragon-visible')
+        }, 600)
+      }
     }
     container.addEventListener('wheel', handleWheel, { passive: false })
+
+    // ---- 触摸手势：左半屏上下=亮度，右半屏上下=音量，双指=缩放 ----
+    type GestureMode = 'none' | 'horizontal' | 'vertical' | 'pinch'
+    let gestureMode: GestureMode = 'none'
+    let touchStartX = 0
+    let touchStartY = 0
+    let touchStartVolume = 0
+    let touchStartBrightness = 1
+    let pinchStartDistance = 0
+    let pinchStartScale = 1
+    let hintTimer: number | undefined
+
+    const showGestureHint = (text: string) => {
+      const hint = gestureHintRef.current
+      if (!hint) return
+      hint.textContent = text
+      hint.classList.add('dragon-visible')
+      window.clearTimeout(hintTimer)
+    }
+
+    const hideGestureHint = (delay = 600) => {
+      window.clearTimeout(hintTimer)
+      hintTimer = window.setTimeout(() => {
+        gestureHintRef.current?.classList.remove('dragon-visible')
+      }, delay)
+    }
+
+    const applyZoom = (scale: number) => {
+      zoomRef.current = scale
+      art.video.style.transformOrigin = 'center center'
+      art.video.style.transform = scale === 1 ? '' : `scale(${scale})`
+    }
+
+    if (nativeBrightness) {
+      const initial = Number(window.DragonAndroid?.getBrightness?.() ?? 0.5)
+      if (Number.isFinite(initial)) {
+        brightnessRef.current = Math.min(1, Math.max(0.01, initial))
+      }
+    }
+
+    const applyBrightness = (value: number) => {
+      brightnessRef.current = value
+      if (nativeBrightness) {
+        // 原生 App：调窗口背光，和系统亮度滑杆一致；退出播放器时恢复。
+        window.DragonAndroid?.setBrightness?.(value)
+      } else {
+        art.video.style.filter = `brightness(${value})`
+      }
+    }
+
+    const touchDistance = (a: Touch, b: Touch) =>
+      Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+
+    const isControlTouch = (target: EventTarget | null) =>
+      target instanceof Element &&
+      Boolean(
+        target.closest(
+          '.art-controls, .art-progress, .art-setting-panel, .art-contextmenus, .art-layers',
+        ),
+      )
+
+    const handleGestureStart = (event: TouchEvent) => {
+      if (isControlTouch(event.target)) {
+        gestureMode = 'none'
+        return
+      }
+      if (event.touches.length >= 2) {
+        gestureMode = 'pinch'
+        pinchStartDistance = touchDistance(event.touches[0], event.touches[1]) || 1
+        pinchStartScale = zoomRef.current
+        event.preventDefault()
+        event.stopPropagation()
+        showGestureHint(`缩放 ${pinchStartScale.toFixed(1)}×`)
+        return
+      }
+      const touch = event.touches[0]
+      if (!touch) return
+      gestureMode = 'none'
+      touchStartX = touch.clientX
+      touchStartY = touch.clientY
+      touchStartVolume = art.volume
+      touchStartBrightness = brightnessRef.current
+    }
+
+    const handleGestureMove = (event: TouchEvent) => {
+      if (event.touches.length >= 2) {
+        if (gestureMode !== 'pinch') {
+          gestureMode = 'pinch'
+          pinchStartDistance = touchDistance(event.touches[0], event.touches[1]) || 1
+          pinchStartScale = zoomRef.current
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        const scale = Math.min(
+          4,
+          Math.max(
+            1,
+            pinchStartScale *
+              (touchDistance(event.touches[0], event.touches[1]) / pinchStartDistance),
+          ),
+        )
+        applyZoom(scale)
+        showGestureHint(`缩放 ${scale.toFixed(1)}×`)
+        return
+      }
+      if (gestureMode === 'pinch') return
+      const touch = event.touches[0]
+      if (!touch) return
+      const dx = touch.clientX - touchStartX
+      const dy = touch.clientY - touchStartY
+      if (gestureMode === 'none') {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
+        gestureMode = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'horizontal' : 'vertical'
+      }
+      if (gestureMode === 'horizontal') return
+      event.preventDefault()
+      event.stopPropagation()
+      const height = container.clientHeight || 1
+      const ratio = -dy / (height * 0.65)
+      if (touchStartX < container.clientWidth / 2) {
+        const min = nativeBrightness ? 0.01 : 0.15
+        const max = nativeBrightness ? 1 : 2
+        const value = Math.min(
+          max,
+          Math.max(min, touchStartBrightness + ratio * (nativeBrightness ? 1 : 1.2)),
+        )
+        applyBrightness(value)
+        showGestureHint(`亮度 ${Math.round(value * 100)}%`)
+      } else {
+        const value = Math.min(1, Math.max(0, touchStartVolume + ratio))
+        art.volume = value
+        showGestureHint(`音量 ${Math.round(value * 100)}%`)
+      }
+    }
+
+    const handleGestureEnd = (event: TouchEvent) => {
+      if (event.touches.length > 0) return
+      gestureMode = 'none'
+      hideGestureHint()
+    }
+
+    container.addEventListener('touchstart', handleGestureStart, {
+      passive: false,
+      capture: true,
+    })
+    container.addEventListener('touchmove', handleGestureMove, {
+      passive: false,
+      capture: true,
+    })
+    container.addEventListener('touchend', handleGestureEnd)
+    container.addEventListener('touchcancel', handleGestureEnd)
 
     art.on('pip', (active) => {
       if (active) {
@@ -509,6 +685,18 @@ export function VideoViewer({
 
     return () => {
       container.removeEventListener('wheel', handleWheel)
+      window.clearTimeout(wheelHintTimer)
+      window.clearTimeout(hintTimer)
+      container.removeEventListener('touchstart', handleGestureStart, true)
+      container.removeEventListener('touchmove', handleGestureMove, true)
+      container.removeEventListener('touchend', handleGestureEnd)
+      container.removeEventListener('touchcancel', handleGestureEnd)
+      if (nativeOrientation && rotatedRef.current) {
+        window.DragonAndroid?.setOrientation?.('auto')
+      }
+      if (nativeBrightness) {
+        window.DragonAndroid?.resetBrightness?.()
+      }
       stateRef.current.onPipChange?.(false)
       art.destroy(false)
       artRef.current = null
@@ -525,6 +713,9 @@ export function VideoViewer({
     if (loadedPathRef.current !== entry.path) {
       loadedPathRef.current = entry.path
       art.poster = thumbUrl(entry.path, 512, entry.modified || String(entry.size))
+      // 切换视频时取消缩放，亮度/音量保持当前值。
+      zoomRef.current = 1
+      art.video.style.transform = ''
       // 复用 video 元素时保持当前的结束行为（原生循环属性）。
       art.video.loop = endActionRef.current === 'loop'
       void art
@@ -594,7 +785,7 @@ export function VideoViewer({
 
   return (
     <div
-      className={`dragon-video-viewer${pipActive ? ' pip-active' : ''}${rotated ? ' rotated' : ''}`}
+      className={`dragon-video-viewer${pipActive ? ' pip-active' : ''}${rotated && !nativeOrientation ? ' rotated' : ''}`}
       role="dialog"
       aria-modal={!pipActive}
       aria-hidden={pipActive || undefined}
@@ -609,15 +800,18 @@ export function VideoViewer({
             {currentIndex + 1} / {videoEntries.length}
           </span>
         )}
-        <button
-          type="button"
-          className="dragon-video-close"
-          aria-label="关闭"
-          onClick={onClose}
-        >
-          <X size={20} />
-        </button>
+        {!IS_MOBILE_DEVICE && (
+          <button
+            type="button"
+            className="dragon-video-close"
+            aria-label="关闭"
+            onClick={onClose}
+          >
+            <X size={20} />
+          </button>
+        )}
       </div>
+      <div ref={gestureHintRef} className="dragon-video-gesture-hint" aria-hidden="true" />
       <div className="dragon-video-player" ref={containerRef} />
     </div>
   )

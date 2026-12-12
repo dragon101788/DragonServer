@@ -35,6 +35,7 @@ import {
   FolderUp,
   HardDrive,
   LogOut,
+  MoreHorizontal,
   Moon,
   RefreshCw,
   Scissors,
@@ -80,6 +81,7 @@ import { MobileFileList } from '../components/files/MobileFileList'
 import { MobileFileGrid } from '../components/files/MobileFileGrid'
 import { DirectoryTree } from '../components/layout/DirectoryTree'
 import { PathBar } from '../components/layout/PathBar'
+import { MobileViewNav } from '../components/layout/MobileViewNav'
 import ChatApp from '../chat/ChatApp'
 import PersonalSettingsDrawer from '../components/settings/PersonalSettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
@@ -343,6 +345,7 @@ export default function FilesView() {
 
   const canUpload = data?.self ? can('upload', data.self) : false
   const selectedEntries = entries.filter((entry) => selectedRowKeys.includes(entry.path))
+  const showMobileNav = isMobile && !embed && selectedEntries.length === 0
   const canDeleteSelection =
     selectedEntries.length > 0 && selectedEntries.every((entry) => can('delete', entry))
 
@@ -730,8 +733,34 @@ export default function FilesView() {
     event.preventDefault?.()
     setBlankMenu(null)
     setActiveEntry(entry)
-    setSelectedRowKeys((keys) => (keys.includes(entry.path) ? keys : [entry.path]))
+    // 右键只打开该项的操作菜单，不进入选中态；多选走 header「多选」按钮、Ctrl+点击或「更多 → 多选」。
     setContextMenu({ entry, ...clampMenu(event.clientX, event.clientY, 210, 360) })
+  }
+
+  const toggleEntrySelection = (entry: Entry) => {
+    setSelectMode(true)
+    setSelectedRowKeys((keys) =>
+      keys.includes(entry.path)
+        ? keys.filter((key) => key !== entry.path)
+        : [...keys, entry.path],
+    )
+  }
+
+  const toggleSelectMode = () => {
+    if (selectMode) {
+      setSelectedRowKeys([])
+      setSelectMode(false)
+      return
+    }
+    setSelectMode(true)
+  }
+
+  // 移动端长按：进入多选模式（显示复选框）并选中该项，不弹桌面风格的浮动菜单。
+  const selectEntryFromLongPress = (entry: Entry) => {
+    setBlankMenu(null)
+    setActiveEntry(entry)
+    setSelectMode(true)
+    setSelectedRowKeys((keys) => (keys.includes(entry.path) ? keys : [entry.path]))
   }
 
   const openBlankMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -788,6 +817,107 @@ export default function FilesView() {
       window.removeEventListener('resize', close)
     }
   }, [contextMenu, blankMenu])
+
+  // Android 返回键：先关菜单/弹窗/预览，再退出多选，最后返回上级目录。
+  // 原生层（MainActivity）通过 window.__dragonHandleBack 询问网页是否消费了本次返回。
+  useEffect(() => {
+    const visibleOverlay = () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.ant-modal-wrap, .ant-drawer-open, .ant-dropdown:not(.ant-dropdown-hidden), ' +
+            '.ant-select-dropdown:not(.ant-select-dropdown-hidden), .ant-image-preview-wrap',
+        ),
+      ).some((element) => {
+        const style = window.getComputedStyle(element)
+        return style.display !== 'none' && style.visibility !== 'hidden'
+      })
+
+    const handleBack = (): string => {
+      if (contextMenu || blankMenu) {
+        setContextMenu(null)
+        setBlankMenu(null)
+        return 'handled'
+      }
+      if (previewTarget) {
+        setPreviewEntry(null)
+        updateQuery((next) => next.delete('preview'))
+        return 'handled'
+      }
+      if (shareEntry) {
+        setShareEntry(null)
+        return 'handled'
+      }
+      if (destination) {
+        setDestination(null)
+        return 'handled'
+      }
+      if (detailEntry) {
+        setDetailEntry(null)
+        return 'handled'
+      }
+      if (renameEntry) {
+        setRenameEntry(null)
+        return 'handled'
+      }
+      if (folderOpen) {
+        setFolderOpen(false)
+        return 'handled'
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false)
+        return 'handled'
+      }
+      if (treeOverlayOpen) {
+        setTreeOverlayOpen(false)
+        return 'handled'
+      }
+      if (searchOpen) {
+        setSearchOpen(false)
+        return 'handled'
+      }
+      if (visibleOverlay()) {
+        document.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }),
+        )
+        return 'handled'
+      }
+      if (selectMode || selectedRowKeys.length) {
+        setSelectedRowKeys([])
+        setSelectMode(false)
+        return 'handled'
+      }
+      if (currentPath !== '/') {
+        goTo(dirname(currentPath))
+        return 'handled'
+      }
+      // 主页（文件根目录）：返回键不退出、不跳转，保持不动。
+      return 'handled'
+    }
+
+    window.__dragonHandleBack = handleBack
+    return () => {
+      if (window.__dragonHandleBack === handleBack) {
+        delete window.__dragonHandleBack
+      }
+    }
+  }, [
+    contextMenu,
+    blankMenu,
+    previewTarget,
+    shareEntry,
+    destination,
+    detailEntry,
+    renameEntry,
+    folderOpen,
+    settingsOpen,
+    treeOverlayOpen,
+    searchOpen,
+    selectMode,
+    selectedRowKeys,
+    currentPath,
+    goTo,
+    updateQuery,
+  ])
 
   const shortcutContext = useRef({
     entries,
@@ -1060,12 +1190,12 @@ export default function FilesView() {
         icon: theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />,
         label: theme === 'dark' ? '浅色主题' : '深色主题',
       },
-      ...(isMobile && viewMode === 'list' && !searchActive
+      ...(!searchActive
         ? [
             {
               key: 'select',
               icon: <CheckSquare size={14} />,
-              label: selectMode ? '退出多选' : '选择文件',
+              label: selectMode ? '退出多选' : '多选',
             },
           ]
         : []),
@@ -1137,10 +1267,7 @@ export default function FilesView() {
           toggleTheme()
           break
         case 'select':
-          setSelectMode((value) => {
-            if (value) setSelectedRowKeys([])
-            return !value
-          })
+          toggleSelectMode()
           break
         case 'client-settings':
           openClientSettings()
@@ -1257,7 +1384,11 @@ export default function FilesView() {
         <PhotoWall
           entries={entries}
           activePath={activeEntry?.path}
+          selectMode={selectMode}
+          selectedKeys={selectedRowKeys}
+          onToggleSelect={toggleEntrySelection}
           onOpen={openEntry}
+          onLongPress={selectEntryFromLongPress}
           onContextMenu={openContextMenu}
           renderActions={(entry) => (
             <FileActions className="dragon-photo-action" entry={entry} {...fileMenuHandlers} />
@@ -1272,7 +1403,11 @@ export default function FilesView() {
           <MobileFileGrid
             entries={entries}
             activePath={activeEntry?.path}
+            selectMode={selectMode}
+            selectedKeys={selectedRowKeys}
+            onToggleSelect={toggleEntrySelection}
             onOpen={openEntry}
+            onLongPress={selectEntryFromLongPress}
             onContextMenu={openContextMenu}
           />
         )
@@ -1284,6 +1419,7 @@ export default function FilesView() {
           selectMode={selectMode}
           onSelectKeys={setSelectedRowKeys}
           onOpen={openEntry}
+          onLongPress={selectEntryFromLongPress}
           onContextMenu={openContextMenu}
         />
       )
@@ -1294,6 +1430,9 @@ export default function FilesView() {
         <VirtualFileGrid
           entries={entries}
           activePath={activeEntry?.path}
+          selectMode={selectMode}
+          selectedKeys={selectedRowKeys}
+          onToggleSelect={toggleEntrySelection}
           onOpen={openEntry}
           onContextMenu={openContextMenu}
           renderActions={(entry) => (
@@ -1307,6 +1446,7 @@ export default function FilesView() {
       <DesktopFileList
         entries={entries}
         activePath={activeEntry?.path}
+        selectMode={selectMode}
         selectedKeys={selectedRowKeys}
         onSelectKeys={setSelectedRowKeys}
         onActivate={setActiveEntry}
@@ -1400,6 +1540,8 @@ export default function FilesView() {
       onSearchSubmit={submitSearch}
       viewMode={viewMode}
       onViewMode={changeView}
+      selectMode={selectMode}
+      onToggleSelectMode={toggleSelectMode}
       moreMenu={moreMenu}
       treeAvailable={viewMode === 'grid' && !isMobile && embed}
       onToggleTree={() => setTreeOverlayOpen(true)}
@@ -1409,7 +1551,7 @@ export default function FilesView() {
 
   return (
     <div
-      className={`dragon-app${embed ? ' embed' : ''}`}
+      className={`dragon-app${embed ? ' embed' : ''}${showMobileNav ? ' with-mobile-nav' : ''}`}
       onDragOver={onDragOver}
       onDragLeave={(event) => {
         if (event.currentTarget === event.target) setDragActive(false)
@@ -1443,7 +1585,9 @@ export default function FilesView() {
         </div>
       </div>
 
-      {selectedEntries.length > 0 && (
+      {showMobileNav && <MobileViewNav viewMode={viewMode} onChange={changeView} />}
+
+      {selectedEntries.length > 0 && !contextMenu && !blankMenu && (
         <div className="dragon-selection-bar">
           <span className="dragon-selection-count">已选 {selectedEntries.length} 项</span>
           <Button
@@ -1468,6 +1612,21 @@ export default function FilesView() {
           >
             粘贴
           </Button>
+          {selectedEntries.length === 1 && (
+            <Button
+              size="small"
+              icon={<MoreHorizontal size={14} />}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                openContextMenu(selectedEntries[0], {
+                  clientX: rect.left,
+                  clientY: rect.top,
+                })
+              }}
+            >
+              更多
+            </Button>
+          )}
           <Button
             danger
             size="small"

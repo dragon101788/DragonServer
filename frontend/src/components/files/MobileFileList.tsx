@@ -11,6 +11,7 @@ import type { Entry } from '../../api/types'
 import { FileThumb } from '../common/FileThumb'
 import { FolderThumb } from '../common/FolderThumb'
 import { formatBytes } from '../../utils/format'
+import { isTouchContextMenu } from '../../utils/touch'
 
 interface MobileFileListProps {
   entries: Entry[]
@@ -18,6 +19,7 @@ interface MobileFileListProps {
   selectMode: boolean
   onSelectKeys: (keys: Key[]) => void
   onOpen: (entry: Entry) => void
+  onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
 }
 
@@ -36,6 +38,7 @@ export function MobileFileList({
   selectMode,
   onSelectKeys,
   onOpen,
+  onLongPress,
   onContextMenu,
 }: MobileFileListProps) {
   const parentRef = useRef<HTMLDivElement>(null)
@@ -71,11 +74,7 @@ export function MobileFileList({
       timer: window.setTimeout(() => {
         if (!longPress.current) return
         suppressClickUntil.current = Date.now() + 500
-        onContextMenu(entry, {
-          clientX: touch.clientX,
-          clientY: touch.clientY,
-          preventDefault: () => {},
-        } as unknown as MouseEvent<HTMLElement>)
+        onLongPress(entry)
       }, LONG_PRESS_MS),
       entry,
       x: touch.clientX,
@@ -92,9 +91,9 @@ export function MobileFileList({
     }
   }
 
-  const handleClick = (entry: Entry) => {
+  const handleClick = (entry: Entry, event: MouseEvent<HTMLDivElement>) => {
     if (Date.now() < suppressClickUntil.current) return
-    if (selectMode) {
+    if (selectMode || event.ctrlKey || event.metaKey) {
       if (selected.has(entry.path)) {
         onSelectKeys(selectedKeys.map(String).filter((key) => key !== entry.path))
       } else {
@@ -118,13 +117,15 @@ export function MobileFileList({
               key={item.key}
               className={`dragon-m-list-row${isSelected ? ' selected' : ''}`}
               style={{ transform: `translateY(${item.start}px)` }}
-              onClick={() => handleClick(entry)}
+              onClick={(event) => handleClick(entry, event)}
               onTouchStart={(event) => onRowTouchStart(entry, event)}
               onTouchMove={onRowTouchMove}
               onTouchEnd={clearLongPress}
               onTouchCancel={clearLongPress}
               onContextMenu={(event) => {
                 event.preventDefault()
+                // 触摸长按已经由上面的定时器处理，这里只拦截原生菜单。
+                if (longPress.current || isTouchContextMenu(event)) return
                 onContextMenu(entry, event)
               }}
             >

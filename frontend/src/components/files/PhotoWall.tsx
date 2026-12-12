@@ -4,15 +4,18 @@ import {
   useReducer,
   useRef,
   useState,
+  type Key,
   type MouseEvent,
   type ReactNode,
+  type TouchEvent,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Popover, Slider } from 'antd'
+import { Checkbox, Popover, Slider } from 'antd'
 import { Folder, SlidersHorizontal } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { thumbUrl } from '../../api/webdav'
 import { useFilesStore } from '../../stores/files'
+import { isTouchContextMenu } from '../../utils/touch'
 import { FileIcon } from '../common/FileIcon'
 
 const RATIO_STORAGE_KEY = 'dragon.photoRatios'
@@ -130,7 +133,11 @@ function chooseGridLayout(
 interface PhotoWallProps {
   entries: Entry[]
   activePath?: string | null
+  selectMode: boolean
+  selectedKeys: Key[]
+  onToggleSelect: (entry: Entry) => void
   onOpen: (entry: Entry) => void
+  onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   renderActions: (entry: Entry) => ReactNode
 }
@@ -141,11 +148,17 @@ interface PhotoCardProps {
   thumbSize: number
   radius: number
   active: boolean
+  selected: boolean
+  selectMode: boolean
+  onToggleSelect: (entry: Entry) => void
   onOpen: (entry: Entry) => void
+  onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   onMediaRatio: (entry: Entry, ratio: number, element: HTMLElement | null) => void
   actions: ReactNode
 }
+
+const LONG_PRESS_MS = 480
 
 function PhotoCard({
   entry,
@@ -153,7 +166,11 @@ function PhotoCard({
   thumbSize,
   radius,
   active,
+  selected,
+  selectMode,
+  onToggleSelect,
   onOpen,
+  onLongPress,
   onContextMenu,
   onMediaRatio,
   actions,
@@ -161,22 +178,74 @@ function PhotoCard({
   const [failed, setFailed] = useState(false)
   const folder = entry.type === 'directory'
   const canThumbnail = (folder || isMedia(entry)) && !failed
+  const longPressTimer = useRef<number | null>(null)
+  const touchStartPoint = useRef<{ x: number; y: number } | null>(null)
+  const touchActive = useRef(false)
+  const suppressClickUntil = useRef(0)
+
+  const clearLongPress = () => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current)
+      longPressTimer.current = null
+    }
+  }
+
+  const onTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+    const touch = event.touches[0]
+    if (!touch) return
+    clearLongPress()
+    touchActive.current = true
+    touchStartPoint.current = { x: touch.clientX, y: touch.clientY }
+    longPressTimer.current = window.setTimeout(() => {
+      suppressClickUntil.current = Date.now() + 500
+      onLongPress(entry)
+    }, LONG_PRESS_MS)
+  }
+
+  const onTouchMove = (event: TouchEvent<HTMLDivElement>) => {
+    const touch = event.touches[0]
+    const start = touchStartPoint.current
+    if (!touch || !start) return
+    if (Math.abs(touch.clientX - start.x) > 10 || Math.abs(touch.clientY - start.y) > 10) {
+      clearLongPress()
+    }
+  }
+
+  const endTouch = () => {
+    touchActive.current = false
+    clearLongPress()
+  }
 
   return (
     <div
-      className={`dragon-photo-card${active ? ' active' : ''}${folder ? ' folder' : ''}${!canThumbnail ? ' plain' : ''}`}
+      className={`dragon-photo-card${active ? ' active' : ''}${selected ? ' selected' : ''}${folder ? ' folder' : ''}${!canThumbnail ? ' plain' : ''}`}
       style={{ aspectRatio: ratio, borderRadius: radius }}
       role="button"
       tabIndex={0}
-      onClick={() => onOpen(entry)}
+      onClick={(event) => {
+        if (Date.now() < suppressClickUntil.current) return
+        if (event.ctrlKey || event.metaKey) {
+          onToggleSelect(entry)
+          return
+        }
+        if (selectMode) onToggleSelect(entry)
+        else onOpen(entry)
+      }}
       onContextMenu={(event) => {
         event.preventDefault()
+        // 触摸长按已经由定时器处理，这里只拦截原生菜单。
+        if (touchActive.current || isTouchContextMenu(event)) return
         onContextMenu(entry, event)
       }}
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={endTouch}
+      onTouchCancel={endTouch}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
-          onOpen(entry)
+          if (selectMode) onToggleSelect(entry)
+          else onOpen(entry)
         }
       }}
     >
@@ -212,6 +281,15 @@ function PhotoCard({
           <span>{entry.name}</span>
         </div>
       )}
+      {selectMode && (
+        <span className="dragon-photo-check" onClick={(event) => event.stopPropagation()}>
+          <Checkbox
+            aria-label={`选择 ${entry.name}`}
+            checked={selected}
+            onChange={() => onToggleSelect(entry)}
+          />
+        </span>
+      )}
       {actions}
     </div>
   )
@@ -220,11 +298,16 @@ function PhotoCard({
 export function PhotoWall({
   entries,
   activePath,
+  selectMode,
+  selectedKeys,
+  onToggleSelect,
   onOpen,
+  onLongPress,
   onContextMenu,
   renderActions,
 }: PhotoWallProps) {
   const parentRef = useRef<HTMLDivElement>(null)
+  const selected = new Set(selectedKeys.map(String))
   const [containerWidth, setContainerWidth] = useState(0)
   const [containerHeight, setContainerHeight] = useState(0)
   const [, forceRender] = useReducer((value: number) => value + 1, 0)
@@ -434,7 +517,11 @@ export function PhotoWall({
                   thumbSize={thumbSize}
                   radius={radius}
                   active={entry.path === activePath}
+                  selected={selected.has(entry.path)}
+                  selectMode={selectMode}
+                  onToggleSelect={onToggleSelect}
                   onOpen={onOpen}
+                  onLongPress={onLongPress}
                   onContextMenu={onContextMenu}
                   onMediaRatio={handleMediaRatio}
                   actions={renderActions(entry)}

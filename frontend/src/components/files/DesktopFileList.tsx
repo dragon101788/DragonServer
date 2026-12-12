@@ -17,6 +17,7 @@ import { formatBytes, formatDate, typeLabel } from '../../utils/format'
 interface DesktopFileListProps {
   entries: Entry[]
   activePath?: string | null
+  selectMode: boolean
   selectedKeys: Key[]
   onSelectKeys: (keys: Key[]) => void
   onActivate: (entry: Entry) => void
@@ -61,6 +62,7 @@ function SortHeader({
 export function DesktopFileList({
   entries,
   activePath,
+  selectMode,
   selectedKeys,
   onSelectKeys,
   onActivate,
@@ -98,18 +100,20 @@ export function DesktopFileList({
     <div className={`dragon-list${searchActive ? ' searching' : ''}`}>
       <div className="dragon-list-head" role="row">
         <span className="dragon-list-check">
-          <Checkbox
-            aria-label="全选"
-            checked={allSelected}
-            indeterminate={someSelected}
-            onChange={(event) => {
-              if (event.target.checked) {
-                onSelectKeys(entries.map((entry) => entry.path))
-              } else {
-                onSelectKeys([])
-              }
-            }}
-          />
+          {selectMode && (
+            <Checkbox
+              aria-label="全选"
+              checked={allSelected}
+              indeterminate={someSelected}
+              onChange={(event) => {
+                if (event.target.checked) {
+                  onSelectKeys(entries.map((entry) => entry.path))
+                } else {
+                  onSelectKeys([])
+                }
+              }}
+            />
+          )}
         </span>
         <span className="dragon-list-col-name">
           <SortHeader
@@ -159,23 +163,33 @@ export function DesktopFileList({
                 key={item.key}
                 className={`dragon-list-row${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}`}
                 style={{ transform: `translateY(${item.start}px)` }}
-                onClick={() => onActivate(entry)}
-                onDoubleClick={() => onOpen(entry)}
+                onClick={(event) => {
+                  if (selectMode || event.ctrlKey || event.metaKey) {
+                    toggleEntry(entry, !isSelected)
+                    return
+                  }
+                  onActivate(entry)
+                }}
+                onDoubleClick={() => {
+                  if (!selectMode) onOpen(entry)
+                }}
                 onContextMenu={(event) => {
                   event.preventDefault()
                   onContextMenu(entry, event)
                 }}
               >
                 <span className="dragon-list-check">
-                  <Checkbox
-                    aria-label={`选择 ${entry.name}`}
-                    checked={isSelected}
-                    onChange={(event) => {
-                      event.stopPropagation()
-                      toggleEntry(entry, event.target.checked)
-                    }}
-                    onClick={(event) => event.stopPropagation()}
-                  />
+                  {selectMode && (
+                    <Checkbox
+                      aria-label={`选择 ${entry.name}`}
+                      checked={isSelected}
+                      onChange={(event) => {
+                        event.stopPropagation()
+                        toggleEntry(entry, event.target.checked)
+                      }}
+                      onClick={(event) => event.stopPropagation()}
+                    />
+                  )}
                 </span>
                 <span className="dragon-list-col-name">
                   <button
@@ -183,6 +197,10 @@ export function DesktopFileList({
                     className="dragon-file-name"
                     onClick={(event) => {
                       event.stopPropagation()
+                      if (selectMode || event.ctrlKey || event.metaKey) {
+                        toggleEntry(entry, !isSelected)
+                        return
+                      }
                       onOpen(entry)
                     }}
                     onDoubleClick={(event) => event.stopPropagation()}

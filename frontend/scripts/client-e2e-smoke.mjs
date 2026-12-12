@@ -99,6 +99,7 @@ try {
       return ''
     })
 
+  await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).click()
   const row = page.locator('.dragon-list-row', { hasText: 'a.txt' }).first()
   await row.locator('.ant-checkbox-input').check({ force: true })
   await page.keyboard.press('Control+c')
@@ -132,6 +133,7 @@ try {
   // 文件夹整体复制到系统剪贴板。
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForSelector('.dragon-list-row', { timeout: 30_000 })
+  await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).click()
   await electronApp.evaluate(({ clipboard }) => {
     clipboard.clear()
   })

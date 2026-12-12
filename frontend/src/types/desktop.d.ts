@@ -39,11 +39,20 @@ export interface DragonDesktopBridge {
 
 export interface AndroidBridge {
   openSettings: () => void
+  /** 视频手势：窗口背光亮度，0.01~1。 */
+  setBrightness?: (value: number) => void
+  resetBrightness?: () => void
+  /** 当前系统亮度（0.01~1）。 */
+  getBrightness?: () => number
+  /** 'landscape' | 'portrait' | 'auto' */
+  setOrientation?: (mode: string) => void
 }
 
 declare global {
   interface Window {
     dragonDesktop?: DragonDesktopBridge
     DragonAndroid?: AndroidBridge
+    /** Android 原生返回键：网页返回 'handled' 表示已消费，'exit' 表示退出 App。 */
+    __dragonHandleBack?: () => string
   }
 }

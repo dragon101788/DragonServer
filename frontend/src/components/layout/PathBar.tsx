@@ -1,18 +1,16 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef } from 'react'
 import { Dropdown, Input, Spin } from 'antd'
 import type { InputRef, MenuProps } from 'antd'
 import {
   ArrowLeft,
+  CheckSquare,
   House,
-  Images,
-  LayoutGrid,
-  List,
-  MessageCircle,
   MoreHorizontal,
   PanelLeft,
   Search,
 } from 'lucide-react'
 import type { ViewMode } from '../../stores/files'
+import { VIEW_META, VIEW_ORDER } from './viewMeta'
 
 interface PathBarProps {
   currentPath: string
@@ -31,21 +29,14 @@ interface PathBarProps {
 
   viewMode: ViewMode
   onViewMode: (mode: ViewMode) => void
+  selectMode: boolean
+  onToggleSelectMode: () => void
 
   moreMenu: MenuProps
   treeAvailable: boolean
   onToggleTree: () => void
   statusText?: string
 }
-
-const VIEW_META: Record<ViewMode, { label: string; icon: ReactNode }> = {
-  list: { label: '列表', icon: <List size={16} /> },
-  grid: { label: '网格', icon: <LayoutGrid size={16} /> },
-  photos: { label: '照片墙', icon: <Images size={16} /> },
-  chat: { label: 'AI 对话', icon: <MessageCircle size={16} /> },
-}
-
-const VIEW_ORDER: ViewMode[] = ['list', 'grid', 'photos', 'chat']
 
 export function PathBar({
   currentPath,
@@ -62,18 +53,29 @@ export function PathBar({
   onSearchSubmit,
   viewMode,
   onViewMode,
+  selectMode,
+  onToggleSelectMode,
   moreMenu,
   treeAvailable,
   onToggleTree,
   statusText,
 }: PathBarProps) {
   const inputRef = useRef<InputRef>(null)
+  const crumbsRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     if (!searchOpen) return
     const timer = window.setTimeout(() => inputRef.current?.focus(), 20)
     return () => window.clearTimeout(timer)
   }, [searchOpen])
+
+  // 移动端面包屑可横向滚动，切目录后自动滚到最右侧（当前目录）。
+  useEffect(() => {
+    if (!isMobile) return
+    const element = crumbsRef.current
+    if (!element) return
+    element.scrollLeft = element.scrollWidth
+  }, [currentPath, isMobile])
 
   const segments = currentPath.split('/').filter(Boolean)
   const crumbs: { name: string; path: string }[] = []
@@ -82,8 +84,6 @@ export function PathBar({
     accumulated += `/${segment}`
     crumbs.push({ name: segment, path: accumulated })
   }
-  const collapsed = isMobile && crumbs.length > 2
-  const visibleCrumbs = collapsed ? [crumbs[0], crumbs[crumbs.length - 1]] : crumbs
 
   const closeSearch = () => {
     onSearchOpenChange(false)
@@ -131,17 +131,6 @@ export function PathBar({
     )
   }
 
-  const viewMenu: MenuProps = {
-    selectable: true,
-    selectedKeys: [viewMode],
-    items: VIEW_ORDER.map((mode) => ({
-      key: mode,
-      icon: VIEW_META[mode].icon,
-      label: VIEW_META[mode].label,
-    })),
-    onClick: ({ key }) => onViewMode(key as ViewMode),
-  }
-
   return (
     <header className={`dragon-pathbar${isMobile ? ' dragon-pathbar-mobile' : ''}`}>
       <button
@@ -154,7 +143,7 @@ export function PathBar({
         <ArrowLeft size={isMobile ? 19 : 17} />
       </button>
 
-      <nav className="dragon-crumbs" aria-label="当前路径">
+      <nav className="dragon-crumbs" aria-label="当前路径" ref={crumbsRef}>
         <button
           type="button"
           className={`dragon-crumb dragon-crumb-home${currentPath === '/' ? ' current' : ''}`}
@@ -164,18 +153,11 @@ export function PathBar({
         >
           <House size={15} />
         </button>
-        {visibleCrumbs.length > 0 && <span className="dragon-crumb-sep">/</span>}
-        {visibleCrumbs.map((crumb, index) => {
-          const last = index === visibleCrumbs.length - 1
-          const showEllipsis = collapsed && index === 1
+        {crumbs.length > 0 && <span className="dragon-crumb-sep">/</span>}
+        {crumbs.map((crumb, index) => {
+          const last = index === crumbs.length - 1
           return (
             <span key={crumb.path} className="dragon-crumb-item">
-              {showEllipsis && (
-                <>
-                  <span className="dragon-crumb-ellipsis">…</span>
-                  <span className="dragon-crumb-sep">/</span>
-                </>
-              )}
               {last ? (
                 <span className="dragon-crumb current" title={currentPath}>
                   {crumb.name}
@@ -190,7 +172,7 @@ export function PathBar({
                   {crumb.name}
                 </button>
               )}
-              {!last && !showEllipsis && <span className="dragon-crumb-sep">/</span>}
+              {!last && <span className="dragon-crumb-sep">/</span>}
             </span>
           )
         })}
@@ -235,13 +217,7 @@ export function PathBar({
         </button>
       )}
 
-      {isMobile ? (
-        <Dropdown menu={viewMenu} trigger={['click']} placement="bottomRight">
-          <button type="button" className="dragon-icon-btn" aria-label="切换视图">
-            {VIEW_META[viewMode].icon}
-          </button>
-        </Dropdown>
-      ) : (
+      {!isMobile && (
         <div className="dragon-view-switch" role="group" aria-label="切换视图">
           {VIEW_ORDER.map((mode) => (
             <button
@@ -257,6 +233,19 @@ export function PathBar({
             </button>
           ))}
         </div>
+      )}
+
+      {!isMobile && (
+        <button
+          type="button"
+          className={`dragon-icon-btn${selectMode ? ' active' : ''}`}
+          aria-label={selectMode ? '退出多选' : '多选'}
+          aria-pressed={selectMode}
+          title={selectMode ? '退出多选' : '多选'}
+          onClick={onToggleSelectMode}
+        >
+          <CheckSquare size={17} />
+        </button>
       )}
 
       <Dropdown menu={moreMenu} trigger={['click']} placement="bottomRight">
