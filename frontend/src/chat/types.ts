@@ -12,7 +12,6 @@ export interface Conversation {
   context_path?: string | null
   model?: string | null
   effort?: string | null
-  max_turns?: number | null
   permission_mode?: string | null
   total_cost_usd?: number | null
   last_error?: string | null
@@ -86,7 +85,6 @@ export interface AgentInfo {
   is_superadmin?: boolean
   model?: string | null
   default_effort?: string
-  default_max_turns?: number
   sdk_version?: string
   started?: boolean
   [key: string]: unknown

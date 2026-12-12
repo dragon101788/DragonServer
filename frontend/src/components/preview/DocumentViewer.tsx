@@ -1,10 +1,25 @@
-import { useEffect, useMemo } from 'react'
+import { lazy, Suspense, useEffect, useMemo } from 'react'
 import { Alert, Button, Empty, Spin } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { Download, X } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { dirname, download, fetchText, webdavUrl } from '../../api/webdav'
-import { previewKind } from '../../utils/preview'
+import { previewKind, type PreviewKind } from '../../utils/preview'
+
+const PdfPreview = lazy(() =>
+  import('./PdfPreview').then((module) => ({ default: module.PdfPreview })),
+)
+const TextPreview = lazy(() =>
+  import('./TextPreview').then((module) => ({ default: module.TextPreview })),
+)
+const DocxPreview = lazy(() =>
+  import('./DocxPreview').then((module) => ({ default: module.DocxPreview })),
+)
+const XlsxPreview = lazy(() =>
+  import('./XlsxPreview').then((module) => ({ default: module.XlsxPreview })),
+)
+
+const TEXT_KINDS: PreviewKind[] = ['text', 'markdown', 'csv', 'json']
 
 interface DocumentViewerProps {
   entry: Entry
@@ -13,28 +28,28 @@ interface DocumentViewerProps {
 
 export function DocumentViewer({ entry, onClose }: DocumentViewerProps) {
   const kind = previewKind(entry)
-  const needText = kind === 'text' || kind === 'html'
+  const isHtml = kind === 'html'
 
-  const contentQuery = useQuery({
+  const htmlQuery = useQuery({
     queryKey: ['preview-text', entry.path],
     queryFn: () => fetchText(entry.path),
-    enabled: needText,
+    enabled: isHtml,
     retry: false,
     staleTime: 60_000,
   })
 
   const htmlUrl = useMemo(() => {
-    if (kind !== 'html' || !contentQuery.data) return null
+    if (!isHtml || !htmlQuery.data) return null
     const parent = dirname(entry.path)
     const parentUrl = parent === '/' ? webdavUrl('/') : `${webdavUrl(parent)}/`
     // webdavUrl 在浏览器里是 /WEBDAV/...，在打包客户端里是绝对地址；直接作为 base 即可。
     const baseTag = `<base href="${parentUrl}">`
-    const cleaned = contentQuery.data.replace(/<base\b[^>]*>/gi, '')
+    const cleaned = htmlQuery.data.replace(/<base\b[^>]*>/gi, '')
     const withBase = /<head[^>]*>/i.test(cleaned)
       ? cleaned.replace(/<head([^>]*)>/i, `<head$1>${baseTag}`)
       : baseTag + cleaned
     return URL.createObjectURL(new Blob([withBase], { type: 'text/html' }))
-  }, [contentQuery.data, entry.path, kind])
+  }, [entry.path, htmlQuery.data, isHtml])
 
   useEffect(() => {
     return () => {
@@ -55,8 +70,8 @@ export function DocumentViewer({ entry, onClose }: DocumentViewerProps) {
     }
   }, [onClose])
 
-  const renderBody = () => {
-    if (needText && contentQuery.isLoading) {
+  const renderHtml = () => {
+    if (htmlQuery.isLoading) {
       return (
         <div className="dragon-doc-loading">
           <Spin size="large" />
@@ -64,7 +79,7 @@ export function DocumentViewer({ entry, onClose }: DocumentViewerProps) {
       )
     }
 
-    if (needText && contentQuery.isError) {
+    if (htmlQuery.isError) {
       return (
         <div className="dragon-doc-loading">
           <Alert
@@ -72,44 +87,55 @@ export function DocumentViewer({ entry, onClose }: DocumentViewerProps) {
             showIcon
             message="预览失败"
             description={
-              contentQuery.error instanceof Error
-                ? contentQuery.error.message
-                : String(contentQuery.error)
+              htmlQuery.error instanceof Error
+                ? htmlQuery.error.message
+                : String(htmlQuery.error)
             }
           />
         </div>
       )
     }
 
-    if (kind === 'pdf') {
+    if (!htmlUrl) {
       return (
-        <iframe
-          className="dragon-doc-iframe"
-          src={webdavUrl(entry.path)}
-          title={entry.name}
-        />
+        <div className="dragon-doc-loading">
+          <Spin size="large" />
+        </div>
       )
     }
 
-    if (kind === 'text') {
-      return <pre className="dragon-preview-text">{contentQuery.data}</pre>
-    }
+    return (
+      <iframe
+        className="dragon-doc-iframe dragon-preview-html"
+        src={htmlUrl}
+        title={entry.name}
+        sandbox="allow-scripts allow-forms allow-popups allow-modals"
+      />
+    )
+  }
 
-    if (kind === 'html') {
-      if (!htmlUrl) {
-        return (
-          <div className="dragon-doc-loading">
-            <Spin size="large" />
-          </div>
-        )
-      }
+  const renderBody = () => {
+    if (kind === 'html') return renderHtml()
+
+    if (kind === 'pdf' || kind === 'docx' || kind === 'xlsx' || TEXT_KINDS.includes(kind)) {
       return (
-        <iframe
-          className="dragon-doc-iframe dragon-preview-html"
-          src={htmlUrl}
-          title={entry.name}
-          sandbox="allow-scripts allow-forms allow-popups allow-modals"
-        />
+        <Suspense
+          fallback={
+            <div className="dragon-doc-loading">
+              <Spin size="large" />
+            </div>
+          }
+        >
+          {kind === 'pdf' ? (
+            <PdfPreview entry={entry} />
+          ) : kind === 'docx' ? (
+            <DocxPreview entry={entry} />
+          ) : kind === 'xlsx' ? (
+            <XlsxPreview entry={entry} />
+          ) : (
+            <TextPreview entry={entry} kind={kind} />
+          )}
+        </Suspense>
       )
     }
 

@@ -417,21 +417,6 @@ class AgentService:
                 if not re.fullmatch(r"[A-Za-z0-9._:/\[\]@-]{1,120}", value):
                     raise ValueError("非法模型名称")
                 updates["model"] = value
-        if "max_turns" in fields:
-            value = fields.get("max_turns")
-            if value in (None, ""):
-                updates["max_turns"] = None
-            else:
-                if isinstance(value, bool):
-                    raise ValueError("最大轮数必须是整数")
-                try:
-                    value = int(value)
-                except (TypeError, ValueError):
-                    raise ValueError("最大轮数必须是整数")
-                if not 1 <= value <= 500:
-                    raise ValueError("最大轮数需在 1..500 之间")
-                updates["max_turns"] = value
-
         if updates:
             storage.update_conversation(conversation_id, **updates)
         conv = storage.get_conversation(conversation_id)
@@ -445,10 +430,23 @@ class AgentService:
         session = self.sessions.get(conversation_id)
         if session is not None:
             # 权限模式由审批回调每次从 DB 读取，可立即生效；
-            # 模型/推理深度/轮数需要重建 SDK client，当前回合结束后再应用。
+            # 模型/推理深度需要重建 SDK client，当前回合结束后再应用。
             await session.refresh_from_conversation(conv, defer=active)
         self.broker.publish(conversation_id, events.EV_CONVERSATION_UPDATED, conv)
         return conv
+
+    async def apply_user_prompt(self, username):
+        """用户提示词保存后，让该用户的会话在下一回合重建 SDK client 以生效。"""
+        for conversation_id, session in list(self.sessions.items()):
+            if getattr(session, "username", None) != username:
+                continue
+            turn = self.active_turns.get(conversation_id)
+            defer = turn is not None and not turn.done()
+            try:
+                await session.refresh_from_conversation(session.conversation, defer=defer)
+            except Exception:
+                # 会话状态异常时标记为陈旧，下次 ensure_client 再重建。
+                session._client_stale = True
 
     def rename_conversation(self, username, conversation_id, title):
         storage = self.storage_for(username)

@@ -30,6 +30,11 @@ export const agentApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  compact: (id: string) =>
+    apiJson<{ ok: boolean; turn_id?: string }>(
+      `/api/agent/conversations/${encodeURIComponent(id)}/compact`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
   upload: async (file: File) => {
     const form = new FormData()
     form.append('file', file)
@@ -44,6 +49,29 @@ export const agentApi = {
       mime?: string
     }
   },
+}
+
+export interface AgentPromptInfo {
+  /** 用户自定义提示词文件内容；为空表示仍在用内置模板。 */
+  prompt: string
+  /** 内置模板原文（含 {{变量}} 占位符）。 */
+  template: string
+  is_custom: boolean
+  is_superadmin: boolean
+  file: string
+}
+
+export function getAgentPrompt(): Promise<AgentPromptInfo> {
+  return apiJson<AgentPromptInfo>('/api/agent/prompt')
+}
+
+export function saveAgentPrompt(
+  prompt: string,
+): Promise<{ message: string; is_custom: boolean }> {
+  return apiJson('/api/agent/prompt', {
+    method: 'POST',
+    body: JSON.stringify({ prompt }),
+  })
 }
 
 export function agentFileUrl(storedName: string, download = false): string {

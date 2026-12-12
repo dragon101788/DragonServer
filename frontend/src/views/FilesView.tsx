@@ -37,7 +37,6 @@ import {
   FolderUp,
   HardDrive,
   LogOut,
-  MessageCircle,
   MoreHorizontal,
   Moon,
   Music,
@@ -208,6 +207,13 @@ export default function FilesView() {
     storeSetView('list')
     setRouteMode('list')
   }, [loggedIn, requestedView, storeSetView])
+
+  // 聊天视图首次打开后保持挂载，切到其他视图只是隐藏：
+  // 避免每次进入都重新订阅、拉取历史，消息和滚动位置也能保留。
+  const [chatMounted, setChatMounted] = useState(viewMode === 'chat')
+  useEffect(() => {
+    if (viewMode === 'chat') setChatMounted(true)
+  }, [viewMode])
 
   useEffect(() => {
     const onPopState = () => setRouteMode(pathView())
@@ -1041,9 +1047,10 @@ export default function FilesView() {
 
   const openBlankMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
+    // AI 对话和输入框需要系统原生的选择/复制/粘贴菜单。
     if (
       target.closest(
-        '.dragon-list-row, .dragon-list-head, .dragon-file-card, .dragon-photo-card, .dragon-m-list-row, .dragon-m-grid-card',
+        '.dragon-chat, input, textarea, [contenteditable="true"], .dragon-list-row, .dragon-list-head, .dragon-file-card, .dragon-photo-card, .dragon-m-list-row, .dragon-m-grid-card',
       )
     ) {
       return
@@ -1662,26 +1669,6 @@ export default function FilesView() {
   }
 
   const renderContent = () => {
-    if (viewMode === 'chat') {
-      if (!loggedIn) {
-        return (
-          <div className="dragon-state">
-            <Result
-              icon={<MessageCircle size={42} />}
-              title="登录后使用 AI 对话"
-              subTitle="AI 对话运行在云盘服务器上，登录后即可开始。本机文件仍可离线浏览。"
-              extra={
-                <Button type="primary" onClick={() => navigate('/_login')}>
-                  登录云盘
-                </Button>
-              }
-            />
-          </div>
-        )
-      }
-      // 本机路径在服务器上不存在，不作为 AI 的工作目录。
-      return <ChatApp hideHeader contextPath={deviceMode ? null : currentPath} />
-    }
     if (contentError) {
       return (
         <div className="dragon-state">
@@ -1953,7 +1940,17 @@ export default function FilesView() {
               </Button>
             </div>
           )}
-          {renderContent()}
+          {viewMode !== 'chat' && renderContent()}
+          {loggedIn && chatMounted && (
+            <div className="dragon-chat-keepalive" hidden={viewMode !== 'chat'}>
+              {/* 本机路径在服务器上不存在，不作为 AI 的工作目录。 */}
+              <ChatApp
+                hideHeader
+                active={viewMode === 'chat'}
+                contextPath={deviceMode ? null : currentPath}
+              />
+            </div>
+          )}
         </div>
       </div>
 

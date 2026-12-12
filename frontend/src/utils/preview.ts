@@ -1,14 +1,33 @@
 import type { Entry } from '../api/types'
 
-export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'html' | 'none'
+export type PreviewKind =
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'pdf'
+  | 'docx'
+  | 'xlsx'
+  | 'markdown'
+  | 'csv'
+  | 'json'
+  | 'text'
+  | 'html'
+  | 'none'
 
-const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif'])
-const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v', 'flv', 'wmv'])
-const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a', 'wma'])
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif', 'ico'])
+const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v', 'flv', 'wmv', 'ogv'])
+const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'oga', 'flac', 'aac', 'm4a', 'opus', 'wma'])
+const DOCX_EXTENSIONS = new Set(['docx', 'docm'])
+const XLSX_EXTENSIONS = new Set(['xlsx', 'xlsm'])
+const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown'])
+const CSV_EXTENSIONS = new Set(['csv', 'tsv'])
+const JSON_EXTENSIONS = new Set(['json', 'jsonc', 'jsonl', 'ndjson', 'geojson', 'ipynb'])
 const TEXT_EXTENSIONS = new Set([
-  'txt', 'md', 'markdown', 'log', 'json', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
-  'css', 'scss', 'less', 'xml', 'yml', 'yaml', 'ini', 'conf', 'toml', 'py', 'java',
-  'c', 'cpp', 'h', 'hpp', 'go', 'rs', 'sh', 'bat', 'ps1', 'sql', 'csv', 'env',
+  'txt', 'log', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'vue', 'svelte',
+  'css', 'scss', 'less', 'xml', 'yml', 'yaml', 'ini', 'conf', 'toml', 'properties',
+  'py', 'java', 'kt', 'kts', 'c', 'cpp', 'cc', 'h', 'hpp', 'go', 'rs', 'swift',
+  'sh', 'bat', 'ps1', 'sql', 'rb', 'php', 'cs', 'lua', 'dart', 'r', 'pl', 'pm',
+  'gradle', 'cmake', 'tex', 'env', 'gitignore', 'dockerignore', 'editorconfig',
 ])
 
 function extensionOf(name: string): string {
@@ -21,20 +40,31 @@ export function previewKind(entry: Entry): PreviewKind {
   const type = entry.contentType.toLowerCase()
   const extension = extensionOf(entry.name)
 
-  if (type.includes('html') || extension === 'html' || extension === 'htm') return 'html'
-  if (type.startsWith('image/') || IMAGE_EXTENSIONS.has(extension)) return 'image'
-  if (type.startsWith('video/') || VIDEO_EXTENSIONS.has(extension)) return 'video'
-  if (type.startsWith('audio/') || AUDIO_EXTENSIONS.has(extension)) return 'audio'
-  if (type === 'application/pdf' || extension === 'pdf') return 'pdf'
-  if (
-    type.startsWith('text/') ||
-    TEXT_EXTENSIONS.has(extension) ||
-    type.includes('json') ||
-    type.includes('xml') ||
-    type.includes('javascript')
-  ) {
-    return 'text'
-  }
+  // 扩展名优先：.ts 的 MIME 常被识别成 video/mp2t，按 MIME 判断会误判为视频。
+  if (extension === 'html' || extension === 'htm') return 'html'
+  if (MARKDOWN_EXTENSIONS.has(extension)) return 'markdown'
+  if (CSV_EXTENSIONS.has(extension)) return 'csv'
+  if (JSON_EXTENSIONS.has(extension)) return 'json'
+  if (extension === 'pdf') return 'pdf'
+  if (DOCX_EXTENSIONS.has(extension)) return 'docx'
+  if (XLSX_EXTENSIONS.has(extension)) return 'xlsx'
+  if (IMAGE_EXTENSIONS.has(extension)) return 'image'
+  if (VIDEO_EXTENSIONS.has(extension)) return 'video'
+  if (AUDIO_EXTENSIONS.has(extension)) return 'audio'
+  if (TEXT_EXTENSIONS.has(extension)) return 'text'
+
+  // 没有扩展名或扩展名不认识时，退回服务器给的 MIME。
+  if (type.includes('html')) return 'html'
+  if (type.includes('markdown')) return 'markdown'
+  if (type.includes('json')) return 'json'
+  if (type.includes('csv')) return 'csv'
+  if (type.startsWith('image/')) return 'image'
+  if (type.startsWith('video/')) return 'video'
+  if (type.startsWith('audio/')) return 'audio'
+  if (type === 'application/pdf') return 'pdf'
+  if (type.includes('wordprocessingml')) return 'docx'
+  if (type.includes('spreadsheetml')) return 'xlsx'
+  if (type.startsWith('text/')) return 'text'
   return 'none'
 }
 
@@ -48,4 +78,25 @@ export function isVideoPreview(entry: Entry): boolean {
 
 export function isPreviewable(entry: Entry): boolean {
   return previewKind(entry) !== 'none'
+}
+
+/** 预览器内部使用：根据扩展名猜高亮语言。 */
+export function languageOf(name: string): string | null {
+  const extension = extensionOf(name)
+  if (!extension) return null
+  const map: Record<string, string> = {
+    js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
+    ts: 'typescript', tsx: 'typescript',
+    json: 'json', jsonc: 'json', jsonl: 'json', ndjson: 'json', geojson: 'json', ipynb: 'json',
+    html: 'xml', htm: 'xml', xml: 'xml', svg: 'xml',
+    css: 'css', scss: 'scss', less: 'less',
+    py: 'python', java: 'java', kt: 'kotlin', kts: 'kotlin', swift: 'swift',
+    c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', hpp: 'cpp',
+    go: 'go', rs: 'rust', rb: 'ruby', php: 'php', cs: 'csharp', lua: 'lua', dart: 'dart',
+    sh: 'bash', bat: 'bash',
+    sql: 'sql', yml: 'yaml', yaml: 'yaml', ini: 'ini', conf: 'ini', toml: 'ini', properties: 'ini',
+    md: 'markdown', markdown: 'markdown', r: 'r', pl: 'perl', pm: 'perl',
+    diff: 'diff', patch: 'diff',
+  }
+  return map[extension] ?? null
 }

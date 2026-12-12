@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Alert, App as AntdApp, Button, Drawer, Input, InputNumber, Modal, Select, Tag, Tooltip,
+  Alert, App as AntdApp, Button, Divider, Drawer, Input, Modal, Select, Space, Tag, Tooltip,
 } from 'antd'
 import {
   Bot, Folder, LogOut, Menu, MessageSquarePlus, Moon, Settings, SlidersHorizontal, Sun, Wifi, WifiOff, X,
@@ -9,7 +9,7 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
 import { useMusicStore } from '../music/store'
 import { useUiStore } from '../stores/ui'
-import { agentApi } from './api'
+import { agentApi, getAgentPrompt, saveAgentPrompt } from './api'
 import ConversationList from './ConversationList'
 import MessageThread from './MessageThread'
 import Composer from './Composer'
@@ -87,12 +87,58 @@ function errorText(error: unknown): string {
   return String(error ?? '未知错误')
 }
 
+const LAST_CONVERSATION_KEY = 'dragon.chat.lastConversation'
+
+interface LastConversation {
+  id: string
+  /** 选中对话时所处的浏览目录；同一目录来回切换时用它恢复。 */
+  browse: string | null
+}
+
+function lastConversationKey(username: string | null): string {
+  return `${LAST_CONVERSATION_KEY}.${username || 'anonymous'}`
+}
+
+function readLastConversation(username: string | null): LastConversation | null {
+  try {
+    const raw = localStorage.getItem(lastConversationKey(username))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<LastConversation>
+    if (typeof parsed.id !== 'string' || !parsed.id) return null
+    return {
+      id: parsed.id,
+      browse: typeof parsed.browse === 'string' ? parsed.browse : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+function writeLastConversation(username: string | null, value: LastConversation) {
+  try {
+    localStorage.setItem(lastConversationKey(username), JSON.stringify(value))
+  } catch {
+    // 隐私模式下 localStorage 不可用，忽略即可。
+  }
+}
+
+function clearLastConversation(username: string | null) {
+  try {
+    localStorage.removeItem(lastConversationKey(username))
+  } catch {
+    /* ignore */
+  }
+}
+
 export default function ChatApp({
   hideHeader = false,
   contextPath: contextPathProp,
+  active = true,
 }: {
   hideHeader?: boolean
   contextPath?: string | null
+  /** 嵌在主视图里时，切到其他视图会隐藏但保持挂载；重新显示时用它判断是否需要切换目录会话。 */
+  active?: boolean
 } = {}) {
   const manageHash = contextPathProp === undefined
   const { message } = AntdApp.useApp()
@@ -146,20 +192,23 @@ export default function ChatApp({
   const [settingsModel, setSettingsModel] = useState('')
   const [settingsEffort, setSettingsEffort] = useState('default')
   const [settingsMode, setSettingsMode] = useState('standard')
-  const [settingsMaxTurns, setSettingsMaxTurns] = useState<number | null>(null)
   const [settingsSaving, setSettingsSaving] = useState(false)
+  const [compacting, setCompacting] = useState(false)
+  const [promptText, setPromptText] = useState('')
+  const [promptTemplate, setPromptTemplate] = useState('')
+  const [promptIsCustom, setPromptIsCustom] = useState(false)
+  const [promptLoading, setPromptLoading] = useState(false)
+  const [promptSaving, setPromptSaving] = useState(false)
 
   useEffect(() => {
     setSettingsModel(currentConv?.model || '')
     setSettingsEffort(currentConv?.effort || 'default')
     setSettingsMode(currentConv?.permission_mode || 'standard')
-    setSettingsMaxTurns(currentConv?.max_turns ?? null)
   }, [
     currentConv?.id,
     currentConv?.model,
     currentConv?.effort,
     currentConv?.permission_mode,
-    currentConv?.max_turns,
   ])
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [renameValue, setRenameValue] = useState('')
@@ -193,6 +242,11 @@ export default function ChatApp({
   }, [])
 
   const resetConversationState = useCallback(() => {
+    const activeId = currentIdRef.current
+    if (activeId) {
+      const stored = readLastConversation(username)
+      if (stored?.id === activeId) clearLastConversation(username)
+    }
     subscribeConversation(null)
     currentIdRef.current = null
     setCurrentId(null)
@@ -206,7 +260,7 @@ export default function ChatApp({
     setContextUsage(null)
     setError(null)
     syncHash(null, contextPath)
-  }, [contextPath, subscribeConversation, syncHash])
+  }, [contextPath, subscribeConversation, syncHash, username])
 
   const finalizeStreaming = useCallback((messageId: number) => {
     const entry = streamingRef.current[String(messageId)]
@@ -442,6 +496,11 @@ export default function ChatApp({
       const nextContext = conversation.context_path || contextPath || null
       setContextPath(nextContext)
       syncHash(conversation.id, nextContext)
+      writeLastConversation(username, {
+        id: conversation.id,
+        // 记住当前浏览目录：切换视图回来时，同一目录恢复上次的对话。
+        browse: contextPathProp !== undefined ? contextPathProp || null : null,
+      })
       if (isMobile) setSidebarOpen(false)
 
       try {
@@ -458,7 +517,7 @@ export default function ChatApp({
       }
       subscribeConversation(conversation.id)
     },
-    [isMobile, contextPath, subscribeConversation, syncHash],
+    [contextPathProp, isMobile, contextPath, subscribeConversation, syncHash, username],
   )
 
   useEffect(() => {
@@ -469,8 +528,19 @@ export default function ChatApp({
         const list = await agentApi.conversations()
         setConversations(list)
         const hashId = readHashId()
-        let target: Conversation | null = null
-        if (contextPath) {
+        const stored = readLastConversation(username)
+        const browse = contextPathProp !== undefined ? contextPathProp || null : null
+        let target: Conversation | null =
+          (hashId && list.find((item) => item.id === hashId)) || null
+        // 从其他视图切回来时恢复上次打开的对话；只有浏览目录变了才按目录重新选择。
+        if (
+          !target &&
+          stored &&
+          (contextPathProp === undefined || stored.browse === browse)
+        ) {
+          target = list.find((item) => item.id === stored.id) || null
+        }
+        if (!target && contextPath) {
           target =
             list.find((item) => (item.context_path || null) === contextPath) || null
           if (!target) {
@@ -478,16 +548,48 @@ export default function ChatApp({
             upsertConversation(created)
             target = created
           }
-        } else {
-          target =
-            (hashId && list.find((item) => item.id === hashId)) || list[0] || null
         }
+        if (!target) target = list[0] || null
         if (target) await selectConversation(target)
       } catch (reason) {
         setError(`加载对话失败：${errorText(reason)}`)
       }
     })()
-  }, [contextPath, selectConversation, upsertConversation])
+  }, [contextPath, contextPathProp, selectConversation, upsertConversation, username])
+
+  // 隐藏期间浏览目录可能已经变化；重新进入聊天视图时按新目录切换/新建会话。
+  const activeRef = useRef(active)
+  useEffect(() => {
+    const becameActive = active && !activeRef.current
+    activeRef.current = active
+    if (!becameActive || contextPathProp === undefined) return
+    const browse = contextPathProp || null
+    // 本机目录没有服务端上下文，保持当前对话即可。
+    if (!browse) return
+    if (readLastConversation(username)?.browse === browse) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const list = await agentApi.conversations()
+        if (cancelled) return
+        setConversations(list)
+        let target =
+          list.find((item) => (item.context_path || null) === browse) || null
+        if (!target) {
+          const created = await agentApi.createConversation(contextTitle(browse), browse)
+          if (cancelled) return
+          upsertConversation(created)
+          target = created
+        }
+        if (target) await selectConversation(target)
+      } catch (reason) {
+        if (!cancelled) setError(`加载对话失败：${errorText(reason)}`)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [active, contextPathProp, selectConversation, upsertConversation, username])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -610,9 +712,42 @@ export default function ChatApp({
     setSettingsModel(currentConv.model || '')
     setSettingsEffort(currentConv.effort || 'default')
     setSettingsMode(currentConv.permission_mode || 'standard')
-    setSettingsMaxTurns(currentConv.max_turns ?? null)
     setSettingsOpen(true)
+    setPromptLoading(true)
+    void (async () => {
+      try {
+        const info = await getAgentPrompt()
+        setPromptTemplate(info.template)
+        setPromptText(info.is_custom ? info.prompt : info.template)
+        setPromptIsCustom(info.is_custom)
+      } catch (reason) {
+        message.error(`读取提示词失败：${errorText(reason)}`)
+      } finally {
+        setPromptLoading(false)
+      }
+    })()
   }, [currentConv, message])
+
+  const savePrompt = useCallback(
+    async (text: string, reset = false) => {
+      setPromptSaving(true)
+      try {
+        const result = await saveAgentPrompt(reset ? '' : text)
+        setPromptIsCustom(result.is_custom)
+        if (reset) {
+          setPromptText(promptTemplate)
+          message.success('已恢复内置模板')
+        } else {
+          message.success('提示词已保存，新消息将使用新的提示词')
+        }
+      } catch (reason) {
+        message.error(`保存失败：${errorText(reason)}`)
+      } finally {
+        setPromptSaving(false)
+      }
+    },
+    [message, promptTemplate],
+  )
 
   const saveSettings = useCallback(async () => {
     if (!currentConv) return
@@ -622,7 +757,6 @@ export default function ChatApp({
         model: settingsModel.trim() || null,
         effort: settingsEffort === 'default' ? null : settingsEffort,
         permission_mode: settingsMode,
-        max_turns: settingsMaxTurns,
       })
       setCurrentConv((previous) => ({ ...(previous || currentConv), ...updated }))
       upsertConversation(updated)
@@ -634,9 +768,23 @@ export default function ChatApp({
       setSettingsSaving(false)
     }
   }, [
-    currentConv, message, settingsEffort, settingsMaxTurns, settingsMode,
+    currentConv, message, settingsEffort, settingsMode,
     settingsModel, upsertConversation,
   ])
+
+  const compactConversation = useCallback(async () => {
+    if (!currentConv) return
+    setCompacting(true)
+    try {
+      await agentApi.compact(currentConv.id)
+      setSettingsOpen(false)
+      message.success('已开始压缩上下文')
+    } catch (reason) {
+      message.error(`压缩失败：${errorText(reason)}`)
+    } finally {
+      setCompacting(false)
+    }
+  }, [currentConv, message])
 
   const applyRuntimeSetting = useCallback(
     async (patch: Record<string, unknown>) => {
@@ -653,7 +801,6 @@ export default function ChatApp({
         setSettingsModel(currentConv.model || '')
         setSettingsEffort(currentConv.effort || 'default')
         setSettingsMode(currentConv.permission_mode || 'standard')
-        setSettingsMaxTurns(currentConv.max_turns ?? null)
       }
     },
     [currentConv, message, upsertConversation],
@@ -734,6 +881,7 @@ export default function ChatApp({
               <Button
                 type="text"
                 size="small"
+                aria-label="对话设置"
                 icon={<Settings size={15} />}
                 onClick={openSettings}
               />
@@ -842,6 +990,7 @@ export default function ChatApp({
         <Button
           type="text"
           size="small"
+          aria-label="更多对话设置"
           icon={<SlidersHorizontal size={15} />}
           disabled={!currentConv}
           onClick={openSettings}
@@ -983,6 +1132,7 @@ export default function ChatApp({
           onSuggestion={(text) => setDraft(text)}
           autoScroll={autoScroll}
           onScrollState={setAutoScroll}
+          active={active}
         />
 
         <Composer
@@ -1036,17 +1186,6 @@ export default function ChatApp({
             />
           </label>
           <label>
-            <span>最大轮数</span>
-            <InputNumber
-              min={1}
-              max={500}
-              value={settingsMaxTurns}
-              placeholder="默认"
-              onChange={(value) => setSettingsMaxTurns(value)}
-              style={{ width: '100%' }}
-            />
-          </label>
-          <label>
             <span>权限模式</span>
             <Select
               value={settingsMode}
@@ -1065,6 +1204,82 @@ export default function ChatApp({
               message="Bypass 模式会跳过大部分确认，仅建议在你完全信任当前任务时使用。"
             />
           )}
+          <div className="dragon-chat-settings-compact">
+            <div className="dragon-chat-settings-compact-text">
+              <span>压缩上下文</span>
+              <small>
+                {typeof usage === 'number'
+                  ? `当前上下文已用 ${usage}%。会把较早的对话总结成摘要，聊天记录仍保留。`
+                  : '把较早的对话总结成摘要，减少 token 占用；聊天记录仍保留。'}
+              </small>
+            </div>
+            <Button
+              size="small"
+              loading={compacting}
+              disabled={!currentConv?.cli_session_id}
+              onClick={() => void compactConversation()}
+            >
+              立即压缩
+            </Button>
+          </div>
+          {!currentConv?.cli_session_id && (
+            <Alert type="info" showIcon message="发送过至少一条消息后即可压缩。" />
+          )}
+
+          <Divider style={{ margin: '4px 0' }} />
+          <div className="dragon-chat-prompt-editor">
+            <div className="dragon-chat-prompt-head">
+              <span>系统提示词</span>
+              <small>{promptIsCustom ? '自定义文件已启用' : '当前使用内置模板'}</small>
+            </div>
+            <Alert
+              type="info"
+              showIcon
+              message={
+                promptIsCustom
+                  ? '修改后点击「保存提示词」写入你的账号目录，对之后的消息生效。'
+                  : '编辑后点击「保存提示词」会把模板复制成你的自定义文件，之后可以完全自由修改。'
+              }
+            />
+            <Input.TextArea
+              value={promptText}
+              onChange={(event) => setPromptText(event.target.value)}
+              autoSize={{ minRows: 8, maxRows: 14 }}
+              maxLength={20000}
+              showCount
+              disabled={promptLoading}
+              placeholder="加载中…"
+            />
+            <div className="dragon-chat-prompt-vars">
+              运行时变量：{'{{project_root}}'}、{'{{workspace_root}}'}、{'{{services}}'}、
+              {'{{virtual_labels}}'}、{'{{context_block}}'}
+            </div>
+            <Space size="small" wrap>
+              <Button
+                size="small"
+                type="primary"
+                loading={promptSaving}
+                disabled={promptLoading}
+                onClick={() => void savePrompt(promptText)}
+              >
+                保存提示词
+              </Button>
+              <Button
+                size="small"
+                disabled={promptLoading}
+                onClick={() => setPromptText(promptTemplate)}
+              >
+                载入模板
+              </Button>
+              <Button
+                size="small"
+                disabled={promptLoading || !promptIsCustom}
+                onClick={() => void savePrompt('', true)}
+              >
+                恢复默认模板
+              </Button>
+            </Space>
+          </div>
         </div>
       </Modal>
 

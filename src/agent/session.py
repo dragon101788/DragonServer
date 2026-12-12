@@ -26,7 +26,7 @@ from src.account import is_superadmin
 
 from . import events
 from .file_proxy import FILE_PROXY_TOOLS, build_user_file_mcp
-from .prompts import build_agent_system_prompt
+from .prompts import render_agent_system_prompt
 from .risk import AUTO_TOOLS
 from .uploads import MAX_IMAGES, MAX_IMAGE_BYTES
 
@@ -52,7 +52,6 @@ class AgentSession:
         self.cli_session_id = conversation.get("cli_session_id")
         self.effort = conversation.get("effort") or None
         self.model_override = conversation.get("model") or None
-        self.max_turns = conversation.get("max_turns")
         self.client = None
         self.turn_id = None
         self.last_used = time.time()
@@ -109,22 +108,14 @@ class AgentSession:
             env["CLAUDE_CONFIG_DIR"] = self.config.agent_config_dir(self.username)
             isolated = {"env": env, "plugins": [], "skills": []}
 
-        append = build_agent_system_prompt(
-            self.config, service_names, is_admin=admin,
+        append = render_agent_system_prompt(
+            self.config,
+            service_names,
+            is_admin=admin,
             virtual_labels=virtual_labels,
+            context_path=context_path,
+            prompt_text=self.config.user_agent_prompt(self.username),
         )
-        if context_path:
-            append += f"\n\n当前对话目录（WebDAV 虚拟路径）：{context_path}\n"
-            if admin:
-                append += "直接在当前 cwd 中读写文件；用户给出的相对路径以该目录为基准。\n"
-            else:
-                append += "文件工具使用 WebDAV 虚拟路径；以此目录作为工作基准。\n"
-        max_turns = self.max_turns or self.config.max_turns
-        try:
-            max_turns = int(max_turns)
-        except (TypeError, ValueError):
-            max_turns = self.config.max_turns
-        max_turns = max(1, min(max_turns, 500))
         model = self.model_override or self.config.model
         effort = self.effort or self.config.effort or None
         options = ClaudeAgentOptions(
@@ -143,7 +134,6 @@ class AgentSession:
                 "append": append,
                 "snapshot": True,
             },
-            max_turns=max_turns,
             model=model,
             effort=effort,
             can_use_tool=service.make_can_use_tool(self.conversation_id, self.username),
@@ -191,7 +181,6 @@ class AgentSession:
         """应用对话设置；下一条消息通过 resume 重连，上下文不丢。"""
         self.effort = conversation.get("effort") or None
         self.model_override = conversation.get("model") or None
-        self.max_turns = conversation.get("max_turns")
         self.cli_session_id = conversation.get("cli_session_id") or self.cli_session_id
         if self.client is not None:
             if defer:

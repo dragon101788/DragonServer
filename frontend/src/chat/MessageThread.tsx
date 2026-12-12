@@ -28,6 +28,7 @@ export default function MessageThread({
   onSuggestion,
   autoScroll,
   onScrollState,
+  active = true,
 }: {
   messages: Message[]
   streaming: Record<string, StreamingBlock>
@@ -37,6 +38,8 @@ export default function MessageThread({
   onSuggestion: (text: string) => void
   autoScroll: boolean
   onScrollState: (value: boolean) => void
+  /** 视图重新显示时补一次贴底：隐藏期间不会触发尺寸变化。 */
+  active?: boolean
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -48,6 +51,13 @@ export default function MessageThread({
     if (!container) return
     container.scrollTop = container.scrollHeight
   }, [messages, streaming, tools, approvals, autoScroll])
+
+  useEffect(() => {
+    if (!active || !autoScroll) return
+    const container = containerRef.current
+    if (!container) return
+    container.scrollTop = container.scrollHeight
+  }, [active, autoScroll])
 
   const handleScroll = () => {
     const container = containerRef.current

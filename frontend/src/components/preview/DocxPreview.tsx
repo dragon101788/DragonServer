@@ -1,0 +1,61 @@
+import { useQuery } from '@tanstack/react-query'
+import { Alert, Spin } from 'antd'
+import DOMPurify from 'dompurify'
+import mammoth from 'mammoth/mammoth.browser.min.js'
+import type { Entry } from '../../api/types'
+import { fetchFileBytes } from '../../api/webdav'
+
+const MAX_DOCX_BYTES = 40 * 1024 * 1024
+
+export function DocxPreview({ entry }: { entry: Entry }) {
+  const query = useQuery({
+    queryKey: ['preview-docx', entry.path],
+    queryFn: async () => {
+      const buffer = await fetchFileBytes(entry.path, MAX_DOCX_BYTES)
+      const result = await mammoth.convertToHtml({ arrayBuffer: buffer })
+      return {
+        html: DOMPurify.sanitize(result.value),
+        warnings: result.messages.length,
+      }
+    },
+    retry: false,
+    staleTime: 60_000,
+  })
+
+  if (query.isLoading) {
+    return (
+      <div className="dragon-doc-loading">
+        <Spin size="large" />
+      </div>
+    )
+  }
+
+  if (query.isError) {
+    return (
+      <div className="dragon-doc-loading">
+        <Alert
+          type="error"
+          showIcon
+          message="Word 文档预览失败"
+          description={query.error instanceof Error ? query.error.message : String(query.error)}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="dragon-markdown-scroll">
+      <div className="dragon-docx">
+        {query.data?.warnings ? (
+          <div className="dragon-preview-hint">
+            文档包含 {query.data.warnings} 处无法完全还原的格式，已尽量显示
+          </div>
+        ) : null}
+        <div
+          className="dragon-markdown dragon-docx-paper"
+          dangerouslySetInnerHTML={{ __html: query.data?.html ?? '' }}
+        />
+      </div>
+    </div>
+  )
+}

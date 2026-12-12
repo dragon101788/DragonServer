@@ -307,17 +307,17 @@ class AgentStorage:
 
     # ---------- conversations ----------
     def create_conversation(self, username, title="", cwd=None, model=None,
-                            effort=None, max_turns=None, permission_mode="standard",
+                            effort=None, permission_mode="standard",
                             context_path=None):
         conv_id = uuid.uuid4().hex[:12]
         ts = now_ms()
         with self._lock:
             self._conn.execute(
                 "INSERT INTO conversations(id, username, title, created_at, updated_at, "
-                "cwd, context_path, model, effort, max_turns, permission_mode) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "cwd, context_path, model, effort, permission_mode) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (conv_id, username, title or "新对话", ts, ts, cwd, context_path, model,
-                 effort, max_turns, permission_mode or "standard"),
+                 effort, permission_mode or "standard"),
             )
             self._conn.commit()
         return self.get_conversation(conv_id)
@@ -346,7 +346,7 @@ class AgentStorage:
     def update_conversation(self, conversation_id, **fields):
         allowed = {
             "title", "archived", "cli_session_id", "cwd", "context_path", "model", "effort",
-            "max_turns", "permission_mode", "total_cost_usd", "last_error",
+            "permission_mode", "total_cost_usd", "last_error",
             "updated_at",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}

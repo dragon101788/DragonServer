@@ -52,6 +52,16 @@ export default defineConfig(({ mode }) => {
               return 'vendor-lightbox'
             }
             if (path.includes('/node_modules/lucide-react/')) return 'vendor-icons'
+            // 预览专用的大库单独分包，只有打开对应文件时才加载。
+            if (path.includes('/node_modules/pdfjs-dist/')) return 'vendor-pdfjs'
+            if (path.includes('/node_modules/highlight.js/')) return 'vendor-highlight'
+            if (path.includes('/node_modules/mammoth/')) return 'vendor-docx'
+            if (
+              path.includes('/node_modules/read-excel-file/') ||
+              path.includes('/node_modules/worker-f/')
+            ) {
+              return 'vendor-xlsx'
+            }
             return 'vendor'
           },
         },

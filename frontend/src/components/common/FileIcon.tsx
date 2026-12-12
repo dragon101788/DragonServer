@@ -3,11 +3,13 @@ import {
   File,
   FileArchive,
   FileCode2,
+  FileSpreadsheet,
   FileText,
   Folder,
   HardDrive,
   Image,
   Music,
+  Presentation,
   Smartphone,
   Video,
 } from 'lucide-react'
@@ -25,6 +27,29 @@ function Glyph({ entry, size }: { entry: Entry; size: number }) {
   }
   if (entry.type === 'directory') return <Folder size={size} strokeWidth={1.8} />
   const type = entry.contentType.toLowerCase()
+  const dot = entry.name.lastIndexOf('.')
+  const extension = dot > 0 ? entry.name.slice(dot + 1).toLowerCase() : ''
+  if (
+    type.includes('wordprocessingml') ||
+    ['doc', 'docx', 'docm', 'odt', 'rtf'].includes(extension)
+  ) {
+    return <FileText size={size} strokeWidth={1.8} />
+  }
+  if (
+    type.includes('spreadsheetml') ||
+    ['xls', 'xlsx', 'xlsm', 'ods', 'csv'].includes(extension)
+  ) {
+    return <FileSpreadsheet size={size} strokeWidth={1.8} />
+  }
+  if (
+    type.includes('presentationml') ||
+    ['ppt', 'pptx', 'odp'].includes(extension)
+  ) {
+    return <Presentation size={size} strokeWidth={1.8} />
+  }
+  if (type === 'application/pdf' || extension === 'pdf') {
+    return <FileText size={size} strokeWidth={1.8} />
+  }
   if (type.startsWith('image/')) return <Image size={size} strokeWidth={1.8} />
   if (type.startsWith('video/')) return <Video size={size} strokeWidth={1.8} />
   if (type.startsWith('audio/')) return <Music size={size} strokeWidth={1.8} />

@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from src.account import is_superadmin, verfiy_by_request
 
 from . import events
+from .prompts import load_prompt_template
 from .uploads import (
     MAX_FILE_BYTES, is_image_media, make_stored_name, media_for_file,
     resolve_stored, sanitize_display_name, uploads_dir,
@@ -69,13 +70,50 @@ def create_agent_router(service):
         info = service.config.public_info()
         info["is_superadmin"] = is_superadmin(username)
         info["default_effort"] = service.config.effort or ""
-        info["default_max_turns"] = service.config.max_turns
         try:
             info["sdk_version"] = importlib.metadata.version("claude-agent-sdk")
         except Exception:
             info["sdk_version"] = ""
         info["started"] = service.started
         return info
+
+    @router.get("/api/agent/prompt")
+    async def get_agent_prompt(request: Request):
+        username = await _auth(request)
+        admin = is_superadmin(username)
+        saved = service.config.user_agent_prompt(username)
+        return {
+            "prompt": saved,
+            "template": load_prompt_template(admin),
+            "is_custom": bool(saved.strip()),
+            "is_superadmin": admin,
+            "file": f"account/{username}/agent_prompt.md",
+        }
+
+    @router.post("/api/agent/prompt")
+    async def save_agent_prompt(request: Request):
+        username = await _auth(request)
+        body = await _json_body(request)
+        prompt = body.get("prompt", "")
+        if not isinstance(prompt, str):
+            raise HTTPException(status_code=400, detail="提示词必须是字符串")
+        if len(prompt) > 20000:
+            raise HTTPException(status_code=400, detail="提示词过长（最多 20000 字符）")
+        path = service.config.user_agent_prompt_path(username)
+        if not path:
+            raise HTTPException(status_code=400, detail="用户名不合法")
+        try:
+            if prompt.strip():
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(prompt)
+            elif os.path.exists(path):
+                # 空内容表示删除自定义文件，回到内置模板。
+                os.remove(path)
+        except OSError as e:
+            raise HTTPException(status_code=500, detail=f"保存提示词失败：{e}")
+        await service.apply_user_prompt(username)
+        return {"message": "已保存", "is_custom": bool(prompt.strip())}
 
     @router.get("/api/agent/conversations")
     async def list_conversations(request: Request):

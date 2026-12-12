@@ -22,7 +22,6 @@ DEFAULT_CONFIG = {
     "data_dir": "workspace/.agent",
     "db_path": "log/agent/audit.db",
     "legacy_db_path": "data/agent/agent.db",
-    "max_turns": 30,
     "max_concurrent_turns": 2,
     "idle_timeout_min": 30,
     "approval_timeout_sec": 300,
@@ -62,6 +61,24 @@ class AgentConfig:
 
     def resolve(self, path):
         return self._resolve(path)
+
+    def user_agent_prompt_path(self, username):
+        """用户自定义提示词文件：account/<用户名>/agent_prompt.md。"""
+        safe_name = str(username or "")
+        if not safe_name or safe_name in (".", "..") or os.path.basename(safe_name) != safe_name:
+            return None
+        return os.path.join(self.project_root, "account", safe_name, "agent_prompt.md")
+
+    def user_agent_prompt(self, username):
+        """读取用户提示词文件；没有或为空时返回空字符串（继续使用模板）。"""
+        path = self.user_agent_prompt_path(username)
+        if not path:
+            return ""
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return ""
 
     def _webdav_config(self, username):
         username = str(username or "")
@@ -176,10 +193,6 @@ class AgentConfig:
         except Exception:
             pass
         return result
-
-    @property
-    def max_turns(self):
-        return int(self.cfg.get("max_turns", 30))
 
     @property
     def max_concurrent_turns(self):
@@ -312,7 +325,6 @@ class AgentConfig:
             "model": self.model,
             "project_root": self.project_root,
             "workspace_root": self.workspace_root,
-            "max_turns": self.max_turns,
             "max_concurrent_turns": self.max_concurrent_turns,
         }
 

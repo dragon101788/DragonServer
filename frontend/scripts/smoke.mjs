@@ -100,7 +100,7 @@ try {
   const previewDialog = page.getByRole('dialog', { name: previewName })
   await previewDialog.waitFor({ timeout: 15_000 })
   await page.waitForFunction(
-    (text) => document.querySelector('.dragon-preview-text')?.textContent?.includes(text),
+    (text) => document.querySelector('.dragon-text-viewer')?.textContent?.includes(text),
     previewText,
     { timeout: 15_000 },
   )
@@ -193,7 +193,7 @@ try {
   await sharedPage.goto(shareLink, { waitUntil: 'domcontentloaded' })
   await sharedPage.getByRole('dialog', { name: previewName }).waitFor({ timeout: 20_000 })
   await sharedPage.waitForFunction(
-    (text) => document.querySelector('.dragon-preview-text')?.textContent?.includes(text),
+    (text) => document.querySelector('.dragon-text-viewer')?.textContent?.includes(text),
     previewText,
     { timeout: 15_000 },
   )

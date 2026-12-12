@@ -323,6 +323,27 @@ export async function searchFiles(
   return entries.filter((entry) => entry.path !== normalized)
 }
 
+export async function fetchFileBytes(
+  path: string,
+  maxBytes = 2 * 1024 * 1024,
+): Promise<ArrayBuffer> {
+  const response = isDevicePath(path)
+    ? await fetch(webdavUrl(path))
+    : await apiFetch(`/WEBDAV${webdavPath(path)}`)
+  if (!response.ok) {
+    throw new Error(`读取文件失败（HTTP ${response.status}）`)
+  }
+  const length = Number(response.headers.get('content-length') || 0)
+  if (length > maxBytes) {
+    throw new Error('文件过大，无法在线预览，请下载后查看')
+  }
+  const buffer = await response.arrayBuffer()
+  if (buffer.byteLength > maxBytes) {
+    throw new Error('文件过大，无法在线预览，请下载后查看')
+  }
+  return buffer
+}
+
 export async function fetchText(path: string, maxBytes = 2 * 1024 * 1024): Promise<string> {
   const response = isDevicePath(path)
     ? await fetch(webdavUrl(path))
