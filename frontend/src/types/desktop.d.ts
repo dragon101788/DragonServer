@@ -35,6 +35,22 @@ export interface DragonDesktopBridge {
     apiBase: string,
   ) => Promise<DragonDesktopPasteResult>
   openSettings?: () => void
+  /** 云盘 API 根地址（协议 + 主机 + 端口）。 */
+  getApiBaseUrl?: () => string
+  /** 配置的云盘站点地址。 */
+  getPublicUrl?: () => string
+  /** 检查客户端界面热更新；结果通过 onUiUpdateResult 回传。 */
+  checkUiUpdate?: (manual: boolean) => void
+  /** 当前活动界面版本与 APK/内置基线版本（JSON 字符串）。 */
+  getUiVersion?: () => string
+  /** 订阅界面热更新结果。 */
+  onUiUpdateResult?: (
+    callback: (status: 'updated' | 'latest' | 'error', manual: boolean) => void,
+  ) => void
+  offUiUpdateResult?: () => void
+  /** 登录后同步云盘域名的 Cookie（跨站媒体/HTML 预览用）。 */
+  syncAuthToken?: (token: string) => void
+  clearAuthToken?: () => void
 }
 
 export interface AndroidBridge {
@@ -48,6 +64,17 @@ export interface AndroidBridge {
   setOrientation?: (mode: string) => void
   /** 本机文件服务：http://127.0.0.1:<port>/t/<token>，不可用时为空字符串。 */
   getLocalServerUrl?: () => string
+  /** 云盘 API 根地址（协议 + 主机 + 端口）。 */
+  getApiBaseUrl?: () => string
+  /** 配置的云盘站点地址。 */
+  getPublicUrl?: () => string
+  /** 登录后把 JWT 同步成云盘域名的 Cookie（跨站媒体请求用）。 */
+  syncAuthToken?: (token: string) => void
+  clearAuthToken?: () => void
+  /** 检查客户端界面热更新；结果回调 window.__dragonUiUpdateResult。 */
+  checkUiUpdate?: (manual: boolean) => void
+  /** 当前活动界面版本与 APK 基线版本（JSON 字符串）。 */
+  getUiVersion?: () => string
   hasStorageAccess?: () => boolean
   requestStorageAccess?: () => void
   openLocalFile?: (absolutePath: string) => void
@@ -62,5 +89,7 @@ declare global {
     __dragonHandleBack?: () => string
     /** 从系统设置返回后，原生通知权限状态可能已变化。 */
     __dragonStorageChanged?: () => void
+    /** 界面热更新检查结果。 */
+    __dragonUiUpdateResult?: (status: 'updated' | 'latest' | 'error', manual: boolean) => void
   }
 }

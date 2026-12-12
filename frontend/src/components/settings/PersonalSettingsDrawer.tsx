@@ -20,7 +20,8 @@ import {
 } from 'antd'
 import { Globe, KeyRound, Save, Shield, UserCog } from 'lucide-react'
 import { fetchProfile } from '../../api/account'
-import { API_BASE } from '../../api/http'
+import { ensureApiBase, serverOrigin } from '../../api/http'
+import { getStoredToken } from '../../api/token'
 import { getQuota } from '../../api/webdav'
 import { useAuthStore } from '../../stores/auth'
 import { useIsMobile } from '../../hooks/useIsMobile'
@@ -48,7 +49,13 @@ function roleList(profile: Record<string, unknown> | undefined): string[] {
 }
 
 function avatarUrl(username: string, version = 0): string {
-  return `${API_BASE}/api/get_avatar/${encodeURIComponent(username)}?v=${version}`
+  const params = new URLSearchParams({ v: String(version) })
+  // 打包客户端里页面是 https://localhost，跨站 <img> 需要显式 token。
+  if (ensureApiBase()) {
+    const token = getStoredToken()
+    if (token) params.set('token', token)
+  }
+  return `${ensureApiBase()}/api/get_avatar/${encodeURIComponent(username)}?${params}`
 }
 
 export default function PersonalSettingsDrawer({
@@ -201,7 +208,7 @@ export default function PersonalSettingsDrawer({
                       <Button
                         icon={<UserCog size={15} />}
                         onClick={() => {
-                          window.location.href = '/userManager/'
+                          window.location.href = `${serverOrigin()}/userManager/`
                         }}
                       >
                         打开用户管理

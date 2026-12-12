@@ -7,6 +7,7 @@ const {
   clipboard,
   ClipboardItem,
   ipcMain,
+  protocol,
   session,
   shell,
 } = require('electron');
@@ -17,6 +18,26 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 
 const client = require('./clipboard');
 const settingsStore = require('./settings');
+const { UiUpdater } = require('./ui-updater');
+
+const APP_SCHEME = 'dragon';
+const APP_HOST = 'ui';
+const APP_ORIGIN = 'dragon://ui';
+const APP_URL = 'dragon://ui/';
+
+// 自定义协议必须是 standard/secure，localStorage、fetch、CORS 才会按正常源处理。
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
 
 // 测试/便携场景可以把设置放到独立目录；必须在读取 userData 之前设置。
 if (process.env.DRAGON_CLIENT_USER_DATA) {
@@ -37,6 +58,17 @@ function originOf(value) {
   }
 }
 
+// Node 的 URL 不把自定义协议当 standard，origin 会变成 "null"；这里显式归一化。
+function originKey(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'dragon:' && url.host === 'ui') return APP_ORIGIN;
+    return url.origin;
+  } catch {
+    return '';
+  }
+}
+
 const appSettings = settingsStore.load(app.getPath('userData'));
 let serverUrl = process.env.DRAGON_CLIENT_URL || appSettings.serverUrl;
 let serverOrigin = originOf(serverUrl);
@@ -44,7 +76,8 @@ if (!serverOrigin && appSettings.serverUrl) {
   serverUrl = appSettings.serverUrl;
   serverOrigin = originOf(serverUrl);
 }
-let allowedOrigins = new Set(serverOrigin ? [serverOrigin] : []);
+let allowedOrigins = new Set([serverOrigin, APP_ORIGIN].filter(Boolean));
+let uiUpdater = null;
 
 let mainWindow = null;
 let settingsWindow = null;
@@ -59,7 +92,7 @@ const errorFileUrl = pathToFileURL(path.join(__dirname, 'error.html')).href;
 function frameAllowed(event) {
   try {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
-    return allowedOrigins.has(new URL(event.senderFrame.url).origin);
+    return allowedOrigins.has(originKey(event.senderFrame.url));
   } catch {
     return false;
   }
@@ -67,7 +100,7 @@ function frameAllowed(event) {
 
 function baseAllowed(value) {
   try {
-    return allowedOrigins.has(new URL(value).origin);
+    return allowedOrigins.has(originKey(value));
   } catch {
     return false;
   }
@@ -230,12 +263,16 @@ function applyServerUrl(nextUrl) {
   if (!origin) return;
   serverUrl = nextUrl;
   serverOrigin = origin;
-  allowedOrigins = new Set([origin]);
+  allowedOrigins = new Set([origin, APP_ORIGIN]);
   lastSystemPaths = new Set();
   showingErrorPage = false;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.loadURL(serverUrl).catch(() => {});
-  }
+  loadApp();
+}
+
+function loadApp() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  showingErrorPage = false;
+  mainWindow.loadURL(APP_URL).catch(() => {});
 }
 
 function openSettingsWindow() {
@@ -315,15 +352,64 @@ ipcMain.on('dragon-client:open-settings', (event) => {
 
 ipcMain.on('dragon-client:error:retry', (event) => {
   if (!errorFrameAllowed(event)) return;
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  showingErrorPage = false;
-  mainWindow.loadURL(serverUrl).catch(() => {});
+  loadApp();
 });
 
 ipcMain.on('dragon-client:error:open-settings', (event) => {
   if (!errorFrameAllowed(event)) return;
   openSettingsWindow();
 });
+
+ipcMain.on('dragon-client:get-api-base', (event) => {
+  event.returnValue = frameAllowed(event) ? serverOrigin : '';
+});
+
+ipcMain.on('dragon-client:get-public-url', (event) => {
+  event.returnValue = frameAllowed(event) && serverOrigin ? `${serverOrigin}/files/` : '';
+});
+
+ipcMain.on('dragon-client:get-ui-version', (event) => {
+  event.returnValue = frameAllowed(event) && uiUpdater ? uiUpdater.infoJson() : '{}';
+});
+
+ipcMain.on('dragon-client:check-ui-update', (event, manual) => {
+  if (!frameAllowed(event)) return;
+  void checkUiUpdate(Boolean(manual));
+});
+
+ipcMain.on('dragon-client:sync-auth', async (event, token) => {
+  if (!frameAllowed(event) || typeof token !== 'string' || !serverOrigin) return;
+  try {
+    const secure = serverOrigin.startsWith('https://');
+    await session.defaultSession.cookies.set({
+      url: serverOrigin,
+      name: 'token',
+      value: token,
+      secure,
+      httpOnly: false,
+      sameSite: secure ? 'no_restriction' : 'lax',
+    });
+  } catch {
+    /* Cookie 仅用于 HTML 预览等跨站资源；失败不影响主流程 */
+  }
+});
+
+ipcMain.on('dragon-client:clear-auth', async (event) => {
+  if (!frameAllowed(event) || !serverOrigin) return;
+  try {
+    await session.defaultSession.cookies.remove(serverOrigin, 'token');
+  } catch {
+    /* 忽略 */
+  }
+});
+
+async function checkUiUpdate(manual) {
+  if (!uiUpdater) return;
+  const status = await uiUpdater.check();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('dragon-client:ui-update-result', status, Boolean(manual));
+  }
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -344,8 +430,11 @@ function createWindow() {
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     try {
-      const target = new URL(url, serverUrl);
-      if (target.origin === serverOrigin) return { action: 'allow' };
+      const target = new URL(url, APP_URL);
+      const targetKey = originKey(target.href);
+      if (targetKey === serverOrigin || targetKey === APP_ORIGIN) {
+        return { action: 'allow' };
+      }
       if (target.protocol === 'http:' || target.protocol === 'https:') {
         void shell.openExternal(target.href);
       }
@@ -357,8 +446,9 @@ function createWindow() {
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
     try {
-      const target = new URL(url, serverUrl);
-      if (target.origin !== serverOrigin) {
+      const target = new URL(url, APP_URL);
+      const targetKey = originKey(target.href);
+      if (targetKey !== serverOrigin && targetKey !== APP_ORIGIN) {
         event.preventDefault();
         if (target.protocol === 'http:' || target.protocol === 'https:') {
           void shell.openExternal(target.href);
@@ -381,7 +471,7 @@ function createWindow() {
     mainWindow = null;
   });
 
-  mainWindow.loadURL(serverUrl).catch(() => {});
+  loadApp();
 }
 
 function buildMenu() {
@@ -436,6 +526,26 @@ if (!gotLock) {
     });
 
     await fsp.mkdir(client.CLIPBOARD_ROOT, { recursive: true }).catch(() => {});
+
+    uiUpdater = new UiUpdater({
+      appDir: __dirname,
+      userData: app.getPath('userData'),
+      getServerOrigin: () => serverOrigin,
+    });
+    uiUpdater.prepare();
+    protocol.handle(APP_SCHEME, (request) => {
+      let url;
+      try {
+        url = new URL(request.url);
+      } catch {
+        return new Response('bad request', { status: 400 });
+      }
+      if (url.host !== APP_HOST) {
+        return new Response('not found', { status: 404 });
+      }
+      return uiUpdater.serve(url.pathname);
+    });
+
     void client.cleanupOldClipboardRoots();
     buildMenu();
     createWindow();

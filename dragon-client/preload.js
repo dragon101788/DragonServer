@@ -10,6 +10,22 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   pasteFiles: (target, token, apiBase) =>
     ipcRenderer.invoke('dragon-client:paste-files', target, token, apiBase),
   openSettings: () => ipcRenderer.send('dragon-client:open-settings'),
+  getApiBaseUrl: () => ipcRenderer.sendSync('dragon-client:get-api-base'),
+  getPublicUrl: () => ipcRenderer.sendSync('dragon-client:get-public-url'),
+  getUiVersion: () => ipcRenderer.sendSync('dragon-client:get-ui-version'),
+  checkUiUpdate: (manual) => ipcRenderer.send('dragon-client:check-ui-update', Boolean(manual)),
+  onUiUpdateResult: (callback) => {
+    ipcRenderer.on('dragon-client:ui-update-result', (_event, status, manual) => {
+      try {
+        callback(status, manual);
+      } catch {
+        /* 渲染进程异常不影响更新 */
+      }
+    });
+  },
+  offUiUpdateResult: () => ipcRenderer.removeAllListeners('dragon-client:ui-update-result'),
+  syncAuthToken: (token) => ipcRenderer.send('dragon-client:sync-auth', token),
+  clearAuthToken: () => ipcRenderer.send('dragon-client:clear-auth'),
 });
 
 contextBridge.exposeInMainWorld('dragonClientError', {

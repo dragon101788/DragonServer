@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Alert, App as AntdApp, Button, Input, Modal, Select, Spin } from 'antd'
 import { useQuery } from '@tanstack/react-query'
+import { publicBaseUrl } from '../../api/http'
 import { Copy } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { createShareToken } from '../../api/account'
@@ -54,7 +55,7 @@ export function ShareDialog({ entry, onClose }: ShareDialogProps) {
     const path = entry.type === 'directory' ? entry.path : dirname(entry.path)
     const hashPath = `/${encodePath(path)}`
     const preview = entry.type === 'file' ? `?preview=${encodeURIComponent(entry.name)}` : ''
-    return `${window.location.origin}/files/?token=${encodeURIComponent(tokenQuery.data)}#${hashPath}${preview}`
+    return `${publicBaseUrl()}?token=${encodeURIComponent(tokenQuery.data)}#${hashPath}${preview}`
   }, [entry, tokenQuery.data])
 
   const handleCopy = async () => {

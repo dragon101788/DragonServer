@@ -4,17 +4,28 @@ import { createHashRouter, RouterProvider } from 'react-router-dom'
 import AppShell from './components/layout/AppShell'
 
 const FilesView = lazy(() => import('./views/FilesView'))
+const LoginPage = lazy(() => import('./views/LoginPage'))
+
+function RouteFallback() {
+  return (
+    <div className="dragon-route-loading">
+      <Spin />
+    </div>
+  )
+}
 
 function FilesPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="dragon-route-loading">
-          <Spin />
-        </div>
-      }
-    >
+    <Suspense fallback={<RouteFallback />}>
       <FilesView />
+    </Suspense>
+  )
+}
+
+function LoginRoute() {
+  return (
+    <Suspense fallback={<RouteFallback />}>
+      <LoginPage />
     </Suspense>
   )
 }
@@ -25,6 +36,7 @@ const router = createHashRouter([
     element: <AppShell />,
     children: [
       { index: true, element: <FilesPage /> },
+      { path: '_login', element: <LoginRoute /> },
       { path: '*', element: <FilesPage /> },
     ],
   },

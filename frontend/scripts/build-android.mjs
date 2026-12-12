@@ -59,7 +59,8 @@ writeFileSync(
   'utf8',
 )
 
-run(isWindows ? 'npm.cmd' : 'npm', ['run', 'build'], frontendDir)
+// APK 内置前端：资源用根路径，WebView 的起点是 https://localhost/
+run(isWindows ? 'npm.cmd' : 'npm', ['run', 'build:app'], frontendDir)
 run(isWindows ? 'npx.cmd' : 'npx', ['cap', 'sync', 'android'], frontendDir)
 run(
   isWindows ? join(androidDir, 'gradlew.bat') : './gradlew',

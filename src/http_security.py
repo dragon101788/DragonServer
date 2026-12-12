@@ -24,6 +24,7 @@ def allowed_origins() -> list[str]:
     origins = [
         "capacitor://localhost",
         "ionic://localhost",
+        "dragon://ui",
         "http://localhost",
         "https://localhost",
         "http://127.0.0.1",

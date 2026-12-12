@@ -27,7 +27,8 @@ export function DocumentViewer({ entry, onClose }: DocumentViewerProps) {
     if (kind !== 'html' || !contentQuery.data) return null
     const parent = dirname(entry.path)
     const parentUrl = parent === '/' ? webdavUrl('/') : `${webdavUrl(parent)}/`
-    const baseTag = `<base href="${window.location.origin}${parentUrl}">`
+    // webdavUrl 在浏览器里是 /WEBDAV/...，在打包客户端里是绝对地址；直接作为 base 即可。
+    const baseTag = `<base href="${parentUrl}">`
     const cleaned = contentQuery.data.replace(/<base\b[^>]*>/gi, '')
     const withBase = /<head[^>]*>/i.test(cleaned)
       ? cleaned.replace(/<head([^>]*)>/i, `<head$1>${baseTag}`)

@@ -9,6 +9,8 @@ import type { DirectoryListing, Entry } from './types'
  */
 export const DEVICE_ROOT = '/_device'
 export const SDCARD_ROOT = '/_sdcard'
+/** 本机根目录里指向云盘的合成入口（不是真实路径）。 */
+export const CLOUD_SOURCE_PATH = '/__cloud__'
 
 const DEFAULT_PRIMARY = '/storage/emulated/0'
 const DEVICE_LIMITS = ['download', 'upload', 'delete'] as const
@@ -91,6 +93,11 @@ export function requestStorageAccess(): void {
   }
 }
 
+/** 从系统设置返回后刷新权限缓存。 */
+export function clearStorageAccessCache(): void {
+  accessCache = null
+}
+
 export function isDevicePath(value: string | null | undefined): boolean {
   if (!value) return false
   const path = normalize(value)
@@ -100,6 +107,18 @@ export function isDevicePath(value: string | null | undefined): boolean {
     path === SDCARD_ROOT ||
     path.startsWith(`${SDCARD_ROOT}/`)
   )
+}
+
+/** 可移除存储卷（SD 卡等），供「位置」首页使用。 */
+export async function deviceVolumes(
+  signal?: AbortSignal,
+): Promise<{ id: string; label: string }[]> {
+  if (!isAndroidDevice()) return []
+  const roots = await loadRoots(signal)
+  return roots.volumes.map((volume) => ({
+    id: volume.id,
+    label: volume.label || volume.id,
+  }))
 }
 
 export function isDeviceRoot(value: string): boolean {

@@ -31,6 +31,7 @@ import type { MenuProps } from 'antd'
 import {
   CheckSquare,
   ClipboardPaste,
+  Cloud,
   Copy,
   FolderPlus,
   FolderUp,
@@ -38,6 +39,7 @@ import {
   LogOut,
   MoreHorizontal,
   Moon,
+  Smartphone,
   RefreshCw,
   Scissors,
   Settings,
@@ -62,7 +64,14 @@ import {
   searchFiles,
 } from '../api/webdav'
 import type { Entry } from '../api/types'
-import { DEVICE_ROOT, hasStorageAccess, isDevicePath, requestStorageAccess } from '../api/device'
+import {
+  CLOUD_SOURCE_PATH,
+  DEVICE_ROOT,
+  hasStorageAccess,
+  isAndroidDevice,
+  isDevicePath,
+  requestStorageAccess,
+} from '../api/device'
 import { transferEntry } from '../api/transfer'
 import { useAuthStore } from '../stores/auth'
 import { useClipboardStore, type ClipboardMode } from '../stores/clipboard'
@@ -147,8 +156,10 @@ function clampMenu(x: number, y: number, width: number, height: number) {
   }
 }
 
-// SD 卡根目录的上级是「本机存储」，而不是虚拟的 /_sdcard 列表页。
+// 云盘根、本机根都回到「位置」首页；SD 卡根回到本机存储。
 function parentPath(path: string): string {
+  // 本机根、云盘根都停留在自身；SD 卡根回到本机根。
+  if (path === '/' || path === DEVICE_ROOT) return path
   if (/^\/_sdcard\/[^/]+$/.test(path)) return DEVICE_ROOT
   return dirname(path)
 }
@@ -177,6 +188,8 @@ export default function FilesView() {
   const clearClipboard = useClipboardStore((state) => state.clear)
   const username = useAuthStore((state) => state.username)
   const logout = useAuthStore((state) => state.logout)
+  const token = useAuthStore((state) => state.token)
+  const loggedIn = Boolean(token)
   const theme = useUiStore((state) => state.theme)
   const toggleTheme = useUiStore((state) => state.toggleTheme)
 
@@ -234,6 +247,7 @@ export default function FilesView() {
   const folderInputRef = useRef<HTMLInputElement>(null)
   const pastingRef = useRef(false)
   const transferAbortRef = useRef<AbortController | null>(null)
+  const skipAuthRedirectRef = useRef(false)
   const [transfer, setTransfer] = useState<{
     title: string
     name: string
@@ -241,6 +255,15 @@ export default function FilesView() {
   } | null>(null)
 
   const deviceMode = isDevicePath(currentPath)
+
+  // 未登录时访问云盘路径（旧链接/深链接）直接去登录页；本机路径不受影响。
+  useEffect(() => {
+    if (skipAuthRedirectRef.current) return
+    if (loggedIn) return
+    if (isDevicePath(currentPath)) return
+    if (currentPath === '/_login') return
+    navigate('/_login', { replace: true })
+  }, [currentPath, loggedIn, navigate])
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['dir', currentPath],
@@ -270,9 +293,25 @@ export default function FilesView() {
   const entries = useMemo(() => {
     const source = searchActive ? (searchQuery.data ?? []) : (data?.entries ?? [])
     const list = searchActive ? [...source].slice(0, 500) : [...source]
+    // 本机根目录里提供「云盘」入口，和云盘根里的「本机存储」对称。
+    if (!searchActive && currentPath === DEVICE_ROOT && isAndroidDevice()) {
+      list.unshift({
+        path: CLOUD_SOURCE_PATH,
+        name: loggedIn ? '云盘' : '云盘（未登录）',
+        type: 'directory',
+        readonly: true,
+        contentType: 'httpd/unix-directory',
+        size: 0,
+        created: '',
+        modified: '',
+        limits: [],
+      })
+    }
     const sign = sortAsc ? 1 : -1
     list.sort((a, b) => {
-      // 「本机存储」固定排在云盘根目录最前面
+      // 来源入口固定排在最前面
+      if (a.path === CLOUD_SOURCE_PATH && b.path !== CLOUD_SOURCE_PATH) return -1
+      if (b.path === CLOUD_SOURCE_PATH && a.path !== CLOUD_SOURCE_PATH) return 1
       if (a.path === DEVICE_ROOT && b.path !== DEVICE_ROOT) return -1
       if (b.path === DEVICE_ROOT && a.path !== DEVICE_ROOT) return 1
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
@@ -283,7 +322,7 @@ export default function FilesView() {
       return a.name.localeCompare(b.name, 'zh-CN') * sign
     })
     return list
-  }, [data?.entries, searchActive, searchQuery.data, sortAsc, sortKey])
+  }, [currentPath, data?.entries, loggedIn, searchActive, searchQuery.data, sortAsc, sortKey])
 
   const contentLoading = searchActive ? searchQuery.isLoading : isLoading
   const contentError = searchActive ? searchQuery.isError : isError
@@ -342,6 +381,10 @@ export default function FilesView() {
 
   const goTo = useCallback(
     (path: string) => {
+      if (!loggedIn && !isDevicePath(path)) {
+        navigate('/_login')
+        return
+      }
       if (!ensureDeviceAccess(path)) return
       setSelectedRowKeys([])
       setActiveSearch(null)
@@ -363,7 +406,7 @@ export default function FilesView() {
         search: search ? `?${search}` : '',
       })
     },
-    [ensureDeviceAccess, navigate, searchParams, viewerPipActive],
+    [ensureDeviceAccess, loggedIn, navigate, searchParams, viewerPipActive],
   )
 
   const sharedPreviewEntry = useMemo(() => {
@@ -374,6 +417,11 @@ export default function FilesView() {
   const previewTarget = previewEntry ?? sharedPreviewEntry
 
   const openEntry = (entry: Entry) => {
+    if (entry.path === CLOUD_SOURCE_PATH) {
+      if (loggedIn) goTo('/')
+      else navigate('/_login')
+      return
+    }
     if (entry.type === 'directory' && !ensureDeviceAccess(entry.path)) return
     const isVolumeRoot =
       entry.path === DEVICE_ROOT || /^\/_sdcard\/[^/]+$/.test(entry.path)
@@ -1073,11 +1121,10 @@ export default function FilesView() {
         setSelectMode(false)
         return 'handled'
       }
-      if (currentPath !== '/') {
-        goTo(parentPath(currentPath))
-        return 'handled'
+      const parent = parentPath(currentPath)
+      if (parent !== currentPath) {
+        goTo(parent)
       }
-      // 主页（文件根目录）：返回键不退出、不跳转，保持不动。
       return 'handled'
     }
 
@@ -1318,6 +1365,9 @@ export default function FilesView() {
   const hasClientSettings =
     typeof window.dragonDesktop?.openSettings === 'function' ||
     typeof window.DragonAndroid?.openSettings === 'function'
+  const canCheckUiUpdate =
+    (isAndroidDevice() && typeof window.DragonAndroid?.checkUiUpdate === 'function') ||
+    (isDesktop() && typeof window.dragonDesktop?.checkUiUpdate === 'function')
 
   const openClientSettings = () => {
     if (typeof window.dragonDesktop?.openSettings === 'function') {
@@ -1353,6 +1403,22 @@ export default function FilesView() {
         label: clipboardEntries.length ? `粘贴（${clipboardEntries.length} 项）` : '粘贴',
         disabled: !canUpload || clipboardEntries.length === 0,
       },
+      ...(isAndroidDevice()
+        ? [
+            {
+              key: 'source-device',
+              icon: <Smartphone size={14} />,
+              label: deviceMode ? '本机存储（当前）' : '本机存储',
+              disabled: deviceMode,
+            },
+            {
+              key: 'source-cloud',
+              icon: <Cloud size={14} />,
+              label: loggedIn ? (deviceMode ? '云盘' : '云盘（当前）') : '登录云盘',
+              disabled: !deviceMode && loggedIn,
+            },
+          ]
+        : []),
       { type: 'divider' },
       {
         key: 'sort',
@@ -1396,33 +1462,46 @@ export default function FilesView() {
             },
           ]
         : []),
+      ...(canCheckUiUpdate
+        ? [
+            {
+              key: 'ui-update',
+              icon: <RefreshCw size={14} />,
+              label: '检查界面更新',
+            },
+          ]
+        : []),
       { type: 'divider' },
-      {
-        key: 'quota',
-        icon: <HardDrive size={14} />,
-        label: deviceMode
-          ? '本机存储 · 不计入云盘配额'
-          : quota
-            ? `存储 ${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
-            : '正在读取配额…',
-        disabled: true,
-      },
-      {
-        key: 'account',
-        icon: <User size={14} />,
-        label: username ? `账号：${username}` : '账号',
-        disabled: true,
-      },
-      {
-        key: 'settings',
-        icon: <Settings size={14} />,
-        label: '个人设置',
-      },
-      {
-        key: 'logout',
-        icon: <LogOut size={14} />,
-        label: '退出登录',
-      },
+      ...(loggedIn
+        ? [
+            {
+              key: 'quota',
+              icon: <HardDrive size={14} />,
+              label: deviceMode
+                ? '本机存储 · 不计入云盘配额'
+                : quota
+                  ? `存储 ${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
+                  : '正在读取配额…',
+              disabled: true,
+            },
+            {
+              key: 'account',
+              icon: <User size={14} />,
+              label: username ? `账号：${username}` : '账号',
+              disabled: true,
+            },
+            {
+              key: 'settings',
+              icon: <Settings size={14} />,
+              label: '个人设置',
+            },
+            {
+              key: 'logout',
+              icon: <LogOut size={14} />,
+              label: '退出登录',
+            },
+          ]
+        : []),
     ],
     onClick: ({ key }) => {
       switch (key) {
@@ -1466,7 +1545,22 @@ export default function FilesView() {
           openSettings()
           break
         case 'logout':
+          if (isAndroidDevice()) {
+            skipAuthRedirectRef.current = true
+            navigate('/_device')
+          }
           logout()
+          break
+        case 'source-device':
+          goTo(DEVICE_ROOT)
+          break
+        case 'source-cloud':
+          if (loggedIn) goTo('/')
+          else navigate('/_login')
+          break
+        case 'ui-update':
+          if (isAndroidDevice()) window.DragonAndroid?.checkUiUpdate?.(true)
+          else window.dragonDesktop?.checkUiUpdate?.(true)
           break
         default:
           break
@@ -1714,10 +1808,12 @@ export default function FilesView() {
   const pathBar = (
     <PathBar
       currentPath={currentPath}
-      canGoBack={currentPath !== '/'}
+      canGoBack={currentPath !== '/' && currentPath !== DEVICE_ROOT}
       onBack={() => goTo(parentPath(currentPath))}
       onNavigate={goTo}
       isMobile={isMobile}
+      homePath={deviceMode ? DEVICE_ROOT : '/'}
+      homeLabel="根目录"
       searchOpen={searchOpen}
       onSearchOpenChange={setSearchOpen}
       searchInput={searchInput}
@@ -1771,6 +1867,14 @@ export default function FilesView() {
       <div className="dragon-main">
         {showTree && treeSidebar}
         <div className="dragon-file-area" onContextMenu={openBlankMenu}>
+          {data?.serverOffline && currentPath === '/' && (
+            <div className="dragon-offline-banner">
+              <span>云盘暂时不可用，可浏览本机存储</span>
+              <Button size="small" type="text" onClick={contentRefetch}>
+                重试
+              </Button>
+            </div>
+          )}
           {renderContent()}
         </div>
       </div>
@@ -2010,6 +2114,7 @@ export default function FilesView() {
           <DestinationModal
             entry={destination.entry}
             mode={destination.mode}
+            rootPath={!loggedIn ? DEVICE_ROOT : undefined}
             onCancel={() => setDestination(null)}
             onConfirm={handleDestination}
           />

@@ -3,7 +3,10 @@
   "appName": "Dragon 云盘",
   "webDir": "dist",
   "server": {
-    "url": "https://dragon101788.top:8900/files/",
-    "cleartext": true
+    "cleartext": true,
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true
   }
 }

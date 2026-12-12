@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { login as loginRequest, loadSession, logout as logoutRequest } from '../api/account'
-import type { TokenPayload } from '../api/token'
+import { syncNativeAuth, type TokenPayload } from '../api/token'
 import { queryClient } from '../queryClient'
 import { useClipboardStore } from './clipboard'
 import { useUploadStore } from './uploads'
@@ -44,6 +44,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   hydrate: () => {
     try {
       const session = loadSession()
+      if (session?.token) syncNativeAuth(session.token)
       set({
         token: session?.token ?? null,
         username: session?.payload.username ?? null,

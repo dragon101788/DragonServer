@@ -1,4 +1,5 @@
-import { apiFetch, apiJson } from '../api/http'
+import { apiFetch, apiJson, ensureApiBase, serverOrigin } from '../api/http'
+import { getStoredToken } from '../api/token'
 import type { Conversation, History } from './types'
 
 export const agentApi = {
@@ -46,11 +47,23 @@ export const agentApi = {
 }
 
 export function agentFileUrl(storedName: string, download = false): string {
-  const base = `/api/agent/uploads/${encodeURIComponent(storedName)}`
-  return download ? `${base}?download=1` : base
+  const base = `${serverOrigin()}/api/agent/uploads/${encodeURIComponent(storedName)}`
+  const params = new URLSearchParams()
+  if (download) params.set('download', '1')
+  // 打包客户端里页面是 https://localhost，<img>/<a> 需要显式带 token。
+  if (ensureApiBase()) {
+    const token = getStoredToken()
+    if (token) params.set('token', token)
+  }
+  const query = params.toString()
+  return query ? `${base}?${query}` : base
 }
 
 export function agentSocketUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${protocol}//${window.location.host}/api/agent_ws`
+  const base = new URL(serverOrigin())
+  const protocol = base.protocol === 'https:' ? 'wss:' : 'ws:'
+  const token = getStoredToken()
+  // 打包客户端里页面是 https://localhost，WebSocket 也要显式带 token（WS 不能设请求头）。
+  const query = ensureApiBase() && token ? `?token=${encodeURIComponent(token)}` : ''
+  return `${protocol}//${base.host}/api/agent_ws${query}`
 }

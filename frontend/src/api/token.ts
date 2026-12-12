@@ -41,15 +41,31 @@ export function getStoredToken(): string | null {
   )
 }
 
+/**
+ * 前端打包进 APK 时页面源是 https://localhost，云盘的图片/视频/下载属于跨站请求，
+ * 需要把 JWT 同步到原生 CookieManager，使用云盘域名的 Cookie。
+ */
+export function syncNativeAuth(token: string | null): void {
+  try {
+    const bridge = window.DragonAndroid ?? window.dragonDesktop
+    if (token) bridge?.syncAuthToken?.(token)
+    else bridge?.clearAuthToken?.()
+  } catch {
+    /* 桥不可用时忽略（普通浏览器） */
+  }
+}
+
 export function saveToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token)
   document.cookie = `token=${encodeURIComponent(token)}; path=/; SameSite=Lax`
+  syncNativeAuth(token)
 }
 
 export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(LEGACY_TOKEN_KEY)
   document.cookie = 'token=; path=/; Max-Age=0; SameSite=Lax'
+  syncNativeAuth(null)
 }
 
 export function loadPayload(): TokenPayload | null {

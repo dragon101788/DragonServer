@@ -1,4 +1,4 @@
-import { apiFetch, API_BASE } from './http'
+import { apiFetch, ensureApiBase } from './http'
 import { getStoredToken } from './token'
 import {
   deviceCopy,
@@ -73,9 +73,24 @@ export function webdavPath(value: string): string {
   return encoded ? `/${encoded}` : '/'
 }
 
+function serverFileUrl(value: string): string {
+  return `${ensureApiBase()}/WEBDAV${webdavPath(value)}`
+}
+
+/**
+ * 打包客户端里页面源是 https://localhost，<img>/<video>/<a> 无法设置 Authorization。
+ * 除原生 Cookie 外，再在 URL 上带 token，保证媒体与下载一定能鉴权。
+ */
+function withAuthQuery(url: string): string {
+  if (!ensureApiBase()) return url
+  const token = getStoredToken()
+  if (!token) return url
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+}
+
 export function webdavUrl(value: string): string {
   if (isDevicePath(value)) return deviceRawUrl(value)
-  return `${API_BASE}/WEBDAV${webdavPath(value)}`
+  return withAuthQuery(serverFileUrl(value))
 }
 
 export function thumbUrl(
@@ -92,7 +107,7 @@ export function thumbUrl(
     // 文件夹缩略图渲染逻辑变更时递增，绕过浏览器里旧的占位图缓存。
     params.set('tv', '2')
   }
-  return `${webdavUrl(value)}?${params.toString()}`
+  return withAuthQuery(`${serverFileUrl(value)}?${params.toString()}`)
 }
 
 function textOf(prop: Element, localName: string): string {
@@ -102,7 +117,8 @@ function textOf(prop: Element, localName: string): string {
 function hrefToPath(href: string): string {
   let pathname = href
   try {
-    pathname = new URL(href, window.location.origin).pathname
+    // 打包客户端里页面在 https://localhost，PROPFIND 的 href 相对云盘服务器解析。
+    pathname = new URL(href, ensureApiBase() || window.location.origin).pathname
   } catch {
     /* 保持原始 href */
   }
@@ -203,6 +219,7 @@ async function propfind(
   depth: '0' | '1' | 'infinity',
   signal?: AbortSignal,
   body: string = LIST_PROPFIND_BODY,
+  timeoutMs?: number,
 ): Promise<Document> {
   const response = await apiFetch(
     `/WEBDAV${webdavPath(path)}`,
@@ -215,7 +232,7 @@ async function propfind(
       body,
       signal,
     },
-    { timeoutMs: depth === 'infinity' ? 120_000 : 30_000 },
+    { timeoutMs: timeoutMs ?? (depth === 'infinity' ? 120_000 : 30_000) },
   )
 
   const text = await response.text()
@@ -233,16 +250,31 @@ export async function listDirectory(
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceList(normalized, signal)
 
-  const doc = await propfind(normalized, '1', signal)
-  const { entries, quota } = parsePropfind(doc)
-  const self = entries.find((entry) => entry.path === normalized) ?? null
-  const children = entries.filter((entry) => entry.path !== normalized)
   // 云盘根目录顶部提供「本机存储」入口；桌面端/浏览器没有原生桥，不会出现。
   const deviceEntry = normalized === '/' ? deviceRootEntry() : null
-  return {
-    entries: deviceEntry ? [deviceEntry, ...children] : children,
-    self,
-    quota,
+
+  try {
+    // 安卓客户端离线时不要让根目录等待 30s；超时后直接回退到「本机存储」入口。
+    const doc = await propfind(normalized, '1', signal, LIST_PROPFIND_BODY, deviceEntry ? 5_000 : undefined)
+    const { entries, quota } = parsePropfind(doc)
+    const self = entries.find((entry) => entry.path === normalized) ?? null
+    const children = entries.filter((entry) => entry.path !== normalized)
+    return {
+      entries: deviceEntry ? [deviceEntry, ...children] : children,
+      self,
+      quota,
+    }
+  } catch (error) {
+    // 安卓客户端离线/服务器不可达时，根目录仍然保留本机入口。
+    if (deviceEntry) {
+      return {
+        entries: [deviceEntry],
+        self: null,
+        quota: null,
+        serverOffline: true,
+      }
+    }
+    throw error
   }
 }
 

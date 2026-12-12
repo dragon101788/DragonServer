@@ -1,3 +1,4 @@
+import { serverOrigin } from '../api/http'
 import { getStoredToken } from '../api/token'
 import type { Entry } from '../api/types'
 import type {
@@ -24,7 +25,7 @@ export async function copyToSystemClipboard(entries: Entry[]): Promise<DragonDes
         type: entry.type,
       })),
       token,
-      window.location.origin,
+      serverOrigin(),
     )
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -38,7 +39,7 @@ export async function importFromSystemClipboard(
   const token = getStoredToken()
   if (!bridge || !token) return { status: 'empty' }
   try {
-    return await bridge.pasteFiles(target, token, window.location.origin)
+    return await bridge.pasteFiles(target, token, serverOrigin())
   } catch (error) {
     return { status: 'error', error: error instanceof Error ? error.message : String(error) }
   }

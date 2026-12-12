@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Folder } from 'lucide-react'
-import { isDeviceRoot } from '../../api/device'
+import { CLOUD_SOURCE_PATH, isDeviceRoot } from '../../api/device'
 import { thumbUrl } from '../../api/webdav'
 import type { Entry } from '../../api/types'
 import { FileIcon } from './FileIcon'
@@ -31,7 +31,7 @@ export function FolderThumb({
   const [failed, setFailed] = useState(false)
 
   // 「本机存储」/SD 卡根目录用设备图标，不请求文件夹缩略图。
-  if (isDeviceRoot(entry.path)) {
+  if (isDeviceRoot(entry.path) || entry.path === CLOUD_SOURCE_PATH) {
     return <FileIcon entry={entry} size={size ? Math.max(16, size * 0.52) : undefined} />
   }
 

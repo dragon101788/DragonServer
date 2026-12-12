@@ -26,6 +26,8 @@
       "settings-renderer.js",
       "error.html",
       "error-renderer.js",
+      "ui-updater.js",
+      "ui/**/*",
       "assets/**/*"
     ],
     "win": {
@@ -39,5 +41,8 @@
   "devDependencies": {
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.18"
   }
 }

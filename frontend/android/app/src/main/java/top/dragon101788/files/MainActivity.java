@@ -1,14 +1,18 @@
 package top.dragon101788.files;
 
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
@@ -17,6 +21,8 @@ import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
+
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
@@ -40,23 +46,14 @@ public class MainActivity extends BridgeActivity {
             }
         });
         startLocalServer();
+        UiUpdater.prepare(this);
         final String saved = ServerSettings.getUrl(this);
         loadedUrl = saved;
         if (getBridge() != null && getBridge().getWebView() != null) {
-            getBridge().getWebView().setWebViewClient(new TrustAllWebViewClient(getBridge()));
+            getBridge().getWebView().setWebViewClient(
+                    new TrustAllWebViewClient(getBridge(), getApplicationContext()));
             configureWebView(getBridge().getWebView());
             installSettingsBridge(getBridge().getWebView());
-        }
-        if (!saved.equals(ServerSettings.DEFAULT_URL)
-                && getBridge() != null
-                && getBridge().getWebView() != null) {
-            getBridge().getWebView().postDelayed(() -> {
-                if (getBridge() != null && getBridge().getWebView() != null) {
-                    String current = ServerSettings.getUrl(MainActivity.this);
-                    loadedUrl = current;
-                    getBridge().getWebView().loadUrl(current);
-                }
-            }, 300);
         }
     }
 
@@ -75,6 +72,11 @@ public class MainActivity extends BridgeActivity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        // 前端打包在本机（https://localhost），云盘 API 与媒体是跨站请求：
+        // 允许第三方 Cookie，登录后同步 token Cookie，图片/视频/下载才能带鉴权。
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(webView, true);
     }
 
     @SuppressLint("AddJavascriptInterface")
@@ -87,6 +89,20 @@ public class MainActivity extends BridgeActivity {
         if (webView == null) return;
         webView.evaluateJavascript(
                 "window.__dragonStorageChanged&&window.__dragonStorageChanged()", null);
+    }
+
+    /** 前端在本机运行，云盘媒体请求是跨站的；把 JWT 同步成服务端域名的 Cookie。 */
+    private void syncAuthCookie(String token, boolean clear) {
+        String apiBase = ServerSettings.getApiBase(this);
+        if (apiBase == null || apiBase.isEmpty()) return;
+        boolean secure = apiBase.startsWith("https://");
+        String value = clear
+                ? "token=; Path=/; Max-Age=0; SameSite=None"
+                : "token=" + token + "; Path=/; SameSite=None";
+        if (secure) value += "; Secure";
+        CookieManager manager = CookieManager.getInstance();
+        manager.setCookie(apiBase, value);
+        manager.flush();
     }
 
     private class SettingsBridge {
@@ -153,6 +169,50 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public String getLocalServerUrl() {
             return localServer == null ? "" : localServer.baseUrl();
+        }
+
+        /** 云盘 API 根地址（协议 + 主机 + 端口）。 */
+        @JavascriptInterface
+        public String getApiBaseUrl() {
+            return ServerSettings.getApiBase(MainActivity.this);
+        }
+
+        /** 配置的云盘站点地址（用于分享链接、跳转）。 */
+        @JavascriptInterface
+        public String getPublicUrl() {
+            return ServerSettings.getUrl(MainActivity.this);
+        }
+
+        /** 登录成功后同步服务端域名的鉴权 Cookie。 */
+        @JavascriptInterface
+        public void syncAuthToken(String token) {
+            if (token != null && !token.isEmpty()) syncAuthCookie(token, false);
+        }
+
+        @JavascriptInterface
+        public void clearAuthToken() {
+            syncAuthCookie("", true);
+        }
+
+        /** 检查并下载客户端界面热更新；结果通过 window.__dragonUiUpdateResult 回传。 */
+        @JavascriptInterface
+        public void checkUiUpdate(final boolean manual) {
+            UiUpdater.check(
+                    MainActivity.this,
+                    ServerSettings.getApiBase(MainActivity.this),
+                    status -> runOnUiThread(() -> {
+                        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                        if (webView == null) return;
+                        webView.evaluateJavascript(
+                                "window.__dragonUiUpdateResult&&window.__dragonUiUpdateResult("
+                                        + JSONObject.quote(status) + ","
+                                        + (manual ? "true" : "false") + ")", null);
+                    }));
+        }
+
+        @JavascriptInterface
+        public String getUiVersion() {
+            return UiUpdater.infoJson(MainActivity.this);
         }
 
         @JavascriptInterface
@@ -260,8 +320,23 @@ public class MainActivity extends BridgeActivity {
 
     /** 自用客户端：不校验 HTTPS 证书，支持自签名、IP 和域名不匹配。 */
     private static class TrustAllWebViewClient extends BridgeWebViewClient {
-        TrustAllWebViewClient(Bridge bridge) {
+        private final Context appContext;
+
+        TrustAllWebViewClient(Bridge bridge, Context context) {
             super(bridge);
+            this.appContext = context;
+        }
+
+        /** 有热更新版本时，用同一 https://localhost 源提供新前端资源。 */
+        @Override
+        public WebResourceResponse shouldInterceptRequest(
+                WebView view, WebResourceRequest request) {
+            Uri uri = request.getUrl();
+            if (uri != null && "localhost".equals(uri.getHost())) {
+                WebResourceResponse response = UiUpdater.openAsset(appContext, uri);
+                if (response != null) return response;
+            }
+            return super.shouldInterceptRequest(view, request);
         }
 
         @SuppressLint("WebViewClientOnReceivedSslError")
@@ -277,8 +352,9 @@ public class MainActivity extends BridgeActivity {
         String saved = ServerSettings.getUrl(this);
         if (loadedUrl != null && !saved.equals(loadedUrl)) {
             loadedUrl = saved;
+            // 前端已打包在 APK 内，服务器地址只影响 API 基址；重载页面让配置生效。
             if (getBridge() != null && getBridge().getWebView() != null) {
-                getBridge().getWebView().loadUrl(saved);
+                getBridge().getWebView().reload();
             }
         }
         boolean access = LocalFs.hasStorageAccess(this);

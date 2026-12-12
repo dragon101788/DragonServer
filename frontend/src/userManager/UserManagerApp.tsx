@@ -35,7 +35,7 @@ import {
   UserPlus,
 } from 'lucide-react'
 import { fetchProfile } from '../api/account'
-import { API_BASE } from '../api/http'
+import { ensureApiBase } from '../api/http'
 import SiteSettingsPanel from '../components/settings/SiteSettingsPanel'
 import { useAuthStore } from '../stores/auth'
 import {
@@ -74,7 +74,7 @@ function rolesOf(profile: Record<string, unknown> | undefined): string[] {
 }
 
 function avatarUrl(username: string, version = 0): string {
-  return `${API_BASE}/api/get_avatar/${encodeURIComponent(username)}?v=${version}`
+  return `${ensureApiBase()}/api/get_avatar/${encodeURIComponent(username)}?v=${version}`
 }
 
 export default function UserManagerApp() {

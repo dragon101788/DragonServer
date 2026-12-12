@@ -19,6 +19,9 @@ interface PathBarProps {
   onBack: () => void
   onNavigate: (path: string) => void
   isMobile: boolean
+  /** 首页按钮目标；离线本机模式指向 /_device。 */
+  homePath?: string
+  homeLabel?: string
 
   searchOpen: boolean
   onSearchOpenChange: (open: boolean) => void
@@ -45,6 +48,8 @@ export function PathBar({
   onBack,
   onNavigate,
   isMobile,
+  homePath = '/',
+  homeLabel = '我的文件',
   searchOpen,
   onSearchOpenChange,
   searchInput,
@@ -150,10 +155,10 @@ export function PathBar({
       <nav className="dragon-crumbs" aria-label="当前路径" ref={crumbsRef}>
         <button
           type="button"
-          className={`dragon-crumb dragon-crumb-home${currentPath === '/' ? ' current' : ''}`}
-          aria-label="我的文件"
-          title="我的文件"
-          onClick={() => onNavigate('/')}
+          className={`dragon-crumb dragon-crumb-home${currentPath === homePath ? ' current' : ''}`}
+          aria-label={homeLabel}
+          title={homeLabel}
+          onClick={() => onNavigate(homePath)}
         >
           <House size={15} />
         </button>

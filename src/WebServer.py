@@ -86,7 +86,27 @@ app.add_middleware(
     allow_origins=allowed_origins(),
     allow_origin_regex=LOCAL_ORIGIN_RE.pattern,
     allow_credentials=True,
-    allow_methods=["*"],
+    # 注意：Starlette 只要看到 "*" 就会丢弃自定义方法。WebDAV 的 PROPFIND/MKCOL/COPY/MOVE
+    # 必须显式列出，否则打包客户端（https://localhost）跨域访问时预检会被拒绝。
+    allow_methods=[
+        "DELETE",
+        "GET",
+        "HEAD",
+        "OPTIONS",
+        "PATCH",
+        "POST",
+        "PUT",
+        "QUERY",
+        "PROPFIND",
+        "PROPPATCH",
+        "MKCOL",
+        "COPY",
+        "MOVE",
+        "LOCK",
+        "UNLOCK",
+        "SEARCH",
+        "REPORT",
+    ],
     allow_headers=["*"],
 )
 # 带 Origin 的写请求必须是主站同源/白名单来源，阻断用户子域的 CSRF。
@@ -131,6 +151,20 @@ app.mount(
     "/files",
     StaticFiles(directory=_webapp_dir, html=True, check_dir=False),
     name="files",
+)
+
+# 客户端界面热更新包（由 frontend/scripts/build-client-ui.mjs 发布）：
+# /client_ui/version.json + /client_ui/<version>.zip，无需鉴权（仅 UI 代码）。
+_client_ui_dir = (
+    os.path.join(Resource.path.src, "client_ui")
+    if Resource.path.src
+    else os.path.join(os.path.dirname(__file__), "client_ui")
+)
+os.makedirs(_client_ui_dir, exist_ok=True)
+app.mount(
+    "/client_ui",
+    StaticFiles(directory=_client_ui_dir, check_dir=False),
+    name="client_ui",
 )
 
 # 路径化的视图入口：/list/、/file/、/albums/

@@ -24,4 +24,6 @@ export interface DirectoryListing {
   entries: Entry[]
   self: Entry | null
   quota: Quota | null
+  /** 云盘请求失败时，安卓端仍返回「本机存储」入口（离线可用）。 */
+  serverOffline?: boolean
 }

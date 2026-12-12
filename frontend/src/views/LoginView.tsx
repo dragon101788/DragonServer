@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { App as AntdApp, Button, Card, Form, Input, Typography } from 'antd'
 import { LockOutlined, UserOutlined } from '@ant-design/icons'
+import { ArrowLeft } from 'lucide-react'
 import { useAuthStore } from '../stores/auth'
 
 interface LoginValues {
@@ -8,7 +9,17 @@ interface LoginValues {
   password: string
 }
 
-export default function LoginView() {
+interface LoginViewProps {
+  onBack?: () => void
+  title?: string
+  subtitle?: string
+}
+
+export default function LoginView({
+  onBack,
+  title = 'Dragon 云盘',
+  subtitle = '登录后管理你的文件',
+}: LoginViewProps) {
   const login = useAuthStore((state) => state.login)
   const { message } = AntdApp.useApp()
   const [loading, setLoading] = useState(false)
@@ -36,15 +47,26 @@ export default function LoginView() {
       }}
     >
       <Card style={{ width: '100%', maxWidth: 420, boxShadow: '0 20px 60px rgba(15,23,42,.10)' }}>
+        {onBack && (
+          <Button
+            type="text"
+            size="small"
+            icon={<ArrowLeft size={16} />}
+            onClick={onBack}
+            style={{ marginLeft: -8, marginBottom: 10 }}
+          >
+            返回文件
+          </Button>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
           <span className="dragon-brand-mark" style={{ width: 38, height: 38, fontSize: 18 }}>
             D
           </span>
           <div>
             <Typography.Title level={3} style={{ margin: 0 }}>
-              Dragon 云盘
+              {title}
             </Typography.Title>
-            <Typography.Text type="secondary">登录后管理你的文件</Typography.Text>
+            <Typography.Text type="secondary">{subtitle}</Typography.Text>
           </div>
         </div>
 

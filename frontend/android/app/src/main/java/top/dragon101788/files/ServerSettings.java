@@ -27,6 +27,26 @@ public final class ServerSettings {
                 .apply();
     }
 
+    /** 云盘 API 的根地址：只保留协议、主机和端口（API 在站点根路径，不在 /files/ 下）。 */
+    public static String getApiBase(Context context) {
+        try {
+            URI uri = new URI(getUrl(context));
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || scheme.isEmpty() || host == null || host.isEmpty()) {
+                return "";
+            }
+            if (host.contains(":") && !host.startsWith("[")) {
+                host = "[" + host + "]";
+            }
+            String value = scheme + "://" + host;
+            if (uri.getPort() > 0) value += ":" + uri.getPort();
+            return value;
+        } catch (URISyntaxException error) {
+            return "";
+        }
+    }
+
     public static String normalize(String raw) {
         String value = raw == null ? "" : raw.trim();
         if (value.isEmpty()) {

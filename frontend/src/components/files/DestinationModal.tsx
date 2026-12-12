@@ -11,9 +11,20 @@ interface DestinationModalProps {
   mode: 'move' | 'copy'
   onCancel: () => void
   onConfirm: (destinationDir: string) => Promise<void>
+  /** 限制可浏览的根目录；仅本机模式传入 /_device。 */
+  rootPath?: string
+  rootLabel?: string
 }
 
-export function DestinationModal({ entry, mode, onCancel, onConfirm }: DestinationModalProps) {
+export function DestinationModal({
+  entry,
+  mode,
+  onCancel,
+  onConfirm,
+  rootPath,
+  rootLabel,
+}: DestinationModalProps) {
+  const root = rootPath ?? '/'
   const [path, setPath] = useState(() => dirname(entry.path))
   const [busy, setBusy] = useState(false)
 
@@ -34,17 +45,18 @@ export function DestinationModal({ entry, mode, onCancel, onConfirm }: Destinati
   const cannotConfirm = isInsideSelf || isSameTarget
 
   const breadcrumbItems = useMemo(() => {
-    const segments = path.split('/').filter(Boolean)
+    const relative = root === '/' ? path.slice(1) : path.slice(root.length + 1)
+    const segments = relative.split('/').filter(Boolean)
     const items: { title: React.ReactNode }[] = [
       {
         title: (
-          <Typography.Link onClick={() => setPath('/')} style={{ fontSize: 13 }}>
-            我的文件
+          <Typography.Link onClick={() => setPath(root)} style={{ fontSize: 13 }}>
+            {rootLabel ?? (root === '/' ? '我的文件' : '本机存储')}
           </Typography.Link>
         ),
       },
     ]
-    let accumulated = ''
+    let accumulated = root === '/' ? '' : root
     segments.forEach((segment, index) => {
       accumulated += `/${segment}`
       const target = accumulated
@@ -89,8 +101,11 @@ export function DestinationModal({ entry, mode, onCancel, onConfirm }: Destinati
           type="text"
           aria-label="返回上级目录"
           icon={<ArrowLeft size={16} />}
-          disabled={path === '/'}
-          onClick={() => setPath(dirname(path))}
+          disabled={path === root}
+          onClick={() => {
+            const parent = dirname(path)
+            setPath(root !== '/' && !parent.startsWith(root) ? root : parent)
+          }}
         />
         <Breadcrumb items={breadcrumbItems} />
       </div>

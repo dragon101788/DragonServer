@@ -212,7 +212,8 @@ def create_agent_router(service):
         headers = {
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-store",
-            "Cross-Origin-Resource-Policy": "same-origin",
+            # 客户端界面打包在 https://localhost，聊天附件是跨站加载；鉴权仍由 token 保证。
+            "Cross-Origin-Resource-Policy": "cross-origin",
         }
         return FileResponse(
             path,

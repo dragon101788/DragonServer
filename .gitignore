@@ -91,3 +91,9 @@ config/site_hosting.py
 dragon-client/node_modules/
 dragon-client/dist/
 /DragonClient/
+
+# 客户端界面热更新包（由 frontend npm run publish:ui 生成）
+/src/client_ui/
+
+# DragonClient 内置前端基线（由 frontend npm run publish:ui 生成）
+/dragon-client/ui/

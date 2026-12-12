@@ -292,7 +292,8 @@ try {
   const copyModal = page.getByRole('dialog', { name: /复制「/ })
   await copyModal.getByText('我的文件', { exact: true }).click()
   await page.getByRole('button', { name: '复制到这里' }).click()
-  await page.locator('.dragon-crumb-home').click()
+  // 首页按钮现在进入「位置」首页；测试需要回到云盘根目录。
+  await page.evaluate(() => { location.hash = '#/' })
   await tableRow(moveSrc).waitFor({ timeout: 15_000 })
   console.log('✓ 移动/复制')
 
