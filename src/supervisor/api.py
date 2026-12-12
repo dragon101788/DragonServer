@@ -12,6 +12,9 @@ import socket
 
 from fastapi import APIRouter, HTTPException, Request
 
+from src.agent.notify import notification_status, send_notification
+
+from .config import SupervisorConfig
 from .token import TOKEN_HEADER, load_token
 
 
@@ -194,6 +197,26 @@ def create_supervisor_router(process_manager, token=None):
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc))
         return {"ok": True, "name": name}
+
+    @router.get("/notifications/status")
+    async def notifications_status(request: Request):
+        _require_token(request, token)
+        config = SupervisorConfig()
+        cfg = config.cfg()
+        return notification_status(cfg, cfg.get("email") or {})
+
+    @router.post("/notifications/test")
+    async def notifications_test(request: Request):
+        _require_token(request, token)
+        config = SupervisorConfig()
+        cfg = config.cfg()
+        result = await send_notification(
+            config, cfg, "supervisor-test", "test",
+            "测试邮件",
+            "这是一封 DragonServer 监管告警测试邮件。\n\n"
+            "收到它说明 8804 的基础邮件通道可用。",
+        )
+        return result
 
     @router.get("/ports/allocate")
     async def allocate_port(

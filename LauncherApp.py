@@ -20,6 +20,7 @@ import webbrowser
 
 from src.launcher.Process import ProcessManager
 from src.launcher.Server import LauncherServer
+from src.supervisor.monitor import SupervisorMonitor
 from src.redirect_stdout import redirect_stdout
 import Resource
 
@@ -63,18 +64,21 @@ class LauncherService:
         self._shutting_down = False
 
         self.process_manager = ProcessManager()
-        # AI 运行时已迁到 8800；8804 只保留监管与代理。
+        # AI 运行时已迁到 8800；8804 只保留监管、代理与基础告警。
         self.agent_service = None
+        self.supervisor_monitor = SupervisorMonitor(self.process_manager)
         self.server = LauncherServer(
             None,
             self.process_manager,
             port=self.port,
+            host=os.environ.get("LAUNCHER_HOST", "127.0.0.1"),
             shutdown_callback=self.shutdown,
             agent_service=self.agent_service,
         )
 
     def start(self):
         self.server.start()
+        self.supervisor_monitor.start()
         print(f"启动器服务已启动: http://127.0.0.1:{self.port}/（监听 {self.server.host}）")
         print(f"API 文档: http://127.0.0.1:{self.port}/docs")
 
@@ -98,6 +102,10 @@ class LauncherService:
         self._shutting_down = True
         print("正在关闭启动器服务...")
 
+        try:
+            self.supervisor_monitor.stop()
+        except Exception:
+            pass
         if self.agent_service is not None:
             try:
                 self.agent_service.shutdown_sync()

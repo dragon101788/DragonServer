@@ -10,7 +10,6 @@ from typing import Dict, Any, List, Optional, Set
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
@@ -23,7 +22,6 @@ import shutil
 
 from src.account import account_router ,verfiy_by_request ,send_to_all_clients ,is_superadmin
 from src.webdav.ServerAPI import router as webdav_api_router
-import src.webdav.WebdavService as WebdavService
 import Resource
 class ProgramInfo(BaseModel):
     """程序信息数据模型"""
@@ -172,23 +170,9 @@ class LauncherServer:
         self.fastapi_app.include_router(
             create_supervisor_router(self.process_manager)
         )
-        # 用户/WebDAV 配置接口也暴露在 8804，供新管理台与 AI 使用
+        # 用户/WebDAV 配置接口仍供旧启动器界面使用；
+        # 数据面（/WEBDAV、/files）已归 8800，8804 不再挂载。
         self.fastapi_app.include_router(webdav_api_router)
-        # 同源挂载完整 WebDAV，供启动器内嵌“我的文件”管理器
-        self.fastapi_app.mount("/WEBDAV", WebdavService.app)
-
-        # 新版文件管理器（React SPA）静态资源
-        webapp_dir = (
-            os.path.join(Resource.path.src, "webapp")
-            if Resource.path.src
-            else os.path.join(os.path.dirname(__file__), "..", "webapp")
-        )
-        os.makedirs(webapp_dir, exist_ok=True)
-        self.fastapi_app.mount(
-            "/files",
-            StaticFiles(directory=webapp_dir, html=True, check_dir=False),
-            name="files",
-        )
 
         if self.agent_service is not None:
             from src.agent.api import create_agent_router
