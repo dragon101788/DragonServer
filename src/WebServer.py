@@ -166,6 +166,14 @@ async def get_version():
     return JSONResponse({"version": timestamp.SERVER_START_TIME});
 
 
+@app.get("/webdav")
+@app.get("/webdav/")
+@app.get("/webdav/index.html")
+async def legacy_webdav_ui():
+    """旧 WebDAV 前端已退役，统一进入新版文件管理器。"""
+    return RedirectResponse(url="/files/", status_code=302)
+
+
 def responseFile(request: Request, file_path: str):
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="File not found")

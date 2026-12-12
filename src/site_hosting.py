@@ -44,6 +44,7 @@ DEFAULT_CONFIG = {
     "test_domains": ["localhost"],
     "public_scheme": "https",
     "public_port": 0,
+    "force_https": True,
     "reserved_subdomains": [
         "api", "admin", "administrator", "mail", "smtp", "pop", "imap",
         "ftp", "ns", "ns1", "ns2", "dns", "mx", "autodiscover", "autoconfig",
@@ -146,6 +147,35 @@ def public_scheme(for_domain: str | None = None) -> str:
         return "http"
     scheme = str(_cfg("public_scheme") or "https").lower()
     return scheme if scheme in ("http", "https") else "https"
+
+
+def is_test_host(host: str) -> bool:
+    """*.localhost 等测试域强制走 HTTP，方便本机回归测试。"""
+    host = _normalize_host(host)
+    for item in _cfg("test_domains") or []:
+        text = str(item or "").strip().strip(".").lower()
+        if text and (host == text or host.endswith("." + text)):
+            return True
+    return False
+
+
+def https_redirect(scope, host: str) -> str | None:
+    if not bool(_cfg("force_https")) or scope.get("scheme") != "http":
+        return None
+    if is_test_host(host) or public_scheme() != "https":
+        return None
+    hostname = _normalize_host(host)
+    try:
+        port = int(_cfg("public_port") or 0)
+    except (TypeError, ValueError):
+        port = 0
+    authority = hostname + (f":{port}" if port not in (0, 80, 443) else "")
+    path = str(scope.get("path") or "/")
+    query = scope.get("query_string", b"").decode("latin-1")
+    location = f"https://{authority}{quote(path, safe='/')}"
+    if query:
+        location += f"?{query}"
+    return location
 
 
 def _normalize_host(host: str) -> str:
@@ -831,6 +861,11 @@ class SiteHostMiddleware:
         if not is_site:
             await self.app(scope, receive, send)
             return
+        if scope.get("type") == "http":
+            location = https_redirect(scope, host)
+            if location:
+                await RedirectResponse(location, status_code=308)(scope, receive, send)
+                return
         # 用户子域不能连接主站的 WebSocket（实时接口只允许主站 Host）。
         if scope.get("type") == "websocket":
             await send({"type": "websocket.close", "code": 1008})

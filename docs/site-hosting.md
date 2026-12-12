@@ -6,7 +6,7 @@
 https://<slug>.dragon101788.top:8900/
 ```
 
-如果路由已把 443 转发到 8900，可以省略端口。站点与主站（文件管理器、AI、用户管理）**不同源**，用户页面里的 JavaScript 读不到主站登录态，也不能直接调用主站 API。
+当前服务器是家用宽带，固定使用 8900，不使用 443，也不做 ICP 备案；因此 URL 始终带 `:8900`。站点与主站（文件管理器、AI、用户管理）**不同源**，用户页面里的 JavaScript 读不到主站登录态，也不能直接调用主站 API。
 
 ## 能部署什么
 
@@ -42,7 +42,7 @@ https://<slug>.dragon101788.top:8900/
        "domain": "dragon101788.top",
        "test_domains": ["localhost"],
        "public_scheme": "https",
-       "public_port": 8900,   # 公网 HTTPS 端口；如果 443 已转发到 8900，改成 0
+       "public_port": 8900,   # 家用宽带固定 8900；不要改成 443
        "default_source": "/网站",
        "allow_root": True,
    }
@@ -60,7 +60,7 @@ https://<slug>.dragon101788.top:8900/
    - 启用站点
    - 访问方式：公开 / 密码访问
    - 单页应用回退：前端路由可选
-4. 保存后访问 `https://<用户名>.dragon101788.top:8900/`（或省略端口，取决于 443 是否转发）。
+4. 保存后访问 `https://<用户名>.dragon101788.top:8900/`。HTTP 访问用户子域会自动 308 跳转到该 HTTPS 地址。
 
 站点是**目录指针**，不复制文件。修改 WebDAV 里的文件后刷新页面即可生效。
 
@@ -76,6 +76,7 @@ https://<slug>.dragon101788.top:8900/
 ## 安全设计
 
 - **站点内目录接口**：用户子域提供 `/api/list_files`、`/api/check_path` 和 `?thumb=` 缩略图，但全部限制在站点根目录内，用于动态遍历和相册/视频预览；越界、隐藏文件、跨用户路径一律 404。
+- **强制 HTTPS**：HTTP 访问用户子域时自动 308 到 `https://<host>:8900`（`*.localhost` 测试域除外），避免密码站点的 Basic 凭据走明文。
 - **独立 Host**：`<slug>.<domain>` 的请求由 `SiteHostMiddleware` 直接处理，不进入主应用；子域访问 `/api/...`、`/WEBDAV/...` 一律 404。
 - **CORS 收紧**：主站 CORS 只放行主域、本机和 Capacitor 来源；用户子域不是合法来源。
 - **Origin 校验**：带 `Origin` 的写请求如果来源不是主站同源/白名单，直接 403；WebSocket 握手也做同样的 Origin 校验。
