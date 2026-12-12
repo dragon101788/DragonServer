@@ -93,6 +93,19 @@ class AgentBroker:
     def publish_all_threadsafe(self, tag, body):
         self.loop.call_soon_threadsafe(self.publish_all, tag, body)
 
+    def publish_user(self, username, tag, body):
+        """只推送给指定用户的连接，避免对话标题等跨用户泄露。"""
+        payload = dict(body or {})
+        payload.setdefault("ts", events.now_ms())
+        message = {"tag": tag, "body": events.redact_obj(payload)}
+        for conn in list(self.connections):
+            if conn.alive and conn.username == username:
+                conn.push(message)
+        return message
+
+    def publish_user_threadsafe(self, username, tag, body):
+        self.loop.call_soon_threadsafe(self.publish_user, username, tag, body)
+
     def publish_admins(self, tag, body):
         """只推送给 SuperAdmin 连接，避免服务名/日志泄露给普通用户。"""
         payload = dict(body or {})

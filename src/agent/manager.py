@@ -261,14 +261,14 @@ class AgentService:
     # ---------- bridges ----------
     def _on_service_status(self, **kwargs):
         if self.broker:
-            self.broker.publish_all_threadsafe(events.EV_SERVICE_UPDATED, kwargs)
+            self.broker.publish_admins_threadsafe(events.EV_SERVICE_UPDATED, kwargs)
         task_manager = getattr(self, "task_manager", None)
         if task_manager is not None:
             task_manager.notify_status_threadsafe(kwargs)
 
     def _on_service_log(self, name, line):
         if self.broker:
-            self.broker.publish_all_threadsafe(events.EV_SERVICE_LOG, {
+            self.broker.publish_admins_threadsafe(events.EV_SERVICE_LOG, {
                 "service": name, "line": line,
             })
 
@@ -485,7 +485,8 @@ class AgentService:
                 title = public[0].get("name", "")[:30]
             title = title or "新对话"
             storage.update_conversation(conversation_id, title=title)
-            self.broker.publish_all(
+            self.broker.publish(
+                conversation_id,
                 events.EV_CONVERSATION_UPDATED,
                 storage.get_conversation(conversation_id),
             )

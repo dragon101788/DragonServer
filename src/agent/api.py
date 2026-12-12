@@ -126,7 +126,7 @@ def create_agent_router(service):
         username = await _auth(request)
         body = await request.json() if await request.body() else {}
         conv = service.create_conversation(username, body.get("title"))
-        service.broker.publish_all(events.EV_CONVERSATION_CREATED, conv)
+        service.broker.publish_user(username, events.EV_CONVERSATION_CREATED, conv)
         return conv
 
     @router.get("/api/agent/conversations/{conversation_id}/history")
@@ -145,7 +145,7 @@ def create_agent_router(service):
             conv = service.rename_conversation(username, conversation_id, body.get("title"))
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
-        service.broker.publish_all(events.EV_CONVERSATION_UPDATED, conv)
+        service.broker.publish_user(username, events.EV_CONVERSATION_UPDATED, conv)
         return conv
 
     @router.post("/api/agent/conversations/{conversation_id}/delete")
@@ -155,7 +155,7 @@ def create_agent_router(service):
             service.delete_conversation(username, conversation_id)
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
-        service.broker.publish_all(events.EV_CONVERSATION_DELETED,
+        service.broker.publish_user(username, events.EV_CONVERSATION_DELETED,
                                    {"conversation_id": conversation_id})
         return {"ok": True}
 
@@ -346,7 +346,7 @@ def create_agent_router(service):
             result = await service.service_action(username, name, body.get("action"))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        service.broker.publish_all(events.EV_SERVICE_UPDATED, {"name": name, "action": body.get("action")})
+        service.broker.publish_admins(events.EV_SERVICE_UPDATED, {"name": name, "action": body.get("action")})
         return result
 
     @router.post("/api/services/{name}/restart")
@@ -356,7 +356,7 @@ def create_agent_router(service):
             result = await service.service_action(username, name, "restart")
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        service.broker.publish_all(events.EV_SERVICE_UPDATED, {"name": name, "action": "restart"})
+        service.broker.publish_admins(events.EV_SERVICE_UPDATED, {"name": name, "action": "restart"})
         return result
 
     # ---------- workspace ----------
@@ -412,7 +412,7 @@ def create_agent_router(service):
         service.storage.audit(f"workspace_host_{kind}", username,
                               target=result.get("slug"),
                               detail={"source": body.get("path") or body.get("url")})
-        service.broker.publish_all(events.EV_WORKSPACE_HOSTED, result)
+        service.broker.publish_admins(events.EV_WORKSPACE_HOSTED, result)
         return result
 
     @router.post("/api/workspace/{slug}/install")
@@ -433,7 +433,7 @@ def create_agent_router(service):
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
         service.storage.audit("service_create", username, target=entry["name"])
-        service.broker.publish_all(events.EV_SERVICE_UPDATED, {"name": entry["name"], "action": "created"})
+        service.broker.publish_admins(events.EV_SERVICE_UPDATED, {"name": entry["name"], "action": "created"})
         return entry
 
     @router.post("/api/workspace/{slug}/remove")
@@ -532,7 +532,7 @@ async def _dispatch(service, conn, tag, body):
     if tag == events.CMD_NEW_CONVERSATION:
         conv = service.create_conversation(username, body.get("title"))
         service.broker.subscribe(conn, conv["id"])
-        service.broker.publish_all(events.EV_CONVERSATION_CREATED, conv)
+        service.broker.publish_user(username, events.EV_CONVERSATION_CREATED, conv)
         return
 
     if tag == events.CMD_SEND:
@@ -561,7 +561,7 @@ async def _dispatch(service, conn, tag, body):
         except ValueError as e:
             _push(conn, events.EV_ERROR, {"code": "RENAME_FAILED", "message": str(e)})
             return
-        service.broker.publish_all(events.EV_CONVERSATION_UPDATED, conv)
+        service.broker.publish_user(username, events.EV_CONVERSATION_UPDATED, conv)
         return
 
     if tag == events.CMD_DELETE:
@@ -570,7 +570,7 @@ async def _dispatch(service, conn, tag, body):
         except ValueError as e:
             _push(conn, events.EV_ERROR, {"code": "DELETE_FAILED", "message": str(e)})
             return
-        service.broker.publish_all(events.EV_CONVERSATION_DELETED,
+        service.broker.publish_user(username, events.EV_CONVERSATION_DELETED,
                                    {"conversation_id": body.get("conversation_id")})
         return
 
