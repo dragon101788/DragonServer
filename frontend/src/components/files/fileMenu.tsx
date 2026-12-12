@@ -8,6 +8,7 @@ import {
   Info,
   MoveRight,
   Pencil,
+  Scissors,
   Share2,
   Trash2,
 } from 'lucide-react'
@@ -21,6 +22,8 @@ export interface FileMenuHandlers {
   onRename?: (entry: Entry) => void
   onMove?: (entry: Entry) => void
   onCopy?: (entry: Entry) => void
+  onCopyToClipboard?: (entry: Entry) => void
+  onCut?: (entry: Entry) => void
   onShare?: (entry: Entry) => void
   onDelete?: (entry: Entry) => void
   onProperties?: (entry: Entry) => void
@@ -46,6 +49,12 @@ export function buildFileMenu(
   if (can('delete', entry)) {
     items.push({ key: 'rename', icon: <Pencil size={14} />, label: '重命名' })
     items.push({ key: 'move', icon: <MoveRight size={14} />, label: '移动到…' })
+  }
+  if (can('download', entry)) {
+    items.push({ key: 'clipboard-copy', icon: <Copy size={14} />, label: '复制' })
+  }
+  if (can('delete', entry)) {
+    items.push({ key: 'clipboard-cut', icon: <Scissors size={14} />, label: '剪切' })
   }
   if (can('download', entry)) {
     items.push({ key: 'copy', icon: <Copy size={14} />, label: '复制到…' })
@@ -85,6 +94,12 @@ export function buildFileMenu(
         break
       case 'copy':
         handlers.onCopy?.(entry)
+        break
+      case 'clipboard-copy':
+        handlers.onCopyToClipboard?.(entry)
+        break
+      case 'clipboard-cut':
+        handlers.onCut?.(entry)
         break
       case 'share':
         handlers.onShare?.(entry)

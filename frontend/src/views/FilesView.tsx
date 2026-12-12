@@ -29,12 +29,15 @@ import {
 import type { MenuProps } from 'antd'
 import {
   CheckSquare,
+  ClipboardPaste,
+  Copy,
   FolderPlus,
   FolderUp,
   HardDrive,
   LogOut,
   Moon,
   RefreshCw,
+  Scissors,
   Settings,
   Sun,
   Trash2,
@@ -58,12 +61,15 @@ import {
 } from '../api/webdav'
 import type { Entry } from '../api/types'
 import { useAuthStore } from '../stores/auth'
+import { useClipboardStore, type ClipboardMode } from '../stores/clipboard'
 import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
 import { useUiStore } from '../stores/ui'
 import { useUploadStore } from '../stores/uploads'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
+import { isSameOrInside, uniquePath } from '../utils/paths'
+import { copyToSystemClipboard, importFromSystemClipboard, isDesktop } from '../utils/desktop'
 import { isLightboxMedia, isVideoPreview } from '../utils/preview'
 import { FileActions } from '../components/files/FileActions'
 import { buildFileMenu } from '../components/files/fileMenu'
@@ -154,6 +160,9 @@ export default function FilesView() {
   const setSortKey = useFilesStore((state) => state.setSortKey)
   const toggleSortAsc = useFilesStore((state) => state.toggleSortAsc)
   const addFiles = useUploadStore((state) => state.addFiles)
+  const clipboardEntries = useClipboardStore((state) => state.entries)
+  const setClipboard = useClipboardStore((state) => state.setClipboard)
+  const clearClipboard = useClipboardStore((state) => state.clear)
   const username = useAuthStore((state) => state.username)
   const logout = useAuthStore((state) => state.logout)
   const theme = useUiStore((state) => state.theme)
@@ -198,6 +207,7 @@ export default function FilesView() {
   const [sitePrefill, setSitePrefill] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
+  const pastingRef = useRef(false)
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['dir', currentPath],
@@ -335,6 +345,174 @@ export default function FilesView() {
   const selectedEntries = entries.filter((entry) => selectedRowKeys.includes(entry.path))
   const canDeleteSelection =
     selectedEntries.length > 0 && selectedEntries.every((entry) => can('delete', entry))
+
+  const currentSelection = () =>
+    selectedEntries.length
+      ? selectedEntries
+      : activeEntry && entries.some((entry) => entry.path === activeEntry.path)
+        ? [activeEntry]
+        : []
+
+  const copyEntries = (items: Entry[], mode: ClipboardMode) => {
+    if (!items.length) {
+      message.info('请先选择文件或文件夹')
+      return
+    }
+    const allowed = items.filter((entry) =>
+      mode === 'cut' ? can('delete', entry) : can('download', entry),
+    )
+    if (!allowed.length) {
+      message.warning(mode === 'cut' ? '没有可剪切的项目' : '没有可复制的项目')
+      return
+    }
+    setClipboard(mode, allowed, currentPath)
+    const verb = mode === 'cut' ? '已剪切' : '已复制'
+    if (isDesktop()) {
+      const key = 'dragon-system-copy'
+      message.loading({ content: '正在准备系统剪贴板…', key, duration: 0 })
+      void copyToSystemClipboard(allowed).then((result) => {
+        if (result.ok) {
+          const failed = result.failed ? `，${result.failed} 项无法转换` : ''
+          message.success({
+            content: `${verb} ${allowed.length} 项（站内 + 系统剪贴板${failed}）`,
+            key,
+          })
+        } else {
+          message.warning({
+            content: `已复制到站内剪贴板；系统剪贴板写入失败${
+              result.error ? `：${result.error}` : ''
+            }`,
+            key,
+          })
+        }
+      })
+    } else {
+      message.success(`${verb} ${allowed.length} 项`)
+    }
+  }
+
+  const copySelection = (mode: ClipboardMode) => copyEntries(currentSelection(), mode)
+
+  const pasteFromInternalClipboard = async () => {
+    if (pastingRef.current) return
+    const clip = useClipboardStore.getState()
+    if (!clip.entries.length) {
+      message.info('剪贴板为空')
+      return
+    }
+    if (!canUpload) {
+      message.warning('当前目录不允许写入')
+      return
+    }
+
+    pastingRef.current = true
+    const key = 'dragon-clipboard-paste'
+    const action = clip.mode === 'cut' ? '移动' : '复制'
+    message.loading({ content: `正在${action} ${clip.entries.length} 项…`, key, duration: 0 })
+
+    let success = 0
+    let failed = 0
+    let noop = 0
+    const skipped: string[] = []
+    const remaining: Entry[] = []
+    const sourceDirs = new Set<string>()
+
+    try {
+      for (const entry of clip.entries) {
+        if (clip.mode === 'cut' ? !can('delete', entry) : !can('download', entry)) {
+          failed += 1
+          remaining.push(entry)
+          continue
+        }
+        if (entry.type === 'directory' && isSameOrInside(currentPath, entry.path)) {
+          skipped.push(entry.name)
+          remaining.push(entry)
+          continue
+        }
+        const rawTarget = joinPath(currentPath, entry.name)
+        if (clip.mode === 'cut' && normalizePath(rawTarget) === normalizePath(entry.path)) {
+          noop += 1
+          remaining.push(entry)
+          continue
+        }
+        try {
+          const target = await uniquePath(rawTarget, entry.type === 'directory')
+          if (clip.mode === 'cut') {
+            await move(entry.path, target, false, 600_000)
+          } else {
+            await copy(entry.path, target, false, 600_000)
+          }
+          success += 1
+          sourceDirs.add(dirname(entry.path))
+        } catch {
+          failed += 1
+          remaining.push(entry)
+        }
+      }
+    } finally {
+      pastingRef.current = false
+    }
+
+    refresh()
+    for (const dir of sourceDirs) {
+      void queryClient.invalidateQueries({ queryKey: ['dir', dir] })
+    }
+    if (clip.mode === 'cut') {
+      if (remaining.length) setClipboard('cut', remaining, clip.sourcePath)
+      else clearClipboard()
+    }
+
+    const parts: string[] = []
+    if (success) parts.push(`已${action} ${success} 项`)
+    if (failed) parts.push(`失败 ${failed} 项`)
+    if (skipped.length) parts.push(`跳过 ${skipped.length} 项（不能粘贴到自身子目录）`)
+    if (noop) parts.push(`已在当前目录 ${noop} 项`)
+    const content = parts.join('，') || `${action}失败`
+
+    if (success && !failed && !skipped.length) {
+      message.success({ content, key })
+    } else if (success || skipped.length || noop) {
+      message.warning({ content, key })
+    } else {
+      message.error({ content, key })
+    }
+  }
+
+  const pasteClipboard = async () => {
+    if (pastingRef.current) return
+    if (isDesktop()) {
+      pastingRef.current = true
+      const key = 'dragon-system-paste'
+      message.loading({ content: '正在处理系统剪贴板…', key, duration: 0 })
+      const system = await importFromSystemClipboard(currentPath).catch((error: unknown) => ({
+        status: 'error' as const,
+        error: error instanceof Error ? error.message : String(error),
+      }))
+      pastingRef.current = false
+
+      if (system.status === 'imported') {
+        const count = system.imported?.length ?? 0
+        if (system.failed?.length) {
+          message.warning({
+            content: `已从系统剪贴板导入 ${count} 项，${system.failed.length} 项失败：${
+              system.failed[0]?.error ?? ''
+            }`,
+            key,
+          })
+        } else {
+          message.success({ content: `已从系统剪贴板导入 ${count} 项`, key })
+        }
+        refresh()
+        return
+      }
+      if (system.status === 'error') {
+        message.error({ content: system.error || '从系统剪贴板导入失败', key })
+        return
+      }
+      message.destroy(key)
+    }
+    await pasteFromInternalClipboard()
+  }
 
   const totalSize = useMemo(
     () => entries.reduce((sum, entry) => (entry.type === 'file' ? sum + entry.size : sum), 0),
@@ -589,6 +767,8 @@ export default function FilesView() {
     onRename: openRename,
     onMove: openMove,
     onCopy: openCopy,
+    onCopyToClipboard: (entry: Entry) => copyEntries([entry], 'copy'),
+    onCut: (entry: Entry) => copyEntries([entry], 'cut'),
     onShare: setShareEntry,
     onDelete: confirmDelete,
     onProperties: setDetailEntry,
@@ -625,6 +805,8 @@ export default function FilesView() {
     openRename,
     confirmDelete,
     confirmBatchDelete,
+    copySelection,
+    paste: pasteClipboard,
     goTo,
     changeView,
     closeSearch: () => {
@@ -649,6 +831,8 @@ export default function FilesView() {
       openRename,
       confirmDelete,
       confirmBatchDelete,
+      copySelection,
+      paste: pasteClipboard,
       goTo,
       changeView,
       closeSearch: () => {
@@ -732,6 +916,34 @@ export default function FilesView() {
 
       if (isTypingTarget(event.target)) return
 
+      const clipboardItems = context.selectedEntries.length
+        ? context.selectedEntries
+        : target
+          ? [target]
+          : []
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+        if (window.getSelection()?.toString().trim()) return
+        if (!clipboardItems.length) return
+        event.preventDefault()
+        context.copySelection('copy')
+        return
+      }
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'x') {
+        if (window.getSelection()?.toString().trim()) return
+        if (!clipboardItems.length) return
+        event.preventDefault()
+        context.copySelection('cut')
+        return
+      }
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
+        event.preventDefault()
+        void context.paste()
+        return
+      }
+
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
         event.preventDefault()
         setSelectedRowKeys(context.entries.map((entry) => entry.path))
@@ -785,6 +997,18 @@ export default function FilesView() {
     setSelectMode(false)
   }
 
+  const hasClientSettings =
+    typeof window.dragonDesktop?.openSettings === 'function' ||
+    typeof window.DragonAndroid?.openSettings === 'function'
+
+  const openClientSettings = () => {
+    if (typeof window.dragonDesktop?.openSettings === 'function') {
+      window.dragonDesktop.openSettings()
+      return
+    }
+    window.DragonAndroid?.openSettings()
+  }
+
   const moreMenu: MenuProps = {
     items: [
       {
@@ -804,6 +1028,12 @@ export default function FilesView() {
         icon: <FolderPlus size={14} />,
         label: '新建文件夹',
         disabled: !canUpload,
+      },
+      {
+        key: 'paste',
+        icon: <ClipboardPaste size={14} />,
+        label: clipboardEntries.length ? `粘贴（${clipboardEntries.length} 项）` : '粘贴',
+        disabled: !canUpload || clipboardEntries.length === 0,
       },
       { type: 'divider' },
       {
@@ -836,6 +1066,15 @@ export default function FilesView() {
               key: 'select',
               icon: <CheckSquare size={14} />,
               label: selectMode ? '退出多选' : '选择文件',
+            },
+          ]
+        : []),
+      ...(hasClientSettings
+        ? [
+            {
+              key: 'client-settings',
+              icon: <Settings size={14} />,
+              label: '客户端设置',
             },
           ]
         : []),
@@ -876,6 +1115,9 @@ export default function FilesView() {
         case 'new-folder':
           openNewFolder()
           break
+        case 'paste':
+          void pasteClipboard()
+          break
         case 'sort-name':
           setSortKey('name')
           break
@@ -899,6 +1141,9 @@ export default function FilesView() {
             if (value) setSelectedRowKeys([])
             return !value
           })
+          break
+        case 'client-settings':
+          openClientSettings()
           break
         case 'settings':
           openSettings()
@@ -926,6 +1171,12 @@ export default function FilesView() {
       label: '新建文件夹',
       disabled: !canUpload,
     },
+    {
+      key: 'paste',
+      icon: <ClipboardPaste size={14} />,
+      label: clipboardEntries.length ? `粘贴（${clipboardEntries.length} 项）` : '粘贴',
+      disabled: !canUpload || clipboardEntries.length === 0,
+    },
     { type: 'divider' },
     { key: 'refresh', icon: <RefreshCw size={14} />, label: '刷新' },
   ]
@@ -935,6 +1186,7 @@ export default function FilesView() {
     if (key === 'upload') openUpload()
     else if (key === 'upload-folder') openFolderUpload()
     else if (key === 'new-folder') openNewFolder()
+    else if (key === 'paste') void pasteClipboard()
     else if (key === 'refresh') contentRefetch()
   }
 
@@ -1194,6 +1446,28 @@ export default function FilesView() {
       {selectedEntries.length > 0 && (
         <div className="dragon-selection-bar">
           <span className="dragon-selection-count">已选 {selectedEntries.length} 项</span>
+          <Button
+            size="small"
+            icon={<Copy size={14} />}
+            onClick={() => copySelection('copy')}
+          >
+            复制
+          </Button>
+          <Button
+            size="small"
+            icon={<Scissors size={14} />}
+            onClick={() => copySelection('cut')}
+          >
+            剪切
+          </Button>
+          <Button
+            size="small"
+            icon={<ClipboardPaste size={14} />}
+            disabled={!canUpload || clipboardEntries.length === 0}
+            onClick={() => void pasteClipboard()}
+          >
+            粘贴
+          </Button>
           <Button
             danger
             size="small"

@@ -31,9 +31,13 @@ def allowed_origins() -> list[str]:
     ]
     domain = site_hosting.domain()
     if domain:
+        port = site_hosting.public_port()
+        port_suffix = f":{port}" if port not in (0, 80, 443) else ""
         for scheme in ("http", "https"):
             origins.append(f"{scheme}://{domain}")
-            origins.append(f"{scheme}://www.{domain}")
+            if port_suffix:
+                origins.append(f"{scheme}://{domain}{port_suffix}")
+        # www 是用户静态站，不是主站别名；不能让它读取主站 API。
     return origins
 
 

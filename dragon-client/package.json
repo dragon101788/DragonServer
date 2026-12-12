@@ -1,0 +1,43 @@
+{
+  "name": "dragon-client",
+  "productName": "DragonClient",
+  "version": "1.0.0",
+  "description": "DragonServer 8900 桌面客户端",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win dir",
+    "smoke": "node scripts/clipboard-bridge-smoke.mjs"
+  },
+  "build": {
+    "appId": "com.dragon.dragonclient",
+    "productName": "DragonClient",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "clipboard.js",
+      "settings.js",
+      "settings-preload.js",
+      "settings.html",
+      "settings-renderer.js",
+      "error.html",
+      "error-renderer.js",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "icon": "assets/icon.ico",
+      "executableName": "DragonClient"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}

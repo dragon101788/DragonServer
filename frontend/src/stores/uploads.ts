@@ -1,6 +1,7 @@
 import { create } from 'zustand'
-import { basename, dirname, getEntry, joinPath, putFile } from '../api/webdav'
+import { dirname, joinPath, putFile } from '../api/webdav'
 import { queryClient } from '../queryClient'
+import { uniquePath } from '../utils/paths'
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'error' | 'canceled'
 
@@ -41,25 +42,6 @@ function errorMessage(error: unknown): string {
 
 function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
-}
-
-async function uniquePath(target: string): Promise<string> {
-  const existing = await getEntry(target).catch(() => null)
-  if (!existing) return target
-
-  const directory = dirname(target)
-  const name = basename(target)
-  const dot = name.lastIndexOf('.')
-  const stem = dot > 0 ? name.slice(0, dot) : name
-  const extension = dot > 0 ? name.slice(dot) : ''
-
-  for (let index = 1; index < 1000; index += 1) {
-    const candidate = joinPath(directory, `${stem} (${index})${extension}`)
-    const hit = await getEntry(candidate).catch(() => null)
-    if (!hit) return candidate
-  }
-
-  throw new Error('同名文件过多，无法自动重命名')
 }
 
 export const useUploadStore = create<UploadState>((set, get) => {

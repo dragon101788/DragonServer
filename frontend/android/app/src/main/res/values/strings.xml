@@ -4,4 +4,15 @@
     <string name="title_activity_main">Dragon 云盘</string>
     <string name="package_name">top.dragon101788.files</string>
     <string name="custom_url_scheme">top.dragon101788.files</string>
+    <string name="server_settings">服务器设置</string>
+    <string name="server_settings_title">服务器地址</string>
+    <string name="server_settings_desc">Dragon 云盘会打开这个地址。支持 http:// 和 https://；当前 8900 使用 HTTPS，8800 使用 HTTP。客户端会跳过证书校验，支持自签名、IP 和域名不匹配。</string>
+    <string name="server_label">服务器地址</string>
+    <string name="server_url_hint">https://dragon101788.top:8900/files/</string>
+    <string name="server_default_hint">默认地址：%1$s</string>
+    <string name="server_save">保存并打开</string>
+    <string name="server_reset">恢复默认</string>
+    <string name="server_cancel">取消</string>
+    <string name="server_settings_short">服务器设置</string>
+    <string name="server_settings_long">设置 Dragon 云盘服务器地址</string>
 </resources>

@@ -1825,6 +1825,8 @@ html[data-theme='dark'] .dragon-share-note {
     bottom: calc(10px + env(safe-area-inset-bottom));
     transform: none;
     justify-content: space-between;
+    flex-wrap: wrap;
+    white-space: normal;
   }
 
   .dragon-upload-panel {

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self' data:"
+    />
+    <title>DragonClient - 无法连接</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: #f5f6f8;
+        color: #1f2329;
+      }
+      .card {
+        width: min(640px, 100%);
+        padding: 28px 30px;
+        border: 1px solid #e5e6eb;
+        border-radius: 14px;
+        background: #fff;
+        box-shadow: 0 12px 40px rgba(31, 35, 41, 0.08);
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 21px;
+      }
+      .desc {
+        margin: 0 0 8px;
+        color: #646a73;
+        font-size: 13px;
+      }
+      code {
+        display: block;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: #f2f3f5;
+        color: #1f2329;
+        font-size: 13px;
+        word-break: break-all;
+      }
+      .hint {
+        margin: 16px 0 0;
+        color: #8f959e;
+        font-size: 12px;
+        line-height: 1.7;
+      }
+      .actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+        margin-top: 22px;
+      }
+      button {
+        height: 34px;
+        padding: 0 16px;
+        border: 1px solid #c9cdd4;
+        border-radius: 8px;
+        background: #fff;
+        color: #1f2329;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: #3370ff;
+        color: #3370ff;
+      }
+      button.primary {
+        border-color: #3370ff;
+        background: #3370ff;
+        color: #fff;
+      }
+      button.primary:hover {
+        background: #245bdb;
+        color: #fff;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #1f2023;
+          color: #e8eaed;
+        }
+        .card {
+          background: #2b2d31;
+          border-color: #3f4248;
+        }
+        .desc,
+        .hint {
+          color: #9aa0a6;
+        }
+        code {
+          background: #222326;
+          color: #e8eaed;
+        }
+        button {
+          background: #2b2d31;
+          color: #e8eaed;
+          border-color: #4a4d52;
+        }
+        button.primary {
+          background: #3370ff;
+          border-color: #3370ff;
+          color: #fff;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>无法连接服务器</h1>
+      <p class="desc">DragonClient 无法打开：</p>
+      <code id="failed-url"></code>
+      <p class="hint">
+        当前 8900 使用 HTTPS，8800 使用 HTTP。客户端会跳过 HTTPS 证书校验；
+        如果仍无法连接，请检查协议、端口和服务是否已启动。
+      </p>
+      <div class="actions">
+        <button id="retry" type="button">重试</button>
+        <button id="settings" class="primary" type="button">打开服务器设置</button>
+      </div>
+    </div>
+    <script src="./error-renderer.js"></script>
+  </body>
+</html>

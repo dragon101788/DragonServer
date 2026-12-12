@@ -3,7 +3,7 @@
   "appName": "Dragon 云盘",
   "webDir": "dist",
   "server": {
-    "url": "http://dragon101788.top:8800/files/",
+    "url": "https://dragon101788.top:8900/files/",
     "cleartext": true
   }
 }

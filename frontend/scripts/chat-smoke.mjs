@@ -39,6 +39,7 @@ try {
   await page.goto(`${base}/chat/`, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('.dragon-chat', { timeout: 20000 })
   check('聊天页面加载', true)
+  await page.waitForSelector('.dragon-chat-conn.online', { timeout: 20000 })
 
   const beforeIds = new Set(
     (await fetch(`${base}/api/agent/conversations`, {
@@ -48,6 +49,7 @@ try {
 
   await page.getByRole('button', { name: '新对话' }).first().click()
   await page.waitForSelector('.dragon-chat-empty', { timeout: 10000 })
+  await page.waitForTimeout(1000)
   check('新建对话', true)
 
   const afterConversations =
@@ -61,6 +63,7 @@ try {
 
   const textarea = page.locator('.dragon-chat-composer textarea')
   await textarea.fill('请只回复 OK，不要调用任何工具。')
+  await page.waitForTimeout(300)
   await textarea.press('Enter')
 
   await page.waitForSelector('.dragon-msg.user', { timeout: 15000 })

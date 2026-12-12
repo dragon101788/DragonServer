@@ -149,6 +149,13 @@ def public_scheme(for_domain: str | None = None) -> str:
     return scheme if scheme in ("http", "https") else "https"
 
 
+def public_port() -> int:
+    try:
+        return int(_cfg("public_port") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def is_test_host(host: str) -> bool:
     """*.localhost 等测试域强制走 HTTP，方便本机回归测试。"""
     host = _normalize_host(host)

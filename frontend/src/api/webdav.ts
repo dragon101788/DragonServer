@@ -305,28 +305,38 @@ export async function move(
   source: string,
   destination: string,
   overwrite = false,
+  timeoutMs = 30_000,
 ): Promise<void> {
-  await apiFetch(`/WEBDAV${webdavPath(source)}`, {
-    method: 'MOVE',
-    headers: {
-      Destination: destinationHeader(destination),
-      Overwrite: overwrite ? 'T' : 'F',
+  await apiFetch(
+    `/WEBDAV${webdavPath(source)}`,
+    {
+      method: 'MOVE',
+      headers: {
+        Destination: destinationHeader(destination),
+        Overwrite: overwrite ? 'T' : 'F',
+      },
     },
-  })
+    { timeoutMs },
+  )
 }
 
 export async function copy(
   source: string,
   destination: string,
   overwrite = false,
+  timeoutMs = 30_000,
 ): Promise<void> {
-  await apiFetch(`/WEBDAV${webdavPath(source)}`, {
-    method: 'COPY',
-    headers: {
-      Destination: destinationHeader(destination),
-      Overwrite: overwrite ? 'T' : 'F',
+  await apiFetch(
+    `/WEBDAV${webdavPath(source)}`,
+    {
+      method: 'COPY',
+      headers: {
+        Destination: destinationHeader(destination),
+        Overwrite: overwrite ? 'T' : 'F',
+      },
     },
-  })
+    { timeoutMs },
+  )
 }
 
 export interface UploadProgress {

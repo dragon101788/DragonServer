@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { login as loginRequest, loadSession, logout as logoutRequest } from '../api/account'
 import type { TokenPayload } from '../api/token'
 import { queryClient } from '../queryClient'
+import { useClipboardStore } from './clipboard'
 import { useUploadStore } from './uploads'
 
 // 查询缓存按“路径”而不是“用户”做 key，切换账号时必须整体丢弃，
@@ -10,6 +11,7 @@ function clearUserScopedCache() {
   void queryClient.cancelQueries()
   queryClient.clear()
   useUploadStore.getState().reset()
+  useClipboardStore.getState().clear()
   try {
     // 兼容旧版键名，并清掉所有用户命名空间下的展开状态。
     const keys: string[] = []
