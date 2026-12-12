@@ -60,7 +60,7 @@ function cacheDom() {
         'conv-permission-mode', 'mode-chip',
         'conv-settings-save', 'conv-settings-hint',
         'attach-btn', 'file-input', 'attachment-strip', 'drop-overlay',
-        'files-btn',
+        'files-btn', 'chat-btn',
         'incidents-btn', 'incident-badge', 'incidents-modal', 'incidents-close',
         'incident-filter', 'incident-refresh', 'incident-list', 'incident-detail',
         'incident-email-status', 'incident-test-email',
@@ -1648,6 +1648,17 @@ function openFilesWindow() {
     try { win.focus(); } catch (_) { /* ignore */ }
 }
 
+function openChatWindow() {
+    const url = `${location.protocol}//${location.hostname}:8800/chat/`;
+    const features = 'width=1180,height=820,menubar=no,toolbar=no,location=no,status=no';
+    const win = window.open(url, 'dragon-chat', features);
+    if (!win) {
+        toast('弹出窗口被拦截，请允许本站弹窗后重试', 'warning');
+        return;
+    }
+    try { win.focus(); } catch (_) { /* ignore */ }
+}
+
 /* ---------------- AI 任务管理器 ---------------- */
 const INCIDENT_SEEN_KEY = 'launcher.incidentSeenAt';
 const INCIDENT_KIND_LABELS = {
@@ -2243,6 +2254,7 @@ function bindUi() {
         closeConvSettings();
     });
     dom['files-btn'].addEventListener('click', openFilesWindow);
+    dom['chat-btn'].addEventListener('click', openChatWindow);
     // 对话/页面里的 http(s) 链接统一开 Electron 子窗口，避免把启动器本身导航走。
     document.addEventListener('click', (event) => {
         const anchor = event.target && event.target.closest
