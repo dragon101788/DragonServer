@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Bot, FileDown, Sparkles, UserRound } from 'lucide-react'
+import { Bot, FileDown, Sparkles, Undo2, UserRound } from 'lucide-react'
 import { Button } from 'antd'
 import { agentFileUrl } from './api'
 import ApprovalCard from './ApprovalCard'
@@ -26,6 +26,8 @@ export default function MessageThread({
   approvals,
   onDecide,
   onSuggestion,
+  onRewind,
+  busy = false,
   autoScroll,
   onScrollState,
   active = true,
@@ -36,6 +38,8 @@ export default function MessageThread({
   approvals: Approval[]
   onDecide: (approvalId: string, decision: string) => void
   onSuggestion: (text: string) => void
+  onRewind?: (message: Message) => void
+  busy?: boolean
   autoScroll: boolean
   onScrollState: (value: boolean) => void
   /** 视图重新显示时补一次贴底：隐藏期间不会触发尺寸变化。 */
@@ -135,6 +139,21 @@ export default function MessageThread({
     if (message.role === 'user') {
       return (
         <div className="dragon-msg user" key={`m-${message.id}`}>
+          {onRewind && (
+            <button
+              type="button"
+              className="dragon-msg-rewind"
+              title="回退到这一轮之前"
+              aria-label="回退到这一轮之前"
+              disabled={busy}
+              onClick={(event) => {
+                event.stopPropagation()
+                onRewind(message)
+              }}
+            >
+              <Undo2 size={14} />
+            </button>
+          )}
           <div className="dragon-msg-bubble">
             {content.text && <div className="dragon-msg-text">{content.text}</div>}
             {content.attachments && content.attachments.length > 0 && (
@@ -198,6 +217,10 @@ export default function MessageThread({
   }
 
   const empty = timeline.length === 0
+  const currentRequest = busy
+    ? [...messages].reverse().find((item) => item.role === 'user')
+    : null
+  const currentRequestText = (currentRequest?.content?.text || '').trim()
 
   return (
     <div className="dragon-chat-messages" ref={containerRef} onScroll={handleScroll}>
@@ -223,6 +246,12 @@ export default function MessageThread({
         </div>
       ) : (
         <div className="dragon-chat-thread">
+          {busy && currentRequestText && (
+            <div className="dragon-chat-current-request" role="note">
+              <span>本轮要求</span>
+              <p title={currentRequestText}>{currentRequestText}</p>
+            </div>
+          )}
           {timeline.map((entry) => {
             if (entry.kind === 'message') return renderMessage(entry.message)
             if (entry.kind === 'tool') {

@@ -80,6 +80,15 @@ export interface History {
   context_usage?: unknown
 }
 
+export interface RewindResult {
+  conversation: Conversation
+  messages: Message[]
+  tool_calls: ToolCall[]
+  /** 被回退那一轮的用户原文，用来放回输入框重新编辑。 */
+  text: string
+  turn_id: string
+}
+
 export interface AgentInfo {
   username?: string
   is_superadmin?: boolean

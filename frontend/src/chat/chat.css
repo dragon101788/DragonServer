@@ -418,6 +418,75 @@
   justify-content: flex-end;
 }
 
+.dragon-msg-rewind {
+  flex: none;
+  align-self: center;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dragon-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.dragon-msg.user:hover .dragon-msg-rewind,
+.dragon-msg.user:focus-within .dragon-msg-rewind {
+  opacity: 1;
+}
+
+.dragon-msg-rewind:hover {
+  background: var(--dragon-hover);
+  color: var(--dragon-text);
+}
+
+.dragon-msg-rewind:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.dragon-chat-current-request {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: -4px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dragon-surface) 94%, transparent);
+  box-shadow: 0 6px 18px var(--dragon-shadow);
+  backdrop-filter: blur(12px);
+}
+
+.dragon-chat-current-request > span {
+  flex: none;
+  padding-top: 1px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dragon-primary);
+}
+
+.dragon-chat-current-request p {
+  margin: 0;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--dragon-text);
+  white-space: pre-wrap;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
 .dragon-msg-avatar {
   flex: 0 0 28px;
   width: 28px;
@@ -1072,6 +1141,10 @@
 
   .dragon-msg-bubble {
     max-width: 86%;
+  }
+
+  .dragon-msg-rewind {
+    opacity: 0.6;
   }
 
   .dragon-tools,

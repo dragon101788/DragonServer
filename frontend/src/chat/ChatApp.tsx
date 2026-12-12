@@ -3,7 +3,7 @@ import {
   Alert, App as AntdApp, Button, Divider, Drawer, Input, Modal, Select, Space, Tag, Tooltip,
 } from 'antd'
 import {
-  Bot, Folder, LogOut, Menu, MessageSquarePlus, Moon, Settings, SlidersHorizontal, Sun, Wifi, WifiOff, X,
+  Bot, Folder, LogOut, Menu, MessageSquarePlus, Moon, Settings, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
@@ -141,7 +141,7 @@ export default function ChatApp({
   active?: boolean
 } = {}) {
   const manageHash = contextPathProp === undefined
-  const { message } = AntdApp.useApp()
+  const { message, modal } = AntdApp.useApp()
   const isMobile = useIsMobile()
   const username = useAuthStore((state) => state.username)
   const logout = useAuthStore((state) => state.logout)
@@ -638,10 +638,10 @@ export default function ChatApp({
         syncHash(created.id, contextPath)
         subscribeConversation(created.id)
       }
-      const composed = contextPath ? `当前目录：${contextPath}\n${text}` : text
+      // 原始要求存进消息记录；当前目录上下文由服务端附加给模型。
       const ok = sendRef.current('agent_send', {
         conversation_id: conversationId,
-        text: composed,
+        text,
         attachments: attachments.map((item) => ({
           stored_name: item.stored_name,
           name: item.name,
@@ -771,6 +771,50 @@ export default function ChatApp({
     currentConv, message, settingsEffort, settingsMode,
     settingsModel, upsertConversation,
   ])
+
+  const rewindConversation = useCallback(
+    (target?: Message) => {
+      if (!currentConv) {
+        message.info('先创建或选择一个对话')
+        return
+      }
+      if (busy) {
+        message.info('当前回合仍在进行，结束后再回退')
+        return
+      }
+      modal.confirm({
+        title: target ? '回退到这一轮之前' : '回退上一轮',
+        content:
+          '会撤销这一轮及之后的对话，并恢复 AI 对文件的修改。命令、安装、服务等副作用不会撤销。',
+        okText: '回退',
+        okButtonProps: { danger: true },
+        cancelText: '取消',
+        onOk: async () => {
+          try {
+            const result = await agentApi.rewind(
+              currentConv.id,
+              target ? { message_id: target.id } : {},
+            )
+            setMessages(result.messages)
+            seenRef.current = new Set(result.messages.map((item) => item.id))
+            streamingRef.current = {}
+            setStreaming({})
+            setTools(result.tool_calls || [])
+            setApprovals([])
+            setCurrentConv(result.conversation)
+            upsertConversation(result.conversation)
+            setBusy(false)
+            setStatus('idle')
+            if (result.text) setDraft(result.text)
+            message.success('已回退，修改后可以重新发送')
+          } catch (reason) {
+            message.error(`回退失败：${errorText(reason)}`)
+          }
+        },
+      })
+    },
+    [busy, currentConv, message, modal, upsertConversation],
+  )
 
   const compactConversation = useCallback(async () => {
     if (!currentConv) return
@@ -1035,6 +1079,17 @@ export default function ChatApp({
             </Tooltip>
           )}
           {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
+          {messages.some((item) => item.role === 'user') && (
+            <Tooltip title="回退上一轮（撤销对话和文件改动）">
+              <Button
+                type="text"
+                icon={<Undo2 size={18} />}
+                aria-label="回退上一轮"
+                disabled={busy}
+                onClick={() => rewindConversation()}
+              />
+            </Tooltip>
+          )}
           <Tooltip title="新对话">
             <Button
               type="text"
@@ -1101,6 +1156,17 @@ export default function ChatApp({
                   </Tooltip>
                 )}
                 {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
+                {messages.some((item) => item.role === 'user') && (
+                  <Tooltip title="回退上一轮（撤销对话和文件改动）">
+                    <Button
+                      type="text"
+                      icon={<Undo2 size={18} />}
+                      aria-label="回退上一轮"
+                      disabled={busy}
+                      onClick={() => rewindConversation()}
+                    />
+                  </Tooltip>
+                )}
                 <Tooltip title="新对话">
                   <Button
                     type="text"
@@ -1130,6 +1196,8 @@ export default function ChatApp({
           approvals={approvals}
           onDecide={decideApproval}
           onSuggestion={(text) => setDraft(text)}
+          onRewind={rewindConversation}
+          busy={busy}
           autoScroll={autoScroll}
           onScrollState={setAutoScroll}
           active={active}

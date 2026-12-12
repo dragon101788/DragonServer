@@ -248,9 +248,8 @@ def build_launcher_mcp(service, conversation_id, username):
                 elif action == "stop":
                     ok = await asyncio.to_thread(process_manager.stop_process_by_name, name, 3)
                 else:
-                    await asyncio.to_thread(process_manager.stop_process_by_name, name, 3)
-                    await asyncio.sleep(1)
-                    ok = await asyncio.to_thread(process_manager.start_process_by_name, name)
+                    # 由 8804 内部完成 stop→start，避免重启自身（如 8800）时调用方被杀、start 永远发不出去。
+                    ok = await asyncio.to_thread(process_manager.restart_process_by_name, name)
                 service.storage.audit(f"service_{action}", username, conversation_id,
                                       target=name, result="ok" if ok else "failed")
                 return _text({"name": name, "action": action, "ok": bool(ok)})

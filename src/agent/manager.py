@@ -529,8 +529,10 @@ class AgentService:
         self.broker.publish(conversation_id, events.EV_MESSAGE, message)
 
         session = self._get_session(conv)
+        context_path = str(conv.get("context_path") or "").strip()
+        ai_text = f"当前目录：{context_path}\n{text}" if context_path else text
         task = asyncio.create_task(
-            self._run_turn(session, text, turn_id, normalized)
+            self._run_turn(session, ai_text, turn_id, normalized)
         )
         self.active_turns[conversation_id] = task
 
@@ -564,11 +566,136 @@ class AgentService:
                     "code": "AGENT_ERROR", "message": str(e), "retryable": True,
                 })
             finally:
+                # 记录这一轮的用户消息 UUID / 会话，用于回退文件和对话。
+                if session.cli_session_id:
+                    try:
+                        user_uuid = await session.resolve_user_uuid()
+                    except Exception:
+                        user_uuid = None
+                    if user_uuid:
+                        session.storage.save_turn_checkpoint(
+                            conversation_id,
+                            turn_id,
+                            session.cli_session_id,
+                            session.work_cwd,
+                            user_uuid,
+                        )
                 await self.publish_context_usage(conversation_id)
                 self.broker.publish(conversation_id, events.EV_TURN_COMPLETE, {
                     "turn_id": turn_id, "status": status,
                 })
                 self.broker.publish(conversation_id, events.EV_STATUS, {"status": "idle"})
+
+    async def rewind_conversation(self, username, conversation_id, message_id=None,
+                                  turn_id=None):
+        """回退到某个用户轮次之前：恢复文件、截断对话，并让下一轮从该点 fork。"""
+        storage = self.storage_for(username)
+        conv = storage.get_conversation(conversation_id, username)
+        if conv is None:
+            raise ValueError("会话不存在")
+        active = self.active_turns.get(conversation_id)
+        if active is not None and not active.done():
+            raise RuntimeError("当前回合仍在进行，结束后再回退")
+
+        target = None
+        if message_id is not None:
+            try:
+                message_id = int(message_id)
+            except (TypeError, ValueError):
+                raise ValueError("消息 ID 非法")
+            target = storage.get_message(conversation_id, message_id)
+        elif turn_id:
+            target = next(
+                (item for item in storage.get_messages(conversation_id)
+                 if item.get("turn_id") == turn_id and item.get("role") == "user"),
+                None,
+            )
+        else:
+            target = storage.get_last_user_message(conversation_id)
+        if target is None or target.get("role") != "user":
+            raise ValueError("找不到要回退的用户消息")
+
+        turn = target.get("turn_id")
+        if not turn:
+            raise ValueError("这一轮没有可回退的检查点")
+        checkpoint = storage.get_turn_checkpoint(conversation_id, turn)
+        if not checkpoint:
+            raise ValueError("这一轮没有可回退的检查点（旧会话或本轮未开始）")
+
+        session = self._get_session(conv)
+        checkpoint_session = checkpoint.get("cli_session_id")
+        checkpoint_cwd = checkpoint.get("cwd") or None
+        try:
+            await session.rewind_files(
+                checkpoint_session, checkpoint.get("user_uuid"), checkpoint_cwd
+            )
+        except Exception as error:
+            raise RuntimeError(f"回退文件失败：{error}") from error
+
+        found, keep_uuid = await session.find_keep_entry(
+            checkpoint_session, checkpoint.get("user_uuid"), checkpoint_cwd
+        )
+        if not found:
+            raise RuntimeError("找不到这一轮的会话记录，无法回退会话")
+
+        try:
+            self.approvals.deny_all(conversation_id)
+        except Exception:
+            pass
+        storage.truncate_from_seq(conversation_id, int(target["seq"]))
+
+        if keep_uuid:
+            storage.update_conversation(
+                conversation_id,
+                cli_session_id=checkpoint_session,
+                resume_at=keep_uuid,
+                resume_drops_turn=checkpoint.get("user_uuid"),
+                last_error=None,
+            )
+        else:
+            # 回退的是第一轮：下一轮直接开新会话。
+            storage.update_conversation(
+                conversation_id,
+                cli_session_id=None,
+                resume_at=None,
+                resume_drops_turn=None,
+                last_error=None,
+            )
+
+        old = self.sessions.pop(conversation_id, None)
+        if old is not None and old is not session:
+            try:
+                await old.close()
+            except Exception:
+                pass
+        try:
+            await session.close()
+        except Exception:
+            pass
+        self.context_usage_cache.pop(conversation_id, None)
+
+        updated = storage.get_conversation(conversation_id)
+        self.broker.publish(conversation_id, events.EV_CONVERSATION_UPDATED, updated)
+        self.broker.publish(conversation_id, events.EV_STATUS, {"status": "idle"})
+        storage.audit(
+            "agent_rewind",
+            username,
+            conversation_id,
+            target=turn,
+            detail={
+                "message_id": target.get("id"),
+                "session_id": checkpoint_session,
+                "keep": keep_uuid,
+            },
+        )
+        content = target.get("content") or {}
+        return {
+            "conversation": updated,
+            "messages": storage.get_messages(conversation_id),
+            "tool_calls": storage.get_tool_calls(conversation_id),
+            "text": content.get("text") or "",
+            "turn_id": turn,
+        }
 
     def _publish_result_error(self, conversation_id, result):
         api_status = result.get("api_error_status")

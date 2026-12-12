@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import threading
 import time
 import uuid
 
@@ -20,6 +21,7 @@ from claude_agent_sdk import (
     ToolResultBlock,
     ToolUseBlock,
     UserMessage,
+    get_session_messages,
 )
 
 from src.account import is_superadmin
@@ -30,6 +32,8 @@ from .prompts import render_agent_system_prompt
 from .risk import AUTO_TOOLS
 from .uploads import MAX_IMAGES, MAX_IMAGE_BYTES
 
+
+_CLAUDE_CONFIG_LOCK = threading.Lock()
 
 READ_ONLY_MCP = [
     "mcp__launcher__list_services",
@@ -50,6 +54,8 @@ class AgentSession:
         self.conversation_id = conversation["id"]
         self.username = conversation["username"]
         self.cli_session_id = conversation.get("cli_session_id")
+        self.resume_at = conversation.get("resume_at") or None
+        self.resume_drops_turn = conversation.get("resume_drops_turn") or None
         self.effort = conversation.get("effort") or None
         self.model_override = conversation.get("model") or None
         self.client = None
@@ -61,6 +67,9 @@ class AgentSession:
         self._turn_had_output = False
         self._image_blocks_supported = True
         self._client_stale = False
+        self.work_cwd = None
+        self.last_user_uuid = None
+        self._turn_prompt_text = ""
 
     # ---------- client ----------
     def _options(self):
@@ -108,6 +117,7 @@ class AgentSession:
             env["CLAUDE_CONFIG_DIR"] = self.config.agent_config_dir(self.username)
             isolated = {"env": env, "plugins": [], "skills": []}
 
+        self.work_cwd = cwd
         append = render_agent_system_prompt(
             self.config,
             service_names,
@@ -128,6 +138,8 @@ class AgentSession:
             disallowed_tools=disallowed,
             mcp_servers=mcp_servers,
             include_partial_messages=True,
+            enable_file_checkpointing=True,
+            extra_args={"replay-user-messages": None},
             system_prompt={
                 "type": "preset",
                 "preset": "claude_code",
@@ -139,6 +151,9 @@ class AgentSession:
             can_use_tool=service.make_can_use_tool(self.conversation_id, self.username),
             hooks={"PreToolUse": [service.make_pre_tool_hook(self.conversation_id, self.username)]},
             resume=self.cli_session_id,
+            resume_session_at=self.resume_at if self.cli_session_id else None,
+            resume_drops_turn=self.resume_drops_turn if self.cli_session_id else None,
+            fork_session=bool(self.cli_session_id and self.resume_at and self.resume_drops_turn),
             **isolated,
         )
         if self.config.cli_path:
@@ -155,12 +170,17 @@ class AgentSession:
             self.client = ClaudeSDKClient(self._options())
             await self.client.connect()
         except Exception:
-            if self.cli_session_id:
-                # resume 失败时退化为新会话，并清掉失效的 session id
+            if self.cli_session_id or self.resume_at or self.resume_drops_turn:
+                # resume 失败时退化为新会话，并清掉失效的 session id 和回退游标
                 self.cli_session_id = None
+                self.resume_at = None
+                self.resume_drops_turn = None
                 try:
                     self.storage.update_conversation(
-                        self.conversation_id, cli_session_id=None
+                        self.conversation_id,
+                        cli_session_id=None,
+                        resume_at=None,
+                        resume_drops_turn=None,
                     )
                 except Exception:
                     pass
@@ -182,6 +202,8 @@ class AgentSession:
         self.effort = conversation.get("effort") or None
         self.model_override = conversation.get("model") or None
         self.cli_session_id = conversation.get("cli_session_id") or self.cli_session_id
+        self.resume_at = conversation.get("resume_at") or None
+        self.resume_drops_turn = conversation.get("resume_drops_turn") or None
         if self.client is not None:
             if defer:
                 # 当前回合还在跑，不能立刻 close；下一条消息 ensure_client 时重建。
@@ -206,6 +228,8 @@ class AgentSession:
         self.turn_id = turn_id
         self.cancelled = False
         self._turn_had_output = False
+        self._turn_prompt_text = (prompt or "").strip()
+        self.last_user_uuid = None
         self.last_used = time.time()
         await self.ensure_client()
         self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "thinking"})
@@ -216,6 +240,8 @@ class AgentSession:
             result = await self._consume_response(turn_id)
         else:
             message, fallback_text, has_images = self._build_user_message(prompt, attachments)
+            # 附件路径由我们生成用户消息 UUID，检查点可以直接使用。
+            self.last_user_uuid = message.get("uuid")
             try:
                 await self.client.query(self._stream_message(message))
                 result = await self._consume_response(turn_id)
@@ -263,6 +289,97 @@ class AgentSession:
             return await self.client.get_context_usage()
         except Exception:
             return None
+
+    # ---------- rewind ----------
+
+    def _config_dir(self):
+        if is_superadmin(self.username):
+            return None
+        return self.config.agent_config_dir(self.username)
+
+    def _read_session_messages(self, session_id, cwd, config_dir):
+        if config_dir is None:
+            return get_session_messages(session_id, directory=cwd)
+        with _CLAUDE_CONFIG_LOCK:
+            previous = os.environ.get("CLAUDE_CONFIG_DIR")
+            try:
+                os.environ["CLAUDE_CONFIG_DIR"] = config_dir
+                return get_session_messages(session_id, directory=cwd)
+            finally:
+                if previous is None:
+                    os.environ.pop("CLAUDE_CONFIG_DIR", None)
+                else:
+                    os.environ["CLAUDE_CONFIG_DIR"] = previous
+
+    async def find_keep_entry(self, session_id, user_uuid, cwd=None):
+        """找到被回退轮次之前的最后一个 transcript entry。"""
+        if not session_id or not user_uuid:
+            return False, None
+        try:
+            messages = await asyncio.to_thread(
+                self._read_session_messages, session_id, cwd, self._config_dir()
+            )
+        except Exception:
+            return False, None
+        for index, message in enumerate(messages):
+            if message.type == "user" and message.uuid == user_uuid:
+                return True, (messages[index - 1].uuid if index > 0 else None)
+        return False, None
+
+    async def rewind_files(self, session_id, user_uuid, cwd=None):
+        """把文件恢复到指定用户消息之前的状态。"""
+        if not session_id or not user_uuid:
+            raise ValueError("缺少检查点信息")
+        if self.client is not None and self.cli_session_id == session_id:
+            await self.client.rewind_files(user_uuid)
+            return
+        options = self._options()
+        options.resume = session_id
+        options.resume_session_at = None
+        options.resume_drops_turn = None
+        options.fork_session = False
+        options.enable_file_checkpointing = True
+        options.extra_args = {**(options.extra_args or {}), "replay-user-messages": None}
+        if cwd:
+            options.cwd = cwd
+        client = ClaudeSDKClient(options)
+        try:
+            await client.connect()
+            await client.rewind_files(user_uuid)
+        finally:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
+
+    async def resolve_user_uuid(self):
+        """优先用实时 UserMessage UUID；缺失时从 transcript 兜底。"""
+        if self.last_user_uuid:
+            return self.last_user_uuid
+        if not self.cli_session_id:
+            return None
+        try:
+            messages = await asyncio.to_thread(
+                self._read_session_messages,
+                self.cli_session_id,
+                self.work_cwd,
+                self._config_dir(),
+            )
+        except Exception:
+            return None
+        prompt = (self._turn_prompt_text or "").strip()
+        for message in reversed(messages):
+            if message.type != "user":
+                continue
+            raw = message.message if isinstance(message.message, dict) else {}
+            text = self._content_text(raw.get("content")).strip()
+            if not text:
+                continue
+            if prompt and prompt not in text and text not in prompt:
+                continue
+            self.last_user_uuid = message.uuid
+            return message.uuid
+        return None
 
     def _build_user_message(self, text, attachments):
         """构造带图片 block 的 stream-json 用户消息，以及纯文本回退内容。"""
@@ -369,7 +486,14 @@ class AgentSession:
             session_id = data.get("session_id")
             if session_id:
                 self.cli_session_id = session_id
-                self.storage.update_conversation(self.conversation_id, cli_session_id=session_id)
+                updates = {"cli_session_id": session_id}
+                if self.resume_at or self.resume_drops_turn:
+                    # CLI 已按回退游标 fork 出新会话，清掉一次性的 resume 参数。
+                    self.resume_at = None
+                    self.resume_drops_turn = None
+                    updates["resume_at"] = None
+                    updates["resume_drops_turn"] = None
+                self.storage.update_conversation(self.conversation_id, **updates)
             model = data.get("model")
             self.broker.publish(self.conversation_id, events.EV_STATUS, {
                 "status": "running", "model": model,
@@ -468,8 +592,28 @@ class AgentSession:
                     "turn_id": turn_id,
                 })
 
+    @staticmethod
+    def _content_text(content):
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts = []
+            for item in content:
+                if isinstance(item, dict) and item.get("type") == "text":
+                    parts.append(item.get("text", ""))
+                elif isinstance(item, TextBlock):
+                    parts.append(item.text)
+            return "\n".join(parts)
+        return ""
+
     async def _handle_user(self, message, turn_id):
         content = message.content
+        # 捕获本轮用户消息 UUID，作为文件检查点和会话回退的定位点。
+        if message.uuid and not self.last_user_uuid and not message.tool_use_result:
+            text = self._content_text(content).strip()
+            expected = (self._turn_prompt_text or "").strip()
+            if text and (not expected or expected in text or text in expected):
+                self.last_user_uuid = message.uuid
         if not isinstance(content, list):
             return
         for block in content:

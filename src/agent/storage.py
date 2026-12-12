@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS conversations(
     max_turns INTEGER,
     permission_mode TEXT DEFAULT 'standard',
     total_cost_usd REAL DEFAULT 0,
-    last_error TEXT
+    last_error TEXT,
+    resume_at TEXT,
+    resume_drops_turn TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_conv_user ON conversations(username, updated_at DESC);
 
@@ -46,6 +48,17 @@ CREATE TABLE IF NOT EXISTS messages(
     UNIQUE(conversation_id, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conversation_id, seq);
+
+CREATE TABLE IF NOT EXISTS turn_checkpoints(
+    conversation_id TEXT NOT NULL,
+    turn_id TEXT NOT NULL,
+    cli_session_id TEXT NOT NULL,
+    cwd TEXT,
+    user_uuid TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(conversation_id, turn_id)
+);
+CREATE INDEX IF NOT EXISTS idx_checkpoint_conv ON turn_checkpoints(conversation_id, created_at);
 
 CREATE TABLE IF NOT EXISTS tool_calls(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -158,7 +171,7 @@ CREATE TABLE IF NOT EXISTS incident_events(
 CREATE INDEX IF NOT EXISTS idx_incident_events ON incident_events(incident_id, id);
 """
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def _dumps(value):
@@ -205,6 +218,8 @@ class AgentStorage:
             ("max_turns", "INTEGER"),
             ("permission_mode", "TEXT DEFAULT 'standard'"),
             ("context_path", "TEXT"),
+            ("resume_at", "TEXT"),
+            ("resume_drops_turn", "TEXT"),
         ):
             if name not in columns:
                 self._conn.execute(
@@ -347,6 +362,7 @@ class AgentStorage:
         allowed = {
             "title", "archived", "cli_session_id", "cwd", "context_path", "model", "effort",
             "permission_mode", "total_cost_usd", "last_error",
+            "resume_at", "resume_drops_turn",
             "updated_at",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
@@ -367,7 +383,7 @@ class AgentStorage:
     def delete_conversation(self, conversation_id):
         with self._lock:
             for table in ("messages", "tool_calls", "approvals", "approval_rules",
-                          "tool_grants"):
+                          "tool_grants", "turn_checkpoints"):
                 self._conn.execute(f"DELETE FROM {table} WHERE conversation_id=?", (conversation_id,))
             self._conn.execute("DELETE FROM conversations WHERE id=?", (conversation_id,))
             self._conn.commit()
@@ -431,6 +447,96 @@ class AgentStorage:
             item["complete"] = bool(item.get("complete"))
             result.append(item)
         return result
+
+    @staticmethod
+    def _message_row(row):
+        if row is None:
+            return None
+        item = dict(row)
+        item["content"] = _loads(item.get("content"), {})
+        item["complete"] = bool(item.get("complete"))
+        return item
+
+    def get_message(self, conversation_id, message_id):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM messages WHERE conversation_id=? AND id=?",
+                (conversation_id, message_id),
+            ).fetchone()
+        return self._message_row(row)
+
+    def get_last_user_message(self, conversation_id):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM messages WHERE conversation_id=? AND role='user' "
+                "ORDER BY seq DESC LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+        return self._message_row(row)
+
+    # ---------- turn checkpoints ----------
+    def save_turn_checkpoint(self, conversation_id, turn_id, cli_session_id, cwd, user_uuid):
+        if not turn_id or not cli_session_id or not user_uuid:
+            return
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO turn_checkpoints("
+                "conversation_id, turn_id, cli_session_id, cwd, user_uuid, created_at"
+                ") VALUES(?,?,?,?,?,?)",
+                (conversation_id, turn_id, cli_session_id, cwd or "", user_uuid, now_ms()),
+            )
+            self._conn.commit()
+
+    def get_turn_checkpoint(self, conversation_id, turn_id):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM turn_checkpoints WHERE conversation_id=? AND turn_id=?",
+                (conversation_id, turn_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def truncate_from_seq(self, conversation_id, seq):
+        """删除 seq 及之后的消息/工具调用/审批/检查点，返回被丢弃的轮次。"""
+        with self._lock:
+            target = self._conn.execute(
+                "SELECT created_at FROM messages WHERE conversation_id=? AND seq=?",
+                (conversation_id, seq),
+            ).fetchone()
+            created_at = int(target["created_at"]) if target else now_ms()
+            rows = self._conn.execute(
+                "SELECT DISTINCT turn_id FROM messages WHERE conversation_id=? AND seq>=? "
+                "AND turn_id IS NOT NULL",
+                (conversation_id, seq),
+            ).fetchall()
+            turn_ids = [row["turn_id"] for row in rows if row["turn_id"]]
+            cur = self._conn.execute(
+                "DELETE FROM messages WHERE conversation_id=? AND seq>=?",
+                (conversation_id, seq),
+            )
+            deleted_messages = cur.rowcount
+            deleted_tools = 0
+            if turn_ids:
+                placeholders = ",".join("?" for _ in turn_ids)
+                cur = self._conn.execute(
+                    f"DELETE FROM tool_calls WHERE conversation_id=? AND turn_id IN ({placeholders})",
+                    (conversation_id, *turn_ids),
+                )
+                deleted_tools = cur.rowcount
+                self._conn.execute(
+                    f"DELETE FROM turn_checkpoints WHERE conversation_id=? AND turn_id IN ({placeholders})",
+                    (conversation_id, *turn_ids),
+                )
+            self._conn.execute(
+                "DELETE FROM approvals WHERE conversation_id=? AND created_at>=?",
+                (conversation_id, created_at),
+            )
+            self._conn.commit()
+        self.touch_conversation(conversation_id)
+        return {
+            "turn_ids": turn_ids,
+            "deleted_messages": deleted_messages,
+            "deleted_tool_calls": deleted_tools,
+        }
 
     # ---------- tool calls ----------
     def upsert_tool_call(self, conversation_id, turn_id, tool_use_id, tool_name,

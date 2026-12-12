@@ -187,6 +187,25 @@ def create_agent_router(service):
         except RuntimeError as e:
             raise HTTPException(status_code=409, detail=str(e))
 
+    @router.post("/api/agent/conversations/{conversation_id}/rewind")
+    async def conversation_rewind(request: Request, conversation_id: str):
+        username = await _auth(request)
+        body = await _json_body(request)
+        body = body or {}
+        try:
+            return await service.rewind_conversation(
+                username,
+                conversation_id,
+                message_id=body.get("message_id"),
+                turn_id=body.get("turn_id"),
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except RuntimeError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"回退失败：{e}")
+
     @router.post("/api/agent/uploads")
     async def agent_upload(request: Request, file: UploadFile = File(...)):
         username = await _auth(request)

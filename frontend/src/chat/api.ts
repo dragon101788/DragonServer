@@ -1,6 +1,6 @@
 import { apiFetch, apiJson, ensureApiBase, serverOrigin } from '../api/http'
 import { getStoredToken } from '../api/token'
-import type { Conversation, History } from './types'
+import type { Conversation, History, RewindResult } from './types'
 
 export const agentApi = {
   health: () => apiJson<Record<string, unknown>>('/api/agent/health'),
@@ -34,6 +34,11 @@ export const agentApi = {
     apiJson<{ ok: boolean; turn_id?: string }>(
       `/api/agent/conversations/${encodeURIComponent(id)}/compact`,
       { method: 'POST', body: JSON.stringify({}) },
+    ),
+  rewind: (id: string, body: { message_id?: number; turn_id?: string } = {}) =>
+    apiJson<RewindResult>(
+      `/api/agent/conversations/${encodeURIComponent(id)}/rewind`,
+      { method: 'POST', body: JSON.stringify(body) },
     ),
   upload: async (file: File) => {
     const form = new FormData()
