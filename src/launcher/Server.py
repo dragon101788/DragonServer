@@ -26,7 +26,8 @@ ICON_PATH = os.path.join(os.path.dirname(__file__), "icon.ico")
 
 class LauncherServer:
     def __init__(self, app_instance, process_manager, port: int = 8804,
-                 host: str = None, shutdown_callback=None, agent_service=None):
+                 host: str = None, shutdown_callback=None, agent_service=None,
+                 task_scheduler=None):
         self.app = app_instance
         self.process_manager = process_manager
         self.port = port
@@ -34,7 +35,10 @@ class LauncherServer:
         self.shutdown_callback = shutdown_callback
         # 保留参数以兼容旧调用；8804 不再运行 AgentService。
         self.agent_service = agent_service
-        self.event_hub = SupervisorEventHub(self.process_manager)
+        self.task_scheduler = task_scheduler
+        self.event_hub = SupervisorEventHub(
+            self.process_manager, task_scheduler=self.task_scheduler
+        )
         self.fastapi_app = None
         self.server_thread = None
         self.running = False
@@ -58,7 +62,9 @@ class LauncherServer:
 
         self.fastapi_app.include_router(
             create_supervisor_router(
-                self.process_manager, hub=self.event_hub
+                self.process_manager,
+                hub=self.event_hub,
+                task_scheduler=self.task_scheduler,
             )
         )
 

@@ -52,8 +52,29 @@ try {
   const emailText = await page.locator('#email-chip').innerText()
   check('邮件状态显示', /邮件|dry-run/.test(emailText), emailText)
 
+  await page.waitForFunction(
+    () => !(document.querySelector('#cert-chip')?.textContent || '').includes('检查中'),
+    null,
+    { timeout: 10000 },
+  )
+  const certText = await page.locator('#cert-chip').innerText()
+  check('证书状态显示', /证书/.test(certText), certText)
+
   await page.waitForSelector('#live-conn.online', { timeout: 15000 })
   check('实时流连接', true)
+
+  await page.locator('#tab-tasks').click()
+  await page.waitForSelector('button[data-task="ssl-renew"]', { timeout: 10000 })
+  check('计划任务列表', true)
+  await page.locator('button[data-task="ssl-renew"]').click()
+  await page.waitForFunction(
+    () => (document.querySelector('#log-console')?.innerText || '').length > 20,
+    null,
+    { timeout: 10000 },
+  )
+  check('任务日志显示', true)
+  await page.locator('#tab-services').click()
+  await page.waitForSelector('.service-item[data-name="DragonServer8800"]', { timeout: 10000 })
 
   await page.locator('.service-item[data-name="DragonServer8800"]').click()
   await page.waitForFunction(

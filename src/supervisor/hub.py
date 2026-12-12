@@ -10,7 +10,7 @@ CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 class SupervisorEventHub:
-    def __init__(self, process_manager, max_queue=600):
+    def __init__(self, process_manager, max_queue=600, task_scheduler=None):
         self.pm = process_manager
         self.max_queue = max_queue
         self.loop = None
@@ -18,6 +18,8 @@ class SupervisorEventHub:
         self._lock = threading.Lock()
         self.pm.register_notify(self._on_status)
         self.pm.register_log_callback(self._on_log)
+        if task_scheduler is not None:
+            task_scheduler.set_hub(self)
 
     def subscribe(self, loop):
         self.loop = loop
@@ -75,4 +77,27 @@ class SupervisorEventHub:
             "ts": int(time.time() * 1000),
             "name": str(name),
             "line": clean,
+        })
+
+    def publish_task_log(self, task_id, line):
+        clean = ANSI_RE.sub("", str(line))
+        clean = CONTROL_RE.sub("", clean).replace("\r", "")[:2000]
+        self._call_in_loop({
+            "type": "task-log",
+            "ts": int(time.time() * 1000),
+            "task": str(task_id),
+            "line": clean,
+        })
+
+    def publish_task_status(self, task_id, **event):
+        safe = {
+            key: value
+            for key, value in event.items()
+            if isinstance(value, (str, int, float, bool)) or value is None
+        }
+        self._call_in_loop({
+            "type": "task-status",
+            "ts": int(time.time() * 1000),
+            "task": str(task_id),
+            **safe,
         })

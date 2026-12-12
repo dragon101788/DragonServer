@@ -119,6 +119,17 @@
   }
   .pane-head strong { font-size: 13px; }
   .pane-head .count { color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .pane-tabs {
+    display: flex; flex: 0 0 auto; border-bottom: 1px solid var(--border);
+  }
+  .pane-tab {
+    flex: 1; border: 0; border-bottom: 2px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer;
+    padding: 9px 8px; font-size: 12px;
+  }
+  .pane-tab:hover { color: var(--text); }
+  .pane-tab.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
+  .pane-block { min-height: 0; display: flex; flex-direction: column; flex: 1; }
   .service-list {
     flex: 1; min-height: 0; overflow-y: auto;
     padding: 7px; display: flex; flex-direction: column; gap: 2px;
@@ -287,6 +298,7 @@
     </div>
     <div class="header-actions">
       <span id="email-chip" class="chip"><span class="dot"></span>邮件检查中…</span>
+      <span id="cert-chip" class="chip"><span class="dot"></span>证书检查中…</span>
       <button id="test-email" class="btn small" type="button">测试邮件</button>
       <button id="refresh" class="btn small" type="button">刷新</button>
     </div>
@@ -297,12 +309,26 @@
   <p id="page-error" class="error hidden"></p>
   <div class="workspace">
     <aside class="service-pane">
-      <div class="pane-head">
-        <strong>服务 <span id="service-count" class="count">0</span></strong>
-        <button id="add-service" class="btn primary small" type="button">添加</button>
+      <div class="pane-tabs">
+        <button id="tab-services" class="pane-tab active" type="button">服务</button>
+        <button id="tab-tasks" class="pane-tab" type="button">计划任务</button>
       </div>
-      <div id="service-list" class="service-list"></div>
-      <p id="empty" class="empty hidden">暂无托管服务</p>
+      <div id="pane-services" class="pane-block">
+        <div class="pane-head">
+          <strong>服务 <span id="service-count" class="count">0</span></strong>
+          <button id="add-service" class="btn primary small" type="button">添加</button>
+        </div>
+        <div id="service-list" class="service-list"></div>
+        <p id="empty" class="empty hidden">暂无托管服务</p>
+      </div>
+      <div id="pane-tasks" class="pane-block hidden">
+        <div class="pane-head">
+          <strong>计划任务 <span id="task-count" class="count">0</span></strong>
+          <button id="add-task" class="btn primary small" type="button">添加</button>
+        </div>
+        <div id="task-list" class="service-list"></div>
+        <p id="task-empty" class="empty hidden">暂无计划任务</p>
+      </div>
     </aside>
 
     <section class="log-panel">
@@ -321,6 +347,13 @@
           <button class="btn small" type="button" data-log-action="restart">重启</button>
           <button class="btn small" type="button" data-log-action="edit">编辑</button>
           <button class="btn small danger" type="button" data-log-action="delete">删除</button>
+        </div>
+        <div id="task-actions" class="log-actions hidden">
+          <button class="btn small" type="button" data-task-action="run">运行</button>
+          <button class="btn small" type="button" data-task-action="stop">停止</button>
+          <button class="btn small" type="button" data-task-action="toggle">禁用</button>
+          <button class="btn small" type="button" data-task-action="edit">编辑</button>
+          <button class="btn small danger" type="button" data-task-action="delete">删除</button>
         </div>
       </div>
       <div class="log-toolbar">
@@ -405,6 +438,100 @@
   </div>
 </div>
 
+<!-- 计划任务 编辑 / 添加 -->
+<div id="task-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2 id="task-modal-title">添加计划任务</h2>
+      <button class="btn small" type="button" data-close="task-modal">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <label class="field">任务 ID
+          <input id="t-id" placeholder="例如 ssl-renew（留空自动生成）" autocomplete="off" />
+        </label>
+        <label class="field">显示名称
+          <input id="t-name" placeholder="例如 每日备份" autocomplete="off" />
+        </label>
+        <label class="field">执行方式
+          <select id="t-kind">
+            <option value="python">Python 脚本</option>
+            <option value="command">命令行</option>
+          </select>
+        </label>
+        <label class="field">超时（秒）
+          <input id="t-timeout" type="number" min="10" max="86400" value="1200" />
+        </label>
+        <label class="field full" id="t-path-field">脚本路径
+          <input id="t-path" placeholder="scripts/ssl_renew.py 或绝对路径" autocomplete="off" />
+        </label>
+        <label class="field full" id="t-args-field">脚本参数
+          <input id="t-args" placeholder="--force（可留空）" autocomplete="off" />
+        </label>
+        <label class="field full hidden" id="t-command-field">命令行
+          <input id="t-command" placeholder="例如 node backup.js  或  powershell -File backup.ps1" autocomplete="off" />
+        </label>
+        <label class="field full">工作目录
+          <input id="t-cwd" placeholder="留空为项目根目录" autocomplete="off" />
+        </label>
+        <label class="field">调度方式
+          <select id="t-schedule">
+            <option value="manual">仅手动</option>
+            <option value="startup">8804 启动时</option>
+            <option value="interval">固定间隔</option>
+            <option value="daily">每天</option>
+            <option value="weekly">每周</option>
+            <option value="cron">Cron 表达式</option>
+          </select>
+        </label>
+        <label class="field" id="t-time-field">执行时间
+          <input id="t-time" type="time" value="03:30" />
+        </label>
+        <label class="field hidden" id="t-weekday-field">星期
+          <select id="t-weekday">
+            <option value="0">周一</option>
+            <option value="1">周二</option>
+            <option value="2">周三</option>
+            <option value="3">周四</option>
+            <option value="4">周五</option>
+            <option value="5">周六</option>
+            <option value="6">周日</option>
+          </select>
+        </label>
+        <label class="field hidden" id="t-interval-field">间隔（秒）
+          <input id="t-interval" type="number" min="30" value="3600" />
+        </label>
+        <label class="field hidden" id="t-cron-field">Cron（分 时 日 月 周）
+          <input id="t-cron" placeholder="30 3 * * *" autocomplete="off" />
+        </label>
+        <label class="field hidden" id="t-delay-field">启动后延迟（秒）
+          <input id="t-delay" type="number" min="0" value="120" />
+        </label>
+        <label class="inline full">
+          <input id="t-run-on-start" type="checkbox" checked />
+          8804 启动时补跑（错过计划时间后）
+        </label>
+        <label class="inline full">
+          <input id="t-enabled" type="checkbox" checked />
+          启用
+        </label>
+        <label class="field full">环境变量（JSON，可选）
+          <textarea id="t-env" placeholder='{"KEY":"value"}'></textarea>
+        </label>
+      </div>
+      <div class="hint" style="margin-top:10px">
+        Python 任务用项目内 .venv 解释器；命令行任务通过 cmd /c（Windows）或 sh -c（其他系统）执行。
+        日志在 log/tasks/&lt;id&gt;.log。
+      </div>
+      <div id="task-edit-error" class="modal-error hidden"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" data-close="task-modal">取消</button>
+      <button id="task-save" class="btn primary" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 
 <script>
@@ -413,8 +540,12 @@ const API = '/api/supervisor';
 const state = {
   services: [],
   programs: new Map(),
+  tasks: [],
   editing: null,
+  editingTask: null,
   selected: null,
+  selectedTask: null,
+  selectedKind: 'service',
   logsFor: null,
   logEpoch: 0,
   logCount: 0,
@@ -493,9 +624,9 @@ function renderServiceList() {
   for (const service of services) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = `service-item${service.name === state.selected ? ' active' : ''}`;
+    button.className = `service-item${state.selectedKind === 'service' && service.name === state.selected ? ' active' : ''}`;
     button.dataset.name = service.name;
-    button.setAttribute('aria-pressed', service.name === state.selected ? 'true' : 'false');
+    button.setAttribute('aria-pressed', state.selectedKind === 'service' && service.name === state.selected ? 'true' : 'false');
 
     const dot = document.createElement('span');
     dot.className = `status-dot ${statusClass(service)}`;
@@ -527,17 +658,130 @@ function renderServiceList() {
   }
 }
 
+function taskById(id) {
+  return state.tasks.find((item) => item.id === id) || null;
+}
+function taskStatusClass(task) {
+  if (!task || !task.enabled) return '';
+  if (task.running) return 'running';
+  const result = task.state && task.state.last_result;
+  if (result === 'failed' || result === 'timeout') return 'unhealthy';
+  if (result === 'ok') return 'running';
+  return '';
+}
+function taskStatusText(task) {
+  if (!task) return ['—', ''];
+  if (!task.enabled) return ['已禁用', ''];
+  if (task.running) return ['运行中', 'ok'];
+  const result = task.state && task.state.last_result;
+  if (result === 'failed') return ['失败', 'bad'];
+  if (result === 'timeout') return ['超时', 'bad'];
+  if (result === 'stopped') return ['已停止', 'warn'];
+  if (result === 'ok') return ['上次成功', 'ok'];
+  return ['等待', ''];
+}
+function taskLastText(task) {
+  const result = task.state && task.state.last_result;
+  if (!result) return '未运行';
+  const labels = { ok: '成功', failed: '失败', timeout: '超时', stopped: '已停止', skipped: '跳过' };
+  const when = task.state.last_run ? String(task.state.last_run).slice(5) : '';
+  return `${labels[result] || result}${when ? ' ' + when : ''}`;
+}
+function renderTaskList() {
+  const list = $('task-list');
+  list.replaceChildren();
+  const tasks = [...state.tasks].sort((a, b) =>
+    String(a.name).localeCompare(String(b.name)),
+  );
+  $('task-count').textContent = String(tasks.length);
+  $('task-empty').classList.toggle('hidden', tasks.length > 0);
+
+  for (const task of tasks) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const active = state.selectedKind === 'task' && task.id === state.selectedTask;
+    button.className = `service-item${active ? ' active' : ''}`;
+    button.dataset.task = task.id;
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+
+    const dot = document.createElement('span');
+    dot.className = `status-dot ${taskStatusClass(task)}`;
+    button.appendChild(dot);
+
+    const main = document.createElement('span');
+    main.className = 'service-item-main';
+    const name = document.createElement('span');
+    name.className = 'service-item-name';
+    name.textContent = task.name;
+    const meta = document.createElement('span');
+    meta.className = 'service-item-meta';
+    const result = task.state && task.state.last_result;
+    const resultLabel = {
+      ok: '成功', failed: '失败', timeout: '超时', stopped: '已停止', skipped: '跳过',
+    }[result] || '未运行';
+    meta.textContent = [task.schedule_text || '', resultLabel].filter(Boolean).join(' · ');
+    main.append(name, meta);
+    button.appendChild(main);
+
+    const [text] = taskStatusText(task);
+    const stateText = document.createElement('span');
+    stateText.className = 'service-item-state';
+    stateText.textContent = text;
+    button.appendChild(stateText);
+
+    button.addEventListener('click', () => void selectTask(task.id));
+    list.appendChild(button);
+  }
+}
+
 function updateLogHeader() {
-  const service = serviceByName(state.selected);
-  const actions = $('log-actions');
+  const serviceActions = $('log-actions');
+  const taskActions = $('task-actions');
   const badge = $('log-badge');
   const dot = $('log-dot');
+
+  if (state.selectedKind === 'task') {
+    const task = taskById(state.selectedTask);
+    serviceActions.classList.add('hidden');
+    if (!task) {
+      taskActions.classList.add('hidden');
+      $('log-name').textContent = '选择任务';
+      $('log-meta').textContent = '左侧选择计划任务查看实时日志';
+      badge.className = 'badge hidden';
+      dot.className = 'status-dot';
+      return;
+    }
+    $('log-name').textContent = task.name;
+    $('log-meta').textContent = [
+      task.schedule_text,
+      task.kind,
+      task.next_run ? '下次 ' + String(task.next_run).slice(0, 16).replace('T', ' ') : '',
+      '上次 ' + taskLastText(task),
+    ].filter(Boolean).join(' · ');
+    dot.className = `status-dot ${taskStatusClass(task)}`;
+    const [text, tone] = taskStatusText(task);
+    badge.className = `badge ${tone}`;
+    badge.textContent = text;
+    badge.classList.remove('hidden');
+    taskActions.classList.remove('hidden');
+
+    const run = taskActions.querySelector('[data-task-action="run"]');
+    const stop = taskActions.querySelector('[data-task-action="stop"]');
+    const toggle = taskActions.querySelector('[data-task-action="toggle"]');
+    if (run) run.disabled = Boolean(task.running) || !task.enabled;
+    if (stop) stop.disabled = !task.running;
+    if (toggle) toggle.textContent = task.enabled ? '禁用' : '启用';
+    return;
+  }
+
+  taskActions.classList.add('hidden');
+  const service = serviceByName(state.selected);
 
   if (!service) {
     $('log-name').textContent = '选择服务';
     $('log-meta').textContent = '左侧选择服务查看实时日志';
-    actions.classList.add('hidden');
-    badge.classList.add('hidden');
+    serviceActions.classList.add('hidden');
+    badge.className = 'badge hidden';
     dot.className = 'status-dot';
     return;
   }
@@ -554,10 +798,10 @@ function updateLogHeader() {
   badge.className = `badge ${tone}`;
   badge.textContent = text;
   badge.classList.remove('hidden');
-  actions.classList.remove('hidden');
+  serviceActions.classList.remove('hidden');
 
-  const start = actions.querySelector('[data-log-action="start"]');
-  const stop = actions.querySelector('[data-log-action="stop"]');
+  const start = serviceActions.querySelector('[data-log-action="start"]');
+  const stop = serviceActions.querySelector('[data-log-action="stop"]');
   if (start) start.disabled = Boolean(service.running);
   if (stop) stop.disabled = !service.running;
 }
@@ -584,8 +828,10 @@ function showLogHint(text) {
   updateLogStats();
 }
 function updateLogStats() {
-  const service = serviceByName(state.selected);
-  $('log-stats').textContent = service
+  const hasSelection = state.selectedKind === 'task'
+    ? Boolean(taskById(state.selectedTask))
+    : Boolean(serviceByName(state.selected));
+  $('log-stats').textContent = hasSelection
     ? `${state.logCount} 行${live.paused ? ' · 已暂停' : ' · 实时'}`
     : '';
 }
@@ -609,14 +855,18 @@ function appendLogLine(text, ts) {
   const line = document.createElement('span');
   line.className = 'line';
   if (/error|traceback|exception|failed/i.test(clean)) line.classList.add('error');
-  const meta = document.createElement('span');
-  meta.className = 'ts';
-  let timeText = '';
-  try {
-    timeText = new Date(ts || Date.now()).toLocaleTimeString('zh-CN', { hour12: false });
-  } catch (_) { /* ignore */ }
-  meta.textContent = timeText ? `[${timeText}] ` : '';
-  line.appendChild(meta);
+  const hasOwnTs = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(clean)
+    || /^\[\d{2}:\d{2}:\d{2}\]/.test(clean);
+  if (!hasOwnTs) {
+    const meta = document.createElement('span');
+    meta.className = 'ts';
+    let timeText = '';
+    try {
+      timeText = new Date(ts || Date.now()).toLocaleTimeString('zh-CN', { hour12: false });
+    } catch (_) { /* ignore */ }
+    meta.textContent = timeText ? `[${timeText}] ` : '';
+    line.appendChild(meta);
+  }
   line.appendChild(document.createTextNode(clean));
   consoleNode.appendChild(line);
   while (consoleNode.childElementCount > 1200) consoleNode.firstElementChild.remove();
@@ -627,11 +877,14 @@ function appendLogLine(text, ts) {
 
 async function selectService(name) {
   if (!name) return;
+  state.selectedKind = 'service';
   state.selected = name;
-  state.logsFor = name;
+  state.selectedTask = null;
+  state.logsFor = `service:${name}`;
   state.logEpoch += 1;
   const epoch = state.logEpoch;
   renderServiceList();
+  renderTaskList();
   updateLogHeader();
   showLogHint('加载最近日志…');
   try {
@@ -643,6 +896,33 @@ async function selectService(name) {
     for (const line of lines) appendLogLine(line, null);
     scrollLog(true);
     if (!lines.length) showLogHint('（暂无日志，等待实时输出…）');
+    updateLogStats();
+  } catch (error) {
+    if (epoch === state.logEpoch) showLogHint(`读取日志失败：${error.message}`);
+  }
+}
+
+async function selectTask(id) {
+  if (!id) return;
+  state.selectedKind = 'task';
+  state.selectedTask = id;
+  state.selected = null;
+  state.logsFor = `task:${id}`;
+  state.logEpoch += 1;
+  const epoch = state.logEpoch;
+  renderServiceList();
+  renderTaskList();
+  updateLogHeader();
+  showLogHint('加载任务日志…');
+  try {
+    const data = await api(`/tasks/${encodeURIComponent(id)}/logs?lines=500`);
+    if (epoch !== state.logEpoch || state.selectedTask !== id) return;
+    const lines = data.lines || [];
+    $('log-console').replaceChildren();
+    state.logCount = 0;
+    for (const line of lines) appendLogLine(line, null);
+    scrollLog(true);
+    if (!lines.length) showLogHint('（暂无任务日志，运行一次后显示）');
     updateLogStats();
   } catch (error) {
     if (epoch === state.logEpoch) showLogHint(`读取日志失败：${error.message}`);
@@ -668,41 +948,110 @@ function connectLive() {
       scheduleLoad();
       return;
     }
+    if (item.type === 'task-status') {
+      const task = taskById(item.task);
+      if (task) {
+        task.running = Boolean(item.running);
+        task.state = { ...(task.state || {}) };
+        for (const key of ['last_result', 'last_exit_code', 'last_duration_sec', 'last_run']) {
+          if (item[key] !== undefined) task.state[key] = item[key];
+        }
+        if (item.next_run !== undefined) task.next_run = item.next_run;
+        renderTaskList();
+        if (state.selectedKind === 'task' && state.selectedTask === item.task) {
+          updateLogHeader();
+        }
+      }
+      scheduleLoad();
+      return;
+    }
+    if (item.type === 'task-log') {
+      if (live.paused) return;
+      if (state.selectedKind !== 'task' || item.task !== state.selectedTask) return;
+      appendLogLine(item.line || '', item.ts);
+      return;
+    }
     if (item.type !== 'log' || live.paused) return;
-    if (!state.selected || item.name !== state.selected) return;
+    if (state.selectedKind !== 'service' || !state.selected || item.name !== state.selected) return;
     appendLogLine(item.line || '', item.ts);
   };
+}
+
+function updatePaneTabs() {
+  const taskMode = state.selectedKind === 'task';
+  $('pane-services').classList.toggle('hidden', taskMode);
+  $('pane-tasks').classList.toggle('hidden', !taskMode);
+  $('tab-services').classList.toggle('active', !taskMode);
+  $('tab-tasks').classList.toggle('active', taskMode);
 }
 
 async function load() {
   const requestId = ++state.loadSeq;
   try {
-    const [services, programs] = await Promise.all([
+    const [services, programs, tasks] = await Promise.all([
       api('/services'),
       api('/programs'),
+      api('/tasks'),
     ]);
     if (requestId !== state.loadSeq) return;
     state.services = services.services || [];
     state.programs = new Map((programs.programs || []).map((item) => [item.name, item]));
+    state.tasks = tasks.tasks || [];
     $('page-error').classList.add('hidden');
 
-    const names = new Set(state.services.map((item) => item.name));
-    if (!state.selected || !names.has(state.selected)) {
-      const ordered = [...state.services].sort((a, b) =>
-        String(a.name).localeCompare(String(b.name)),
-      );
-      const preferred = ordered.find((item) => item.running) || ordered[0];
-      state.selected = preferred ? preferred.name : null;
-      state.logsFor = null;
+    const serviceNames = new Set(state.services.map((item) => item.name));
+    const taskIds = new Set(state.tasks.map((item) => item.id));
+
+    if (state.selectedKind === 'service') {
+      if (!state.selected || !serviceNames.has(state.selected)) {
+        const ordered = [...state.services].sort((a, b) =>
+          String(a.name).localeCompare(String(b.name)),
+        );
+        const preferred = ordered.find((item) => item.running) || ordered[0];
+        state.selected = preferred ? preferred.name : null;
+        state.logsFor = null;
+      }
+      if (!state.selected && state.tasks.length) {
+        state.selectedKind = 'task';
+        state.selectedTask = [...state.tasks].sort((a, b) =>
+          String(a.name).localeCompare(String(b.name)),
+        )[0].id;
+        state.logsFor = null;
+      }
+    } else {
+      if (!state.selectedTask || !taskIds.has(state.selectedTask)) {
+        state.selectedTask = state.tasks.length
+          ? [...state.tasks].sort((a, b) => String(a.name).localeCompare(String(b.name)))[0].id
+          : null;
+        state.logsFor = null;
+      }
+      if (!state.selectedTask && state.services.length) {
+        state.selectedKind = 'service';
+        const ordered = [...state.services].sort((a, b) =>
+          String(a.name).localeCompare(String(b.name)),
+        );
+        state.selected = (ordered.find((item) => item.running) || ordered[0]).name;
+        state.logsFor = null;
+      }
     }
+
+    updatePaneTabs();
     renderServiceList();
+    renderTaskList();
     updateLogHeader();
 
-    if (!state.selected) {
+    if (state.selectedKind === 'service') {
+      if (!state.selected) {
+        state.logsFor = null;
+        showLogHint('选择左侧服务查看实时日志');
+      } else if (state.logsFor !== `service:${state.selected}`) {
+        void selectService(state.selected);
+      }
+    } else if (!state.selectedTask) {
       state.logsFor = null;
-      showLogHint('选择左侧服务查看实时日志');
-    } else if (state.logsFor !== state.selected) {
-      void selectService(state.selected);
+      showLogHint('选择左侧计划任务查看实时日志');
+    } else if (state.logsFor !== `task:${state.selectedTask}`) {
+      void selectTask(state.selectedTask);
     }
   } catch (error) {
     if (requestId !== state.loadSeq) return;
@@ -893,6 +1242,233 @@ function showEditError(text) {
 }
 $('edit-save').addEventListener('click', () => void saveEdit());
 
+// ---------- tasks ----------
+function showTaskEditError(text) {
+  const node = $('task-edit-error');
+  node.textContent = text;
+  node.classList.remove('hidden');
+}
+
+function setTaskKind(kind) {
+  $('t-path-field').classList.toggle('hidden', kind !== 'python');
+  $('t-args-field').classList.toggle('hidden', kind !== 'python');
+  $('t-command-field').classList.toggle('hidden', kind !== 'command');
+}
+
+function setTaskSchedule() {
+  const type = $('t-schedule').value;
+  $('t-time-field').classList.toggle('hidden', !['daily', 'weekly'].includes(type));
+  $('t-weekday-field').classList.toggle('hidden', type !== 'weekly');
+  $('t-interval-field').classList.toggle('hidden', type !== 'interval');
+  $('t-cron-field').classList.toggle('hidden', type !== 'cron');
+  $('t-delay-field').classList.toggle('hidden', type !== 'startup');
+  const runOnStart = $('t-run-on-start');
+  const label = runOnStart.closest('label');
+  if (label) {
+    label.classList.toggle('hidden', !['interval', 'daily', 'weekly', 'cron'].includes(type));
+  }
+}
+
+function openTaskEdit(id = null) {
+  state.editingTask = id;
+  $('task-modal-title').textContent = id ? `编辑任务 · ${id}` : '添加计划任务';
+  $('task-edit-error').classList.add('hidden');
+  const task = id ? taskById(id) : null;
+  const schedule = (task && task.schedule) || {};
+  $('t-id').disabled = Boolean(id);
+  $('t-id').value = id || '';
+  $('t-name').value = (task && task.name) || '';
+  $('t-enabled').checked = task ? Boolean(task.enabled) : true;
+  $('t-kind').value = (task && task.kind) || 'python';
+  $('t-path').value = (task && task.path) || '';
+  $('t-args').value = (task && task.args) || '';
+  $('t-command').value = (task && task.command) || '';
+  $('t-cwd').value = (task && task.cwd) || '';
+  $('t-env').value = task && task.env && Object.keys(task.env).length
+    ? JSON.stringify(task.env, null, 2)
+    : '';
+  $('t-timeout').value = (task && task.timeout_sec) || 1200;
+  $('t-schedule').value = schedule.type || 'daily';
+  const hour = Number(schedule.hour ?? 3);
+  const minute = Number(schedule.minute ?? 30);
+  $('t-time').value = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  $('t-weekday').value = String(schedule.weekday ?? 0);
+  $('t-interval').value = schedule.interval_sec || 3600;
+  $('t-cron').value = schedule.cron || '30 3 * * *';
+  $('t-delay').value = schedule.startup_delay_sec ?? 120;
+  $('t-run-on-start').checked = schedule.run_on_start !== false;
+  setTaskKind($('t-kind').value);
+  setTaskSchedule();
+  openModal('task-modal');
+}
+
+async function saveTask() {
+  const name = $('t-name').value.trim();
+  if (!name) {
+    showTaskEditError('任务名称不能为空');
+    return;
+  }
+  const kind = $('t-kind').value;
+  const path = $('t-path').value.trim();
+  const command = $('t-command').value.trim();
+  if (kind === 'python' && !path) {
+    showTaskEditError('Python 任务需要脚本路径');
+    return;
+  }
+  if (kind === 'command' && !command) {
+    showTaskEditError('命令行任务需要 command');
+    return;
+  }
+  let env = {};
+  const rawEnv = $('t-env').value.trim();
+  if (rawEnv) {
+    try {
+      env = JSON.parse(rawEnv);
+    } catch (_) {
+      showTaskEditError('环境变量必须是合法 JSON 对象');
+      return;
+    }
+    if (!env || typeof env !== 'object' || Array.isArray(env)) {
+      showTaskEditError('环境变量必须是 JSON 对象');
+      return;
+    }
+  }
+  const type = $('t-schedule').value;
+  let hour = 3;
+  let minute = 30;
+  const timeValue = $('t-time').value;
+  if (timeValue) {
+    const parts = timeValue.split(':');
+    hour = Number(parts[0]);
+    minute = Number(parts[1]);
+  }
+  const schedule = {
+    type,
+    hour: Number.isFinite(hour) ? hour : 3,
+    minute: Number.isFinite(minute) ? minute : 30,
+    weekday: Number($('t-weekday').value || 0),
+    interval_sec: Number($('t-interval').value || 3600),
+    cron: $('t-cron').value.trim(),
+    run_on_start: $('t-run-on-start').checked,
+    startup_delay_sec: Number($('t-delay').value || 0),
+  };
+  const payload = {
+    name,
+    enabled: $('t-enabled').checked,
+    kind,
+    path: kind === 'python' ? path : '',
+    args: kind === 'python' ? $('t-args').value.trim() : '',
+    command: kind === 'command' ? command : '',
+    cwd: $('t-cwd').value.trim(),
+    env,
+    timeout_sec: Number($('t-timeout').value || 1200),
+    schedule,
+  };
+  const newId = $('t-id').value.trim();
+  if (!state.editingTask && newId) payload.id = newId;
+
+  const button = $('task-save');
+  button.disabled = true;
+  try {
+    let result;
+    if (state.editingTask) {
+      result = await api(`/tasks/${encodeURIComponent(state.editingTask)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+    } else {
+      result = await api('/tasks', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+    closeModal('task-modal');
+    state.selectedKind = 'task';
+    state.selectedTask = result.id;
+    state.logsFor = null;
+    toast(`已保存任务 ${result.name || result.id}`);
+    await load();
+  } catch (error) {
+    showTaskEditError(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function actTask(id, action, button = null) {
+  const task = taskById(id);
+  if (!task) return;
+  if (action === 'edit') {
+    openTaskEdit(id);
+    return;
+  }
+  if (action === 'delete') {
+    if (!confirm(`删除计划任务「${task.name}」？日志会保留，配置会被移除。`)) return;
+    try {
+      await api(`/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      toast(`已删除任务 ${task.name}`);
+      state.selectedTask = null;
+      state.logsFor = null;
+      state.logEpoch += 1;
+      await load();
+    } catch (error) {
+      toast(`删除失败：${error.message}`, true);
+    }
+    return;
+  }
+  if (action === 'toggle') {
+    try {
+      await api(`/tasks/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !task.enabled }),
+      });
+      toast(`${task.enabled ? '已禁用' : '已启用'} ${task.name}`);
+      await load();
+    } catch (error) {
+      toast(`操作失败：${error.message}`, true);
+    }
+    return;
+  }
+
+  if (button) button.disabled = true;
+  try {
+    if (action === 'run') {
+      await api(`/tasks/${encodeURIComponent(id)}/run`, { method: 'POST' });
+      toast(`已开始运行 ${task.name}`);
+    } else if (action === 'stop') {
+      const result = await api(`/tasks/${encodeURIComponent(id)}/stop`, { method: 'POST' });
+      toast(result.stopped ? `已请求停止 ${task.name}` : '任务未在运行');
+    }
+    await load();
+  } catch (error) {
+    toast(`操作失败：${error.message}`, true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+$('add-task').addEventListener('click', () => openTaskEdit(null));
+$('task-save').addEventListener('click', () => void saveTask());
+$('t-kind').addEventListener('change', (event) => setTaskKind(event.target.value));
+$('t-schedule').addEventListener('change', () => setTaskSchedule());
+$('task-actions').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-task-action]');
+  if (!button || !state.selectedTask) return;
+  void actTask(state.selectedTask, button.dataset.taskAction, button);
+});
+$('tab-services').addEventListener('click', () => {
+  if (state.selectedKind === 'service') return;
+  state.selectedKind = 'service';
+  state.logsFor = null;
+  void load();
+});
+$('tab-tasks').addEventListener('click', () => {
+  if (state.selectedKind === 'task') return;
+  state.selectedKind = 'task';
+  state.logsFor = null;
+  void load();
+});
+
 // ---------- email ----------
 async function loadEmail() {
   const chip = $('email-chip');
@@ -919,6 +1495,43 @@ async function loadEmail() {
     chip.appendChild(document.createTextNode(`邮件状态失败：${error.message}`));
   }
 }
+// ---------- certificate ----------
+async function loadCert() {
+  const chip = $('cert-chip');
+  try {
+    const status = await api('/ssl/status');
+    const cert = status.cert;
+    let text = '证书未配置';
+    let tone = 'bad';
+    let title = '';
+    if (cert) {
+      const days = Number(cert.days_left);
+      text = days < 0 ? `证书已过期 ${-days} 天` : `证书 ${days} 天`;
+      tone = days < 0 || days <= 7 ? 'bad' : days <= 30 ? 'warn' : 'ok';
+      const until = String(cert.not_after || '').slice(0, 10);
+      title = [
+        `到期 ${until}`,
+        `域名 ${(cert.domains || []).join(', ')}`,
+        `下次检查 ${status.next_run || '未安排'}`,
+        `上次 ${status.last_result || '无记录'}`,
+      ].join(' · ');
+    } else if (status.enabled) {
+      text = '证书状态未知';
+      tone = 'warn';
+    }
+    if (status.error) title = `调度器错误：${status.error}`;
+    chip.className = `chip ${tone}`;
+    chip.title = title;
+    chip.innerHTML = '<span class="dot"></span>';
+    chip.appendChild(document.createTextNode(text));
+  } catch (error) {
+    chip.className = 'chip bad';
+    chip.title = '';
+    chip.innerHTML = '<span class="dot"></span>';
+    chip.appendChild(document.createTextNode(`证书状态失败：${error.message}`));
+  }
+}
+
 $('test-email').addEventListener('click', async () => {
   const button = $('test-email');
   button.disabled = true;
@@ -936,20 +1549,31 @@ $('test-email').addEventListener('click', async () => {
 });
 
 // ---------- boot ----------
-$('refresh').addEventListener('click', () => void load());
+$('refresh').addEventListener('click', () => {
+  void load();
+  void loadEmail();
+  void loadCert();
+});
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) void load();
+  if (!document.hidden) {
+    void load();
+    void loadCert();
+  }
 });
 
 setMode('path');
 connectLive();
 void load();
 void loadEmail();
+void loadCert();
 setInterval(() => {
   if (!document.hidden && document.querySelector('.modal:not(.hidden)') === null) {
     void load();
   }
 }, 5000);
+setInterval(() => {
+  if (!document.hidden) void loadCert();
+}, 300000);
 </script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, dialog, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, dialog, shell, Notification } = require('electron');
 const { spawn } = require('child_process');
 const http = require('http');
 const path = require('path');
@@ -117,6 +117,12 @@ let quitting = false;
 let bootstrapPromise = null;
 let pageRetry = 0;
 let cacheCleared = false;
+let serviceState = 'unknown';   // unknown | starting | up | down | restarting
+let recoveryAttempts = 0;
+let ensurePromise = null;
+let healthTimer = null;
+let healthFailures = 0;
+let logFile = null;
 
 if (process.argv.includes('--set-autostart')) {
   // 供安装/配置脚本调用：注册开机自启后立即退出
@@ -153,32 +159,33 @@ async function bootstrap() {
   Menu.setApplicationMenu(null);
   app.setAppUserModelId('com.dragon.dragonserver.launcher');
 
-  if (!(await isServiceUp())) {
-    const root = resolveProjectRoot();
-    if (!fs.existsSync(path.join(root, 'LauncherApp.py'))) {
-      dialog.showErrorBox(
-        '找不到启动器服务脚本',
-        `未找到 ${path.join(root, 'LauncherApp.py')}。\n`
-        + '请把界面目录（launcher-app）放在 DragonServer 项目目录下，'
-        + '或设置环境变量 LAUNCHER_ROOT 指向项目根目录。',
-      );
-      quitting = true;
-      app.quit();
-      return;
-    }
+  // 先把托盘建起来：即使服务启动失败，用户也能从托盘重试/退出。
+  createTray();
 
-    spawnService();
-    const ready = await waitForService(30000);
-    if (!ready) {
-      dialog.showErrorBox('启动失败', `无法连接启动器服务（端口 ${PORT}），请检查 .venv 和 LauncherApp.py 是否正常。`);
-      quitting = true;
-      killService();
-      app.quit();
-      return;
-    }
+  const root = resolveProjectRoot();
+  if (!fs.existsSync(path.join(root, 'LauncherApp.py'))) {
+    dialog.showErrorBox(
+      '找不到启动器服务脚本',
+      `未找到 ${path.join(root, 'LauncherApp.py')}。\n`
+      + '请把界面目录（launcher-app）放在 DragonServer 项目目录下，'
+      + '或设置环境变量 LAUNCHER_ROOT 指向项目根目录。',
+    );
+    quitting = true;
+    app.quit();
+    return;
   }
 
-  createTray();
+  if (await isServiceUp()) {
+    setServiceState('up');
+    log('检测到 8804 已在运行，启动器只负责托盘');
+  } else if (await ensureService()) {
+    log('8804 已启动');
+  } else {
+    log('8804 启动失败，保留托盘等待手动重试');
+    notify('DragonServer 服务未启动', '右键托盘图标选择“启动服务”重试。');
+  }
+
+  startHealthMonitor();
   if (!process.argv.includes('--hidden')) {
     createWindow();
   }
@@ -322,13 +329,21 @@ function rebuildTrayMenu() {
     { label: '显示启动器', click: () => showWindow() },
     { label: '在浏览器中打开', click: () => shell.openExternal(`${BASE_URL}/`) },
     { type: 'separator' },
+    { label: `服务: ${serviceStateLabel()}`, enabled: false },
+    {
+      label: '启动服务',
+      enabled: serviceState === 'down',
+      click: () => { void ensureService(); },
+    },
+    { label: `端口: ${PORT}`, enabled: false },
+    { type: 'separator' },
     {
       label: '随 Windows 启动',
       type: 'checkbox',
       checked: openAtLogin,
       click: (item) => setAutoStart(item.checked),
     },
-    { label: `端口: ${PORT}`, enabled: false },
+    { label: '打开日志目录', click: () => shell.openPath(path.join(resolveProjectRoot(), 'log')) },
     { type: 'separator' },
     { label: '退出', click: () => quitApp() },
   ]));
@@ -410,30 +425,171 @@ function resolveServiceCommand() {
   return { command: python, args, cwd: root };
 }
 
-function spawnService() {
-  const { command, args, cwd } = resolveServiceCommand();
-  console.log(`[launcher-ui] 启动服务: ${command} ${args.join(' ')}`);
+function log(message) {
+  const line = `${new Date().toISOString()} ${message}`;
+  console.log(`[launcher-ui] ${message}`);
+  try {
+    if (!logFile) {
+      const dir = path.join(resolveProjectRoot(), 'log');
+      fs.mkdirSync(dir, { recursive: true });
+      logFile = path.join(dir, 'launcher-ui.log');
+    }
+    fs.appendFileSync(logFile, `${line}\n`);
+  } catch (_) { /* 日志失败不影响主流程 */ }
+}
 
-  serviceProcess = spawn(command, args, {
-    cwd,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
+function notify(title, body) {
+  try {
+    if (Notification.isSupported()) {
+      new Notification({ title, body, icon: ICON_PATH }).show();
+    }
+  } catch (_) { /* ignore */ }
+}
+
+function serviceStateLabel() {
+  return {
+    up: '运行中',
+    down: '未运行',
+    starting: '启动中…',
+    restarting: '重启中…',
+    unknown: '未知',
+  }[serviceState] || '未知';
+}
+
+function setServiceState(state) {
+  serviceState = state;
+  if (tray) {
+    tray.setToolTip(`DragonServer 启动器 · 服务${serviceStateLabel()}`);
+    rebuildTrayMenu();
+  }
+}
+
+async function ensureService() {
+  if (quitting) return false;
+  if (ensurePromise) return ensurePromise;
+
+  ensurePromise = (async () => {
+    if (serviceProcess && serviceProcess.exitCode !== null) {
+      serviceProcess = null;
+    }
+    if (await isServiceUp()) {
+      setServiceState('up');
+      recoveryAttempts = 0;
+      healthFailures = 0;
+      return true;
+    }
+
+    const root = resolveProjectRoot();
+    if (!fs.existsSync(path.join(root, 'LauncherApp.py'))) {
+      log(`未找到 ${path.join(root, 'LauncherApp.py')}`);
+      setServiceState('down');
+      return false;
+    }
+
+    if (!serviceProcess) {
+      // 可能是外部启动的 8804 正在启动中，先等一小会儿再决定是否拉起。
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (await isServiceUp()) {
+        setServiceState('up');
+        recoveryAttempts = 0;
+        return true;
+      }
+      setServiceState(recoveryAttempts > 0 ? 'restarting' : 'starting');
+      spawnService();
+    }
+    const ready = await waitForService(30000);
+    if (ready) {
+      setServiceState('up');
+      recoveryAttempts = 0;
+      healthFailures = 0;
+      log('服务已就绪');
+      return true;
+    }
+
+    if (serviceProcess) {
+      killService();
+    }
+    setServiceState('down');
+    recoveryAttempts += 1;
+    log(`服务启动失败（第 ${recoveryAttempts} 次）`);
+    if (recoveryAttempts < 3 && !quitting) {
+      const delay = Math.min(30000, 2000 * recoveryAttempts);
+      setTimeout(() => { if (!quitting) void ensureService(); }, delay);
+    } else if (!quitting) {
+      notify('DragonServer 服务未运行', '右键托盘图标选择“启动服务”重试。');
+    }
+    return false;
+  })();
+
+  try {
+    return await ensurePromise;
+  } finally {
+    ensurePromise = null;
+  }
+}
+
+function startHealthMonitor() {
+  if (healthTimer) clearInterval(healthTimer);
+  healthTimer = setInterval(async () => {
+    if (quitting || ensurePromise) return;
+    const up = await isServiceUp();
+    if (up) {
+      healthFailures = 0;
+      if (serviceState !== 'up') setServiceState('up');
+      return;
+    }
+    healthFailures += 1;
+    // 单次超时可能只是 8804 正在忙，连续两次（约 10 秒）才判定异常。
+    if (healthFailures < 2) return;
+    if (serviceState === 'up' || serviceState === 'unknown') {
+      log('健康检查：8804 连续不可达');
+      setServiceState('down');
+      setTimeout(() => { if (!quitting) void ensureService(); }, 800);
+    }
+  }, 5000);
+}
+
+function spawnService() {
+  if (quitting) return;
+  if (serviceProcess && serviceProcess.exitCode === null) return;
+
+  const { command, args, cwd } = resolveServiceCommand();
+  log(`启动服务: ${command} ${args.join(' ')}`);
+  try {
+    serviceProcess = spawn(command, args, {
+      cwd,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+  } catch (err) {
+    serviceProcess = null;
+    log(`启动服务失败: ${err}`);
+    setServiceState('down');
+    return;
+  }
   serviceOwned = true;
+  setServiceState('starting');
+  if (quitting) {
+    killService();
+    return;
+  }
 
   serviceProcess.on('error', (err) => {
     serviceProcess = null;
-    if (quitting) return;
-    dialog.showErrorBox('服务启动失败', String(err));
-    quitting = true;
-    app.quit();
+    log(`服务启动失败: ${err}`);
+    setServiceState('down');
+    if (!quitting) {
+      setTimeout(() => { if (!quitting) void ensureService(); }, 1500);
+    }
   });
 
   serviceProcess.on('exit', (code, signal) => {
     serviceProcess = null;
     if (quitting) return;
-    dialog.showErrorBox('启动器服务已退出', `服务进程意外退出（code=${code}, signal=${signal}）。`);
-    quitApp();
+    log(`服务退出 code=${code} signal=${signal}`);
+    setServiceState('down');
+    // 关键：服务退出不再关闭启动器；保留托盘并自动重启。
+    setTimeout(() => { if (!quitting) void ensureService(); }, 1500);
   });
 }
 
@@ -455,6 +611,10 @@ function killService() {
 async function quitApp() {
   if (quitting) return;
   quitting = true;
+  if (healthTimer) {
+    clearInterval(healthTimer);
+    healthTimer = null;
+  }
 
   if (serviceOwned) {
     // 通知服务先停止受管程序，再退出

@@ -17,6 +17,7 @@ from src.agent.notify import notification_status, send_notification
 
 from .config import SupervisorConfig
 from .hub import SupervisorEventHub
+from .ssl_status import ssl_status as get_ssl_status
 from .token import TOKEN_HEADER, load_token
 
 
@@ -77,9 +78,9 @@ def _allocate_port(process_manager, start, end, reserved):
     return None
 
 
-def create_supervisor_router(process_manager, token=None, hub=None):
+def create_supervisor_router(process_manager, token=None, hub=None, task_scheduler=None):
     token = token or load_token()
-    hub = hub or SupervisorEventHub(process_manager)
+    hub = hub or SupervisorEventHub(process_manager, task_scheduler=task_scheduler)
     router = APIRouter(prefix="/api/supervisor")
 
     @router.get("/events/stream")
@@ -257,6 +258,117 @@ def create_supervisor_router(process_manager, token=None, hub=None):
             "收到它说明 8804 的基础邮件通道可用。",
         )
         return result
+
+    @router.get("/ssl/status")
+    async def ssl_status(request: Request):
+        _require_token(request, token)
+        return get_ssl_status(task_scheduler)
+
+    @router.post("/ssl/check")
+    async def ssl_check(request: Request):
+        _require_token(request, token)
+        if task_scheduler is None:
+            raise HTTPException(status_code=503, detail="任务调度器未启动")
+        try:
+            started = task_scheduler.run_now("ssl-renew")
+        except KeyError:
+            raise HTTPException(status_code=404, detail="SSL 任务不存在")
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        return {"started": bool(started)}
+
+    @router.get("/tasks")
+    async def list_tasks(request: Request):
+        _require_token(request, token)
+        if task_scheduler is None:
+            return {"tasks": []}
+        return {"tasks": task_scheduler.list_tasks()}
+
+    @router.get("/tasks/{task_id}")
+    async def get_task(request: Request, task_id: str):
+        _require_token(request, token)
+        if task_scheduler is None:
+            raise HTTPException(status_code=503, detail="任务调度器未启动")
+        task = task_scheduler.describe_task(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        return task
+
+    @router.post("/tasks")
+    async def add_task(request: Request):
+        _require_token(request, token)
+        if task_scheduler is None:
+            raise HTTPException(status_code=503, detail="任务调度器未启动")
+        body = await _json_body(request)
+        try:
+            return task_scheduler.add_task(body)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @router.patch("/tasks/{task_id}")
+    async def update_task(request: Request, task_id: str):
+        _require_token(request, token)
+        if task_scheduler is None:
+            raise HTTPException(status_code=503, detail="任务调度器未启动")
+        body = await _json_body(request)
+        try:
+            return task_scheduler.update_task(task_id, body)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @router.delete("/tasks/{task_id}")
+    async def remove_task(request: Request, task_id: str):
+        _require_token(request, token)
+        if task_scheduler is None:
+            raise HTTPException(status_code=503, detail="任务调度器未启动")
+        try:
+            ok = task_scheduler.remove_task(task_id)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+        if not ok:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        return {"ok": True, "id": task_id}
+
+    @router.post("/tasks/{task_id}/run")
+    async def run_task(request: Request, task_id: str):
+        _require_token(request, token)
+        if task_scheduler is None:
+            raise HTTPException(status_code=503, detail="任务调度器未启动")
+        try:
+            started = task_scheduler.run_now(task_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        if not started:
+            raise HTTPException(status_code=409, detail="任务正在运行")
+        return {"started": True, "id": task_id}
+
+    @router.post("/tasks/{task_id}/stop")
+    async def stop_task(request: Request, task_id: str):
+        _require_token(request, token)
+        if task_scheduler is None:
+            raise HTTPException(status_code=503, detail="任务调度器未启动")
+        stopped = task_scheduler.stop_task(task_id)
+        return {"stopped": bool(stopped), "id": task_id}
+
+    @router.get("/tasks/{task_id}/logs")
+    async def task_logs(request: Request, task_id: str, lines: int = 300):
+        _require_token(request, token)
+        if task_scheduler is None:
+            raise HTTPException(status_code=503, detail="任务调度器未启动")
+        try:
+            return task_scheduler.get_logs(task_id, max(1, min(int(lines), 2000)))
+        except KeyError:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
 
     @router.get("/ports/allocate")
     async def allocate_port(

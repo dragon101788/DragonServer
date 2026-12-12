@@ -48,6 +48,10 @@ launcher-app/
 *.key
 *.crt
 *.zip
+config/certs/
+config/ssl_renew.py
+config/tasks.json
+tools/lego.exe
 
 # AI Agent 运行数据
 config/agent.py
