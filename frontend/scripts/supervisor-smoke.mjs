@@ -52,19 +52,25 @@ try {
   const emailText = await page.locator('#email-chip').innerText()
   check('邮件状态显示', /邮件|dry-run/.test(emailText), emailText)
 
+  await page.waitForSelector('#live-conn.online', { timeout: 15000 })
+  check('实时流连接', true)
+
   await page.locator('#services .card[data-name="DragonServer8800"] button[data-action="logs"]').click()
-  await page.waitForSelector('#logs-modal:not(.hidden)', { timeout: 5000 })
+  await page.waitForFunction(
+    () => document.querySelector('#live-filter')?.value === 'DragonServer8800',
+    null,
+    { timeout: 5000 },
+  )
   await page.waitForFunction(
     () => {
-      const pre = document.querySelector('#logs-pre')
-      return pre && pre.textContent !== '加载中…'
+      const el = document.querySelector('#live-log')
+      return el && !el.querySelector('.live-empty') && el.innerText.trim().length > 0
     },
     null,
     { timeout: 10000 },
   )
-  const logsText = await page.locator('#logs-pre').innerText()
-  check('日志弹窗', logsText.length > 0, `${logsText.slice(0, 60)}`)
-  await page.locator('#logs-modal [data-close="logs-modal"]').first().click()
+  const liveText = await page.locator('#live-log').innerText()
+  check('实时日志面板', liveText.length > 0, `${liveText.slice(0, 60)}`)
 
   // 添加临时服务
   await page.locator('#add-service').click()

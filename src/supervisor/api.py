@@ -11,10 +11,12 @@ import secrets
 import socket
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from src.agent.notify import notification_status, send_notification
 
 from .config import SupervisorConfig
+from .hub import SupervisorEventHub
 from .token import TOKEN_HEADER, load_token
 
 
@@ -75,9 +77,47 @@ def _allocate_port(process_manager, start, end, reserved):
     return None
 
 
-def create_supervisor_router(process_manager, token=None):
+def create_supervisor_router(process_manager, token=None, hub=None):
     token = token or load_token()
+    hub = hub or SupervisorEventHub(process_manager)
     router = APIRouter(prefix="/api/supervisor")
+
+    @router.get("/events/stream")
+    async def events_stream(request: Request, service: str = ""):
+        supplied = (
+            request.headers.get(TOKEN_HEADER)
+            or request.query_params.get("token")
+            or ""
+        )
+        if not supplied or not secrets.compare_digest(supplied, token):
+            raise HTTPException(status_code=401, detail="无效的监管 token")
+
+        queue = hub.subscribe(asyncio.get_running_loop())
+        wanted = str(service or "").strip()
+
+        async def generate():
+            try:
+                yield ": connected\n\n"
+                while True:
+                    try:
+                        item = await asyncio.wait_for(queue.get(), timeout=15)
+                    except asyncio.TimeoutError:
+                        yield ": ping\n\n"
+                        continue
+                    if wanted and item.get("name") != wanted:
+                        continue
+                    yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+            finally:
+                hub.unsubscribe(queue)
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @router.get("/health")
     async def health():

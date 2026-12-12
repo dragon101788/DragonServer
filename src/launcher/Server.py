@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 
 from src.supervisor.api import create_supervisor_router
+from src.supervisor.hub import SupervisorEventHub
 from src.supervisor.token import load_token
 
 STATUS_PAGE = os.path.join(os.path.dirname(__file__), "status.html")
@@ -33,6 +34,7 @@ class LauncherServer:
         self.shutdown_callback = shutdown_callback
         # 保留参数以兼容旧调用；8804 不再运行 AgentService。
         self.agent_service = agent_service
+        self.event_hub = SupervisorEventHub(self.process_manager)
         self.fastapi_app = None
         self.server_thread = None
         self.running = False
@@ -55,7 +57,9 @@ class LauncherServer:
         )
 
         self.fastapi_app.include_router(
-            create_supervisor_router(self.process_manager)
+            create_supervisor_router(
+                self.process_manager, hub=self.event_hub
+            )
         )
 
         @self.fastapi_app.get("/", include_in_schema=False)
