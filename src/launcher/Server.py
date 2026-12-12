@@ -166,6 +166,12 @@ class LauncherServer:
         )
 
         self.fastapi_app.include_router(account_router)
+        # 极简监管 API：供 8800 的 AI 工具与本机管理页调用
+        from src.supervisor.api import create_supervisor_router
+
+        self.fastapi_app.include_router(
+            create_supervisor_router(self.process_manager)
+        )
         # 用户/WebDAV 配置接口也暴露在 8804，供新管理台与 AI 使用
         self.fastapi_app.include_router(webdav_api_router)
         # 同源挂载完整 WebDAV，供启动器内嵌“我的文件”管理器

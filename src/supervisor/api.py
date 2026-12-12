@@ -1,0 +1,222 @@
+"""监管 API：供 8800 的 AI 工具和本机管理页调用。
+
+这个路由只依赖 ProcessManager，不 import src.agent，保证 8804 瘦身后
+仍然可以独立提供进程控制能力。
+"""
+
+import asyncio
+import copy
+import json
+import secrets
+import socket
+
+from fastapi import APIRouter, HTTPException, Request
+
+from .token import TOKEN_HEADER, load_token
+
+
+def _require_token(request, token):
+    supplied = request.headers.get(TOKEN_HEADER) or ""
+    if not supplied:
+        authorization = request.headers.get("authorization") or ""
+        if authorization.lower().startswith("bearer "):
+            supplied = authorization[7:].strip()
+    if not supplied or not secrets.compare_digest(supplied, token):
+        raise HTTPException(status_code=401, detail="无效的监管 token")
+    return supplied
+
+
+async def _json_body(request):
+    raw = await request.body()
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise HTTPException(status_code=400, detail="请求体必须是有效的 UTF-8 JSON")
+    if not isinstance(value, dict):
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+    return value
+
+
+def _program_names(process_manager):
+    try:
+        return set(process_manager.programs.keys())
+    except Exception:
+        return set()
+
+
+def _allocate_port(process_manager, start, end, reserved):
+    used = set()
+    for _name, program in list(process_manager.programs.items()):
+        try:
+            port = process_manager.infer_port(program)
+        except Exception:
+            port = None
+        if port:
+            used.add(int(port))
+
+    for port in range(int(start), int(end) + 1):
+        if port in reserved or port in used:
+            continue
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.2)
+                if sock.connect_ex(("127.0.0.1", port)) == 0:
+                    continue
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind(("127.0.0.1", port))
+            return port
+        except OSError:
+            continue
+    return None
+
+
+def create_supervisor_router(process_manager, token=None):
+    token = token or load_token()
+    router = APIRouter(prefix="/api/supervisor")
+
+    @router.get("/health")
+    async def health():
+        # 只暴露最小信息，便于本机探活；不返回配置或环境变量。
+        return {
+            "status": "ok",
+            "service": "supervisor",
+            "programs": len(_program_names(process_manager)),
+        }
+
+    @router.get("/services")
+    async def list_services(request: Request):
+        _require_token(request, token)
+        names = list(process_manager.programs.keys())
+        services = []
+        for name in names:
+            snapshot = process_manager.get_service_snapshot(name)
+            if snapshot is not None:
+                services.append(snapshot)
+        return {"services": services}
+
+    @router.get("/services/{name}")
+    async def get_service(request: Request, name: str):
+        _require_token(request, token)
+        snapshot = process_manager.get_service_snapshot(name)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="服务不存在")
+        return snapshot
+
+    @router.get("/services/{name}/logs")
+    async def get_service_logs(request: Request, name: str, lines: int = 100):
+        _require_token(request, token)
+        if name not in _program_names(process_manager):
+            raise HTTPException(status_code=404, detail="服务不存在")
+        try:
+            return await asyncio.to_thread(
+                process_manager.get_service_logs, name, max(1, min(int(lines), 2000))
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @router.post("/services/{name}/action")
+    async def service_action(request: Request, name: str):
+        _require_token(request, token)
+        if name not in _program_names(process_manager):
+            raise HTTPException(status_code=404, detail="服务不存在")
+        body = await _json_body(request)
+        action = str(body.get("action") or "").strip().lower()
+        if action not in ("start", "stop", "restart"):
+            raise HTTPException(status_code=400, detail="action 只能是 start/stop/restart")
+
+        try:
+            if action == "start":
+                ok = await asyncio.to_thread(
+                    process_manager.start_process_by_name, name
+                )
+            elif action == "stop":
+                ok = await asyncio.to_thread(
+                    process_manager.stop_process_by_name, name, 3
+                )
+            else:
+                ok = await asyncio.to_thread(
+                    process_manager.restart_process_by_name, name
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+        return {"name": name, "action": action, "ok": bool(ok)}
+
+    @router.get("/programs")
+    async def list_programs(request: Request):
+        _require_token(request, token)
+        programs = []
+        for name, program in list(process_manager.programs.items()):
+            item = copy.deepcopy(dict(program))
+            item["name"] = name
+            programs.append(item)
+        return {"programs": programs}
+
+    @router.post("/programs")
+    async def add_program(request: Request):
+        _require_token(request, token)
+        body = await _json_body(request)
+        name = str(body.get("name") or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="name 不能为空")
+        if name in _program_names(process_manager):
+            raise HTTPException(status_code=409, detail=f"服务已存在: {name}")
+        body["name"] = name
+        try:
+            process_manager.add_program(body)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "name": name, "program": body}
+
+    @router.patch("/programs/{name}")
+    async def update_program(request: Request, name: str):
+        _require_token(request, token)
+        if name not in _program_names(process_manager):
+            raise HTTPException(status_code=404, detail="服务不存在")
+        body = await _json_body(request)
+        try:
+            result = process_manager.update_program(name, body)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+        return {"ok": True, **(result or {})}
+
+    @router.delete("/programs/{name}")
+    async def remove_program(request: Request, name: str):
+        _require_token(request, token)
+        if name not in _program_names(process_manager):
+            raise HTTPException(status_code=404, detail="服务不存在")
+        try:
+            process_manager.remove_program(name)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+        return {"ok": True, "name": name}
+
+    @router.get("/ports/allocate")
+    async def allocate_port(
+        request: Request, start: int = 9000, end: int = 9999, reserved: str = ""
+    ):
+        _require_token(request, token)
+        reserved_ports = set()
+        for part in str(reserved or "").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                reserved_ports.add(int(part))
+            except ValueError:
+                continue
+        try:
+            port = await asyncio.to_thread(
+                _allocate_port, process_manager, start, end, reserved_ports
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+        if port is None:
+            raise HTTPException(status_code=409, detail="没有可用端口")
+        return {"port": port}
+
+    return router
