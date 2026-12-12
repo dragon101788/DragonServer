@@ -56,6 +56,9 @@ AI 工具（8800 内）
 - `src/launcher/status.html`：单文件极简状态页，服务/计划任务两个页签，启停/重启、日志、配置增删改、邮件状态、证书剩余天数。
 - `src/supervisor/tasks.py`：通用计划任务调度器（启动项/间隔/每日/每周/cron），不依赖系统计划任务。
 - `src/supervisor/ssl_status.py`：证书剩余天数与 `ssl-renew` 任务状态。
+- `src/user_manager.py`：用户管理 API（SuperAdmin）与个人设置 API；`src/webdav/config_validation.py` 负责 WebDAV 配置校验/脱敏。
+- `/userManager/`：新的用户管理页；个人设置在文件管理器“更多 → 个人设置”抽屉。详见 `docs/user-manager.md`。
+- `/list/`、`/file/`、`/albums/`、`/chat/`：统一主应用的四个视图，共享文件浏览器 header；视图切换用 `dragon-view-switch`，不刷新页面。`/chat/#/path` 以当前目录为对话工作目录。详见 `docs/views-and-chat.md`。
 - 8804 不再挂载账户/WebDAV/AI 接口，也不再提供旧启动器聊天 UI；用户与文件管理统一走 8800。
 
 基础告警：
@@ -82,6 +85,8 @@ AI 工具（8800 内）
 - AI 运行时只有一个；8900/8804 只做代理，浏览器不直连 8804。
 - 8800 是公网进程，AI 的主机工具受 SuperAdmin 限制；普通用户只能使用文件类工具。
 - SMTP 凭据只在 gitignored 的 `config/task_manager.py`，不进入仓库和接口响应。
+- 用户管理/WebDAV 映射只有 SuperAdmin 能改；普通用户只能看自己的虚拟目录名称、权限和配额，接口不返回主机绝对路径。
+- `/api/register` 已限制为 SuperAdmin；普通用户不能自行注册。
 
 ## 后续待办
 

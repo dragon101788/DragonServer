@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS conversations(
     archived INTEGER NOT NULL DEFAULT 0,
     cli_session_id TEXT,
     cwd TEXT,
+    context_path TEXT,
     model TEXT,
     effort TEXT,
     max_turns INTEGER,
@@ -203,6 +204,7 @@ class AgentStorage:
             ("effort", "TEXT"),
             ("max_turns", "INTEGER"),
             ("permission_mode", "TEXT DEFAULT 'standard'"),
+            ("context_path", "TEXT"),
         ):
             if name not in columns:
                 self._conn.execute(
@@ -305,15 +307,16 @@ class AgentStorage:
 
     # ---------- conversations ----------
     def create_conversation(self, username, title="", cwd=None, model=None,
-                            effort=None, max_turns=None, permission_mode="standard"):
+                            effort=None, max_turns=None, permission_mode="standard",
+                            context_path=None):
         conv_id = uuid.uuid4().hex[:12]
         ts = now_ms()
         with self._lock:
             self._conn.execute(
                 "INSERT INTO conversations(id, username, title, created_at, updated_at, "
-                "cwd, model, effort, max_turns, permission_mode) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (conv_id, username, title or "新对话", ts, ts, cwd, model,
+                "cwd, context_path, model, effort, max_turns, permission_mode) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (conv_id, username, title or "新对话", ts, ts, cwd, context_path, model,
                  effort, max_turns, permission_mode or "standard"),
             )
             self._conn.commit()
@@ -342,7 +345,7 @@ class AgentStorage:
 
     def update_conversation(self, conversation_id, **fields):
         allowed = {
-            "title", "archived", "cli_session_id", "cwd", "model", "effort",
+            "title", "archived", "cli_session_id", "cwd", "context_path", "model", "effort",
             "max_turns", "permission_mode", "total_cost_usd", "last_error",
             "updated_at",
         }

@@ -324,10 +324,44 @@ class AgentService:
         return HookMatcher(matcher=None, hooks=[hook])
 
     # ---------- conversations ----------
-    def create_conversation(self, username, title=None):
+    @staticmethod
+    def _normalize_context_path(value):
+        path = str(value or "").strip()
+        if not path:
+            return None
+        if len(path) > 500:
+            raise ValueError("目录路径过长")
+        if not path.startswith("/"):
+            path = "/" + path
+        parts = []
+        for part in path.replace("\\", "/").split("/"):
+            if part in ("", "."):
+                continue
+            if part == ".." or "\x00" in part or ":" in part:
+                raise ValueError("非法目录路径")
+            parts.append(part)
+        return "/" + "/".join(parts)
+
+    def create_conversation(self, username, title=None, context_path=None):
+        context_path = self._normalize_context_path(context_path)
+        cwd = self.config.project_root
+        if context_path:
+            if is_superadmin(username):
+                try:
+                    from src.webdav.WebdavService import get_full_path_for_user
+
+                    candidate = get_full_path_for_user(username, context_path)
+                    if os.path.isdir(candidate):
+                        cwd = candidate
+                except Exception:
+                    # 路径不可用时退回项目根目录；context_path 仍会作为提示传给模型。
+                    pass
+            else:
+                # 普通用户的文件工具走 WebDAV 虚拟路径；不要把主机路径写进会话。
+                cwd = self.config.agent_sandbox(username)
         storage = self.storage_for(username)
         conv = storage.create_conversation(
-            username, title or "新对话", cwd=self.config.project_root,
+            username, title or "新对话", cwd=cwd, context_path=context_path,
             model=None, permission_mode="standard",
         )
         self._conversation_users[conv["id"]] = username

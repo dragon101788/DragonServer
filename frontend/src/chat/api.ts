@@ -7,10 +7,10 @@ export const agentApi = {
     const data = await apiJson<{ conversations?: Conversation[] }>('/api/agent/conversations')
     return data.conversations ?? []
   },
-  createConversation: (title?: string) =>
+  createConversation: (title?: string, contextPath?: string | null) =>
     apiJson<Conversation>('/api/agent/conversations', {
       method: 'POST',
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, context_path: contextPath || undefined }),
     }),
   history: (id: string) =>
     apiJson<History>(`/api/agent/conversations/${encodeURIComponent(id)}/history`),

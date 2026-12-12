@@ -22,6 +22,7 @@ from src.account import account_router
 
 import src.webdav.WebdavService as WebdavService
 import src.webdav.ServerAPI as WebdavServiceAPI
+from src.user_manager import router as user_manager_router
 import src.ffmpeg.Server as FFMPEGServer
 
 
@@ -96,6 +97,7 @@ templates = Jinja2Templates(Resource.path.templates)
 
 app.include_router(account_router)
 app.include_router(WebdavServiceAPI.router)
+app.include_router(user_manager_router)
 
 if _IS_AGENT_HOST:
     from src.agent.api import create_agent_router
@@ -123,12 +125,30 @@ app.mount(
     StaticFiles(directory=_webapp_dir, html=True, check_dir=False),
     name="files",
 )
+
+# 路径化的视图入口：/list/、/file/、/albums/
+for _view_prefix in ("list", "file", "albums"):
+    app.mount(
+        f"/{_view_prefix}",
+        StaticFiles(directory=_webapp_dir, html=True, check_dir=False),
+        name=f"view-{_view_prefix}",
+    )
 _chat_dir = os.path.join(_webapp_dir, "chat")
 os.makedirs(_chat_dir, exist_ok=True)
+# /chat/ 现在是统一主应用里的聊天视图，共享文件浏览器 header；
+# 旧的独立聊天页仍由 /files/chat.html 提供，便于 iframe 嵌入。
 app.mount(
     "/chat",
-    StaticFiles(directory=_chat_dir, html=True, check_dir=False),
+    StaticFiles(directory=_webapp_dir, html=True, check_dir=False),
     name="chat",
+)
+
+_user_manager_dir = os.path.join(_webapp_dir, "userManager")
+os.makedirs(_user_manager_dir, exist_ok=True)
+app.mount(
+    "/userManager",
+    StaticFiles(directory=_user_manager_dir, html=True, check_dir=False),
+    name="userManager",
 )
 
 

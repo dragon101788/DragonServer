@@ -35,6 +35,7 @@ import {
   LogOut,
   Moon,
   RefreshCw,
+  Settings,
   Sun,
   Trash2,
   Upload,
@@ -73,6 +74,8 @@ import { MobileFileList } from '../components/files/MobileFileList'
 import { MobileFileGrid } from '../components/files/MobileFileGrid'
 import { DirectoryTree } from '../components/layout/DirectoryTree'
 import { PathBar } from '../components/layout/PathBar'
+import ChatApp from '../chat/ChatApp'
+import PersonalSettingsDrawer from '../components/settings/PersonalSettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
 
 const MediaLightbox = lazy(() =>
@@ -116,6 +119,15 @@ function parseView(value: string | null): ViewMode | null {
   return value === 'list' || value === 'grid' || value === 'photos' ? value : null
 }
 
+function pathView(): ViewMode | null {
+  const pathname = window.location.pathname.toLowerCase()
+  if (pathname === '/list' || pathname.startsWith('/list/')) return 'list'
+  if (pathname === '/albums' || pathname.startsWith('/albums/')) return 'photos'
+  if (pathname === '/file' || pathname.startsWith('/file/')) return 'grid'
+  if (pathname === '/chat' || pathname.startsWith('/chat/')) return 'chat'
+  return null
+}
+
 function clampMenu(x: number, y: number, width: number, height: number) {
   return {
     x: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
@@ -147,7 +159,14 @@ export default function FilesView() {
   const theme = useUiStore((state) => state.theme)
   const toggleTheme = useUiStore((state) => state.toggleTheme)
 
-  const viewMode = parseView(searchParams.get('view')) ?? storedView
+  const [routeMode, setRouteMode] = useState<ViewMode | null>(() => pathView())
+  const viewMode = routeMode ?? parseView(searchParams.get('view')) ?? storedView
+
+  useEffect(() => {
+    const onPopState = () => setRouteMode(pathView())
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([])
   const [folderOpen, setFolderOpen] = useState(false)
@@ -174,6 +193,7 @@ export default function FilesView() {
   const [selectMode, setSelectMode] = useState(false)
   const [treeOverlayOpen, setTreeOverlayOpen] = useState(false)
   const [embedBarVisible, setEmbedBarVisible] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
 
@@ -239,6 +259,19 @@ export default function FilesView() {
   const changeView = (mode: ViewMode) => {
     storeSetView(mode)
     setSelectMode(false)
+    const currentRoute = pathView()
+    if (mode === 'chat' || currentRoute !== null) {
+      setRouteMode(mode)
+      const prefixes: Record<ViewMode, string> = {
+        list: '/list/',
+        grid: '/file/',
+        photos: '/albums/',
+        chat: '/chat/',
+      }
+      window.history.pushState(null, '', `${prefixes[mode]}${window.location.hash || '#/'}`)
+      return
+    }
+    // 旧 /files/ 入口保留 query 方式，避免破坏旧链接和测试。
     updateQuery((next) => next.set('view', mode))
   }
 
@@ -807,6 +840,11 @@ export default function FilesView() {
         disabled: true,
       },
       {
+        key: 'settings',
+        icon: <Settings size={14} />,
+        label: '个人设置',
+      },
+      {
         key: 'logout',
         icon: <LogOut size={14} />,
         label: '退出登录',
@@ -847,6 +885,9 @@ export default function FilesView() {
             return !value
           })
           break
+        case 'settings':
+          setSettingsOpen(true)
+          break
         case 'logout':
           logout()
           break
@@ -883,6 +924,15 @@ export default function FilesView() {
   }
 
   const renderContent = () => {
+    if (viewMode === 'chat') {
+      return (
+        <ChatApp
+          hideHeader
+          contextPath={currentPath}
+          onExitChat={() => changeView('grid')}
+        />
+      )
+    }
     if (contentError) {
       return (
         <div className="dragon-state">
@@ -1035,6 +1085,14 @@ export default function FilesView() {
           </div>
         </div>
         <div className="dragon-tree-actions">
+          <button
+            type="button"
+            className="dragon-tree-icon-btn"
+            aria-label="个人设置"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings size={15} />
+          </button>
           <button
             type="button"
             className="dragon-tree-icon-btn"
@@ -1330,6 +1388,7 @@ export default function FilesView() {
         </div>
       )}
 
+      <PersonalSettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <UploadPanel />
     </div>
   )

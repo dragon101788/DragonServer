@@ -44,6 +44,7 @@ class AgentSession:
     def __init__(self, service, conversation):
         self.service = service
         self.config = service.config
+        self.conversation = dict(conversation)
         self.storage = service.storage_for(conversation["username"])
         self.broker = service.broker
         self.conversation_id = conversation["id"]
@@ -67,13 +68,21 @@ class AgentSession:
         admin = is_superadmin(self.username)
         virtual_labels = []
         isolated = {}
+        context_path = str((self.conversation or {}).get("context_path") or "").strip() or None
 
         if admin:
-            cwd = self.config.project_root
+            cwd = str((self.conversation or {}).get("cwd") or self.config.project_root)
+            if not os.path.isdir(cwd):
+                cwd = self.config.project_root
             add_dirs = [
                 self.config.workspace_root,
                 self.config.agent_uploads_dir(self.username),
             ]
+            if os.path.isdir(cwd):
+                norm_cwd = os.path.normcase(os.path.abspath(cwd))
+                known = {os.path.normcase(os.path.abspath(path)) for path in add_dirs}
+                if norm_cwd not in known:
+                    add_dirs.append(cwd)
             allowed = ["Read", "Glob", "Grep", *READ_ONLY_MCP]
             mcp_servers = {
                 "launcher": service.build_mcp_server(self.conversation_id, self.username)
@@ -103,6 +112,12 @@ class AgentSession:
             self.config, service_names, is_admin=admin,
             virtual_labels=virtual_labels,
         )
+        if context_path:
+            append += f"\n\n当前对话目录（WebDAV 虚拟路径）：{context_path}\n"
+            if admin:
+                append += "直接在当前 cwd 中读写文件；用户给出的相对路径以该目录为基准。\n"
+            else:
+                append += "文件工具使用 WebDAV 虚拟路径；以此目录作为工作基准。\n"
         max_turns = self.max_turns or self.config.max_turns
         try:
             max_turns = int(max_turns)

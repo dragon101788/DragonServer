@@ -333,7 +333,11 @@ class User(BaseModel):
 #{"password": "aaa", "nickname": "\u4e8c\u59d0\u5a01\u6b66" ,"description" : "none"}
 # 注册接口
 @account_router.post("/api/register")
-async def register(data: dict):
+async def register(request: Request, data: dict):
+    # 公开注册已关闭：只允许 SuperAdmin 创建账号。
+    await verfiy_by_request(request)
+    if not is_superadmin(request.username):
+        raise HTTPException(status_code=403, detail="仅 SuperAdmin 可以创建用户")
     # 从请求数据中获取用户名和密码
     username = data.get("username")
     password = data.get("password")

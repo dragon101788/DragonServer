@@ -31,14 +31,53 @@ const STATUS_TEXT: Record<string, string> = {
   error: '出错',
 }
 
+function encodeHashPath(path: string | null): string {
+  if (!path) return '/'
+  if (path === '/') return '/'
+  return `/${path.split('/').filter(Boolean).map(encodeURIComponent).join('/')}`
+}
+
+function readContextFromHash(): string | null {
+  const raw = window.location.hash.replace(/^#/, '')
+  if (!raw) return null
+  const pathPart = raw.split('?')[0]
+  if (!pathPart || pathPart === '/') return pathPart === '/' ? '/' : null
+  if (pathPart.startsWith('/c/')) return null
+  try {
+    return `/${pathPart.split('/').filter(Boolean).map(decodeURIComponent).join('/')}`
+  } catch {
+    return `/${pathPart.replace(/^\/+/, '')}`
+  }
+}
+
+function contextTitle(path: string | null): string | undefined {
+  if (!path || path === '/') return undefined
+  return path.split('/').filter(Boolean).pop() || undefined
+}
+
 function readHashId(): string | null {
-  const match = window.location.hash.match(/^#\/c\/([^/?]+)/)
+  const raw = window.location.hash.replace(/^#/, '')
+  const [pathPart, queryPart] = raw.split('?')
+  const params = new URLSearchParams(queryPart || '')
+  const queryId = params.get('c')
+  if (queryId) return decodeURIComponent(queryId)
+  const match = pathPart.match(/^\/c\/([^/]+)/)
   return match ? decodeURIComponent(match[1]) : null
 }
 
-function setHashId(id: string | null) {
+function setHashId(
+  id: string | null,
+  contextPath: string | null = readContextFromHash(),
+) {
   const base = `${window.location.pathname}${window.location.search}`
-  window.history.replaceState(null, '', id ? `${base}#/c/${encodeURIComponent(id)}` : base)
+  let hash = ''
+  if (contextPath) {
+    hash = `#${encodeHashPath(contextPath)}`
+    if (id) hash += `?c=${encodeURIComponent(id)}`
+  } else if (id) {
+    hash = `#/c/${encodeURIComponent(id)}`
+  }
+  window.history.replaceState(null, '', `${base}${hash}`)
 }
 
 function errorText(error: unknown): string {
@@ -46,7 +85,16 @@ function errorText(error: unknown): string {
   return String(error ?? '未知错误')
 }
 
-export default function ChatApp() {
+export default function ChatApp({
+  hideHeader = false,
+  contextPath: contextPathProp,
+  onExitChat,
+}: {
+  hideHeader?: boolean
+  contextPath?: string | null
+  onExitChat?: () => void
+} = {}) {
+  const manageHash = contextPathProp === undefined
   const { message, modal } = AntdApp.useApp()
   const isMobile = useIsMobile()
   const username = useAuthStore((state) => state.username)
@@ -79,7 +127,21 @@ export default function ChatApp() {
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(!isMobile && !embed)
   const [autoScroll, setAutoScroll] = useState(true)
-  const [contextPath, setContextPath] = useState<string | null>(null)
+  const [contextPath, setContextPath] = useState<string | null>(() =>
+    contextPathProp !== undefined ? contextPathProp : readContextFromHash(),
+  )
+
+  useEffect(() => {
+    if (contextPathProp === undefined) return
+    setContextPath(contextPathProp)
+  }, [contextPathProp])
+
+  const syncHash = useCallback(
+    (id: string | null, context: string | null = contextPath) => {
+      if (manageHash) setHashId(id, context)
+    },
+    [contextPath, manageHash],
+  )
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsModel, setSettingsModel] = useState('')
   const [settingsEffort, setSettingsEffort] = useState('default')
@@ -116,8 +178,8 @@ export default function ChatApp() {
     setApprovals([])
     setContextUsage(null)
     setError(null)
-    setHashId(null)
-  }, [])
+    syncHash(null, contextPath)
+  }, [contextPath, syncHash])
 
   const finalizeStreaming = useCallback((messageId: number) => {
     const entry = streamingRef.current[String(messageId)]
@@ -330,7 +392,9 @@ export default function ChatApp() {
       setApprovals([])
       setContextUsage(null)
       setError(null)
-      setHashId(conversation.id)
+      const nextContext = conversation.context_path || contextPath || null
+      setContextPath(nextContext)
+      syncHash(conversation.id, nextContext)
       if (isMobile) setSidebarOpen(false)
 
       try {
@@ -347,7 +411,7 @@ export default function ChatApp() {
       }
       sendRef.current('agent_subscribe', { conversation_id: conversation.id })
     },
-    [isMobile],
+    [isMobile, contextPath, syncHash],
   )
 
   useEffect(() => {
@@ -358,14 +422,25 @@ export default function ChatApp() {
         const list = await agentApi.conversations()
         setConversations(list)
         const hashId = readHashId()
-        const target =
-          (hashId && list.find((item) => item.id === hashId)) || list[0] || null
+        let target: Conversation | null = null
+        if (contextPath) {
+          target =
+            list.find((item) => (item.context_path || null) === contextPath) || null
+          if (!target) {
+            const created = await agentApi.createConversation(contextTitle(contextPath), contextPath)
+            upsertConversation(created)
+            target = created
+          }
+        } else {
+          target =
+            (hashId && list.find((item) => item.id === hashId)) || list[0] || null
+        }
         if (target) await selectConversation(target)
       } catch (reason) {
         setError(`加载对话失败：${errorText(reason)}`)
       }
     })()
-  }, [selectConversation])
+  }, [contextPath, selectConversation, upsertConversation])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -384,7 +459,7 @@ export default function ChatApp() {
 
   const createConversation = useCallback(async () => {
     try {
-      const conversation = await agentApi.createConversation()
+      const conversation = await agentApi.createConversation(contextTitle(contextPath), contextPath)
       upsertConversation(conversation)
       await selectConversation(conversation)
       setDraft('')
@@ -392,7 +467,7 @@ export default function ChatApp() {
     } catch (reason) {
       message.error(`新建对话失败：${errorText(reason)}`)
     }
-  }, [message, selectConversation, upsertConversation])
+  }, [contextPath, message, selectConversation, upsertConversation])
 
   const sendMessage = useCallback(async () => {
     const text = draft.trim()
@@ -405,13 +480,13 @@ export default function ChatApp() {
     try {
       let conversationId = currentIdRef.current
       if (!conversationId) {
-        const created = await agentApi.createConversation()
+        const created = await agentApi.createConversation(contextTitle(contextPath), contextPath)
         conversationId = created.id
         currentIdRef.current = created.id
         setCurrentId(created.id)
         setCurrentConv(created)
         upsertConversation(created)
-        setHashId(created.id)
+        syncHash(created.id, contextPath)
         sendRef.current('agent_subscribe', { conversation_id: created.id })
       }
       const composed = contextPath ? `当前目录：${contextPath}\n${text}` : text
@@ -432,7 +507,7 @@ export default function ChatApp() {
     } finally {
       setSending(false)
     }
-  }, [attachments, contextPath, draft, message, socket.connected, upsertConversation])
+  }, [attachments, contextPath, draft, message, socket.connected, syncHash, upsertConversation])
 
   const stopTurn = useCallback(() => {
     if (!currentIdRef.current) return
@@ -554,6 +629,27 @@ export default function ChatApp() {
   const statusText = STATUS_TEXT[status] || status
   const usage = contextUsage?.percentage
 
+  const filesHref = contextPath ? `/file/#${encodeHashPath(contextPath)}` : '/file/'
+
+  const sidebarBrand = (
+    <div className="dragon-chat-brand">
+      <span className="dragon-chat-brand-mark"><Bot size={15} /></span>
+      <div>
+        <strong>Dragon AI</strong>
+        <small>文件与服务助手</small>
+      </div>
+      {isMobile && (
+        <Button
+          className="dragon-chat-sidebar-close"
+          type="text"
+          size="small"
+          icon={<X size={16} />}
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+    </div>
+  )
+
   const sidebarContent = (
     <>
       <ConversationList
@@ -565,93 +661,153 @@ export default function ChatApp() {
         onDelete={confirmDelete}
       />
       <div className="dragon-chat-sidebar-footer">
-        <a className="dragon-chat-sidebar-link" href="/files/">
-          <FolderOpen size={15} /> 我的文件
-        </a>
+        {onExitChat ? (
+          <button
+            type="button"
+            className="dragon-chat-sidebar-link dragon-chat-sidebar-button"
+            onClick={onExitChat}
+          >
+            <FolderOpen size={15} /> 文件视图
+          </button>
+        ) : (
+          <a className="dragon-chat-sidebar-link" href={filesHref}>
+            <FolderOpen size={15} /> 我的文件
+          </a>
+        )}
         <div className="dragon-chat-sidebar-user">
           <span title={username || ''}>{username || '未登录'}</span>
-          <Tooltip title="退出登录">
-            <Button type="text" size="small" icon={<LogOut size={15} />} onClick={logout} />
-          </Tooltip>
+          <div className="dragon-chat-sidebar-actions">
+            <Tooltip title="对话设置">
+              <Button
+                type="text"
+                size="small"
+                icon={<Settings size={15} />}
+                onClick={openSettings}
+              />
+            </Tooltip>
+            <Tooltip title={theme === 'dark' ? '切换到浅色' : '切换到深色'}>
+              <Button
+                type="text"
+                size="small"
+                icon={theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+                onClick={toggleTheme}
+              />
+            </Tooltip>
+            <Tooltip title="退出登录">
+              <Button type="text" size="small" icon={<LogOut size={15} />} onClick={logout} />
+            </Tooltip>
+          </div>
         </div>
       </div>
     </>
   )
 
   return (
-    <div className={`dragon-chat ${embed ? 'embed' : ''}`}>
-      {isMobile ? (
-        <Drawer
-          placement="left"
-          width={300}
-          open={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
-          styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}
-        >
-          {sidebarContent}
-        </Drawer>
-      ) : (
-        !embed && (
-          <aside className="dragon-chat-sidebar">
-            <div className="dragon-chat-brand">
-              <span className="dragon-chat-brand-mark"><Bot size={18} /></span>
-              <div>
-                <strong>Dragon AI</strong>
-                <small>文件与服务助手</small>
-              </div>
-            </div>
-            {sidebarContent}
-          </aside>
-        )
-      )}
-
-      <main className="dragon-chat-main">
-        <header className="dragon-chat-header">
-          <div className="dragon-chat-header-left">
-            {isMobile && (
-              <Button type="text" icon={<Menu size={18} />} onClick={() => setSidebarOpen(true)} />
-            )}
-            <div className="dragon-chat-title">
-              {currentConv?.title || 'AI 对话'}
-              <span className={`dragon-chat-conn ${socket.connected ? 'online' : 'offline'}`}>
-                {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
-                {socket.connected ? statusText : '离线'}
-              </span>
-            </div>
+    <div className={`dragon-chat${hideHeader ? ' dragon-chat-in-view' : ''}${embed ? ' embed' : ''}`}>
+      {!hideHeader && (
+      <header className="dragon-chat-header">
+        <div className="dragon-chat-header-left">
+          {isMobile && (
+            <Button type="text" icon={<Menu size={18} />} onClick={() => setSidebarOpen(true)} />
+          )}
+          <div className="dragon-chat-title">
+            {currentConv?.title || 'AI 对话'}
+            <span className={`dragon-chat-conn ${socket.connected ? 'online' : 'offline'}`}>
+              {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
+              {socket.connected ? statusText : '离线'}
+            </span>
           </div>
-          <div className="dragon-chat-header-right">
-            {typeof usage === 'number' && (
-              <Tooltip title={`上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0}`}>
-                <Tag color={usage > 80 ? 'orange' : 'blue'}>{usage}%</Tag>
-              </Tooltip>
-            )}
-            {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
-            <Tooltip title="新对话">
-              <Button
-                type="text"
-                icon={<MessageSquarePlus size={18} />}
-                onClick={() => void createConversation()}
-              />
+        </div>
+        <div className="dragon-chat-header-right">
+          {typeof usage === 'number' && (
+            <Tooltip title={`上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0}`}>
+              <Tag color={usage > 80 ? 'orange' : 'blue'}>{usage}%</Tag>
             </Tooltip>
+          )}
+          {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
+          <Tooltip title="新对话">
+            <Button
+              type="text"
+              icon={<MessageSquarePlus size={18} />}
+              onClick={() => void createConversation()}
+            />
+          </Tooltip>
+          {embed && (
             <Tooltip title="对话设置">
               <Button type="text" icon={<Settings size={18} />} onClick={openSettings} />
             </Tooltip>
-            <Tooltip title={theme === 'dark' ? '切换到浅色' : '切换到深色'}>
-              <Button
-                type="text"
-                icon={theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-                onClick={toggleTheme}
-              />
-            </Tooltip>
-            {!isMobile && !embed && (
-              <Tooltip title="我的文件">
-                <Button type="text" icon={<FolderOpen size={18} />} href="/files/" />
-              </Tooltip>
-            )}
-          </div>
-        </header>
+          )}
+        </div>
+      </header>
+      )}
 
-        {error && (
+      <div className="dragon-chat-body">
+        {isMobile ? (
+          <Drawer
+            placement="left"
+            width={300}
+            open={sidebarOpen}
+            closable={false}
+            onClose={() => setSidebarOpen(false)}
+            styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}
+          >
+            <div className="dragon-chat-sidebar dragon-chat-sidebar-mobile">
+              {sidebarBrand}
+              {sidebarContent}
+            </div>
+          </Drawer>
+        ) : (
+          !embed && (
+            <aside className="dragon-chat-sidebar">
+              {sidebarBrand}
+              {sidebarContent}
+            </aside>
+          )
+        )}
+
+        <main className="dragon-chat-main">
+          {hideHeader && (
+            <div className="dragon-chat-subheader">
+              {isMobile && (
+                <Button
+                  type="text"
+                  icon={<Menu size={18} />}
+                  onClick={() => setSidebarOpen(true)}
+                />
+              )}
+              <div className="dragon-chat-subheader-title">
+                <span>{currentConv?.title || 'AI 对话'}</span>
+                <span className={`dragon-chat-conn ${socket.connected ? 'online' : 'offline'}`}>
+                  {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
+                  {socket.connected ? statusText : '离线'}
+                </span>
+                {contextPath && (
+                  <Tag className="dragon-chat-context-tag" title={contextPath}>
+                    {contextPath}
+                  </Tag>
+                )}
+              </div>
+              <div className="dragon-chat-subheader-actions">
+                {typeof usage === 'number' && (
+                  <Tooltip
+                    title={`上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0}`}
+                  >
+                    <Tag color={usage > 80 ? 'orange' : 'blue'}>{usage}%</Tag>
+                  </Tooltip>
+                )}
+                {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
+                <Tooltip title="新对话">
+                  <Button
+                    type="text"
+                    icon={<MessageSquarePlus size={18} />}
+                    onClick={() => void createConversation()}
+                  />
+                </Tooltip>
+              </div>
+            </div>
+          )}
+
+          {error && (
           <Alert
             className="dragon-chat-error"
             type="error"
@@ -695,7 +851,8 @@ export default function ChatApp() {
           }
           connected={socket.connected}
         />
-      </main>
+        </main>
+      </div>
 
       <Modal
         title="对话设置"

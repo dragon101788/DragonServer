@@ -9,6 +9,7 @@ export interface Conversation {
   archived?: number
   cli_session_id?: string | null
   cwd?: string | null
+  context_path?: string | null
   model?: string | null
   effort?: string | null
   max_turns?: number | null

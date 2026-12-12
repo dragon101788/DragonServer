@@ -40,13 +40,24 @@ try {
   await page.waitForSelector('.dragon-chat', { timeout: 20000 })
   check('聊天页面加载', true)
 
+  const beforeIds = new Set(
+    (await fetch(`${base}/api/agent/conversations`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then((response) => response.json())).conversations?.map((item) => item.id) || [],
+  )
+
   await page.getByRole('button', { name: '新对话' }).first().click()
   await page.waitForSelector('.dragon-chat-empty', { timeout: 10000 })
   check('新建对话', true)
 
-  const hash = new URL(page.url()).hash
-  const match = hash.match(/^#\/c\/([^/?]+)/)
-  conversationId = match ? decodeURIComponent(match[1]) : null
+  const afterConversations =
+    (await fetch(`${base}/api/agent/conversations`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then((response) => response.json())).conversations || []
+  conversationId =
+    afterConversations.find((item) => !beforeIds.has(item.id))?.id ||
+    afterConversations[0]?.id ||
+    null
 
   const textarea = page.locator('.dragon-chat-composer textarea')
   await textarea.fill('请只回复 OK，不要调用任何工具。')

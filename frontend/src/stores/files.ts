@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-export type ViewMode = 'list' | 'grid' | 'photos'
+export type ViewMode = 'list' | 'grid' | 'photos' | 'chat'
 export type SortKey = 'name' | 'modified' | 'size'
 
 interface FilesState {

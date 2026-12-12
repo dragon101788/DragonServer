@@ -124,6 +124,16 @@ def get_full_path(request: Request, webpath: str) -> str:
         raise HTTPException(status_code=403, detail="Forbidden")
     return candidate
 
+def get_full_path_for_user(username: str, webpath: str) -> str:
+    """按用户名解析 WebDAV 虚拟路径到主机路径（供 AI 会话设置工作目录）。"""
+    class _Request:
+        pass
+
+    request = _Request()
+    request.username = account.validate_username(username)
+    return get_full_path(request, webpath)
+
+
 def path_is_readonly(request: Request, webpath: str) -> bool:
     """
     检查路径是否为只读模式

@@ -19,4 +19,12 @@ if (existsSync(chatSource)) {
   mkdirSync(chatTarget, { recursive: true })
   cpSync(chatSource, resolve(chatTarget, 'index.html'))
 }
+
+// 独立用户管理入口：/userManager/
+const userManagerSource = resolve(dist, 'userManager.html')
+if (existsSync(userManagerSource)) {
+  const userManagerTarget = resolve(target, 'userManager')
+  mkdirSync(userManagerTarget, { recursive: true })
+  cpSync(userManagerSource, resolve(userManagerTarget, 'index.html'))
+}
 console.log(`已复制 dist -> ${target}`)

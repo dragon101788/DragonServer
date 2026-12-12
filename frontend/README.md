@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-打开 `http://127.0.0.1:5173/files/`；AI 对话入口是 `http://127.0.0.1:5173/chat.html`（生产环境为 `/chat/`）。
+打开 `http://127.0.0.1:5173/files/`；生产环境四个视图入口是 `/list/`、`/file/`、`/albums/`、`/chat/`。旧独立聊天页 `chat.html` 仍可用于 iframe 嵌入；用户管理入口是 `http://127.0.0.1:5173/userManager.html`（生产环境为 `/userManager/`）。
 
 开发服务器默认把 `/api`、`/WEBDAV` 代理到 `http://127.0.0.1:8800`，可用环境变量覆盖：
 
@@ -23,10 +23,12 @@ VITE_PROXY_TARGET=http://127.0.0.1:8804 npm run dev
 npm run deploy
 ```
 
-`npm run build` 生成两个入口：`dist/index.html`（文件管理器）和 `dist/chat.html`（AI 对话）。`npm run deploy` 会把 `dist/` 复制到 `../src/webapp/`，并把 `chat.html` 放到 `../src/webapp/chat/index.html`。
+`npm run build` 生成三个入口：`dist/index.html`（统一主应用）、`dist/chat.html`（独立聊天/嵌入页）和 `dist/userManager.html`（用户管理）。`npm run deploy` 会把 `dist/` 复制到 `../src/webapp/`，并把 `chat.html` / `userManager.html` 分别放到 `../src/webapp/chat/index.html` 和 `../src/webapp/userManager/index.html`。
 
-- `/files/`：`src/WebServer.py` 的 `/files` 静态挂载（`src/webapp`）
-- `/chat/`：`src/WebServer.py` 的 `/chat` 静态挂载（`src/webapp/chat`）
+- `/files/`、`/list/`、`/file/`、`/albums/`、`/chat/`：`src/WebServer.py` 都挂载 `src/webapp/index.html`；视图由 URL 和 `dragon-view-switch` 决定，切换不刷新
+- `/files/chat.html`：独立聊天页，保留给 iframe 嵌入；`/chat/?embed=1` 现在是统一主应用的嵌入模式
+- `/userManager/`：`src/WebServer.py` 的 `/userManager` 静态挂载（`src/webapp/userManager`），仅 SuperAdmin 可用
+- 个人设置入口在文件管理器右上角“更多”菜单和网格侧栏底部齿轮
 - 8804 不再挂载 `/WEBDAV` 或 `/files`；它只做监管，旧启动器界面通过代理访问 8800 的 AI 接口
 
 构建已做代码分包：
@@ -35,7 +37,7 @@ npm run deploy
 - `FilesView` 路由懒加载
 - 预览、分享、移动弹窗按需加载
 
-AI 对话是独立入口，与文件管理器共享主题、鉴权、Ant Design 和 HTTP 封装；`/chat/?embed=1` 可嵌入 iframe，`postMessage` 支持 `dragon-chat:context` 与 `dragon-chat:send`。
+AI 对话现在是主应用的一个视图，与文件浏览器共享 header、主题、鉴权、Ant Design 和 HTTP 封装；当前目录会作为对话工作目录，例如 `/chat/#/游戏%26电影`。独立聊天页仍保留在 `/files/chat.html`，`postMessage` 支持 `dragon-chat:context` 与 `dragon-chat:send`。
 
 ## UI 冒烟测试
 
@@ -44,9 +46,12 @@ npm run smoke
 npm run virtual-smoke
 npm run layout-smoke
 npm run chat-smoke
+npm run user-manager-smoke
 ```
 
 `chat-smoke` 会用本机 Chrome 登录 `dragon`，新建对话、发送一条真实消息、验证流式回复和嵌入模式，最后自动删除测试对话。需要本机 8800 的 AI 运行时可用。
+
+`user-manager-smoke` 用本机 Chrome 验证 `/userManager/` 的用户列表/WebDAV/安全页签、普通用户 403，以及文件管理器里的“个人设置”抽屉。
 
 `virtual-smoke` 会创建 300 个测试文件，验证列表/网格只渲染可视区域，然后自动清理。
 

@@ -86,7 +86,12 @@ def create_agent_router(service):
     async def create_conversation(request: Request):
         username = await _auth(request)
         body = await request.json() if await request.body() else {}
-        conv = service.create_conversation(username, body.get("title"))
+        try:
+            conv = service.create_conversation(
+                username, body.get("title"), body.get("context_path")
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         service.broker.publish_user(username, events.EV_CONVERSATION_CREATED, conv)
         return conv
 
@@ -491,7 +496,13 @@ async def _dispatch(service, conn, tag, body):
         return
 
     if tag == events.CMD_NEW_CONVERSATION:
-        conv = service.create_conversation(username, body.get("title"))
+        try:
+            conv = service.create_conversation(
+                username, body.get("title"), body.get("context_path")
+            )
+        except ValueError as e:
+            _push(conn, events.EV_ERROR, {"code": "CREATE_FAILED", "message": str(e)})
+            return
         service.broker.subscribe(conn, conv["id"])
         service.broker.publish_user(username, events.EV_CONVERSATION_CREATED, conv)
         return

@@ -4,9 +4,71 @@
 .dragon-chat {
   height: 100dvh;
   display: flex;
+  flex-direction: column;
   background: var(--dragon-bg);
   color: var(--dragon-text);
   overflow: hidden;
+}
+
+.dragon-chat-in-view {
+  height: 100%;
+  min-height: 0;
+}
+
+.dragon-chat-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.dragon-chat-subheader {
+  flex: 0 0 auto;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--dragon-surface);
+  border-bottom: 1px solid var(--dragon-border);
+}
+
+.dragon-chat-subheader-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dragon-chat-subheader-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.dragon-chat-context-tag {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+  font-weight: 400;
+}
+
+.dragon-chat-sidebar-button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  font: inherit;
 }
 
 .dragon-chat-sidebar {
@@ -14,38 +76,58 @@
   flex: 0 0 280px;
   display: flex;
   flex-direction: column;
-  background: var(--dragon-surface);
-  border-right: 1px solid var(--dragon-border);
+  background: var(--dragon-sidebar);
+  color: var(--dragon-sidebar-text);
+  border-right: 1px solid rgba(148, 163, 184, 0.14);
   min-height: 0;
 }
 
+.dragon-chat-sidebar-mobile {
+  width: 100%;
+  flex: 1;
+  border-right: 0;
+}
+
 .dragon-chat-brand {
+  height: 44px;
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 16px 16px 10px;
+  gap: 9px;
+  padding: 0 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.dragon-chat-sidebar-close {
+  margin-left: auto;
+  color: #94a3b8;
+}
+
+.dragon-chat-sidebar-close:hover {
+  color: #fff !important;
+  background: rgba(148, 163, 184, 0.12) !important;
 }
 
 .dragon-chat-brand-mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: #fff;
-  background: linear-gradient(135deg, #165dff, #5b8cff);
-  box-shadow: 0 6px 16px rgba(22, 93, 255, 0.28);
+  background: linear-gradient(135deg, #165dff, #36cfc9);
 }
 
 .dragon-chat-brand strong {
   display: block;
-  font-size: 15px;
+  font-size: 13.5px;
   line-height: 1.2;
+  color: #fff;
 }
 
 .dragon-chat-brand small {
-  color: var(--dragon-muted);
+  color: #94a3b8;
   font-size: 11px;
 }
 
@@ -65,6 +147,27 @@
 
 .dragon-chat-list-tools .ant-input-affix-wrapper {
   flex: 1;
+  background: rgba(148, 163, 184, 0.1);
+  border-color: rgba(148, 163, 184, 0.18);
+  color: #e2e8f0;
+}
+
+.dragon-chat-list-tools .ant-input {
+  background: transparent;
+  color: #e2e8f0;
+}
+
+.dragon-chat-list-tools .ant-input::placeholder {
+  color: #94a3b8;
+}
+
+.dragon-chat-list-tools .ant-input-prefix,
+.dragon-chat-list-tools .ant-input-clear-icon {
+  color: #94a3b8;
+}
+
+.dragon-chat-sidebar .ant-empty-description {
+  color: #94a3b8;
 }
 
 .dragon-chat-list-tools .ant-btn {
@@ -89,16 +192,18 @@
   border-radius: 9px;
   cursor: pointer;
   border: 1px solid transparent;
+  color: var(--dragon-sidebar-text);
   transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
 .dragon-chat-conv:hover {
-  background: var(--dragon-hover);
+  background: rgba(148, 163, 184, 0.12);
 }
 
 .dragon-chat-conv.active {
-  background: var(--dragon-selected);
-  border-color: rgba(22, 93, 255, 0.2);
+  background: rgba(22, 93, 255, 0.32);
+  border-color: rgba(22, 93, 255, 0.32);
+  color: #fff;
 }
 
 .dragon-chat-conv-main {
@@ -116,13 +221,13 @@
 .dragon-chat-conv-meta {
   margin-top: 2px;
   font-size: 11px;
-  color: var(--dragon-muted);
+  color: #94a3b8;
 }
 
 .dragon-chat-conv-more {
   border: 0;
   background: transparent;
-  color: var(--dragon-muted);
+  color: #94a3b8;
   border-radius: 6px;
   width: 26px;
   height: 26px;
@@ -139,40 +244,56 @@
 }
 
 .dragon-chat-conv-more:hover {
-  background: var(--dragon-hover);
-  color: var(--dragon-text);
+  background: rgba(148, 163, 184, 0.12);
+  color: #fff;
 }
 
 .dragon-chat-sidebar-footer {
-  border-top: 1px solid var(--dragon-border);
-  padding: 10px 14px 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .dragon-chat-sidebar-link {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: var(--dragon-text);
+  color: var(--dragon-sidebar-text);
   text-decoration: none;
-  font-size: 13px;
+  font-size: 12.5px;
   padding: 5px 6px;
   border-radius: 7px;
 }
 
 .dragon-chat-sidebar-link:hover {
-  background: var(--dragon-hover);
+  background: rgba(148, 163, 184, 0.12);
+  color: #fff;
 }
 
 .dragon-chat-sidebar-user {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: var(--dragon-muted);
+  color: #94a3b8;
   font-size: 12px;
   padding-left: 6px;
+}
+
+.dragon-chat-sidebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dragon-chat-sidebar-actions .ant-btn {
+  color: #94a3b8;
+}
+
+.dragon-chat-sidebar-actions .ant-btn:hover {
+  color: #fff;
+  background: rgba(148, 163, 184, 0.12);
 }
 
 /* ---------------- main ---------------- */
