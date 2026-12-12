@@ -194,10 +194,47 @@
 }
 
 .dragon-chat-conv-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
+  min-width: 0;
+}
+
+.dragon-chat-conv-title-text {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 正在执行的会话在标题后面转圈，等待确认时变成琥珀色。 */
+.dragon-chat-conv-spinner {
+  flex: 0 0 auto;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  opacity: 0.85;
+  animation: dragon-chat-spin 0.7s linear infinite;
+}
+
+.dragon-chat-conv-spinner.waiting {
+  color: #f59e0b;
+  animation-duration: 1.6s;
+}
+
+@keyframes dragon-chat-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dragon-chat-conv-spinner {
+    animation-duration: 2.4s;
+  }
 }
 
 .dragon-chat-conv-meta {

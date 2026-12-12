@@ -15,7 +15,8 @@ import MessageThread from './MessageThread'
 import Composer from './Composer'
 import { useAgentSocket } from './useAgentSocket'
 import type {
-  AgentInfo, Approval, Attachment, ContextUsage, Conversation, Message, ToolCall,
+  AgentInfo, Approval, Attachment, ContextUsage, Conversation,
+  ConversationActivity, Message, ToolCall,
 } from './types'
 import './chat.css'
 
@@ -154,10 +155,13 @@ export default function ChatApp({
   )
 
   const [conversations, setConversations] = useState<Conversation[]>([])
+  const conversationsRef = useRef<Conversation[]>([])
+  const [activity, setActivity] = useState<Record<string, ConversationActivity>>({})
   const [currentId, setCurrentId] = useState<string | null>(null)
   const currentIdRef = useRef<string | null>(null)
   const [currentConv, setCurrentConv] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const messagesRef = useRef<Message[]>([])
   const seenRef = useRef<Set<number>>(new Set())
   const [streaming, setStreaming] = useState<Record<string, StreamingBlock>>({})
   const streamingRef = useRef<Record<string, StreamingBlock>>({})
@@ -213,21 +217,98 @@ export default function ChatApp({
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const bootRef = useRef(false)
-  const subscribedIdRef = useRef<string | null>(null)
+  const subscribedRef = useRef<Set<string>>(new Set())
+  // 旧版 AI 运行时不支持多会话活动状态；确认能力后再批量订阅，避免触发历史回放风暴。
+  const supportsActivityRef = useRef(false)
   const sendRef = useRef<(tag: string, body?: Record<string, unknown>) => boolean>(
     () => false,
   )
 
-  // 只订阅当前对话；旧对话必须退订，否则会在本页收到其他对话的回合/状态事件。
-  const subscribeConversation = useCallback((conversationId: string | null) => {
-    const previous = subscribedIdRef.current
-    if (previous && previous !== conversationId) {
-      sendRef.current('agent_unsubscribe', { conversation_id: previous })
-    }
-    if (conversationId) {
-      sendRef.current('agent_subscribe', { conversation_id: conversationId })
-    }
-    subscribedIdRef.current = conversationId
+  useEffect(() => {
+    conversationsRef.current = conversations
+  }, [conversations])
+
+  useEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
+
+  // 订阅所有会话：切换会话时旧会话继续执行，列表也能实时显示运行状态。
+  // history=false 时只建立订阅，不触发历史回放（当前会话由 REST/REST+订阅自行加载）。
+  const subscribeConversation = useCallback(
+    (conversationId: string | null, withHistory = false) => {
+      if (!conversationId) return
+      subscribedRef.current.add(conversationId)
+      sendRef.current('agent_subscribe', {
+        conversation_id: conversationId,
+        history: withHistory,
+      })
+    },
+    [],
+  )
+
+  const setConversationActivity = useCallback(
+    (conversationId: string, patch: ConversationActivity, replace = false) => {
+      if (!conversationId) return
+      setActivity((previous) => {
+        const current = replace ? {} : previous[conversationId] || {}
+        const nextState = { ...current, ...patch }
+        if (!nextState.running && !nextState.waiting) {
+          if (!previous[conversationId]) return previous
+          const next = { ...previous }
+          delete next[conversationId]
+          return next
+        }
+        if (
+          previous[conversationId]?.running === nextState.running &&
+          previous[conversationId]?.waiting === nextState.waiting
+        ) {
+          return previous
+        }
+        return { ...previous, [conversationId]: nextState }
+      })
+    },
+    [],
+  )
+
+  const subscribeAll = useCallback(
+    (list: Conversation[]) => {
+      if (!supportsActivityRef.current) return
+      for (const conversation of list) {
+        if (conversation?.id) subscribeConversation(conversation.id)
+      }
+    },
+    [subscribeConversation],
+  )
+
+  useEffect(() => {
+    const supported = Boolean(
+      agentInfo?.conversation_activity
+      || agentInfo?.info?.conversation_activity,
+    )
+    supportsActivityRef.current = supported
+    if (supported) subscribeAll(conversationsRef.current)
+  }, [agentInfo, subscribeAll])
+
+  const mergeActivity = useCallback((list: Conversation[]) => {
+    setActivity((previous) => {
+      const next = { ...previous }
+      let changed = false
+      for (const conversation of list) {
+        if (!conversation?.id) continue
+        const running = Boolean(conversation.running)
+        const waiting = Boolean(conversation.waiting_approval)
+        const current = next[conversation.id]
+        if (running || waiting) {
+          if (current?.running === running && current?.waiting === waiting) continue
+          next[conversation.id] = { running, waiting }
+          changed = true
+        } else if (current) {
+          delete next[conversation.id]
+          changed = true
+        }
+      }
+      return changed ? next : previous
+    })
   }, [])
 
   const upsertConversation = useCallback((conversation: Conversation) => {
@@ -290,26 +371,85 @@ export default function ChatApp({
     ])
   }, [])
 
+  /** 切到正在输出的会话时历史里可能已有一条未完成的草稿消息，用它初始化流式块。 */
+  const seedStreamingFromMessage = useCallback(
+    (key: string, kind: string): StreamingBlock | null => {
+      const existing = streamingRef.current[key]
+      if (existing) return existing
+      const message = messagesRef.current.find((item) => String(item.id) === key)
+      if (!message || message.complete !== false) return null
+      const seeded: StreamingBlock = {
+        kind: message.kind === 'thinking' ? 'thinking' : kind || 'text',
+        text: message.content?.text || '',
+        started_at: message.created_at || Date.now(),
+      }
+      streamingRef.current = { ...streamingRef.current, [key]: seeded }
+      setStreaming(streamingRef.current)
+      setMessages((previous) => previous.filter((item) => String(item.id) !== key))
+      return seeded
+    },
+    [],
+  )
+
+  /** 回合结束后若还留着未完成的草稿，用服务端历史纠正（防止切换会话造成截断）。 */
+  const reconcileCurrentHistory = useCallback(async () => {
+    const id = currentIdRef.current
+    if (!id) return
+    if (!messagesRef.current.some(
+      (item) => item.role === 'assistant' && item.complete === false,
+    )) return
+    try {
+      const history = await agentApi.history(id)
+      if (currentIdRef.current !== id) return
+      const historyMessages = history.messages || []
+      setCurrentConv(history.conversation)
+      setMessages(historyMessages)
+      seenRef.current = new Set(historyMessages.map((item) => item.id))
+      setTools(history.tool_calls || [])
+      setApprovals(history.pending_approvals || [])
+      setContextUsage((history.context_usage as ContextUsage | undefined) ?? null)
+    } catch {
+      // 纠正失败时保持现状，下一回合会继续覆盖。
+    }
+  }, [])
+
   const handleEvent = useCallback(
     (tag: string, body: Record<string, unknown>) => {
       const activeId = currentIdRef.current
+      const conversationId = String(body.conversation_id || '')
       const belongs = !body.conversation_id || body.conversation_id === activeId
 
       switch (tag) {
         case 'agent_hello':
           setAgentInfo(body as AgentInfo)
           break
-        case 'agent_conversations':
-          setConversations((body.conversations as Conversation[]) || [])
+        case 'agent_conversations': {
+          const list = (body.conversations as Conversation[]) || []
+          setConversations(list)
+          mergeActivity(list)
           break
+        }
         case 'agent_conversation_created':
-        case 'agent_conversation_updated':
           upsertConversation(body as unknown as Conversation)
+          if (conversationId) subscribeConversation(conversationId)
           break
+        case 'agent_conversation_updated': {
+          const updated = body as unknown as Conversation
+          upsertConversation(updated)
+          // 只有带运行状态的会话更新才同步列表圈圈，避免普通重命名清掉状态。
+          if (updated.running !== undefined || updated.waiting_approval !== undefined) {
+            mergeActivity([updated])
+          }
+          break
+        }
         case 'agent_conversation_deleted':
           setConversations((previous) =>
             previous.filter((item) => item.id !== body.conversation_id),
           )
+          if (conversationId) {
+            subscribedRef.current.delete(conversationId)
+            setConversationActivity(conversationId, {}, true)
+          }
           if (body.conversation_id === activeId) resetConversationState()
           break
         case 'agent_history': {
@@ -324,22 +464,39 @@ export default function ChatApp({
           setTools((body.tool_calls as ToolCall[]) || [])
           setApprovals((body.pending_approvals as Approval[]) || [])
           setContextUsage((body.context_usage as ContextUsage | null | undefined) ?? null)
+          if (conversation.id) {
+            setConversationActivity(conversation.id, {
+              running: Boolean(conversation.running),
+              waiting: Boolean(conversation.waiting_approval),
+            })
+          }
+          setBusy(Boolean(conversation.running))
           break
         }
         case 'agent_turn_started':
+          if (conversationId) {
+            setConversationActivity(conversationId, { running: true })
+          }
           if (!belongs) break
           setBusy(true)
           setStatus('running')
           setError(null)
           break
-        case 'agent_status':
+        case 'agent_status': {
+          const nextStatus = String(body.status || 'idle')
+          if (conversationId) {
+            setConversationActivity(conversationId, { running: nextStatus !== 'idle' })
+          }
           if (!belongs) break
-          setStatus(String(body.status || 'idle'))
+          setStatus(nextStatus)
           break
+        }
         case 'agent_block_start': {
           if (!belongs) return
           const key = String(body.message_id ?? '')
           if (!key) return
+          const seeded = seedStreamingFromMessage(key, String(body.kind || 'text'))
+          if (seeded) break
           const next = {
             ...streamingRef.current,
             [key]: {
@@ -356,11 +513,13 @@ export default function ChatApp({
           if (!belongs) return
           const key = String(body.message_id ?? '')
           if (!key) return
-          const current = streamingRef.current[key] || {
-            kind: String(body.kind || 'text'),
-            text: '',
-            started_at: Date.now(),
-          }
+          const current = seedStreamingFromMessage(key, String(body.kind || 'text'))
+            || streamingRef.current[key]
+            || {
+              kind: String(body.kind || 'text'),
+              text: '',
+              started_at: Date.now(),
+            }
           const next = {
             ...streamingRef.current,
             [key]: { ...current, text: current.text + String(body.delta || '') },
@@ -421,8 +580,17 @@ export default function ChatApp({
           break
         }
         case 'agent_approval_request': {
-          if (!belongs) return
           const approval = body as unknown as Approval
+          const approvalConversation = String(
+            approval?.conversation_id || conversationId || '',
+          )
+          if (approvalConversation) {
+            setConversationActivity(approvalConversation, {
+              running: true,
+              waiting: true,
+            })
+          }
+          if (!belongs) return
           if (!approval?.approval_id) return
           setApprovals((previous) =>
             previous.some((item) => (item.id || item.approval_id) === approval.approval_id)
@@ -432,6 +600,9 @@ export default function ChatApp({
           break
         }
         case 'agent_approval_resolved':
+          if (conversationId) {
+            setConversationActivity(conversationId, { waiting: false })
+          }
           setApprovals((previous) =>
             previous.filter(
               (item) => (item.id || item.approval_id) !== body.approval_id,
@@ -439,19 +610,48 @@ export default function ChatApp({
           )
           break
         case 'agent_turn_complete':
-          if (!belongs) break
+          if (conversationId) {
+            setConversationActivity(conversationId, {
+              running: false,
+              waiting: false,
+            })
+          }
+          if (!belongs) {
+            // 后台会话结束后刷新列表，更新耗时/费用并清除运行状态。
+            void agentApi
+              .conversations()
+              .then((list) => {
+                setConversations(list)
+                mergeActivity(list)
+              })
+              .catch(() => undefined)
+            break
+          }
           setBusy(false)
           setStatus('idle')
+          void reconcileCurrentHistory()
           void agentApi
             .conversations()
-            .then((list) => setConversations(list))
+            .then((list) => {
+              setConversations(list)
+              mergeActivity(list)
+            })
             .catch(() => undefined)
           break
-        case 'agent_error':
-          if (!belongs) break
-          setError(String(body.message || 'AI 请求失败'))
-          message.error(String(body.message || 'AI 请求失败'))
+        case 'agent_error': {
+          const text = String(body.message || 'AI 请求失败')
+          if (!belongs) {
+            // 后台会话出错时给个提示，避免用户切走后不知道任务已经失败。
+            const title = conversationsRef.current.find(
+              (item) => item.id === conversationId,
+            )?.title
+            message.error(title ? `「${title}」${text}` : text)
+            break
+          }
+          setError(text)
+          message.error(text)
           break
+        }
         case 'agent_context_usage':
           if (!belongs) break
           setContextUsage(body as ContextUsage)
@@ -462,7 +662,11 @@ export default function ChatApp({
           break
       }
     },
-    [finalizeStreaming, message, resetConversationState, upsertConversation],
+    [
+      finalizeStreaming, mergeActivity, message, reconcileCurrentHistory,
+      resetConversationState, seedStreamingFromMessage, setConversationActivity,
+      subscribeConversation, upsertConversation,
+    ],
   )
 
   const socket = useAgentSocket(handleEvent)
@@ -472,12 +676,18 @@ export default function ChatApp({
 
   useEffect(() => {
     if (!socket.connected) {
-      // 断线后服务端订阅已丢失，重连时需要重新订阅当前对话。
-      subscribedIdRef.current = null
+      // 断线后服务端订阅已丢失，重连时需要重新订阅所有会话。
+      subscribedRef.current = new Set()
       return
     }
+    if (supportsActivityRef.current) {
+      for (const conversation of conversationsRef.current) {
+        subscribeConversation(conversation.id)
+      }
+    }
     const activeId = currentIdRef.current
-    if (activeId) subscribeConversation(activeId)
+    // 当前会话重新订阅时回放历史，补齐断线期间的输出。
+    if (activeId) subscribeConversation(activeId, true)
   }, [socket.connected, subscribeConversation])
 
   const selectConversation = useCallback(
@@ -493,6 +703,11 @@ export default function ChatApp({
       setApprovals([])
       setContextUsage(null)
       setError(null)
+      // 立即反映目标会话的运行状态，避免从运行中的会话切走时仍显示“停止”。
+      const knownRunning = Boolean(conversation.running)
+      setBusy(knownRunning)
+      setStatus(knownRunning ? 'running' : 'idle')
+      if (knownRunning) setConversationActivity(conversation.id, { running: true })
       const nextContext = conversation.context_path || contextPath || null
       setContextPath(nextContext)
       syncHash(conversation.id, nextContext)
@@ -512,12 +727,24 @@ export default function ChatApp({
         setTools(history.tool_calls || [])
         setApprovals(history.pending_approvals || [])
         setContextUsage((history.context_usage as ContextUsage | undefined) ?? null)
+        const running = Boolean(history.conversation.running)
+        const waiting = Boolean(
+          history.conversation.waiting_approval
+          || (history.pending_approvals && history.pending_approvals.length),
+        )
+        setBusy(running)
+        setStatus(running ? (waiting ? 'waiting_approval' : 'running') : 'idle')
+        setConversationActivity(conversation.id, { running, waiting })
       } catch (reason) {
         setError(errorText(reason))
       }
-      subscribeConversation(conversation.id)
+      // 订阅时回放一次服务端历史，补齐 REST 请求期间产生的事件。
+      subscribeConversation(conversation.id, true)
     },
-    [contextPathProp, isMobile, contextPath, subscribeConversation, syncHash, username],
+    [
+      contextPathProp, isMobile, contextPath, setConversationActivity,
+      subscribeConversation, syncHash, username,
+    ],
   )
 
   useEffect(() => {
@@ -527,6 +754,8 @@ export default function ChatApp({
       try {
         const list = await agentApi.conversations()
         setConversations(list)
+        mergeActivity(list)
+        subscribeAll(list)
         const hashId = readHashId()
         const stored = readLastConversation(username)
         const browse = contextPathProp !== undefined ? contextPathProp || null : null
@@ -546,6 +775,7 @@ export default function ChatApp({
           if (!target) {
             const created = await agentApi.createConversation(contextTitle(contextPath), contextPath)
             upsertConversation(created)
+            subscribeConversation(created.id)
             target = created
           }
         }
@@ -555,7 +785,10 @@ export default function ChatApp({
         setError(`加载对话失败：${errorText(reason)}`)
       }
     })()
-  }, [contextPath, contextPathProp, selectConversation, upsertConversation, username])
+  }, [
+    contextPath, contextPathProp, mergeActivity, selectConversation, subscribeAll,
+    subscribeConversation, upsertConversation, username,
+  ])
 
   // 隐藏期间浏览目录可能已经变化；重新进入聊天视图时按新目录切换/新建会话。
   const activeRef = useRef(active)
@@ -573,12 +806,15 @@ export default function ChatApp({
         const list = await agentApi.conversations()
         if (cancelled) return
         setConversations(list)
+        mergeActivity(list)
+        subscribeAll(list)
         let target =
           list.find((item) => (item.context_path || null) === browse) || null
         if (!target) {
           const created = await agentApi.createConversation(contextTitle(browse), browse)
           if (cancelled) return
           upsertConversation(created)
+          subscribeConversation(created.id)
           target = created
         }
         if (target) await selectConversation(target)
@@ -589,7 +825,10 @@ export default function ChatApp({
     return () => {
       cancelled = true
     }
-  }, [active, contextPathProp, selectConversation, upsertConversation, username])
+  }, [
+    active, contextPathProp, mergeActivity, selectConversation, subscribeAll,
+    subscribeConversation, upsertConversation, username,
+  ])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -912,6 +1151,7 @@ export default function ChatApp({
       <ConversationList
         conversations={conversations}
         currentId={currentId}
+        activity={activity}
         onSelect={(conversation) => void selectConversation(conversation)}
         onCreate={() => void createConversation()}
         onRename={openRename}

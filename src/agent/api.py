@@ -535,7 +535,13 @@ async def _dispatch(service, conn, tag, body):
         conversation_id = body.get("conversation_id")
         if conversation_id:
             service.broker.subscribe(conn, conversation_id)
-            _push(conn, events.EV_HISTORY, service.get_history(username, conversation_id))
+            # 前端会同时订阅所有会话用于显示运行状态；批量订阅不需要回放历史。
+            if body.get("history", True):
+                try:
+                    _push(conn, events.EV_HISTORY,
+                          service.get_history(username, conversation_id))
+                except ValueError:
+                    service.broker.unsubscribe(conn, conversation_id)
         return
 
     if tag == events.CMD_UNSUBSCRIBE:

@@ -15,6 +15,15 @@ export interface Conversation {
   permission_mode?: string | null
   total_cost_usd?: number | null
   last_error?: string | null
+  /** 服务端补充：该会话是否有正在执行的回合。 */
+  running?: boolean
+  /** 服务端补充：该会话是否有等待用户确认的审批。 */
+  waiting_approval?: boolean
+}
+
+export interface ConversationActivity {
+  running?: boolean
+  waiting?: boolean
 }
 
 export interface Attachment {
@@ -96,6 +105,9 @@ export interface AgentInfo {
   default_effort?: string
   sdk_version?: string
   started?: boolean
+  /** 后端支持多会话运行状态（订阅全部会话、列表显示圈圈）。 */
+  conversation_activity?: boolean
+  info?: { conversation_activity?: boolean; [key: string]: unknown }
   [key: string]: unknown
 }
 

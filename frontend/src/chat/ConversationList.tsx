@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Button, Empty, Input } from 'antd'
 import { MessageSquarePlus, Search, Trash2, Pencil } from 'lucide-react'
-import type { Conversation } from './types'
+import type { Conversation, ConversationActivity } from './types'
 
 function formatTime(ts?: number): string {
   if (!ts) return ''
@@ -20,6 +20,7 @@ function formatTime(ts?: number): string {
 export default function ConversationList({
   conversations,
   currentId,
+  activity = {},
   onSelect,
   onCreate,
   onRename,
@@ -27,6 +28,7 @@ export default function ConversationList({
 }: {
   conversations: Conversation[]
   currentId: string | null
+  activity?: Record<string, ConversationActivity>
   onSelect: (conversation: Conversation) => void
   onCreate: () => void
   onRename: (conversation: Conversation) => void
@@ -61,7 +63,10 @@ export default function ConversationList({
         {filtered.length === 0 ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无对话" />
         ) : (
-          filtered.map((conversation) => (
+          filtered.map((conversation) => {
+            const state = activity[conversation.id]
+            const running = Boolean(state?.running)
+            return (
             <div
               key={conversation.id}
               className={`dragon-chat-conv ${conversation.id === currentId ? 'active' : ''}`}
@@ -73,7 +78,21 @@ export default function ConversationList({
               }}
             >
               <div className="dragon-chat-conv-main">
-                <div className="dragon-chat-conv-title">{conversation.title || '新对话'}</div>
+                <div className="dragon-chat-conv-title">
+                  <span className="dragon-chat-conv-title-text">
+                    {conversation.title || '新对话'}
+                  </span>
+                  {running && (
+                    <span
+                      className={`dragon-chat-conv-spinner${
+                        state?.waiting ? ' waiting' : ''
+                      }`}
+                      role="status"
+                      aria-label={state?.waiting ? '等待确认' : '正在执行'}
+                      title={state?.waiting ? '等待确认' : '正在执行'}
+                    />
+                  )}
+                </div>
                 <div className="dragon-chat-conv-meta">
                   {formatTime(conversation.updated_at)}
                   {conversation.total_cost_usd ? ` · $${Number(conversation.total_cost_usd).toFixed(3)}` : ''}
@@ -106,7 +125,8 @@ export default function ConversationList({
                 </button>
               </div>
             </div>
-          ))
+            )
+          })
         )}
       </div>
     </div>

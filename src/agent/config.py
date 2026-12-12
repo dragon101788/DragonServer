@@ -326,6 +326,8 @@ class AgentConfig:
             "project_root": self.project_root,
             "workspace_root": self.workspace_root,
             "max_concurrent_turns": self.max_concurrent_turns,
+            # 前端据此决定是否订阅全部会话、显示执行中的圈圈（旧后端没有该字段）。
+            "conversation_activity": True,
         }
 
 

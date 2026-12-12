@@ -367,14 +367,38 @@ class AgentService:
         self._conversation_users[conv["id"]] = username
         return conv
 
+    def _decorate_conversation(self, conv):
+        """给会话补上运行状态，供前端会话列表显示进行中的圈圈。"""
+        if not conv:
+            return conv
+        conversation_id = conv.get("id")
+        task = self.active_turns.get(conversation_id)
+        running = bool(task is not None and not task.done())
+        conv["running"] = running
+        if not running:
+            conv["waiting_approval"] = False
+            return conv
+        try:
+            storage = self.storage_for_conversation(conversation_id)
+            conv["waiting_approval"] = bool(
+                storage.get_pending_approvals(conversation_id)
+            )
+        except Exception:
+            conv["waiting_approval"] = False
+        return conv
+
     def list_conversations(self, username):
-        return self.storage_for(username).list_conversations(username)
+        items = self.storage_for(username).list_conversations(username)
+        for item in items:
+            self._decorate_conversation(item)
+        return items
 
     def get_history(self, username, conversation_id):
         storage = self.storage_for(username)
         conv = storage.get_conversation(conversation_id, username)
         if conv is None:
             raise ValueError("会话不存在")
+        self._decorate_conversation(conv)
         return {
             "conversation": conv,
             "messages": storage.get_messages(conversation_id),
