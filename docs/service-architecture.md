@@ -1,0 +1,79 @@
+# DragonServer 服务职责与边界
+
+> 更新：2026-12-12
+> 原则：控制面（监管/AI 会话）与数据面（文件/WebDAV）分开；AI 只有一套运行时；8804 只做兜底。
+
+## 端口与职责
+
+| 端口 | 角色 | 绑定 | 职责 |
+|---|---|---|---|
+| 8800 | 主服务（HTTP） | 公网 | 首页、账户 API、`/WEBDAV`、`/files/` 文件管理器、`/chat/` AI 对话、**唯一 AI 运行时** |
+| 8900 | 主服务（HTTPS） | 公网 | 与 8800 相同的页面与数据面；`/api/agent/*`、`/api/services/*`、`/api/workspace/*` 反向代理到 8800 |
+| 8804 | 监管服务 | `127.0.0.1` | 进程启停、健康检查、失败重启、日志、端口分配、服务配置、基础邮件告警；代理 AI 接口供旧启动器界面使用 |
+| 8803 | SillyTavern | 按需 | 托管服务，由 8804 管理 |
+| 8813 | 电子课件 | 按需 | 托管服务，由 8804 管理 |
+
+已退役：
+
+- **8801**：原 8800 的 HTTP 副本，无自动切换，已从 `config/launcher.py` 移除。
+- **8901**：原 8900 的 SSL 副本，已移除。
+- **8443**：旧的 HTTPS 全站副本，已停止；`config/server_config.py` 的 `server_list` 死配置已清理。
+
+## 请求链路
+
+```
+浏览器 / RaiDrive
+  │
+  ├─ http://host:8800/...            → 8800 主服务
+  └─ https://host:8900/...           → 8900 主服务
+                                          ├─ /             本地页面
+                                          ├─ /WEBDAV       本地 WebDAV
+                                          ├─ /api/agent/*  代理 → 127.0.0.1:8800
+                                          └─ /api/agent_ws 代理 → 127.0.0.1:8800
+
+AI 工具（8800 内）
+  └─ SupervisorClient / SupervisorProcessFacade
+       └─ http://127.0.0.1:8804/api/supervisor/*（token 保护）
+```
+
+## AI 运行时
+
+- 只有 8800 创建 `AgentService`；8900 不创建第二套会话/审批/数据库状态。
+- `WebServer.py` 根据启动端口判断角色：`--port 8800` 挂载 Agent 路由；其他端口挂载代理。
+- AI 的进程类工具不再直接持有 `ProcessManager`，统一走 `SupervisorProcessFacade` → 8804 的监管 API。
+- 会话、审批、附件、SQLite 状态都在 `log/agent/`，只由 8800 写入。
+- 普通用户当前是只读文件工具；后续开放写操作时必须复用 WebDAV 的 `readonly`/`limits`/配额判定，不能直接 `os.remove`。
+
+## 8804 监管服务
+
+保留：
+
+- `src/launcher/Process.py`：进程生命周期、健康检查、日志、端口。
+- `src/supervisor/api.py`：`/api/supervisor/*`，token 保护。
+- `src/supervisor/monitor.py`：意外退出、健康异常、重启放弃的基础邮件告警；不依赖 AI。
+- `src/supervisor/config.py`：只读 `config/task_manager.py`，不会重写用户配置。
+- 旧启动器 UI：过渡期保留，只做服务管理；`/WEBDAV`、`/files` 已移除。
+
+基础告警：
+
+- 触发：`stopped/reason=exited`、`restart_given_up`、`health_restart`、`unhealthy`。
+- 每服务冷却默认 900 秒；全局每小时上限默认 10 封。
+- 邮件正文包含服务、类型、退出码、运行时长、脱敏日志尾部、启动器链接。
+- 事件追加到 `log/supervisor/events.jsonl`。
+- 测试入口：`GET /api/supervisor/notifications/status`、`POST /api/supervisor/notifications/test`（需要 `x-supervisor-token`）。
+
+## 安全边界
+
+- 8804 只绑定 `127.0.0.1`；如需局域网访问，显式设置 `LAUNCHER_HOST`，并自行承担风险。
+- 监管 API 使用 `config/supervisor_token`（gitignored）；8800 读取同一个 token。
+- AI 运行时只有一个；8900/8804 只做代理，浏览器不直连 8804。
+- 8800 是公网进程，AI 的主机工具受 SuperAdmin 限制；普通用户只能使用文件类工具。
+- SMTP 凭据只在 gitignored 的 `config/task_manager.py`，不进入仓库和接口响应。
+
+## 后续待办
+
+1. 用 NSSM/WinSW 把 8804 注册成 Windows 服务（注意映射盘 `G:` 需用用户账号运行），或增加外部看门狗。
+2. 旧启动器 UI 退役：服务管理/用户管理迁到主服务的管理页，8804 只保留极简状态页。
+3. 8900 的自动证书续期：当前 uvicorn 启动时加载证书，续期后需要重启 8900；后续可换成 TLS 网关或续期钩子调用 8804 重启。
+4. 普通用户 AI 写文件能力：先补权限/配额/审批/审计，再开放。
+5. 用户部署轻量服务：模板、端口白名单、资源限制、SuperAdmin 审批。

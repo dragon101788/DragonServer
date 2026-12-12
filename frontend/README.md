@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-打开 `http://127.0.0.1:5173/files/`。
+打开 `http://127.0.0.1:5173/files/`；AI 对话入口是 `http://127.0.0.1:5173/chat.html`（生产环境为 `/chat/`）。
 
 开发服务器默认把 `/api`、`/WEBDAV` 代理到 `http://127.0.0.1:8800`，可用环境变量覆盖：
 
@@ -23,7 +23,11 @@ VITE_PROXY_TARGET=http://127.0.0.1:8804 npm run dev
 npm run deploy
 ```
 
-`npm run build` 生成 `dist/`，然后复制到 `../src/webapp/`，由 8800 / 8804 的 FastAPI 以 `/files/` 提供。
+`npm run build` 生成两个入口：`dist/index.html`（文件管理器）和 `dist/chat.html`（AI 对话）。`npm run deploy` 会把 `dist/` 复制到 `../src/webapp/`，并把 `chat.html` 放到 `../src/webapp/chat/index.html`。
+
+- `/files/`：`src/WebServer.py` 的 `/files` 静态挂载（`src/webapp`）
+- `/chat/`：`src/WebServer.py` 的 `/chat` 静态挂载（`src/webapp/chat`）
+- 8804 不再挂载 `/WEBDAV` 或 `/files`；它只做监管，旧启动器界面通过代理访问 8800 的 AI 接口
 
 构建已做代码分包：
 
@@ -31,8 +35,7 @@ npm run deploy
 - `FilesView` 路由懒加载
 - 预览、分享、移动弹窗按需加载
 
-- 8800：`src/WebServer.py` 的 `/files` 静态挂载
-- 8804：`src/launcher/Server.py` 的 `/files` 静态挂载
+AI 对话是独立入口，与文件管理器共享主题、鉴权、Ant Design 和 HTTP 封装；`/chat/?embed=1` 可嵌入 iframe，`postMessage` 支持 `dragon-chat:context` 与 `dragon-chat:send`。
 
 ## UI 冒烟测试
 
@@ -40,7 +43,10 @@ npm run deploy
 npm run smoke
 npm run virtual-smoke
 npm run layout-smoke
+npm run chat-smoke
 ```
+
+`chat-smoke` 会用本机 Chrome 登录 `dragon`，新建对话、发送一条真实消息、验证流式回复和嵌入模式，最后自动删除测试对话。需要本机 8800 的 AI 运行时可用。
 
 `virtual-smoke` 会创建 300 个测试文件，验证列表/网格只渲染可视区域，然后自动清理。
 
@@ -156,8 +162,10 @@ adb install -r DragonFiles-debug.apk
 ```
 src/
   api/           HTTP 封装、WebDAV 客户端、token
+  chat/          AI 对话：会话、流式消息、工具/审批、嵌入模式
   components/    布局（路径条/目录树）、文件视图、上传队列、缩略图
   hooks/         移动端断点等
+  shared/        文件管理器与 AI 对话共用的主题/Provider
   stores/        Zustand：登录态、视图与照片墙偏好、上传队列
   utils/         格式化、权限判断
   views/         登录页、文件页
@@ -168,5 +176,6 @@ src/
 
 - 不依赖外部 CDN；依赖全部通过 npm 打包。
 - WebDAV 仍使用同源 `/WEBDAV`，鉴权同时支持 Bearer 与 cookie。
+- AI 接口使用同源 `/api/agent/*` 与 `/api/agent_ws`；8800 直接处理，8900 反向代理到 8800，8804 仅代理旧界面。
 - 缩略图通过 `<img src="/WEBDAV/...?thumb=256">` 加载，依赖登录 cookie。
 - 所有路径按段编码，避免整段编码把 `/` 变成 `%2F`。
