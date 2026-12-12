@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Alert, App as AntdApp, Button, Divider, Drawer, Input, Modal, Select, Space, Tag, Tooltip,
+  Alert, App as AntdApp, Button, Drawer, Input, Modal, Select, Space, Tag, Tooltip,
 } from 'antd'
 import {
-  Bot, Folder, LogOut, Menu, MessageSquarePlus, Moon, Settings, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
+  Bot, Cpu, Folder, Gauge, LogOut, Menu, MessageSquarePlus, Moon, ScrollText,
+  Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
@@ -193,6 +194,9 @@ export default function ChatApp({
     [contextPath, manageHash],
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<
+    'runtime' | 'permission' | 'context' | 'prompt'
+  >('runtime')
   const [settingsModel, setSettingsModel] = useState('')
   const [settingsEffort, setSettingsEffort] = useState('default')
   const [settingsMode, setSettingsMode] = useState('standard')
@@ -1060,7 +1064,6 @@ export default function ChatApp({
     setCompacting(true)
     try {
       await agentApi.compact(currentConv.id)
-      setSettingsOpen(false)
       message.success('已开始压缩上下文')
     } catch (reason) {
       message.error(`压缩失败：${errorText(reason)}`)
@@ -1283,6 +1286,238 @@ export default function ChatApp({
     </div>
   )
 
+  const settingsNavItems = [
+    { key: 'runtime' as const, label: '模型与推理', description: '模型、推理深度', icon: Cpu },
+    { key: 'permission' as const, label: '权限模式', description: '工具调用的确认方式', icon: ShieldCheck },
+    { key: 'context' as const, label: '上下文', description: '用量查看与压缩', icon: Gauge },
+    { key: 'prompt' as const, label: '系统提示词', description: '自定义 AI 行为', icon: ScrollText },
+  ]
+
+  const permissionOptions = [
+    { value: 'standard', label: '标准', description: '危险操作需要你在对话中确认。' },
+    { value: 'auto', label: '自动', description: '低、中风险操作自动执行，高风险仍需确认。' },
+    {
+      value: 'bypass',
+      label: 'Bypass',
+      description: '跳过大部分确认，仅在你完全信任当前任务时使用。',
+    },
+  ]
+
+  const usagePercent = Math.max(0, Math.min(100, Number(usage) || 0))
+
+  const settingsPanel = (() => {
+    if (settingsSection === 'permission') {
+      return (
+        <section className="dragon-settings-panel">
+          <header className="dragon-settings-panel-head">
+            <h3>权限模式</h3>
+            <p>控制 AI 调用命令、写文件等工具前是否需要你确认。修改后点击右上角保存生效。</p>
+          </header>
+          <div className="dragon-settings-options" role="radiogroup" aria-label="权限模式">
+            {permissionOptions.map((option) => {
+              const active = settingsMode === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={`dragon-settings-option${
+                    active ? ' active' : ''
+                  }${option.value === 'bypass' ? ' warning' : ''}`}
+                  onClick={() => setSettingsMode(option.value)}
+                >
+                  <strong>{option.label}</strong>
+                  <span>{option.description}</span>
+                </button>
+              )
+            })}
+          </div>
+          {settingsMode === 'bypass' && (
+            <Alert
+              type="warning"
+              showIcon
+              message="Bypass 模式会跳过大部分确认，仅建议在你完全信任当前任务时使用。"
+            />
+          )}
+        </section>
+      )
+    }
+
+    if (settingsSection === 'context') {
+      return (
+        <section className="dragon-settings-panel">
+          <header className="dragon-settings-panel-head">
+            <h3>上下文</h3>
+            <p>上下文接近上限时，可以把较早的对话总结成摘要，聊天记录仍会保留。</p>
+          </header>
+          <div className="dragon-settings-context">
+            <div className="dragon-settings-context-head">
+              <span>当前用量</span>
+              <strong>{typeof usage === 'number' ? `${usagePercent}%` : '暂无数据'}</strong>
+            </div>
+            <div className={`dragon-settings-meter${usagePercent > 80 ? ' warn' : ''}`}>
+              <span style={{ width: `${usagePercent}%` }} />
+            </div>
+            {typeof usage === 'number' && (
+              <small>
+                {Number(contextUsage?.total_tokens) || 0} /{' '}
+                {Number(contextUsage?.max_tokens) || 0} tokens
+              </small>
+            )}
+          </div>
+          <div className="dragon-chat-settings-compact">
+            <div className="dragon-chat-settings-compact-text">
+              <span>压缩上下文</span>
+              <small>
+                {typeof usage === 'number'
+                  ? `当前上下文已用 ${usagePercent}%。会把较早的对话总结成摘要，减少 token 占用。`
+                  : '把较早的对话总结成摘要，减少 token 占用；聊天记录仍保留。'}
+              </small>
+            </div>
+            <Button
+              size="small"
+              loading={compacting}
+              disabled={!currentConv?.cli_session_id}
+              onClick={() => void compactConversation()}
+            >
+              立即压缩
+            </Button>
+          </div>
+          {!currentConv?.cli_session_id && (
+            <Alert type="info" showIcon message="发送过至少一条消息后即可压缩。" />
+          )}
+        </section>
+      )
+    }
+
+    if (settingsSection === 'prompt') {
+      return (
+        <section className="dragon-settings-panel">
+          <header className="dragon-settings-panel-head">
+            <h3>系统提示词</h3>
+            <p>决定 AI 的角色、规则和文件访问方式，对之后发送的消息生效。</p>
+          </header>
+          <div className="dragon-chat-prompt-editor">
+            <div className="dragon-chat-prompt-head">
+              <span>{promptIsCustom ? '当前使用自定义提示词' : '当前使用内置模板'}</span>
+              <small>{promptIsCustom ? '已写入你的账号目录' : '保存后会复制为你的自定义文件'}</small>
+            </div>
+            <Alert
+              type="info"
+              showIcon
+              message={
+                promptIsCustom
+                  ? '修改后点击「保存提示词」写入你的账号目录，对之后的消息生效。'
+                  : '编辑后点击「保存提示词」会把模板复制成你的自定义文件，之后可以完全自由修改。'
+              }
+            />
+            <Input.TextArea
+              value={promptText}
+              onChange={(event) => setPromptText(event.target.value)}
+              autoSize={{ minRows: isMobile ? 10 : 14, maxRows: isMobile ? 18 : 26 }}
+              maxLength={20000}
+              showCount
+              disabled={promptLoading}
+              placeholder="加载中…"
+            />
+            <div className="dragon-chat-prompt-vars">
+              运行时变量：{'{{project_root}}'}、{'{{workspace_root}}'}、{'{{services}}'}、
+              {'{{virtual_labels}}'}、{'{{context_block}}'}
+            </div>
+            <Space size="small" wrap>
+              <Button
+                size="small"
+                type="primary"
+                loading={promptSaving}
+                disabled={promptLoading}
+                onClick={() => void savePrompt(promptText)}
+              >
+                保存提示词
+              </Button>
+              <Button
+                size="small"
+                disabled={promptLoading}
+                onClick={() => setPromptText(promptTemplate)}
+              >
+                载入模板
+              </Button>
+              <Button
+                size="small"
+                disabled={promptLoading || !promptIsCustom}
+                onClick={() => void savePrompt('', true)}
+              >
+                恢复默认模板
+              </Button>
+            </Space>
+          </div>
+        </section>
+      )
+    }
+
+    return (
+      <section className="dragon-settings-panel">
+        <header className="dragon-settings-panel-head">
+          <h3>模型与推理</h3>
+          <p>选择这个对话使用的模型和推理深度。修改后点击右上角保存，新设置在下一条消息生效。</p>
+        </header>
+        <label className="dragon-settings-field">
+          <span>模型</span>
+          <Input
+            value={settingsModel}
+            placeholder="留空使用默认模型"
+            onChange={(event) => setSettingsModel(event.target.value)}
+          />
+          <small>可以填模型 ID，也可以留空跟随全局默认设置。</small>
+        </label>
+        <label className="dragon-settings-field">
+          <span>推理深度</span>
+          <Select
+            value={settingsEffort}
+            onChange={setSettingsEffort}
+            options={[
+              { value: 'default', label: '默认' },
+              { value: 'low', label: 'low' },
+              { value: 'medium', label: 'medium' },
+              { value: 'high', label: 'high' },
+              { value: 'xhigh', label: 'xhigh' },
+              { value: 'max', label: 'max' },
+            ]}
+          />
+          <small>推理越深通常越慢，也更耗费 token。</small>
+        </label>
+      </section>
+    )
+  })()
+
+  const settingsNav = (
+    <nav
+      className={`dragon-settings-nav${isMobile ? ' mobile' : ''}`}
+      aria-label="设置分区"
+    >
+      {settingsNavItems.map((item) => {
+        const Icon = item.icon
+        const active = settingsSection === item.key
+        return (
+          <button
+            key={item.key}
+            type="button"
+            className={`dragon-settings-nav-item${active ? ' active' : ''}`}
+            aria-current={active ? 'page' : undefined}
+            title={item.description}
+            onClick={() => setSettingsSection(item.key)}
+          >
+            <Icon size={16} />
+            <span className="dragon-settings-nav-text">
+              <span>{item.label}</span>
+              {!isMobile && <small>{item.description}</small>}
+            </span>
+          </button>
+        )
+      })}
+    </nav>
+  )
+
   return (
     <div className={`dragon-chat${hideHeader ? ' dragon-chat-in-view' : ''}${embed ? ' embed' : ''}`}>
       {!hideHeader && (
@@ -1461,132 +1696,63 @@ export default function ChatApp({
       </div>
 
       <Modal
-        title="对话设置"
         open={settingsOpen}
         onCancel={() => setSettingsOpen(false)}
-        onOk={() => void saveSettings()}
-        confirmLoading={settingsSaving}
-        okText="保存"
-        cancelText="取消"
+        footer={null}
+        closable={false}
+        width="100vw"
+        className="dragon-settings-modal"
+        style={{ top: 0, maxWidth: '100vw', margin: 0, padding: 0 }}
+        styles={{
+          container: {
+            padding: 0,
+            height: '100dvh',
+            borderRadius: 0,
+            overflow: 'hidden',
+            background: 'var(--dragon-bg)',
+          },
+          body: { padding: 0, height: '100dvh', overflow: 'hidden' },
+        }}
       >
-        <div className="dragon-chat-settings">
-          <label>
-            <span>模型</span>
-            <Input
-              value={settingsModel}
-              placeholder="留空使用默认模型"
-              onChange={(event) => setSettingsModel(event.target.value)}
-            />
-          </label>
-          <label>
-            <span>推理深度</span>
-            <Select
-              value={settingsEffort}
-              onChange={setSettingsEffort}
-              options={[
-                { value: 'default', label: '默认' },
-                { value: 'low', label: 'low' },
-                { value: 'medium', label: 'medium' },
-                { value: 'high', label: 'high' },
-                { value: 'xhigh', label: 'xhigh' },
-                { value: 'max', label: 'max' },
-              ]}
-            />
-          </label>
-          <label>
-            <span>权限模式</span>
-            <Select
-              value={settingsMode}
-              onChange={setSettingsMode}
-              options={[
-                { value: 'standard', label: '标准：危险操作需要确认' },
-                { value: 'auto', label: '自动：低风险自动执行' },
-                { value: 'bypass', label: 'Bypass：跳过确认（高风险）' },
-              ]}
-            />
-          </label>
-          {settingsMode === 'bypass' && (
-            <Alert
-              type="warning"
-              showIcon
-              message="Bypass 模式会跳过大部分确认，仅建议在你完全信任当前任务时使用。"
-            />
-          )}
-          <div className="dragon-chat-settings-compact">
-            <div className="dragon-chat-settings-compact-text">
-              <span>压缩上下文</span>
-              <small>
-                {typeof usage === 'number'
-                  ? `当前上下文已用 ${usage}%。会把较早的对话总结成摘要，聊天记录仍保留。`
-                  : '把较早的对话总结成摘要，减少 token 占用；聊天记录仍保留。'}
-              </small>
+        <div className="dragon-settings-page">
+          <header className="dragon-settings-header">
+            <div className="dragon-settings-heading">
+              <strong>对话设置</strong>
+              <small>{currentConv?.title || 'AI 对话'}</small>
             </div>
-            <Button
-              size="small"
-              loading={compacting}
-              disabled={!currentConv?.cli_session_id}
-              onClick={() => void compactConversation()}
-            >
-              立即压缩
-            </Button>
-          </div>
-          {!currentConv?.cli_session_id && (
-            <Alert type="info" showIcon message="发送过至少一条消息后即可压缩。" />
-          )}
-
-          <Divider style={{ margin: '4px 0' }} />
-          <div className="dragon-chat-prompt-editor">
-            <div className="dragon-chat-prompt-head">
-              <span>系统提示词</span>
-              <small>{promptIsCustom ? '自定义文件已启用' : '当前使用内置模板'}</small>
+            <div className="dragon-settings-header-actions">
+              {!isMobile && (
+                <Button onClick={() => setSettingsOpen(false)}>取消</Button>
+              )}
+              {settingsSection === 'prompt' ? (
+                <Button
+                  type="primary"
+                  loading={promptSaving}
+                  disabled={promptLoading}
+                  onClick={() => void savePrompt(promptText)}
+                >
+                  保存提示词
+                </Button>
+              ) : settingsSection === 'context' ? null : (
+                <Button
+                  type="primary"
+                  loading={settingsSaving}
+                  onClick={() => void saveSettings()}
+                >
+                  保存
+                </Button>
+              )}
+              <Button
+                type="text"
+                aria-label="关闭设置"
+                icon={<X size={18} />}
+                onClick={() => setSettingsOpen(false)}
+              />
             </div>
-            <Alert
-              type="info"
-              showIcon
-              message={
-                promptIsCustom
-                  ? '修改后点击「保存提示词」写入你的账号目录，对之后的消息生效。'
-                  : '编辑后点击「保存提示词」会把模板复制成你的自定义文件，之后可以完全自由修改。'
-              }
-            />
-            <Input.TextArea
-              value={promptText}
-              onChange={(event) => setPromptText(event.target.value)}
-              autoSize={{ minRows: 8, maxRows: 14 }}
-              maxLength={20000}
-              showCount
-              disabled={promptLoading}
-              placeholder="加载中…"
-            />
-            <div className="dragon-chat-prompt-vars">
-              运行时变量：{'{{project_root}}'}、{'{{workspace_root}}'}、{'{{services}}'}、
-              {'{{virtual_labels}}'}、{'{{context_block}}'}
-            </div>
-            <Space size="small" wrap>
-              <Button
-                size="small"
-                type="primary"
-                loading={promptSaving}
-                disabled={promptLoading}
-                onClick={() => void savePrompt(promptText)}
-              >
-                保存提示词
-              </Button>
-              <Button
-                size="small"
-                disabled={promptLoading}
-                onClick={() => setPromptText(promptTemplate)}
-              >
-                载入模板
-              </Button>
-              <Button
-                size="small"
-                disabled={promptLoading || !promptIsCustom}
-                onClick={() => void savePrompt('', true)}
-              >
-                恢复默认模板
-              </Button>
-            </Space>
+          </header>
+          <div className="dragon-settings-body">
+            {settingsNav}
+            <div className="dragon-settings-content">{settingsPanel}</div>
           </div>
         </div>
       </Modal>

@@ -341,12 +341,12 @@
 
 .dragon-chat-header {
   flex: 0 0 auto;
-  height: 52px;
+  height: calc(52px + env(safe-area-inset-top, 0px));
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 0 14px;
+  padding: env(safe-area-inset-top, 0px) 14px 0;
   border-bottom: 1px solid var(--dragon-border);
   background: var(--dragon-surface);
 }
@@ -1081,19 +1081,266 @@
   margin: 0.9em 0;
 }
 
-/* ---------------- settings ---------------- */
-.dragon-chat-settings {
+/* ---------------- full-screen settings ---------------- */
+.dragon-settings-page {
+  height: 100dvh;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  background: var(--dragon-bg);
+  color: var(--dragon-text);
 }
 
-.dragon-chat-settings label {
+.dragon-settings-header {
+  flex: 0 0 auto;
+  height: calc(56px + env(safe-area-inset-top, 0px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  /* 全屏弹窗从视口顶端开始；给系统状态栏（电池/时间）留出安全区。 */
+  padding: env(safe-area-inset-top, 0px) 16px 0;
+  border-bottom: 1px solid var(--dragon-border);
+  background: var(--dragon-surface);
+}
+
+.dragon-settings-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.dragon-settings-heading strong {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dragon-settings-heading small {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--dragon-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dragon-settings-header-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dragon-settings-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.dragon-settings-nav {
+  flex: 0 0 216px;
+  width: 216px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 10px;
+  border-right: 1px solid var(--dragon-border);
+  background: var(--dragon-surface);
+  overflow-y: auto;
+}
+
+.dragon-settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--dragon-muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.dragon-settings-nav-item > svg {
+  flex: 0 0 auto;
+}
+
+.dragon-settings-nav-item:hover {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--dragon-text);
+}
+
+.dragon-settings-nav-item.active {
+  background: rgba(22, 93, 255, 0.14);
+  border-color: rgba(22, 93, 255, 0.3);
+  color: var(--dragon-text);
+}
+
+.dragon-settings-nav-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dragon-settings-nav-text small {
+  font-size: 11px;
+  color: var(--dragon-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dragon-settings-content {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 26px clamp(16px, 4vw, 44px) calc(36px + env(safe-area-inset-bottom));
+}
+
+.dragon-settings-panel {
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.dragon-settings-panel-head h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.dragon-settings-panel-head p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--dragon-muted);
+}
+
+.dragon-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 420px;
+}
+
+.dragon-settings-field > span {
+  font-size: 13px;
+  color: var(--dragon-text);
+}
+
+.dragon-settings-field small {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--dragon-muted);
+}
+
+.dragon-settings-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.dragon-settings-option {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  padding: 13px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  background: var(--dragon-surface);
+  color: var(--dragon-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.dragon-settings-option:hover {
+  border-color: rgba(22, 93, 255, 0.45);
+}
+
+.dragon-settings-option strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dragon-settings-option span {
   font-size: 12px;
+  line-height: 1.55;
   color: var(--dragon-muted);
+}
+
+.dragon-settings-option.active {
+  border-color: #165dff;
+  box-shadow: 0 0 0 1px rgba(22, 93, 255, 0.3);
+}
+
+.dragon-settings-option.active strong {
+  color: #165dff;
+}
+
+.dragon-settings-option.warning.active {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.3);
+}
+
+.dragon-settings-option.warning.active strong {
+  color: #dc2626;
+}
+
+.dragon-settings-context {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  background: var(--dragon-surface);
+}
+
+.dragon-settings-context-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.dragon-settings-context-head strong {
+  font-size: 14px;
+}
+
+.dragon-settings-context small {
+  font-size: 11.5px;
+  color: var(--dragon-muted);
+}
+
+.dragon-settings-meter {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.dragon-settings-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #165dff, #36cfc9);
+  transition: width 0.25s ease;
+}
+
+.dragon-settings-meter.warn > span {
+  background: linear-gradient(90deg, #fa8c16, #f5222d);
 }
 
 .dragon-chat-settings-compact {
@@ -1155,8 +1402,8 @@
 /* ---------------- responsive ---------------- */
 @media (max-width: 991px) {
   .dragon-chat-header {
-    height: 48px;
-    padding: 0 8px;
+    height: calc(48px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 8px 0;
   }
 
   .dragon-chat-header-right {
@@ -1207,6 +1454,90 @@
     height: auto;
     padding: 8px 12px;
     text-align: left;
+  }
+}
+
+/* 全屏设置弹窗：铺满视口，去掉默认外边距和阴影 */
+.dragon-settings-modal {
+  width: 100vw !important;
+  max-width: 100vw !important;
+  top: 0 !important;
+  margin: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+.dragon-settings-modal .ant-modal-content {
+  box-shadow: none;
+}
+
+@media (max-width: 991px) {
+  .dragon-settings-header {
+    height: calc(52px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 10px 0;
+  }
+
+  .dragon-settings-heading small {
+    display: none;
+  }
+
+  .dragon-settings-body {
+    flex-direction: column;
+  }
+
+  .dragon-settings-nav.mobile {
+    width: 100%;
+    flex: 0 0 auto;
+    flex-direction: row;
+    gap: 6px;
+    padding: 8px 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--dragon-border);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dragon-settings-nav.mobile::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dragon-settings-nav.mobile .dragon-settings-nav-item {
+    width: auto;
+    flex: 0 0 auto;
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--dragon-border);
+    white-space: nowrap;
+  }
+
+  .dragon-settings-nav.mobile .dragon-settings-nav-item.active {
+    border-color: rgba(22, 93, 255, 0.5);
+  }
+
+  .dragon-settings-content {
+    padding: 16px 12px calc(28px + env(safe-area-inset-bottom));
+  }
+
+  .dragon-settings-panel {
+    gap: 14px;
+  }
+
+  .dragon-settings-field {
+    max-width: none;
+  }
+
+  .dragon-settings-options {
+    grid-template-columns: 1fr;
+  }
+
+  .dragon-chat-settings-compact {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .dragon-chat-settings-compact .ant-btn {
+    width: 100%;
   }
 }
 
