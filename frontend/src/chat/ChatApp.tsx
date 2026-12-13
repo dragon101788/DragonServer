@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Alert, App as AntdApp, Button, Drawer, Input, Modal, Select, Space, Switch, Tag, Tooltip,
+  Alert, App as AntdApp, Button, Drawer, Input, Modal, Progress, Select, Space, Switch, Tag,
+  Tooltip,
 } from 'antd'
 import {
   Bell, Bot, ClipboardList, Cpu, Folder, Gauge, LogOut, Menu, MessageSquarePlus, Moon,
   ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
+import { webdavUrl } from '../api/webdav'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
 import { useMusicStore } from '../music/store'
@@ -217,6 +219,7 @@ export default function ChatApp({
   const [promptSaving, setPromptSaving] = useState(false)
   const [turnSound, setTurnSound] = useState(readTurnSound)
   const [turnSoundPreset, setTurnSoundPreset] = useState(readTurnSoundPreset)
+  const [chatApkTask, setChatApkTask] = useState<{ name: string; percent: number } | null>(null)
   // 事件回调里读取最新开关，避免把状态塞进依赖导致重复订阅。
   const turnSoundRef = useRef(turnSound)
   useEffect(() => {
@@ -900,6 +903,55 @@ export default function ChatApp({
       message.error(`新建对话失败：${errorText(reason)}`)
     }
   }, [contextPath, message, selectConversation, upsertConversation])
+
+  /** AI 在聊天里推送的 APK：确认后下载到手机 Download 并唤起安装器。 */
+  const installApkFromChat = useCallback((path: string, name: string) => {
+    if (!window.DragonAndroid?.downloadAndInstallApk) {
+      // 浏览器/桌面端没有安装能力，退回普通下载。
+      window.open(webdavUrl(path), '_blank', 'noopener')
+      return
+    }
+    modal.confirm({
+      title: '下载并安装 APK？',
+      content: `「${name}」会下载到手机 Download 目录，完成后自动打开系统安装器。`,
+      okText: '下载并安装',
+      cancelText: '取消',
+      onOk: () => {
+        let timer: number | undefined
+        const finish = (ok: boolean, text?: string) => {
+          if (timer !== undefined) window.clearTimeout(timer)
+          timer = undefined
+          delete window.__dragonApkProgress
+          delete window.__dragonApkResult
+          setChatApkTask(null)
+          if (ok) message.success('下载完成，正在打开安装器')
+          else message.error(text || '下载安装包失败')
+        }
+        window.__dragonApkProgress = (percent) => {
+          const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))
+          setChatApkTask((current) => (current ? { ...current, percent: value } : current))
+        }
+        window.__dragonApkResult = (ok, text) => finish(ok, text)
+        setChatApkTask({ name, percent: 0 })
+        let started = false
+        try {
+          // 必须通过 DragonAndroid 对象调用，Java 桥方法不能脱离注入对象执行。
+          started = window.DragonAndroid?.downloadAndInstallApk?.(
+            webdavUrl(path),
+            name,
+          ) ?? false
+        } catch (error) {
+          finish(false, error instanceof Error ? error.message : String(error))
+          return
+        }
+        if (!started) {
+          finish(false, '无法开始下载，请先在设置里允许安装未知应用')
+          return
+        }
+        timer = window.setTimeout(() => finish(false, '下载没有开始，请重试'), 20000)
+      },
+    })
+  }, [message, modal])
 
   const sendMessage = useCallback(async () => {
     const text = draft.trim()
@@ -1948,6 +2000,7 @@ export default function ChatApp({
           onScrollState={setAutoScroll}
           active={active}
           usage={turnUsage}
+          onInstallApk={installApkFromChat}
         />
 
         {todos.length > 0 && <TodoPanel todos={todos} />}
@@ -2032,6 +2085,23 @@ export default function ChatApp({
             {settingsNav}
             <div className="dragon-settings-content">{settingsPanel}</div>
           </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(chatApkTask)}
+        title="下载安装包"
+        footer={null}
+        closable={false}
+        maskClosable={false}
+        keyboard={false}
+      >
+        <div className="dragon-transfer-body">
+          <div className="dragon-transfer-name" title={chatApkTask?.name}>
+            {chatApkTask?.name}
+          </div>
+          <Progress percent={chatApkTask?.percent ?? 0} status="active" />
+          <div className="dragon-transfer-name">下载完成后会自动打开系统安装器</div>
         </div>
       </Modal>
 

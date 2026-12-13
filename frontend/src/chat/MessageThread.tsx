@@ -58,6 +58,7 @@ export default function MessageThread({
   onScrollState,
   active = true,
   usage = null,
+  onInstallApk,
 }: {
   messages: Message[]
   streaming: Record<string, StreamingBlock>
@@ -77,6 +78,8 @@ export default function MessageThread({
   active?: boolean
   /** 最近一轮的耗时/费用/用量。 */
   usage?: TurnUsage | null
+  /** AI 推送的 APK 安装链接（dragon-apk:）。 */
+  onInstallApk?: (path: string, name: string) => void
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -240,11 +243,11 @@ export default function MessageThread({
         {message.kind === 'thinking' ? (
           <details className="dragon-thinking">
             <summary>思考过程</summary>
-            <Markdown text={content.text || ''} />
+            <Markdown text={content.text || ''} onInstallApk={onInstallApk} />
           </details>
         ) : (
           <div className="dragon-msg-body">
-            <Markdown text={content.text || ''} />
+            <Markdown text={content.text || ''} onInstallApk={onInstallApk} />
           </div>
         )}
       </div>
@@ -314,11 +317,11 @@ export default function MessageThread({
                 {block.kind === 'thinking' ? (
                   <details className="dragon-thinking" open>
                     <summary>思考过程</summary>
-                    <Markdown text={block.text} />
+                    <Markdown text={block.text} onInstallApk={onInstallApk} />
                   </details>
                 ) : (
                   <div className="dragon-msg-body dragon-streaming">
-                    <Markdown text={block.text} />
+                    <Markdown text={block.text} onInstallApk={onInstallApk} />
                     <span className="dragon-cursor" />
                   </div>
                 )}
