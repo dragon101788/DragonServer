@@ -151,6 +151,9 @@ class AgentSession:
             },
             model=model,
             effort=effort,
+            # 默认 1 MiB 太小：长对话里的工具结果/回放消息可能超过它，
+            # reader 会直接报 "JSON message exceeded maximum buffer size" 并失效。
+            max_buffer_size=64 * 1024 * 1024,
             can_use_tool=service.make_can_use_tool(self.conversation_id, self.username),
             hooks={"PreToolUse": [service.make_pre_tool_hook(self.conversation_id, self.username)]},
             resume=self.cli_session_id,
@@ -268,28 +271,34 @@ class AgentSession:
         self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "thinking"})
 
         attachments = attachments or []
-        if not attachments:
-            await self.client.query(prompt)
-            result = await self._consume_response(turn_id)
-        else:
-            message, fallback_text, has_images = self._build_user_message(prompt, attachments)
-            # 附件路径由我们生成用户消息 UUID，检查点可以直接使用。
-            self.last_user_uuid = message.get("uuid")
-            try:
-                await self.client.query(self._stream_message(message))
+        try:
+            if not attachments:
+                await self.client.query(prompt)
                 result = await self._consume_response(turn_id)
-            except Exception:
-                if not has_images or self._turn_had_output:
-                    raise
-                # CLI/模型不接受内联图片时，退化为纯文本路径提示并重试一次
-                self._image_blocks_supported = False
-                await self.close()
-                await self.ensure_client()
-                self.broker.publish(self.conversation_id, events.EV_STATUS, {
-                    "status": "thinking",
-                })
-                await self.client.query(fallback_text)
-                result = await self._consume_response(turn_id)
+            else:
+                message, fallback_text, has_images = self._build_user_message(prompt, attachments)
+                # 附件路径由我们生成用户消息 UUID，检查点可以直接使用。
+                self.last_user_uuid = message.get("uuid")
+                try:
+                    await self.client.query(self._stream_message(message))
+                    result = await self._consume_response(turn_id)
+                except Exception:
+                    if not has_images or self._turn_had_output:
+                        raise
+                    # CLI/模型不接受内联图片时，退化为纯文本路径提示并重试一次
+                    self._image_blocks_supported = False
+                    await self.close()
+                    await self.ensure_client()
+                    self.broker.publish(self.conversation_id, events.EV_STATUS, {
+                        "status": "thinking",
+                    })
+                    await self.client.query(fallback_text)
+                    result = await self._consume_response(turn_id)
+        except Exception:
+            # 传输层出错（reader 失效、进程退出、消息过大）后旧 client 不可再用，
+            # 标记为 stale，让下一轮通过 resume 重建，避免整个对话永久失效。
+            self._client_stale = True
+            raise
 
         self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "idle"})
         return result
@@ -311,6 +320,9 @@ class AgentSession:
                 await self.client.interrupt()
             except Exception:
                 pass
+            raise
+        except Exception:
+            self._client_stale = True
             raise
         self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "idle"})
         return result

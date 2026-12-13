@@ -846,13 +846,26 @@ class AgentService:
         if not usage:
             return
         try:
-            percentage = round(float(usage.get("percentage") or 0), 1)
+            total_tokens = int(usage.get("totalTokens") or 0)
         except (TypeError, ValueError):
-            percentage = 0.0
+            total_tokens = 0
+        try:
+            max_tokens = int(usage.get("maxTokens") or 0)
+        except (TypeError, ValueError):
+            max_tokens = 0
+        # SDK 只给整数百分比（27、28），大上下文窗口下看起来会长期不变；
+        # 这里自己按 token 数算小数，界面才能看出每轮的增长。
+        if max_tokens > 0 and total_tokens > 0:
+            percentage = round(min(total_tokens / max_tokens * 100, 100.0), 1)
+        else:
+            try:
+                percentage = round(float(usage.get("percentage") or 0), 1)
+            except (TypeError, ValueError):
+                percentage = 0.0
         payload = {
             "percentage": percentage,
-            "total_tokens": int(usage.get("totalTokens") or 0),
-            "max_tokens": int(usage.get("maxTokens") or 0),
+            "total_tokens": total_tokens,
+            "max_tokens": max_tokens,
             "model": usage.get("model") or "",
             "auto_compact": bool(usage.get("isAutoCompactEnabled")),
         }
