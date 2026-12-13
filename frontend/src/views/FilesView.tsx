@@ -13,6 +13,8 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import i18n from '../i18n'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   App as AntdApp,
@@ -190,6 +192,7 @@ export default function FilesView() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
+  const { t } = useTranslation()
   const { message, modal } = AntdApp.useApp()
   const isMobile = useIsMobile()
 
@@ -355,7 +358,7 @@ export default function FilesView() {
   const searchQuery = useQuery({
     queryKey: ['search', effectiveSearch?.path, effectiveSearch?.term],
     queryFn: ({ signal }) => {
-      if (!effectiveSearch) throw new Error('搜索条件为空')
+      if (!effectiveSearch) throw new Error(i18n.t('搜索条件为空'))
       return searchFiles(effectiveSearch.path, effectiveSearch.term, signal)
     },
     enabled: Boolean(effectiveSearch),
@@ -370,7 +373,7 @@ export default function FilesView() {
     if (!searchActive && currentPath === DEVICE_ROOT && isAndroidDevice()) {
       list.unshift({
         path: CLOUD_SOURCE_PATH,
-        name: loggedIn ? '云盘' : '云盘（未登录）',
+        name: loggedIn ? i18n.t('云盘') : i18n.t('云盘（未登录）'),
         type: 'directory',
         readonly: true,
         contentType: 'httpd/unix-directory',
@@ -445,11 +448,12 @@ export default function FilesView() {
     (path: string): boolean => {
       if (!isDevicePath(path) || hasStorageAccess()) return true
       modal.confirm({
-        title: '需要文件访问权限',
-        content:
+        title: i18n.t('需要文件访问权限'),
+        content: i18n.t(
           '浏览手机内部存储和 SD 卡需要开启「所有文件访问权限」。授权后返回 App 即可继续浏览；系统分区和部分应用目录始终不可访问。',
-        okText: '去授权',
-        cancelText: '取消',
+        ),
+        okText: i18n.t('去授权'),
+        cancelText: i18n.t('取消'),
         onOk: () => requestStorageAccess(),
       })
       return false
@@ -521,10 +525,12 @@ export default function FilesView() {
       return
     }
     modal.confirm({
-      title: '下载并安装 APK？',
-      content: `「${entry.name}」会下载到手机 Download 目录，完成后自动打开系统安装器。`,
-      okText: '下载并安装',
-      cancelText: '取消',
+      title: i18n.t('下载并安装 APK？'),
+      content: i18n.t('「{{name}}」会下载到手机 Download 目录，完成后自动打开系统安装器。', {
+        name: entry.name,
+      }),
+      okText: i18n.t('下载并安装'),
+      cancelText: i18n.t('取消'),
       onOk: () => {
         let timer: number | undefined
         const finish = (ok: boolean, text?: string) => {
@@ -533,8 +539,8 @@ export default function FilesView() {
           delete window.__dragonApkProgress
           delete window.__dragonApkResult
           setApkTask(null)
-          if (ok) message.success('下载完成，正在打开安装器')
-          else message.error(text || '下载安装包失败')
+          if (ok) message.success(i18n.t('下载完成，正在打开安装器'))
+          else message.error(text || i18n.t('下载安装包失败'))
         }
         window.__dragonApkProgress = (percent) => {
           const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))
@@ -554,11 +560,14 @@ export default function FilesView() {
           return
         }
         if (!started) {
-          finish(false, '无法开始下载，请先在设置里允许安装未知应用')
+          finish(false, i18n.t('无法开始下载，请先在设置里允许安装未知应用'))
           return
         }
         // 兜底：原生一直没回调时不要让进度条永远停在 0%。
-        timer = window.setTimeout(() => finish(false, '下载没有开始，请重试'), 20000)
+        timer = window.setTimeout(
+          () => finish(false, i18n.t('下载没有开始，请重试')),
+          20000,
+        )
       },
     })
   }
@@ -579,7 +588,7 @@ export default function FilesView() {
       !isVolumeRoot
     ) {
       // /Android/data、/Android/obb 等受系统限制的目录
-      message.warning('系统限制访问该目录')
+      message.warning(i18n.t('系统限制访问该目录'))
       return
     }
     setActiveEntry(entry)
@@ -628,39 +637,45 @@ export default function FilesView() {
 
   const copyEntries = (items: Entry[], mode: ClipboardMode) => {
     if (!items.length) {
-      message.info('请先选择文件或文件夹')
+      message.info(i18n.t('请先选择文件或文件夹'))
       return
     }
     const allowed = items.filter((entry) =>
       mode === 'cut' ? can('delete', entry) : can('download', entry),
     )
     if (!allowed.length) {
-      message.warning(mode === 'cut' ? '没有可剪切的项目' : '没有可复制的项目')
+      message.warning(mode === 'cut' ? i18n.t('没有可剪切的项目') : i18n.t('没有可复制的项目'))
       return
     }
     setClipboard(mode, allowed, currentPath)
-    const verb = mode === 'cut' ? '已剪切' : '已复制'
+    const verb = mode === 'cut' ? i18n.t('已剪切') : i18n.t('已复制')
     if (isDesktop()) {
       const key = 'dragon-system-copy'
-      message.loading({ content: '正在准备系统剪贴板…', key, duration: 0 })
+      message.loading({ content: i18n.t('正在准备系统剪贴板…'), key, duration: 0 })
       void copyToSystemClipboard(allowed).then((result) => {
         if (result.ok) {
-          const failed = result.failed ? `，${result.failed} 项无法转换` : ''
+          const failed = result.failed
+            ? i18n.t('，{{count}} 项无法转换', { count: result.failed })
+            : ''
           message.success({
-            content: `${verb} ${allowed.length} 项（站内 + 系统剪贴板${failed}）`,
+            content: i18n.t('{{verb}} {{count}} 项（站内 + 系统剪贴板{{failed}}）', {
+              verb,
+              count: allowed.length,
+              failed,
+            }),
             key,
           })
         } else {
           message.warning({
-            content: `已复制到站内剪贴板；系统剪贴板写入失败${
-              result.error ? `：${result.error}` : ''
-            }`,
+            content: i18n.t('已复制到站内剪贴板；系统剪贴板写入失败{{detail}}', {
+              detail: result.error ? `：${result.error}` : '',
+            }),
             key,
           })
         }
       })
     } else {
-      message.success(`${verb} ${allowed.length} 项`)
+      message.success(i18n.t('{{verb}} {{count}} 项', { verb, count: allowed.length }))
     }
   }
 
@@ -711,7 +726,7 @@ export default function FilesView() {
   // 云盘与手机之间的粘贴：逐项分块传输，剪切在全部成功后再删除源。
   const pasteAcrossBackends = async () => {
     const clip = useClipboardStore.getState()
-    const action = clip.mode === 'cut' ? '移动' : '复制'
+    const action = clip.mode === 'cut' ? i18n.t('移动') : i18n.t('复制')
     pastingRef.current = true
     const items: { entry: Entry; target: string; mode: 'copy' | 'cut' }[] = []
     const remaining: Entry[] = []
@@ -731,8 +746,12 @@ export default function FilesView() {
           remaining.push(entry)
         }
       }
+      const targetLabel = isDevicePath(currentPath) ? i18n.t('手机') : i18n.t('云盘')
       const result = items.length
-        ? await runTransfers(`正在${action}到${isDevicePath(currentPath) ? '手机' : '云盘'}`, items)
+        ? await runTransfers(
+          i18n.t('正在{{action}}到{{target}}', { action, target: targetLabel }),
+          items,
+        )
         : { success: 0, failed: clip.entries.length, aborted: false }
       if (clip.mode === 'cut') {
         if (result.aborted || result.failed || remaining.length) {
@@ -744,13 +763,19 @@ export default function FilesView() {
       }
       refresh()
       if (!result.success) {
-        message.error(`跨端${action}失败`)
+        message.error(i18n.t('跨端{{action}}失败', { action }))
       } else if (result.aborted) {
-        message.warning(`已取消，成功 ${result.success} 项`)
+        message.warning(i18n.t('已取消，成功 {{count}} 项', { count: result.success }))
       } else if (result.failed) {
-        message.warning(`已${action} ${result.success} 项，失败 ${result.failed} 项`)
+        message.warning(
+          i18n.t('已{{action}} {{success}} 项，失败 {{failed}} 项', {
+            action,
+            success: result.success,
+            failed: result.failed,
+          }),
+        )
       } else {
-        message.success(`已${action} ${result.success} 项`)
+        message.success(i18n.t('已{{action}} {{count}} 项', { action, count: result.success }))
       }
     } finally {
       pastingRef.current = false
@@ -761,11 +786,11 @@ export default function FilesView() {
     if (pastingRef.current) return
     const clip = useClipboardStore.getState()
     if (!clip.entries.length) {
-      message.info('剪贴板为空')
+      message.info(i18n.t('剪贴板为空'))
       return
     }
     if (!canUpload) {
-      message.warning('当前目录不允许写入')
+      message.warning(i18n.t('当前目录不允许写入'))
       return
     }
     if (isDevicePath(clip.sourcePath) !== isDevicePath(currentPath)) {
@@ -775,8 +800,12 @@ export default function FilesView() {
 
     pastingRef.current = true
     const key = 'dragon-clipboard-paste'
-    const action = clip.mode === 'cut' ? '移动' : '复制'
-    message.loading({ content: `正在${action} ${clip.entries.length} 项…`, key, duration: 0 })
+    const action = clip.mode === 'cut' ? i18n.t('移动') : i18n.t('复制')
+    message.loading({
+      content: i18n.t('正在{{action}} {{count}} 项…', { action, count: clip.entries.length }),
+      key,
+      duration: 0,
+    })
 
     let success = 0
     let failed = 0
@@ -831,11 +860,13 @@ export default function FilesView() {
     }
 
     const parts: string[] = []
-    if (success) parts.push(`已${action} ${success} 项`)
-    if (failed) parts.push(`失败 ${failed} 项`)
-    if (skipped.length) parts.push(`跳过 ${skipped.length} 项（不能粘贴到自身子目录）`)
-    if (noop) parts.push(`已在当前目录 ${noop} 项`)
-    const content = parts.join('，') || `${action}失败`
+    if (success) parts.push(i18n.t('已{{action}} {{count}} 项', { action, count: success }))
+    if (failed) parts.push(i18n.t('失败 {{count}} 项', { count: failed }))
+    if (skipped.length) {
+      parts.push(i18n.t('跳过 {{count}} 项（不能粘贴到自身子目录）', { count: skipped.length }))
+    }
+    if (noop) parts.push(i18n.t('已在当前目录 {{count}} 项', { count: noop }))
+    const content = parts.join(i18n.t('，')) || i18n.t('{{action}}失败', { action })
 
     if (success && !failed && !skipped.length) {
       message.success({ content, key })
@@ -851,7 +882,7 @@ export default function FilesView() {
     if (isDesktop()) {
       pastingRef.current = true
       const key = 'dragon-system-paste'
-      message.loading({ content: '正在处理系统剪贴板…', key, duration: 0 })
+      message.loading({ content: i18n.t('正在处理系统剪贴板…'), key, duration: 0 })
       const system = await importFromSystemClipboard(currentPath).catch((error: unknown) => ({
         status: 'error' as const,
         error: error instanceof Error ? error.message : String(error),
@@ -862,19 +893,24 @@ export default function FilesView() {
         const count = system.imported?.length ?? 0
         if (system.failed?.length) {
           message.warning({
-            content: `已从系统剪贴板导入 ${count} 项，${system.failed.length} 项失败：${
-              system.failed[0]?.error ?? ''
-            }`,
+            content: i18n.t('已从系统剪贴板导入 {{count}} 项，{{failed}} 项失败：{{detail}}', {
+              count,
+              failed: system.failed.length,
+              detail: system.failed[0]?.error ?? '',
+            }),
             key,
           })
         } else {
-          message.success({ content: `已从系统剪贴板导入 ${count} 项`, key })
+          message.success({
+            content: i18n.t('已从系统剪贴板导入 {{count}} 项', { count }),
+            key,
+          })
         }
         refresh()
         return
       }
       if (system.status === 'error') {
-        message.error({ content: system.error || '从系统剪贴板导入失败', key })
+        message.error({ content: system.error || i18n.t('从系统剪贴板导入失败'), key })
         return
       }
       message.destroy(key)
@@ -891,22 +927,26 @@ export default function FilesView() {
     quota && quota.total > 0 ? Math.min(100, Math.round((quota.used / quota.total) * 100)) : 0
   const statusText =
     entries.length > 0
-      ? `${searchActive ? '搜索 ' : ''}${entries.length} 项${
-          totalSize > 0 ? ` · ${formatBytes(totalSize)}` : ''
-        }${effectiveSearch && (searchQuery.data?.length ?? 0) > 500 ? '（上限 500）' : ''}`
+      ? `${searchActive ? `${t('搜索')} ` : ''}${t('{{count}} 项', {
+        count: entries.length,
+      })}${totalSize > 0 ? ` · ${formatBytes(totalSize)}` : ''}${
+        effectiveSearch && (searchQuery.data?.length ?? 0) > 500
+          ? t('（上限 500）')
+          : ''
+      }`
       : ''
 
   const queueFiles = async (files: File[]) => {
     if (!files.length) return
     if (!canUpload) {
-      message.warning('当前目录不允许上传')
+      message.warning(i18n.t('当前目录不允许上传'))
       return
     }
     try {
       await addFiles(files, currentPath)
-      message.success(`已加入上传队列（${files.length} 个文件）`)
+      message.success(i18n.t('已加入上传队列（{{count}} 个文件）', { count: files.length }))
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '加入上传队列失败')
+      message.error(error instanceof Error ? error.message : i18n.t('加入上传队列失败'))
     }
   }
 
@@ -931,7 +971,7 @@ export default function FilesView() {
 
   const openUpload = () => {
     if (!canUpload) {
-      message.warning('当前目录不允许上传')
+      message.warning(i18n.t('当前目录不允许上传'))
       return
     }
     fileInputRef.current?.click()
@@ -939,7 +979,7 @@ export default function FilesView() {
 
   const openFolderUpload = () => {
     if (!canUpload) {
-      message.warning('当前目录不允许上传')
+      message.warning(i18n.t('当前目录不允许上传'))
       return
     }
     folderInputRef.current?.click()
@@ -947,7 +987,7 @@ export default function FilesView() {
 
   const openNewFolder = () => {
     if (!canUpload) {
-      message.warning('当前目录不允许上传')
+      message.warning(i18n.t('当前目录不允许上传'))
       return
     }
     setFolderName('')
@@ -957,22 +997,22 @@ export default function FilesView() {
   const handleCreateFolder = async () => {
     const name = folderName.trim()
     if (!name) {
-      message.warning('请输入文件夹名称')
+      message.warning(i18n.t('请输入文件夹名称'))
       return
     }
     if (/[\\/]/.test(name)) {
-      message.warning('名称不能包含斜杠')
+      message.warning(i18n.t('名称不能包含斜杠'))
       return
     }
     setBusy(true)
     try {
       await mkdir(joinPath(currentPath, name))
-      message.success('文件夹已创建')
+      message.success(i18n.t('文件夹已创建'))
       setFolderOpen(false)
       setFolderName('')
       refresh()
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '创建文件夹失败')
+      message.error(error instanceof Error ? error.message : i18n.t('创建文件夹失败'))
     } finally {
       setBusy(false)
     }
@@ -991,17 +1031,17 @@ export default function FilesView() {
       return
     }
     if (/[\\/]/.test(name)) {
-      message.warning('名称不能包含斜杠')
+      message.warning(i18n.t('名称不能包含斜杠'))
       return
     }
     setBusy(true)
     try {
       await move(renameEntry.path, joinPath(dirname(renameEntry.path), name))
-      message.success('已重命名')
+      message.success(i18n.t('已重命名'))
       setRenameEntry(null)
       refresh()
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '重命名失败')
+      message.error(error instanceof Error ? error.message : i18n.t('重命名失败'))
     } finally {
       setBusy(false)
     }
@@ -1009,7 +1049,7 @@ export default function FilesView() {
 
   const openExtract = (entry: Entry) => {
     if (!canUpload) {
-      message.warning('当前目录不允许写入')
+      message.warning(i18n.t('当前目录不允许写入'))
       return
     }
     setExtractEntry(entry)
@@ -1021,16 +1061,16 @@ export default function FilesView() {
     if (!extractEntry) return
     const folder = extractName.trim()
     if (!folder) {
-      message.warning('请输入解压后的文件夹名称')
+      message.warning(i18n.t('请输入解压后的文件夹名称'))
       return
     }
     if (/[\\/]/.test(folder)) {
-      message.warning('名称不能包含斜杠')
+      message.warning(i18n.t('名称不能包含斜杠'))
       return
     }
     setArchiveBusy(true)
     const key = 'dragon-archive'
-    message.loading({ content: '正在解压…', key, duration: 0 })
+    message.loading({ content: i18n.t('正在解压…'), key, duration: 0 })
     try {
       const result = await extractArchive(
         extractEntry.path,
@@ -1038,14 +1078,17 @@ export default function FilesView() {
         extractPassword.trim() || undefined,
       )
       message.success({
-        content: `已解压 ${result.files} 个文件到「${basename(result.path)}」`,
+        content: i18n.t('已解压 {{count}} 个文件到「{{name}}」', {
+          count: result.files,
+          name: basename(result.path),
+        }),
         key,
       })
       setExtractEntry(null)
       refresh()
     } catch (error) {
       message.error({
-        content: error instanceof Error ? error.message : '解压失败',
+        content: error instanceof Error ? error.message : i18n.t('解压失败'),
         key,
       })
     } finally {
@@ -1056,18 +1099,21 @@ export default function FilesView() {
   const openCompress = (items: Entry[]) => {
     const cloudItems = items.filter((entry) => !isDevicePath(entry.path))
     if (!cloudItems.length) {
-      message.warning('手机本机文件暂不支持压缩')
+      message.warning(i18n.t('手机本机文件暂不支持压缩'))
       return
     }
     if (cloudItems.length !== items.length) {
-      message.warning(`已忽略 ${items.length - cloudItems.length} 个本机文件`)
+      message.warning(
+        i18n.t('已忽略 {{count}} 个本机文件', { count: items.length - cloudItems.length }),
+      )
     }
     if (!canUpload) {
-      message.warning('当前目录不允许写入')
+      message.warning(i18n.t('当前目录不允许写入'))
       return
     }
-    const base =
-      cloudItems.length === 1 ? stripArchiveExtension(cloudItems[0].name) : '新建压缩包'
+    const base = cloudItems.length === 1
+      ? stripArchiveExtension(cloudItems[0].name)
+      : i18n.t('新建压缩包')
     setCompressTargets(cloudItems)
     setCompressName(`${base}.zip`)
     setCompressFormat('zip')
@@ -1079,7 +1125,7 @@ export default function FilesView() {
     // 用户没改过扩展名时跟着格式走，避免出现 “xxx.zip” 里装 7z 数据。
     setCompressName((current) => {
       const base = current.replace(/\.(zip|7z)$/i, '')
-      return `${base || '新建压缩包'}.${format}`
+      return `${base || i18n.t('新建压缩包')}.${format}`
     })
   }
 
@@ -1087,11 +1133,11 @@ export default function FilesView() {
     if (!compressTargets?.length) return
     let name = compressName.trim()
     if (!name) {
-      message.warning('请输入压缩包名称')
+      message.warning(i18n.t('请输入压缩包名称'))
       return
     }
     if (/[\\/]/.test(name)) {
-      message.warning('名称不能包含斜杠')
+      message.warning(i18n.t('名称不能包含斜杠'))
       return
     }
     const extension = `.${compressFormat}`
@@ -1099,7 +1145,7 @@ export default function FilesView() {
 
     setArchiveBusy(true)
     const key = 'dragon-archive'
-    message.loading({ content: '正在压缩…', key, duration: 0 })
+    message.loading({ content: i18n.t('正在压缩…'), key, duration: 0 })
     try {
       const result = await compressEntries(
         compressTargets.map((entry) => entry.path),
@@ -1107,12 +1153,15 @@ export default function FilesView() {
         compressFormat,
         compressFormat === '7z' ? compressPassword.trim() || undefined : undefined,
       )
-      message.success({ content: `已创建「${basename(result.path)}」`, key })
+      message.success({
+        content: i18n.t('已创建「{{name}}」', { name: basename(result.path) }),
+        key,
+      })
       setCompressTargets(null)
       refresh()
     } catch (error) {
       message.error({
-        content: error instanceof Error ? error.message : '压缩失败',
+        content: error instanceof Error ? error.message : i18n.t('压缩失败'),
         key,
       })
     } finally {
@@ -1122,22 +1171,21 @@ export default function FilesView() {
 
   const confirmDelete = (entry: Entry) => {
     modal.confirm({
-      title: `删除「${entry.name}」？`,
-      content:
-        entry.type === 'directory'
-          ? '文件夹及其内容将被删除，且不可恢复。'
-          : '文件将被删除，且不可恢复。',
-      okText: '删除',
-      cancelText: '取消',
+      title: i18n.t('删除「{{name}}」？', { name: entry.name }),
+      content: entry.type === 'directory'
+        ? i18n.t('文件夹及其内容将被删除，且不可恢复。')
+        : i18n.t('文件将被删除，且不可恢复。'),
+      okText: i18n.t('删除'),
+      cancelText: i18n.t('取消'),
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
           await remove(entry.path)
-          message.success('已删除')
+          message.success(i18n.t('已删除'))
           setSelectedRowKeys((keys) => keys.filter((key) => key !== entry.path))
           refresh()
         } catch (error) {
-          message.error(error instanceof Error ? error.message : '删除失败')
+          message.error(error instanceof Error ? error.message : i18n.t('删除失败'))
         }
       },
     })
@@ -1146,10 +1194,10 @@ export default function FilesView() {
   const confirmBatchDelete = () => {
     if (!selectedEntries.length) return
     modal.confirm({
-      title: `删除选中的 ${selectedEntries.length} 项？`,
-      content: '选中的文件和文件夹将被删除，且不可恢复。',
-      okText: '删除',
-      cancelText: '取消',
+      title: i18n.t('删除选中的 {{count}} 项？', { count: selectedEntries.length }),
+      content: i18n.t('选中的文件和文件夹将被删除，且不可恢复。'),
+      okText: i18n.t('删除'),
+      cancelText: i18n.t('取消'),
       okButtonProps: { danger: true },
       onOk: async () => {
         let failed = 0
@@ -1165,9 +1213,9 @@ export default function FilesView() {
         setSelectMode(false)
         refresh()
         if (failed) {
-          message.warning(`部分项目删除失败（${failed} 个）`)
+          message.warning(i18n.t('部分项目删除失败（{{count}} 个）', { count: failed }))
         } else {
-          message.success('已删除选中项')
+          message.success(i18n.t('已删除选中项'))
         }
       },
     })
@@ -1199,16 +1247,18 @@ export default function FilesView() {
       if (cross) {
         const uniqueTarget = await uniquePath(target, entry.type === 'directory')
         setDestination(null)
-        const action = mode === 'move' ? '移动' : '复制'
-        const result = await runTransfers(`正在${action}到${isDevicePath(destinationDir) ? '手机' : '云盘'}`, [
-          { entry, target: uniqueTarget, mode: mode === 'move' ? 'cut' : 'copy' },
-        ])
+        const action = mode === 'move' ? i18n.t('移动') : i18n.t('复制')
+        const targetLabel = isDevicePath(destinationDir) ? i18n.t('手机') : i18n.t('云盘')
+        const result = await runTransfers(
+          i18n.t('正在{{action}}到{{target}}', { action, target: targetLabel }),
+          [{ entry, target: uniqueTarget, mode: mode === 'move' ? 'cut' : 'copy' }],
+        )
         if (result.aborted) {
-          message.warning('已取消传输')
+          message.warning(i18n.t('已取消传输'))
         } else if (result.failed) {
-          message.error(`${action}失败`)
+          message.error(i18n.t('{{action}}失败', { action }))
         } else {
-          message.success(`已${action}`)
+          message.success(i18n.t('已{{action}}', { action }))
           setSelectedRowKeys((keys) => keys.filter((key) => key !== entry.path))
         }
         void queryClient.invalidateQueries({ queryKey: ['dir', destinationDir] })
@@ -1221,7 +1271,7 @@ export default function FilesView() {
       } else {
         await copy(entry.path, target)
       }
-      message.success(mode === 'move' ? '已移动' : '已复制')
+      message.success(mode === 'move' ? i18n.t('已移动') : i18n.t('已复制'))
       setDestination(null)
       setSelectedRowKeys((keys) => keys.filter((key) => key !== entry.path))
       void queryClient.invalidateQueries({ queryKey: ['dir', destinationDir] })
@@ -1232,8 +1282,8 @@ export default function FilesView() {
         error instanceof Error
           ? error.message
           : mode === 'move'
-            ? '移动失败'
-            : '复制失败',
+            ? i18n.t('移动失败')
+            : i18n.t('复制失败'),
       )
     }
   }
@@ -1761,25 +1811,27 @@ export default function FilesView() {
       {
         key: 'upload',
         icon: <Upload size={14} />,
-        label: '上传文件',
+        label: t('上传文件'),
         disabled: !canUpload,
       },
       {
         key: 'upload-folder',
         icon: <FolderUp size={14} />,
-        label: '上传文件夹',
+        label: t('上传文件夹'),
         disabled: !canUpload,
       },
       {
         key: 'new-folder',
         icon: <FolderPlus size={14} />,
-        label: '新建文件夹',
+        label: t('新建文件夹'),
         disabled: !canUpload,
       },
       {
         key: 'paste',
         icon: <ClipboardPaste size={14} />,
-        label: clipboardEntries.length ? `粘贴（${clipboardEntries.length} 项）` : '粘贴',
+        label: clipboardEntries.length
+          ? t('粘贴（{{count}} 项）', { count: clipboardEntries.length })
+          : t('粘贴'),
         disabled: !canUpload || clipboardEntries.length === 0,
       },
       ...(audioEntries.length
@@ -1787,7 +1839,7 @@ export default function FilesView() {
             {
               key: 'play-music',
               icon: <Music size={14} />,
-              label: `播放全部音乐（${audioEntries.length}）`,
+              label: t('播放全部音乐（{{count}}）', { count: audioEntries.length }),
             },
           ]
         : []),
@@ -1796,13 +1848,15 @@ export default function FilesView() {
             {
               key: 'source-device',
               icon: <Smartphone size={14} />,
-              label: deviceMode ? '本机存储（当前）' : '本机存储',
+              label: deviceMode ? t('本机存储（当前）') : t('本机存储'),
               disabled: deviceMode,
             },
             {
               key: 'source-cloud',
               icon: <Cloud size={14} />,
-              label: loggedIn ? (deviceMode ? '云盘' : '云盘（当前）') : '登录云盘',
+              label: loggedIn
+                ? (deviceMode ? t('云盘') : t('云盘（当前）'))
+                : t('登录云盘'),
               disabled: !deviceMode && loggedIn,
             },
           ]
@@ -1810,34 +1864,37 @@ export default function FilesView() {
       { type: 'divider' },
       {
         key: 'sort',
-        label: '排序',
+        label: t('排序'),
         children: [
-          { key: 'sort-name', label: `名称${sortKey === 'name' ? ' ✓' : ''}` },
-          { key: 'sort-modified', label: `修改时间${sortKey === 'modified' ? ' ✓' : ''}` },
-          { key: 'sort-size', label: `大小${sortKey === 'size' ? ' ✓' : ''}` },
+          { key: 'sort-name', label: `${t('名称')}${sortKey === 'name' ? ' ✓' : ''}` },
+          {
+            key: 'sort-modified',
+            label: `${t('修改时间')}${sortKey === 'modified' ? ' ✓' : ''}`,
+          },
+          { key: 'sort-size', label: `${t('大小')}${sortKey === 'size' ? ' ✓' : ''}` },
           { type: 'divider' },
           {
             key: 'sort-dir',
-            label: sortAsc ? '当前升序，点击改为降序' : '当前降序，点击改为升序',
+            label: sortAsc ? t('当前升序，点击改为降序') : t('当前降序，点击改为升序'),
           },
         ],
       },
       {
         key: 'refresh',
         icon: <RefreshCw size={14} />,
-        label: '刷新',
+        label: t('刷新'),
       },
       {
         key: 'theme',
         icon: theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />,
-        label: theme === 'dark' ? '浅色主题' : '深色主题',
+        label: theme === 'dark' ? t('浅色主题') : t('深色主题'),
       },
       ...(!searchActive
         ? [
             {
               key: 'select',
               icon: <CheckSquare size={14} />,
-              label: selectMode ? '退出多选' : '多选',
+              label: selectMode ? t('退出多选') : t('多选'),
             },
           ]
         : []),
@@ -1846,7 +1903,7 @@ export default function FilesView() {
             {
               key: 'client-settings',
               icon: <Settings size={14} />,
-              label: '客户端设置',
+              label: t('客户端设置'),
             },
           ]
         : []),
@@ -1855,7 +1912,7 @@ export default function FilesView() {
             {
               key: 'ui-update',
               icon: <RefreshCw size={14} />,
-              label: '检查界面更新',
+              label: t('检查界面更新'),
             },
           ]
         : []),
@@ -1866,36 +1923,39 @@ export default function FilesView() {
               key: 'quota',
               icon: <HardDrive size={14} />,
               label: deviceMode
-                ? '本机存储 · 不计入云盘配额'
+                ? t('本机存储 · 不计入云盘配额')
                 : quota
-                  ? `存储 ${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
-                  : '正在读取配额…',
+                  ? t('存储 {{used}} / {{total}}', {
+                    used: formatBytes(quota.used),
+                    total: formatBytes(quota.total),
+                  })
+                  : t('正在读取配额…'),
               disabled: true,
             },
             {
               key: 'account',
               icon: <User size={14} />,
-              label: username ? `账号：${username}` : '账号',
+              label: username ? t('账号：{{name}}', { name: username }) : t('账号'),
               disabled: true,
             },
             {
               key: 'settings',
               icon: <Settings size={14} />,
-              label: '个人设置',
+              label: t('个人设置'),
             },
             ...(isSuperAdmin
               ? [
                   {
                     key: 'server-settings',
                     icon: <ServerCog size={14} />,
-                    label: '服务器设置',
+                    label: t('服务器设置'),
                   },
                 ]
               : []),
             {
               key: 'logout',
               icon: <LogOut size={14} />,
-              label: '退出登录',
+              label: t('退出登录'),
             },
           ]
         : []),
@@ -1904,27 +1964,29 @@ export default function FilesView() {
   }
 
   const blankMenuItems: MenuProps['items'] = [
-    { key: 'upload', icon: <Upload size={14} />, label: '上传文件', disabled: !canUpload },
+    { key: 'upload', icon: <Upload size={14} />, label: t('上传文件'), disabled: !canUpload },
     {
       key: 'upload-folder',
       icon: <FolderUp size={14} />,
-      label: '上传文件夹',
+      label: t('上传文件夹'),
       disabled: !canUpload,
     },
     {
       key: 'new-folder',
       icon: <FolderPlus size={14} />,
-      label: '新建文件夹',
+      label: t('新建文件夹'),
       disabled: !canUpload,
     },
     {
       key: 'paste',
       icon: <ClipboardPaste size={14} />,
-      label: clipboardEntries.length ? `粘贴（${clipboardEntries.length} 项）` : '粘贴',
+      label: clipboardEntries.length
+        ? t('粘贴（{{count}} 项）', { count: clipboardEntries.length })
+        : t('粘贴'),
       disabled: !canUpload || clipboardEntries.length === 0,
     },
     { type: 'divider' },
-    { key: 'refresh', icon: <RefreshCw size={14} />, label: '刷新' },
+    { key: 'refresh', icon: <RefreshCw size={14} />, label: t('刷新') },
   ]
 
   const onBlankMenuClick: MenuProps['onClick'] = ({ key }) => {
@@ -1942,7 +2004,7 @@ export default function FilesView() {
         <div className="dragon-state">
           <Result
             status="error"
-            title={searchActive ? '搜索失败' : '目录加载失败'}
+            title={searchActive ? t('搜索失败') : t('目录加载失败')}
             subTitle={
               contentErrorMessage instanceof Error
                 ? contentErrorMessage.message
@@ -1950,7 +2012,7 @@ export default function FilesView() {
             }
             extra={
               <Button type="primary" onClick={contentRefetch}>
-                重试
+                {t('重试')}
               </Button>
             }
           />
@@ -1970,21 +2032,25 @@ export default function FilesView() {
       return (
         <div className="dragon-state">
           {searchActive ? (
-            <Empty description={`没有找到匹配「${effectiveSearch?.term ?? ''}」的文件`}>
+            <Empty
+              description={t('没有找到匹配「{{term}}」的文件', {
+                term: effectiveSearch?.term ?? '',
+              })}
+            >
               <Button
                 onClick={() => {
                   setActiveSearch(null)
                   setSearchInput('')
                 }}
               >
-                退出搜索
+                {t('退出搜索')}
               </Button>
             </Empty>
           ) : (
-            <Empty description="这个文件夹是空的">
+            <Empty description={t('这个文件夹是空的')}>
               {canUpload && (
                 <Button type="primary" icon={<Upload size={16} />} onClick={openUpload}>
-                  上传文件
+                  {t('上传文件')}
                 </Button>
               )}
             </Empty>
@@ -2084,7 +2150,7 @@ export default function FilesView() {
     <aside className="dragon-tree">
       <div className="dragon-tree-head">
         <span className="dragon-brand-mark">D</span>
-        <span className="dragon-tree-brand">Dragon 云盘</span>
+        <span className="dragon-tree-brand">{t('Dragon 云盘')}</span>
       </div>
       <DirectoryTree currentPath={currentPath} onNavigate={goTo} />
       <div className="dragon-tree-foot">
@@ -2094,7 +2160,7 @@ export default function FilesView() {
             <span>
               {quota
                 ? `${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
-                : '正在读取配额…'}
+                : t('正在读取配额…')}
             </span>
           </div>
           <div className="dragon-tree-quota-bar">
@@ -2105,7 +2171,7 @@ export default function FilesView() {
           <button
             type="button"
             className="dragon-tree-icon-btn"
-            aria-label="个人设置"
+            aria-label={t('个人设置')}
             onClick={() => openSettings()}
           >
             <Settings size={15} />
@@ -2113,18 +2179,18 @@ export default function FilesView() {
           <button
             type="button"
             className="dragon-tree-icon-btn"
-            aria-label={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}
+            aria-label={theme === 'dark' ? t('切换浅色主题') : t('切换深色主题')}
             onClick={toggleTheme}
           >
             {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
           </button>
           <span className="dragon-tree-user" title={username || ''}>
-            {username || '未登录'}
+            {username || t('未登录')}
           </span>
           <button
             type="button"
             className="dragon-tree-icon-btn"
-            aria-label="退出登录"
+            aria-label={t('退出登录')}
             onClick={() => {
               useMusicStore.getState().stop()
               logout()
@@ -2203,9 +2269,9 @@ export default function FilesView() {
         <div className="dragon-file-area" onContextMenu={openBlankMenu}>
           {data?.serverOffline && currentPath === '/' && (
             <div className="dragon-offline-banner">
-              <span>云盘暂时不可用，可浏览本机存储</span>
+              <span>{t('云盘暂时不可用，可浏览本机存储')}</span>
               <Button size="small" type="text" onClick={contentRefetch}>
-                重试
+                {t('重试')}
               </Button>
             </div>
           )}
@@ -2229,20 +2295,22 @@ export default function FilesView() {
 
       {selectedEntries.length > 0 && !contextMenu && !blankMenu && (
         <div className="dragon-selection-bar">
-          <span className="dragon-selection-count">已选 {selectedEntries.length} 项</span>
+          <span className="dragon-selection-count">
+            {t('已选 {{count}} 项', { count: selectedEntries.length })}
+          </span>
           <Button
             size="small"
             icon={<Copy size={14} />}
             onClick={() => copySelection('copy')}
           >
-            复制
+            {t('复制')}
           </Button>
           <Button
             size="small"
             icon={<Scissors size={14} />}
             onClick={() => copySelection('cut')}
           >
-            剪切
+            {t('剪切')}
           </Button>
           <Button
             size="small"
@@ -2250,7 +2318,7 @@ export default function FilesView() {
             disabled={!canUpload || clipboardEntries.length === 0}
             onClick={() => void pasteClipboard()}
           >
-            粘贴
+            {t('粘贴')}
           </Button>
           {selectedEntries.every(
             (entry) => !isDevicePath(entry.path) && can('download', entry),
@@ -2260,7 +2328,7 @@ export default function FilesView() {
               icon={<Archive size={14} />}
               onClick={() => openCompress(selectedEntries)}
             >
-              压缩
+              {t('压缩')}
             </Button>
           )}
           {selectedEntries.length === 1 && (
@@ -2275,7 +2343,7 @@ export default function FilesView() {
                 })
               }}
             >
-              更多
+              {t('更多')}
             </Button>
           )}
           <Button
@@ -2285,7 +2353,7 @@ export default function FilesView() {
             disabled={!canDeleteSelection}
             onClick={confirmBatchDelete}
           >
-            删除
+            {t('删除')}
           </Button>
           <Button
             size="small"
@@ -2295,7 +2363,7 @@ export default function FilesView() {
               setSelectMode(false)
             }}
           >
-            取消
+            {t('取消')}
           </Button>
         </div>
       )}
@@ -2312,35 +2380,37 @@ export default function FilesView() {
 
       <Modal
         open={extractEntry !== null}
-        title={`解压「${extractEntry?.name ?? ''}」`}
-        okText="解压"
-        cancelText="取消"
+        title={t('解压「{{name}}」', { name: extractEntry?.name ?? '' })}
+        okText={t('解压')}
+        cancelText={t('取消')}
         confirmLoading={archiveBusy}
         onOk={handleExtract}
         onCancel={() => setExtractEntry(null)}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ color: 'var(--dragon-muted, #888)' }}>解压到：{currentPath}</div>
+          <div style={{ color: 'var(--dragon-muted, #888)' }}>
+            {t('解压到：')}{currentPath}
+          </div>
           <Input
             value={extractName}
             onChange={(event) => setExtractName(event.target.value)}
-            placeholder="解压后的文件夹名称"
+            placeholder={t('解压后的文件夹名称')}
             autoFocus
             onPressEnter={handleExtract}
           />
           <Input.Password
             value={extractPassword}
             onChange={(event) => setExtractPassword(event.target.value)}
-            placeholder="压缩包密码（没有密码可留空）"
+            placeholder={t('压缩包密码（没有密码可留空）')}
           />
         </div>
       </Modal>
 
       <Modal
         open={compressTargets !== null}
-        title={`压缩 ${compressTargets?.length ?? 0} 项`}
-        okText="压缩"
-        cancelText="取消"
+        title={t('压缩 {{count}} 项', { count: compressTargets?.length ?? 0 })}
+        okText={t('压缩')}
+        cancelText={t('取消')}
         confirmLoading={archiveBusy}
         onOk={handleCompress}
         onCancel={() => setCompressTargets(null)}
@@ -2355,7 +2425,7 @@ export default function FilesView() {
           <Input
             value={compressName}
             onChange={(event) => setCompressName(event.target.value)}
-            placeholder="压缩包名称"
+            placeholder={t('压缩包名称')}
             autoFocus
             onPressEnter={handleCompress}
           />
@@ -2363,15 +2433,15 @@ export default function FilesView() {
             value={compressFormat}
             onChange={(value) => changeCompressFormat(value as ArchiveFormat)}
             options={[
-              { value: 'zip', label: 'ZIP（兼容性最好）' },
-              { value: '7z', label: '7Z（压缩率更高）' },
+              { value: 'zip', label: t('ZIP（兼容性最好）') },
+              { value: '7z', label: t('7Z（压缩率更高）') },
             ]}
           />
           {compressFormat === '7z' && (
             <Input.Password
               value={compressPassword}
               onChange={(event) => setCompressPassword(event.target.value)}
-              placeholder="密码（可选）"
+              placeholder={t('密码（可选）')}
             />
           )}
         </div>
@@ -2379,9 +2449,9 @@ export default function FilesView() {
 
       <Modal
         open={folderOpen}
-        title="新建文件夹"
-        okText="创建"
-        cancelText="取消"
+        title={t('新建文件夹')}
+        okText={t('创建')}
+        cancelText={t('取消')}
         confirmLoading={busy}
         onOk={handleCreateFolder}
         onCancel={() => setFolderOpen(false)}
@@ -2389,7 +2459,7 @@ export default function FilesView() {
         <Input
           value={folderName}
           onChange={(event) => setFolderName(event.target.value)}
-          placeholder="文件夹名称"
+          placeholder={t('文件夹名称')}
           autoFocus
           onPressEnter={handleCreateFolder}
         />
@@ -2397,9 +2467,9 @@ export default function FilesView() {
 
       <Modal
         open={renameEntry !== null}
-        title="重命名"
-        okText="保存"
-        cancelText="取消"
+        title={t('重命名')}
+        okText={t('保存')}
+        cancelText={t('取消')}
         confirmLoading={busy}
         onOk={handleRename}
         onCancel={() => setRenameEntry(null)}
@@ -2407,7 +2477,7 @@ export default function FilesView() {
         <Input
           value={renameName}
           onChange={(event) => setRenameName(event.target.value)}
-          placeholder="新名称"
+          placeholder={t('新名称')}
           autoFocus
           onPressEnter={handleRename}
         />
@@ -2415,7 +2485,7 @@ export default function FilesView() {
 
       <Drawer
         open={detailEntry !== null}
-        title="属性"
+        title={t('属性')}
         width={420}
         onClose={() => setDetailEntry(null)}
       >
@@ -2424,21 +2494,35 @@ export default function FilesView() {
             column={1}
             size="small"
             items={[
-              { key: 'name', label: '名称', children: detailEntry.name },
-              { key: 'path', label: '路径', children: detailEntry.path },
-              { key: 'type', label: '类型', children: typeLabel(detailEntry) },
+              { key: 'name', label: t('名称'), children: detailEntry.name },
+              { key: 'path', label: t('路径'), children: detailEntry.path },
+              { key: 'type', label: t('类型'), children: typeLabel(detailEntry) },
               {
                 key: 'size',
-                label: '大小',
+                label: t('大小'),
                 children: detailEntry.type === 'directory' ? '—' : formatBytes(detailEntry.size),
               },
-              { key: 'created', label: '创建时间', children: formatDate(detailEntry.created) },
-              { key: 'modified', label: '修改时间', children: formatDate(detailEntry.modified) },
-              { key: 'readonly', label: '只读', children: detailEntry.readonly ? '是' : '否' },
+              {
+                key: 'created',
+                label: t('创建时间'),
+                children: formatDate(detailEntry.created),
+              },
+              {
+                key: 'modified',
+                label: t('修改时间'),
+                children: formatDate(detailEntry.modified),
+              },
+              {
+                key: 'readonly',
+                label: t('只读'),
+                children: detailEntry.readonly ? t('是') : t('否'),
+              },
               {
                 key: 'limits',
-                label: '权限',
-                children: detailEntry.limits.length ? detailEntry.limits.join('、') : '无',
+                label: t('权限'),
+                children: detailEntry.limits.length
+                  ? detailEntry.limits.join(t('、'))
+                  : t('无'),
               },
             ]}
           />
@@ -2547,7 +2631,9 @@ export default function FilesView() {
 
       {dragActive && (
         <div className="dragon-drop-overlay">
-          <div className="dragon-drop-overlay-box">松开以上传到「{currentPath}」</div>
+          <div className="dragon-drop-overlay-box">
+            {t('松开以上传到「{{path}}」', { path: currentPath })}
+          </div>
         </div>
       )}
 
@@ -2566,7 +2652,7 @@ export default function FilesView() {
           <Progress percent={transfer?.percent ?? 0} status="active" />
           <div className="dragon-transfer-actions">
             <Button size="small" onClick={() => transferAbortRef.current?.abort()}>
-              取消
+              {t('取消')}
             </Button>
           </div>
         </div>
@@ -2574,7 +2660,7 @@ export default function FilesView() {
 
       <Modal
         open={Boolean(apkTask)}
-        title="下载安装包"
+        title={t('下载安装包')}
         footer={null}
         closable={false}
         maskClosable={false}
@@ -2585,7 +2671,7 @@ export default function FilesView() {
             {apkTask?.name}
           </div>
           <Progress percent={apkTask?.percent ?? 0} status="active" />
-          <div className="dragon-transfer-name">下载完成后会自动打开系统安装器</div>
+          <div className="dragon-transfer-name">{t('下载完成后会自动打开系统安装器')}</div>
         </div>
       </Modal>
 

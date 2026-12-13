@@ -1,14 +1,16 @@
+import { useTranslation } from 'react-i18next'
 import { CheckCircle2, Circle, ListTodo, Loader2 } from 'lucide-react'
 import type { TodoItem } from './types'
 
 export default function TodoPanel({ todos }: { todos: TodoItem[] }) {
+  const { t } = useTranslation()
   if (!todos.length) return null
   const done = todos.filter((item) => item.status === 'completed').length
   return (
     <div className="dragon-todo-panel">
       <div className="dragon-todo-head">
         <ListTodo size={14} />
-        <span>任务清单</span>
+        <span>{t('任务清单')}</span>
         <span className="dragon-todo-count">
           {done}/{todos.length}
         </span>

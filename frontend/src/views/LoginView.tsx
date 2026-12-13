@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { App as AntdApp, Button, Card, Form, Input, Typography } from 'antd'
 import { LockOutlined, UserOutlined } from '@ant-design/icons'
 import { ArrowLeft } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../stores/auth'
 
 interface LoginValues {
@@ -17,19 +18,22 @@ interface LoginViewProps {
 
 export default function LoginView({
   onBack,
-  title = 'Dragon 云盘',
-  subtitle = '登录后管理你的文件',
+  title,
+  subtitle,
 }: LoginViewProps) {
+  const { t } = useTranslation()
   const login = useAuthStore((state) => state.login)
   const { message } = AntdApp.useApp()
   const [loading, setLoading] = useState(false)
+  const titleText = title || t('Dragon 云盘')
+  const subtitleText = subtitle || t('登录后管理你的文件')
 
   const onFinish = async (values: LoginValues) => {
     setLoading(true)
     try {
       await login(values.username, values.password)
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '登录失败')
+      message.error(error instanceof Error ? error.message : t('登录失败'))
     } finally {
       setLoading(false)
     }
@@ -55,7 +59,7 @@ export default function LoginView({
             onClick={onBack}
             style={{ marginLeft: -8, marginBottom: 10 }}
           >
-            返回文件
+            {t('返回文件')}
           </Button>
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
@@ -64,9 +68,9 @@ export default function LoginView({
           </span>
           <div>
             <Typography.Title level={3} style={{ margin: 0 }}>
-              {title}
+              {titleText}
             </Typography.Title>
-            <Typography.Text type="secondary">{subtitle}</Typography.Text>
+            <Typography.Text type="secondary">{subtitleText}</Typography.Text>
           </div>
         </div>
 
@@ -77,26 +81,26 @@ export default function LoginView({
           style={{ marginTop: 22 }}
         >
           <Form.Item
-            label="用户名"
+            label={t('用户名')}
             name="username"
-            rules={[{ required: true, message: '请输入用户名' }]}
+            rules={[{ required: true, message: t('请输入用户名') }]}
           >
             <Input prefix={<UserOutlined />} autoComplete="username" allowClear />
           </Form.Item>
           <Form.Item
-            label="密码"
+            label={t('密码')}
             name="password"
-            rules={[{ required: true, message: '请输入密码' }]}
+            rules={[{ required: true, message: t('请输入密码') }]}
           >
             <Input.Password prefix={<LockOutlined />} autoComplete="current-password" />
           </Form.Item>
           <Button type="primary" htmlType="submit" block loading={loading} size="large">
-            登录
+            {t('登录')}
           </Button>
         </Form>
 
         <Typography.Paragraph type="secondary" style={{ margin: '18px 0 0', fontSize: 12, textAlign: 'center' }}>
-          DragonServer 私有云盘
+          {t('DragonServer 私有云盘')}
         </Typography.Paragraph>
       </Card>
     </div>

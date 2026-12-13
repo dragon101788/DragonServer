@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Dropdown, Input, Spin } from 'antd'
 import type { InputRef, MenuProps } from 'antd'
+import { useTranslation } from 'react-i18next'
 import {
   ArrowLeft,
   CheckSquare,
@@ -71,6 +72,7 @@ export function PathBar({
   onToggleTree,
   statusText,
 }: PathBarProps) {
+  const { t } = useTranslation()
   const inputRef = useRef<InputRef>(null)
   const crumbsRef = useRef<HTMLElement>(null)
 
@@ -90,10 +92,10 @@ export function PathBar({
 
   // 根入口按来源显示：本机存储 / 云盘，切换来源时 header 能一眼看出当前在哪。
   const deviceSource = isDevicePath(currentPath)
-  const rootLabel = deviceSource ? '本机存储' : '云盘'
+  const rootLabel = deviceSource ? t('本机存储') : t('云盘')
   // 安卓端图标兼作来源切换：点本机图标去云盘，点云盘图标去本机存储。
   const rootTitle = onToggleSource
-    ? `切换到${deviceSource ? '云盘' : '本机存储'}`
+    ? (deviceSource ? t('切换到云盘') : t('切换到本机存储'))
     : rootLabel
   const rootIcon = deviceSource ? (
     <Smartphone size={isMobile ? 16 : 15} />
@@ -108,14 +110,17 @@ export function PathBar({
       const volume = segments[1]
       if (volume) {
         const volumePath = `${SDCARD_ROOT}/${volume}`
-        crumbs.push({ name: `SD 卡 · ${deviceVolumeLabel(volume)}`, path: volumePath })
+        crumbs.push({
+          name: t('SD 卡 · {{name}}', { name: deviceVolumeLabel(volume) }),
+          path: volumePath,
+        })
         let accumulated = volumePath
         for (const segment of segments.slice(2)) {
           accumulated += `/${segment}`
           crumbs.push({ name: segment, path: accumulated })
         }
       } else {
-        crumbs.push({ name: 'SD 卡', path: SDCARD_ROOT })
+        crumbs.push({ name: t('SD 卡'), path: SDCARD_ROOT })
       }
     } else {
       let accumulated = DEVICE_ROOT
@@ -143,7 +148,7 @@ export function PathBar({
       className="dragon-pathbar-input"
       value={searchInput}
       allowClear
-      placeholder="在当前目录搜索…"
+      placeholder={t('在当前目录搜索…')}
       prefix={<Search size={14} />}
       suffix={searchLoading ? <Spin size="small" /> : undefined}
       onChange={(event) => {
@@ -168,7 +173,7 @@ export function PathBar({
         <button
           type="button"
           className="dragon-icon-btn"
-          aria-label="关闭搜索"
+          aria-label={t('关闭搜索')}
           onClick={closeSearch}
         >
           <ArrowLeft size={19} />
@@ -183,14 +188,14 @@ export function PathBar({
       <button
         type="button"
         className="dragon-icon-btn"
-        aria-label="返回上级目录"
+        aria-label={t('返回上级目录')}
         disabled={!canGoBack}
         onClick={onBack}
       >
         <ArrowLeft size={isMobile ? 19 : 17} />
       </button>
 
-      <nav className="dragon-crumbs" aria-label="当前路径" ref={crumbsRef}>
+      <nav className="dragon-crumbs" aria-label={t('当前路径')} ref={crumbsRef}>
         <button
           type="button"
           className={`dragon-crumb dragon-crumb-home${currentPath === homePath ? ' current' : ''}`}
@@ -235,7 +240,7 @@ export function PathBar({
         <button
           type="button"
           className="dragon-icon-btn"
-          aria-label="目录树"
+          aria-label={t('目录树')}
           onClick={onToggleTree}
         >
           <PanelLeft size={17} />
@@ -246,7 +251,7 @@ export function PathBar({
         <button
           type="button"
           className={`dragon-icon-btn${searchActive ? ' active' : ''}`}
-          aria-label="搜索"
+          aria-label={t('搜索')}
           onClick={() => onSearchOpenChange(true)}
         >
           <Search size={18} />
@@ -257,7 +262,7 @@ export function PathBar({
         <button
           type="button"
           className={`dragon-icon-btn${searchActive ? ' active' : ''}`}
-          aria-label="搜索"
+          aria-label={t('搜索')}
           onClick={() => onSearchOpenChange(true)}
         >
           <Search size={17} />
@@ -265,15 +270,15 @@ export function PathBar({
       )}
 
       {!isMobile && (
-        <div className="dragon-view-switch" role="group" aria-label="切换视图">
+        <div className="dragon-view-switch" role="group" aria-label={t('切换视图')}>
           {VIEW_ORDER.map((mode) => (
             <button
               key={mode}
               type="button"
               className={mode === viewMode ? 'active' : ''}
-              aria-label={VIEW_META[mode].label}
+              aria-label={t(VIEW_META[mode].label)}
               aria-pressed={mode === viewMode}
-              title={VIEW_META[mode].label}
+              title={t(VIEW_META[mode].label)}
               onClick={() => onViewMode(mode)}
             >
               {VIEW_META[mode].icon}
@@ -286,9 +291,9 @@ export function PathBar({
         <button
           type="button"
           className={`dragon-icon-btn${selectMode ? ' active' : ''}`}
-          aria-label={selectMode ? '退出多选' : '多选'}
+          aria-label={selectMode ? t('退出多选') : t('多选')}
           aria-pressed={selectMode}
-          title={selectMode ? '退出多选' : '多选'}
+          title={selectMode ? t('退出多选') : t('多选')}
           onClick={onToggleSelectMode}
         >
           <CheckSquare size={17} />
@@ -296,12 +301,12 @@ export function PathBar({
       )}
 
       {isMobile && onMoreClick ? (
-        <button type="button" className="dragon-icon-btn" aria-label="更多" onClick={onMoreClick}>
+        <button type="button" className="dragon-icon-btn" aria-label={t('更多')} onClick={onMoreClick}>
           <MoreHorizontal size={18} />
         </button>
       ) : (
         <Dropdown menu={moreMenu} trigger={['click']} placement="bottomRight">
-          <button type="button" className="dragon-icon-btn" aria-label="更多">
+          <button type="button" className="dragon-icon-btn" aria-label={t('更多')}>
             <MoreHorizontal size={18} />
           </button>
         </Dropdown>

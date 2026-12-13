@@ -121,6 +121,8 @@ class AgentSession:
             isolated = {"env": env, "plugins": [], "skills": []}
 
         self.work_cwd = cwd
+        # 会话没有显式值时，跟随用户在设置页里配置的默认值。
+        defaults = self.config.user_agent_settings(self.username)
         append = render_agent_system_prompt(
             self.config,
             service_names,
@@ -128,9 +130,8 @@ class AgentSession:
             virtual_labels=virtual_labels,
             context_path=context_path,
             prompt_text=self.config.user_agent_prompt(self.username),
+            language=defaults["language"],
         )
-        # 会话没有显式值时，跟随用户在设置页里配置的默认模型/推理。
-        defaults = self.config.user_agent_settings(self.username)
         model = self.model_override or defaults["model"] or self.config.model
         effort = self.effort or defaults["effort"] or self.config.effort or None
         options = ClaudeAgentOptions(

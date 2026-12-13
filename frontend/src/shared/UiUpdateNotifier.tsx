@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { App as AntdApp, Button } from 'antd'
 import { isAndroidDevice } from '../api/device'
 
@@ -7,6 +8,7 @@ import { isAndroidDevice } from '../api/device'
  * 启动后静默检查一次；发现更新时提示用户重启界面，不打断当前操作。
  */
 export default function UiUpdateNotifier() {
+  const { t } = useTranslation()
   const { notification, message } = AntdApp.useApp()
 
   useEffect(() => {
@@ -14,19 +16,19 @@ export default function UiUpdateNotifier() {
       if (status === 'updated') {
         notification.info({
           key: 'dragon-ui-update',
-          message: '界面已更新',
-          description: '重启后使用新界面，当前操作不受影响。',
+          message: t('界面已更新'),
+          description: t('重启后使用新界面，当前操作不受影响。'),
           duration: 0,
           btn: (
             <Button size="small" type="primary" onClick={() => window.location.reload()}>
-              立即更新
+              {t('立即更新')}
             </Button>
           ),
         })
       } else if (manual && status === 'latest') {
-        message.success('界面已是最新')
+        message.success(t('界面已是最新'))
       } else if (manual && status === 'error') {
-        message.warning('检查更新失败，请确认服务器可访问')
+        message.warning(t('检查更新失败，请确认服务器可访问'))
       }
     }
     window.__dragonUiUpdateResult = handler
@@ -57,7 +59,7 @@ export default function UiUpdateNotifier() {
         delete window.__dragonUiUpdateResult
       }
     }
-  }, [message, notification])
+  }, [message, notification, t])
 
   return null
 }

@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Button, Empty, Input } from 'antd'
 import { MessageSquarePlus, Search, Trash2, Pencil } from 'lucide-react'
 import type { Conversation, ConversationActivity } from './types'
 
-function formatTime(ts?: number): string {
+function formatTime(ts: number | undefined, locale: string): string {
   if (!ts) return ''
   const date = new Date(ts)
   const now = new Date()
@@ -12,9 +13,9 @@ function formatTime(ts?: number): string {
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate()
   if (sameDay) {
-    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    return date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
   }
-  return date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
+  return date.toLocaleDateString(locale, { month: '2-digit', day: '2-digit' })
 }
 
 export default function ConversationList({
@@ -34,6 +35,8 @@ export default function ConversationList({
   onRename: (conversation: Conversation) => void
   onDelete: (conversation: Conversation) => void
 }) {
+  const { t, i18n } = useTranslation()
+  const locale = i18n.language === 'en' ? 'en-US' : 'zh-CN'
   const [search, setSearch] = useState('')
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase()
@@ -52,18 +55,18 @@ export default function ConversationList({
           allowClear
           size="small"
           prefix={<Search size={14} />}
-          placeholder="搜索对话"
+          placeholder={t('搜索对话')}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
         <Button type="primary" icon={<MessageSquarePlus size={16} />} onClick={onCreate}>
-          新对话
+          {t('新对话')}
         </Button>
       </div>
 
       <div className="dragon-chat-conv-list">
         {filtered.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无对话" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('暂无对话')} />
         ) : (
           filtered.map((conversation) => {
             const state = activity[conversation.id]
@@ -83,7 +86,7 @@ export default function ConversationList({
               <div className="dragon-chat-conv-main">
                 <div className="dragon-chat-conv-title">
                   <span className="dragon-chat-conv-title-text">
-                    {conversation.title || '新对话'}
+                    {conversation.title || t('新对话')}
                   </span>
                   {running && (
                     <span
@@ -91,13 +94,13 @@ export default function ConversationList({
                         state?.waiting ? ' waiting' : ''
                       }`}
                       role="status"
-                      aria-label={state?.waiting ? '等待确认' : '正在执行'}
-                      title={state?.waiting ? '等待确认' : '正在执行'}
+                      aria-label={state?.waiting ? t('等待确认') : t('正在执行')}
+                      title={state?.waiting ? t('等待确认') : t('正在执行')}
                     />
                   )}
                 </div>
                 <div className="dragon-chat-conv-meta">
-                  {formatTime(conversation.updated_at)}
+                  {formatTime(conversation.updated_at, locale)}
                   {conversation.total_cost_usd ? ` · $${Number(conversation.total_cost_usd).toFixed(3)}` : ''}
                 </div>
               </div>
@@ -105,8 +108,8 @@ export default function ConversationList({
                 <button
                   type="button"
                   className="dragon-chat-conv-action"
-                  aria-label="重命名"
-                  title="重命名"
+                  aria-label={t('重命名')}
+                  title={t('重命名')}
                   onClick={(event) => {
                     event.stopPropagation()
                     onRename(conversation)
@@ -117,8 +120,8 @@ export default function ConversationList({
                 <button
                   type="button"
                   className="dragon-chat-conv-action danger"
-                  aria-label={running ? '运行中的对话不能删除' : '删除'}
-                  title={running ? '对话正在运行，结束后才能删除' : '删除'}
+                  aria-label={running ? t('运行中的对话不能删除') : t('删除')}
+                  title={running ? t('对话正在运行，结束后才能删除') : t('删除')}
                   disabled={running}
                   onClick={(event) => {
                     event.stopPropagation()

@@ -11,6 +11,7 @@ import {
   Input,
   InputNumber,
   Progress,
+  Select,
   Space,
   Spin,
   Tabs,
@@ -18,12 +19,15 @@ import {
   Typography,
   Upload,
 } from 'antd'
-import { Globe, KeyRound, Save, Shield } from 'lucide-react'
+import { Globe, KeyRound, Languages, Save, Shield } from 'lucide-react'
 import { fetchProfile } from '../../api/account'
+import { saveAgentPreferences } from '../../chat/api'
 import { ensureApiBase } from '../../api/http'
 import { getStoredToken } from '../../api/token'
 import { getQuota } from '../../api/webdav'
+import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../../stores/auth'
+import { useUiStore } from '../../stores/ui'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { formatBytes } from '../../utils/format'
 import SiteSettingsPanel from './SiteSettingsPanel'
@@ -65,6 +69,7 @@ export default function PersonalSettingsDrawer({
   currentPath?: string
   sitePrefill?: string | null
 }) {
+  const { t } = useTranslation()
   const isMobile = useIsMobile()
   const username = useAuthStore((state) => state.username)
   const queryClient = useQueryClient()
@@ -96,13 +101,13 @@ export default function PersonalSettingsDrawer({
 
   return (
     <Drawer
-      title="个人设置"
+      title={t('个人设置')}
       open={open}
       onClose={onClose}
       width={isMobile ? '100%' : 560}
     >
       {!username ? (
-        <Alert type="warning" showIcon message="请先登录" />
+        <Alert type="warning" showIcon message={t('请先登录')} />
       ) : profileQuery.isLoading ? (
         <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
           <Spin />
@@ -114,7 +119,7 @@ export default function PersonalSettingsDrawer({
           items={[
             {
               key: 'profile',
-              label: '个人资料',
+              label: t('个人资料'),
               children: (
                 <ProfilePanel
                   username={username}
@@ -127,10 +132,10 @@ export default function PersonalSettingsDrawer({
             },
             {
               key: 'storage',
-              label: '存储与目录',
+              label: t('存储与目录'),
               children: (
                 <div>
-                  <Typography.Title level={5}>存储配额</Typography.Title>
+                  <Typography.Title level={5}>{t('存储配额')}</Typography.Title>
                   {quota ? (
                     <>
                       <Progress percent={percent} showInfo={false} />
@@ -139,30 +144,30 @@ export default function PersonalSettingsDrawer({
                       </Typography.Text>
                     </>
                   ) : (
-                    <Typography.Text type="secondary">暂时无法读取配额</Typography.Text>
+                    <Typography.Text type="secondary">{t('暂时无法读取配额')}</Typography.Text>
                   )}
 
                   <Divider />
-                  <Typography.Title level={5}>我的 WebDAV 目录</Typography.Title>
+                  <Typography.Title level={5}>{t('我的 WebDAV 目录')}</Typography.Title>
                   {webdavQuery.isLoading ? (
                     <Spin />
                   ) : !webdav ? (
                     <Alert
                       type="info"
                       showIcon
-                      message="管理员还没有为你配置 WebDAV 目录。"
+                      message={t('管理员还没有为你配置 WebDAV 目录。')}
                     />
                   ) : (
                     <Space direction="vertical" size={12} style={{ width: '100%' }}>
                       <div>
-                        <Typography.Text type="secondary">主目录权限：</Typography.Text>
-                        {webdav.readonly ? <Tag color="orange">只读</Tag> : <Tag color="green">可读写</Tag>}
+                        <Typography.Text type="secondary">{t('主目录权限：')}</Typography.Text>
+                        {webdav.readonly ? <Tag color="orange">{t('只读')}</Tag> : <Tag color="green">{t('可读写')}</Tag>}
                         <Typography.Text type="secondary" style={{ marginLeft: 12 }}>
-                          配额：{webdav.disk_quota}
+                          {t('配额：')}{webdav.disk_quota}
                         </Typography.Text>
                       </div>
                       {Object.keys(webdav.virtual_paths).length === 0 ? (
-                        <Typography.Text type="secondary">没有虚拟目录。</Typography.Text>
+                        <Typography.Text type="secondary">{t('没有虚拟目录。')}</Typography.Text>
                       ) : (
                         Object.entries(webdav.virtual_paths).map(([name, item]) => (
                           <div
@@ -172,13 +177,13 @@ export default function PersonalSettingsDrawer({
                           >
                             <Typography.Text strong>{name}</Typography.Text>
                             <Space size={4} wrap style={{ marginLeft: 8 }}>
-                              {item.readonly && <Tag color="orange">只读</Tag>}
+                              {item.readonly && <Tag color="orange">{t('只读')}</Tag>}
                               {item.limits.length === 0 ? (
-                                <Tag>无操作权限</Tag>
+                                <Tag>{t('无操作权限')}</Tag>
                               ) : (
                                 item.limits.map((limit) => (
                                   <Tag key={limit} color="blue">
-                                    {LIMIT_LABELS[limit] || limit}
+                                    {t(LIMIT_LABELS[limit] || limit)}
                                   </Tag>
                                 ))
                               )}
@@ -189,7 +194,7 @@ export default function PersonalSettingsDrawer({
                       <Alert
                         type="info"
                         showIcon
-                        message="目录映射和权限由 SuperAdmin 配置；需要调整请联系管理员。"
+                        message={t('目录映射和权限由 SuperAdmin 配置；需要调整请联系管理员。')}
                       />
                     </Space>
                   )}
@@ -198,11 +203,21 @@ export default function PersonalSettingsDrawer({
               ),
             },
             {
+              key: 'interface',
+              label: (
+                <span>
+                  <Languages size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
+                  {t('语言')}
+                </span>
+              ),
+              children: <InterfacePanel />,
+            },
+            {
               key: 'site',
               label: (
                 <span>
                   <Globe size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
-                  网站
+                  {t('网站')}
                 </span>
               ),
               children: (
@@ -215,7 +230,7 @@ export default function PersonalSettingsDrawer({
             },
             {
               key: 'security',
-              label: '安全',
+              label: t('安全'),
               children: <SecurityPanel username={username} />,
             },
           ]}
@@ -234,6 +249,7 @@ function ProfilePanel({
   profile: Record<string, unknown>
   onSaved: () => void
 }) {
+  const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const [form] = Form.useForm()
   const [saving, setSaving] = useState(false)
@@ -254,7 +270,7 @@ function ProfilePanel({
         nickname: values.nickname,
         description: values.description || '',
       })
-      message.success('资料已保存')
+      message.success(t('资料已保存'))
       onSaved()
     } catch (error) {
       if (error instanceof Error) message.error(error.message)
@@ -267,10 +283,10 @@ function ProfilePanel({
     try {
       await uploadAvatar(username, file)
       setAvatarVersion((value) => value + 1)
-      message.success('头像已更新')
+      message.success(t('头像已更新'))
       onSaved()
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '头像上传失败')
+      message.error(error instanceof Error ? error.message : t('头像上传失败'))
     }
   }
 
@@ -292,22 +308,22 @@ function ProfilePanel({
             return false
           }}
         >
-          <Button>更换头像</Button>
+          <Button>{t('更换头像')}</Button>
         </Upload>
       </div>
       <Form form={form} layout="vertical" requiredMark={false}>
         <Form.Item
           name="nickname"
-          label="昵称"
-          rules={[{ required: true, message: '请输入昵称' }]}
+          label={t('昵称')}
+          rules={[{ required: true, message: t('请输入昵称') }]}
         >
           <Input />
         </Form.Item>
-        <Form.Item name="description" label="描述">
-          <Input.TextArea rows={3} placeholder="可选" />
+        <Form.Item name="description" label={t('描述')}>
+          <Input.TextArea rows={3} placeholder={t('可选')} />
         </Form.Item>
         <Button type="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>
-          保存资料
+          {t('保存资料')}
         </Button>
       </Form>
     </div>
@@ -315,6 +331,7 @@ function ProfilePanel({
 }
 
 function SecurityPanel({ username }: { username: string }) {
+  const { t } = useTranslation()
   const { message, modal } = AntdApp.useApp()
   const [form] = Form.useForm()
   const [saving, setSaving] = useState(false)
@@ -327,7 +344,7 @@ function SecurityPanel({ username }: { username: string }) {
       setSaving(true)
       await changeMyPassword(values.current, values.next)
       form.resetFields()
-      message.success('密码已修改')
+      message.success(t('密码已修改'))
     } catch (error) {
       if (error instanceof Error) message.error(error.message)
     } finally {
@@ -340,12 +357,12 @@ function SecurityPanel({ username }: { username: string }) {
       setTokenBusy(true)
       const result = await getUserToken(username, tokenDays)
       modal.success({
-        title: `已生成 ${tokenDays} 天令牌`,
+        title: t('已生成 {{days}} 天令牌', { days: tokenDays }),
         width: 620,
         content: (
           <div style={{ marginTop: 12 }}>
             <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-              复制后请妥善保存；之后无法再次查看完整令牌。
+              {t('复制后请妥善保存；之后无法再次查看完整令牌。')}
             </Typography.Paragraph>
             <Typography.Paragraph copyable={{ text: result.access_token }} code style={{ wordBreak: 'break-all' }}>
               {result.access_token}
@@ -354,7 +371,7 @@ function SecurityPanel({ username }: { username: string }) {
         ),
       })
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '生成失败')
+      message.error(error instanceof Error ? error.message : t('生成失败'))
     } finally {
       setTokenBusy(false)
     }
@@ -362,32 +379,32 @@ function SecurityPanel({ username }: { username: string }) {
 
   return (
     <div>
-      <Typography.Title level={5}>修改密码</Typography.Title>
+      <Typography.Title level={5}>{t('修改密码')}</Typography.Title>
       <Form form={form} layout="vertical" requiredMark={false} style={{ maxWidth: 380 }}>
         <Form.Item
           name="current"
-          label="当前密码"
-          rules={[{ required: true, message: '请输入当前密码' }]}
+          label={t('当前密码')}
+          rules={[{ required: true, message: t('请输入当前密码') }]}
         >
           <Input.Password prefix={<KeyRound size={14} />} autoComplete="current-password" />
         </Form.Item>
         <Form.Item
           name="next"
-          label="新密码"
-          rules={[{ required: true, message: '请输入新密码' }]}
+          label={t('新密码')}
+          rules={[{ required: true, message: t('请输入新密码') }]}
         >
           <Input.Password autoComplete="new-password" />
         </Form.Item>
         <Form.Item
           name="confirm"
-          label="确认新密码"
+          label={t('确认新密码')}
           dependencies={['next']}
           rules={[
-            { required: true, message: '请再次输入新密码' },
+            { required: true, message: t('请再次输入新密码') },
             ({ getFieldValue }) => ({
               validator(_, value) {
                 if (!value || getFieldValue('next') === value) return Promise.resolve()
-                return Promise.reject(new Error('两次输入的密码不一致'))
+                return Promise.reject(new Error(t('两次输入的密码不一致')))
               },
             }),
           ]}
@@ -395,15 +412,15 @@ function SecurityPanel({ username }: { username: string }) {
           <Input.Password autoComplete="new-password" />
         </Form.Item>
         <Button type="primary" loading={saving} onClick={() => void changePassword()}>
-          修改密码
+          {t('修改密码')}
         </Button>
       </Form>
 
       <Divider />
 
-      <Typography.Title level={5}>生成访问令牌</Typography.Title>
+      <Typography.Title level={5}>{t('生成访问令牌')}</Typography.Title>
       <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-        令牌等同于长期登录凭证，请只放在可信客户端中。
+        {t('令牌等同于长期登录凭证，请只放在可信客户端中。')}
       </Typography.Paragraph>
       <Space>
         <InputNumber
@@ -411,11 +428,42 @@ function SecurityPanel({ username }: { username: string }) {
           max={3650}
           value={tokenDays}
           onChange={(value) => setTokenDays(Number(value) || 30)}
-          addonAfter="天"
+          addonAfter={t('天')}
         />
         <Button icon={<Shield size={15} />} loading={tokenBusy} onClick={() => void generateToken()}>
-          生成令牌
+          {t('生成令牌')}
         </Button>
+      </Space>
+    </div>
+  )
+}
+
+/** 界面语言：保存在当前设备（localStorage），未设置时按浏览器语言选择。 */
+function InterfacePanel() {
+  const { t } = useTranslation()
+  const language = useUiStore((state) => state.language)
+  const setLanguage = useUiStore((state) => state.setLanguage)
+  const changeLanguage = (value: 'zh' | 'en') => {
+    setLanguage(value)
+    // 同步到账号，供系统提示词里的“回复用{{language}}”使用。
+    void saveAgentPreferences({ language: value }).catch(() => {})
+  }
+  return (
+    <div>
+      <Typography.Title level={5}>{t('语言')}</Typography.Title>
+      <Space direction="vertical" size={10} style={{ width: '100%', maxWidth: 320 }}>
+        <Select
+          value={language}
+          onChange={changeLanguage}
+          options={[
+            { value: 'zh', label: t('中文') },
+            { value: 'en', label: t('English') },
+          ]}
+          style={{ width: '100%' }}
+        />
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {t('选择界面语言，设置会保存在当前设备。')}
+        </Typography.Text>
       </Space>
     </div>
   )

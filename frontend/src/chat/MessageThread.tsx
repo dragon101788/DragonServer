@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Bot, FileDown, Sparkles, Undo2, UserRound } from 'lucide-react'
 import { Button, Spin } from 'antd'
 import { agentFileUrl } from './api'
@@ -57,6 +58,7 @@ const MessageItem = memo(function MessageItem({
   onRewind?: (message: Message) => void
   onInstallApk?: (path: string, name: string) => void
 }) {
+  const { t } = useTranslation()
   const content = message.content || {}
   if (message.role === 'user') {
     return (
@@ -65,8 +67,8 @@ const MessageItem = memo(function MessageItem({
           <button
             type="button"
             className="dragon-msg-rewind"
-            title="回退到这一轮之前"
-            aria-label="回退到这一轮之前"
+            title={t('回退到这一轮之前')}
+            aria-label={t('回退到这一轮之前')}
             disabled={busy}
             onClick={(event) => {
               event.stopPropagation()
@@ -126,7 +128,7 @@ const MessageItem = memo(function MessageItem({
       </span>
       {message.kind === 'thinking' ? (
         <details className="dragon-thinking">
-          <summary>思考过程</summary>
+          <summary>{t('思考过程')}</summary>
           <Markdown text={content.text || ''} onInstallApk={onInstallApk} />
         </details>
       ) : (
@@ -183,6 +185,7 @@ export default function MessageThread({
   /** 会话切换时先在绘制前把视口定位到底部。 */
   conversationId?: string | null
 }) {
+  const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
   const streamEntries = Object.entries(streaming)
@@ -301,7 +304,7 @@ export default function MessageThread({
   return (
     <div className="dragon-chat-messages" ref={containerRef} onScroll={handleScroll}>
       {loading ? (
-        <div className="dragon-chat-loading" role="status" aria-label="正在加载对话">
+        <div className="dragon-chat-loading" role="status" aria-label={t('正在加载对话')}>
           <Spin />
         </div>
       ) : empty ? (
@@ -309,14 +312,14 @@ export default function MessageThread({
           <div className="dragon-chat-empty-mark">
             <Sparkles size={28} />
           </div>
-          <h2>开始和 AI 对话</h2>
-          <p>可以帮你整理文件、查找内容、管理托管服务，或部署轻量项目。</p>
+          <h2>{t('开始和 AI 对话')}</h2>
+          <p>{t('可以帮你整理文件、查找内容、管理托管服务，或部署轻量项目。')}</p>
           <div className="dragon-chat-suggestions">
             {[
-              '帮我看看当前目录，整理一下文件结构',
-              '列出当前托管的服务，并告诉我哪些没在运行',
-              '找一个我最近上传的文档，总结它的内容',
-              '把这个目录里的图片按日期分类',
+              t('帮我看看当前目录，整理一下文件结构'),
+              t('列出当前托管的服务，并告诉我哪些没在运行'),
+              t('找一个我最近上传的文档，总结它的内容'),
+              t('把这个目录里的图片按日期分类'),
             ].map((text) => (
               <Button key={text} onClick={() => onSuggestion(text)}>
                 {text}
@@ -328,7 +331,7 @@ export default function MessageThread({
         <div className="dragon-chat-thread">
           {busy && currentRequestText && (
             <div className="dragon-chat-current-request" role="note">
-              <span>本轮要求</span>
+              <span>{t('本轮要求')}</span>
               <p title={currentRequestText}>{currentRequestText}</p>
             </div>
           )}
@@ -358,7 +361,7 @@ export default function MessageThread({
                 </span>
                 {block.kind === 'thinking' ? (
                   <details className="dragon-thinking" open={!foldThinking}>
-                    <summary>思考过程</summary>
+                    <summary>{t('思考过程')}</summary>
                     <Markdown text={block.text} onInstallApk={onInstallApk} />
                   </details>
                 ) : (
@@ -372,7 +375,7 @@ export default function MessageThread({
           })}
 
           {usage && (formatDuration(usage.duration_ms) || formatCost(usage.cost_usd)) && (
-            <div className="dragon-turn-usage">
+            <div className="dragon-turn-usage" title={t('本轮消耗 tokens')}>
               {[
                 formatDuration(usage.duration_ms),
                 formatCost(usage.cost_usd),

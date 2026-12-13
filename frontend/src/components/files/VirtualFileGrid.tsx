@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useTranslation } from 'react-i18next'
 import { Checkbox } from 'antd'
 import type { Entry } from '../../api/types'
 import { FileThumb } from '../common/FileThumb'
@@ -50,6 +51,7 @@ function Card({
   onContextMenu,
   actions,
 }: CardProps) {
+  const { t } = useTranslation()
   const activate = () => {
     if (selectMode) onToggleSelect(entry)
     else onOpen(entry)
@@ -87,14 +89,14 @@ function Card({
         {selectMode && (
           <span className="dragon-card-check" onClick={(event) => event.stopPropagation()}>
             <Checkbox
-              aria-label={`选择 ${entry.name}`}
+              aria-label={t('选择 {{name}}', { name: entry.name })}
               checked={selected}
               onChange={() => onToggleSelect(entry)}
             />
           </span>
         )}
         <div className="dragon-card-meta">
-          <span>{entry.type === 'directory' ? '文件夹' : typeLabel(entry)}</span>
+          <span>{entry.type === 'directory' ? t('文件夹') : typeLabel(entry)}</span>
           <span>{entry.type === 'directory' ? '' : formatBytes(entry.size)}</span>
         </div>
         {actions}

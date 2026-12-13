@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
 import { isDevicePath } from '../../api/device'
@@ -71,6 +72,7 @@ function TreeNode({
   onToggle,
   onNavigate,
 }: TreeNodeProps) {
+  const { t } = useTranslation()
   const isOpen = expanded.has(entry.path)
   const active = currentPath === entry.path
   const { data, isLoading, isError } = useQuery({
@@ -101,7 +103,7 @@ function TreeNode({
         <button
           type="button"
           className={`dragon-tree-chevron${isOpen ? ' open' : ''}`}
-          aria-label={isOpen ? '折叠' : '展开'}
+          aria-label={isOpen ? t('折叠') : t('展开')}
           onClick={(event) => {
             event.stopPropagation()
             onToggle(entry.path)
@@ -115,16 +117,16 @@ function TreeNode({
           <Folder size={15} className="dragon-tree-icon" />
         )}
         <span className="dragon-tree-label" title={entry.path}>
-          {entry.name}
+          {entry.path === '/' ? t('我的文件') : entry.name}
         </span>
       </div>
 
       {isOpen && (
         <div className="dragon-tree-children">
-          {isLoading && <div className="dragon-tree-hint" style={{ paddingLeft: 27 + depth * 14 }}>加载中…</div>}
-          {isError && <div className="dragon-tree-hint" style={{ paddingLeft: 27 + depth * 14 }}>读取失败</div>}
+          {isLoading && <div className="dragon-tree-hint" style={{ paddingLeft: 27 + depth * 14 }}>{t('加载中…')}</div>}
+          {isError && <div className="dragon-tree-hint" style={{ paddingLeft: 27 + depth * 14 }}>{t('读取失败')}</div>}
           {!isLoading && !isError && children.length === 0 && (
-            <div className="dragon-tree-hint" style={{ paddingLeft: 27 + depth * 14 }}>空</div>
+            <div className="dragon-tree-hint" style={{ paddingLeft: 27 + depth * 14 }}>{t('空')}</div>
           )}
           {children.map((child) => (
             <TreeNode
@@ -144,6 +146,7 @@ function TreeNode({
 }
 
 export function DirectoryTree({ currentPath, onNavigate }: DirectoryTreeProps) {
+  const { t } = useTranslation()
   const username = useAuthStore((state) => state.username)
   const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded(username))
 
@@ -181,7 +184,7 @@ export function DirectoryTree({ currentPath, onNavigate }: DirectoryTreeProps) {
   }
 
   return (
-    <div className="dragon-tree-scroll" role="tree" aria-label="目录树">
+    <div className="dragon-tree-scroll" role="tree" aria-label={t('目录树')}>
       <TreeNode
         entry={ROOT}
         depth={0}

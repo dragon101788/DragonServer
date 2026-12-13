@@ -42,15 +42,18 @@ def render_agent_system_prompt(
     virtual_labels=None,
     context_path=None,
     prompt_text=None,
+    language=None,
 ):
     """把模板/用户文件里的变量替换成运行环境。"""
     template = prompt_text if (prompt_text or "").strip() else load_prompt_template(is_admin)
+    reply_language = "English" if str(language or "").lower() == "en" else "中文"
     variables = {
         "{{project_root}}": config.project_root,
         "{{workspace_root}}": config.workspace_root,
         "{{services}}": "、".join(service_names or []) or "（暂无）",
         "{{virtual_labels}}": "、".join(virtual_labels or []) or "（无）",
         "{{context_block}}": _context_block(context_path, is_admin),
+        "{{language}}": reply_language,
     }
     text = template
     for key, value in variables.items():

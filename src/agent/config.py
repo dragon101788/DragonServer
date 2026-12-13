@@ -96,11 +96,14 @@ class AgentConfig:
         permission = str(data.get("permission_mode") or "").strip().lower()
         model = str(data.get("model") or "").strip()
         effort = str(data.get("effort") or "").strip().lower()
+        language = str(data.get("language") or "").strip().lower()
         return {
             "permission_mode":
                 permission if permission in ("standard", "auto", "bypass") else "standard",
             "model": model or None,
             "effort": effort if effort in EFFORT_LEVELS else None,
+            # AI 回复语言：zh = 中文，en = English。
+            "language": language if language in ("zh", "en") else "zh",
         }
 
     def save_user_agent_settings(self, username, fields):
@@ -133,6 +136,12 @@ class AgentConfig:
                 data["effort"] = value
             else:
                 raise ValueError("非法推理深度")
+
+        if "language" in fields:
+            value = str(fields.get("language") or "").strip().lower()
+            if value not in ("zh", "en"):
+                raise ValueError("非法语言")
+            data["language"] = value
 
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"

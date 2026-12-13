@@ -5,6 +5,7 @@ import {
   type TouchEvent,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useTranslation } from 'react-i18next'
 import { Checkbox } from 'antd'
 import { ChevronRight } from 'lucide-react'
 import type { Entry } from '../../api/types'
@@ -41,6 +42,7 @@ export function MobileFileList({
   onLongPress,
   onContextMenu,
 }: MobileFileListProps) {
+  const { t } = useTranslation()
   const parentRef = useRef<HTMLDivElement>(null)
   const selected = new Set(selectedKeys.map(String))
   const longPress = useRef<{
@@ -132,7 +134,7 @@ export function MobileFileList({
               {selectMode && (
                 <span className="dragon-m-check" onClick={(event) => event.stopPropagation()}>
                   <Checkbox
-                    aria-label={`选择 ${entry.name}`}
+                    aria-label={t('选择 {{name}}', { name: entry.name })}
                     checked={isSelected}
                     onChange={(event) => {
                       if (event.target.checked) {
@@ -160,7 +162,7 @@ export function MobileFileList({
                 <span className="dragon-m-name">{entry.name}</span>
                 <span className="dragon-m-meta">
                   {entry.type === 'directory'
-                    ? '文件夹'
+                    ? t('文件夹')
                     : `${formatBytes(entry.size)} · ${shortDate(entry.modified)}`}
                 </span>
               </span>

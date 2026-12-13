@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { Breadcrumb, Button, Empty, Modal, Skeleton, Typography } from 'antd'
 import { ArrowLeft, Folder } from 'lucide-react'
@@ -24,6 +25,7 @@ export function DestinationModal({
   rootPath,
   rootLabel,
 }: DestinationModalProps) {
+  const { t } = useTranslation()
   const root = rootPath ?? '/'
   const [path, setPath] = useState(() => dirname(entry.path))
   const [busy, setBusy] = useState(false)
@@ -51,7 +53,7 @@ export function DestinationModal({
       {
         title: (
           <Typography.Link onClick={() => setPath(root)} style={{ fontSize: 13 }}>
-            {rootLabel ?? (root === '/' ? '我的文件' : '本机存储')}
+            {rootLabel ?? (root === '/' ? t('我的文件') : t('本机存储'))}
           </Typography.Link>
         ),
       },
@@ -73,7 +75,7 @@ export function DestinationModal({
       })
     })
     return items
-  }, [path])
+  }, [path, root, rootLabel, t])
 
   const handleConfirm = async () => {
     if (cannotConfirm) return
@@ -88,9 +90,11 @@ export function DestinationModal({
   return (
     <Modal
       open
-      title={mode === 'move' ? `移动「${entry.name}」` : `复制「${entry.name}」`}
-      okText={mode === 'move' ? '移动到这里' : '复制到这里'}
-      cancelText="取消"
+      title={mode === 'move'
+        ? t('移动「{{name}}」', { name: entry.name })
+        : t('复制「{{name}}」', { name: entry.name })}
+      okText={mode === 'move' ? t('移动到这里') : t('复制到这里')}
+      cancelText={t('取消')}
       confirmLoading={busy}
       okButtonProps={{ disabled: cannotConfirm }}
       onOk={handleConfirm}
@@ -99,7 +103,7 @@ export function DestinationModal({
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <Button
           type="text"
-          aria-label="返回上级目录"
+          aria-label={t('返回上级目录')}
           icon={<ArrowLeft size={16} />}
           disabled={path === root}
           onClick={() => {
@@ -128,18 +132,21 @@ export function DestinationModal({
             </button>
           ))
         ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个目录下没有子文件夹" />
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={t('这个目录下没有子文件夹')}
+          />
         )}
       </div>
 
       {isInsideSelf && (
         <Typography.Text type="danger" style={{ display: 'block', marginTop: 10, fontSize: 12 }}>
-          不能把文件夹移动到它自身或它的子目录中。
+          {t('不能把文件夹移动到它自身或它的子目录中。')}
         </Typography.Text>
       )}
       {isSameTarget && !isInsideSelf && (
         <Typography.Text type="danger" style={{ display: 'block', marginTop: 10, fontSize: 12 }}>
-          目标就是当前位置，请选择其他文件夹。
+          {t('目标就是当前位置，请选择其他文件夹。')}
         </Typography.Text>
       )}
     </Modal>

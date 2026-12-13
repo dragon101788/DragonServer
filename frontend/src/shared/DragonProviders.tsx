@@ -1,19 +1,29 @@
 import { useEffect, type ReactNode } from 'react'
 import { App as AntdApp, ConfigProvider, theme as antdTheme } from 'antd'
+import enUS from 'antd/locale/en_US'
 import zhCN from 'antd/locale/zh_CN'
+import { useTranslation } from 'react-i18next'
+import { applyDocumentLanguage } from '../i18n'
 import { useUiStore } from '../stores/ui'
 
 export default function DragonProviders({ children }: { children: ReactNode }) {
   const mode = useUiStore((state) => state.theme)
+  const language = useUiStore((state) => state.language)
+  const { i18n } = useTranslation()
 
   useEffect(() => {
     document.documentElement.dataset.theme = mode
     document.documentElement.style.colorScheme = mode
   }, [mode])
 
+  useEffect(() => {
+    applyDocumentLanguage(language)
+    if (i18n.language !== language) void i18n.changeLanguage(language)
+  }, [language, i18n])
+
   return (
     <ConfigProvider
-      locale={zhCN}
+      locale={language === 'en' ? enUS : zhCN}
       theme={{
         algorithm: mode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
         token: {

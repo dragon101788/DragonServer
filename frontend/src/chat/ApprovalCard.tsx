@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { AlertTriangle, ShieldAlert } from 'lucide-react'
 import { Button, Tag } from 'antd'
 import PlanCard from './PlanCard'
@@ -25,6 +26,7 @@ export default function ApprovalCard({
     answers?: QuestionAnswers,
   ) => void
 }) {
+  const { t } = useTranslation()
   const [deciding, setDeciding] = useState(false)
   const risk = approval.risk_level || 'medium'
 
@@ -46,7 +48,7 @@ export default function ApprovalCard({
       <div className="dragon-approval-head">
         <ShieldAlert size={18} />
         <div>
-          <strong>需要确认：{approval.tool_name}</strong>
+          <strong>{t('需要确认：')}{approval.tool_name}</strong>
           {approval.summary && <p>{approval.summary}</p>}
         </div>
         <Tag color={risk === 'high' ? 'red' : risk === 'medium' ? 'orange' : 'green'}>
@@ -61,15 +63,15 @@ export default function ApprovalCard({
       )}
       <div className="dragon-approval-actions">
         <Button type="primary" loading={deciding} onClick={() => decide('allow_once')}>
-          允许一次
+          {t('允许一次')}
         </Button>
         {approval.can_always_allow && (
           <Button loading={deciding} onClick={() => decide('allow_always')}>
-            始终允许
+            {t('始终允许')}
           </Button>
         )}
         <Button danger loading={deciding} onClick={() => decide('deny')}>
-          拒绝
+          {t('拒绝')}
         </Button>
       </div>
     </div>

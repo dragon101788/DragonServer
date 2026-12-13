@@ -7,6 +7,7 @@ import {
   type TouchEvent,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useTranslation } from 'react-i18next'
 import { Checkbox } from 'antd'
 import type { Entry } from '../../api/types'
 import { FileThumb } from '../common/FileThumb'
@@ -49,6 +50,7 @@ function Card({
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
 }) {
+  const { t } = useTranslation()
   const timer = useRef<number | null>(null)
   const startPoint = useRef<{ x: number; y: number } | null>(null)
   const touchActive = useRef(false)
@@ -129,7 +131,7 @@ function Card({
         {selectMode && (
           <span className="dragon-m-grid-check" onClick={(event) => event.stopPropagation()}>
             <Checkbox
-              aria-label={`选择 ${entry.name}`}
+              aria-label={t('选择 {{name}}', { name: entry.name })}
               checked={selected}
               onChange={() => onToggleSelect(entry)}
             />

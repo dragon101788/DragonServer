@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { HelpCircle } from 'lucide-react'
 import {
   Button,
@@ -34,6 +35,7 @@ export default function QuestionCard({
   approval: Approval
   onDecide: DecisionHandler
 }) {
+  const { t } = useTranslation()
   const questions = useMemo(() => parseQuestions(approval), [approval])
   const [single, setSingle] = useState<Record<number, string>>({})
   const [multi, setMulti] = useState<Record<number, string[]>>({})
@@ -81,8 +83,8 @@ export default function QuestionCard({
       <div className="dragon-approval-head">
         <HelpCircle size={18} />
         <div>
-          <strong>{approval.summary || 'AI 想请你做选择'}</strong>
-          <p>回答后会继续执行，不会中断当前对话。</p>
+          <strong>{approval.summary || t('AI 想请你做选择')}</strong>
+          <p>{t('回答后会继续执行，不会中断当前对话。')}</p>
         </div>
       </div>
 
@@ -103,7 +105,7 @@ export default function QuestionCard({
             {kind === 'text' && (
               <Input.TextArea
                 value={custom[index] || ''}
-                placeholder={question.placeholder || '输入你的回答'}
+                placeholder={question.placeholder || t('输入你的回答')}
                 autoSize={{ minRows: 2, maxRows: 6 }}
                 onChange={(event) =>
                   setCustom((previous) => ({ ...previous, [index]: event.target.value }))
@@ -176,7 +178,7 @@ export default function QuestionCard({
               <Input
                 className="dragon-question-custom"
                 value={custom[index] || ''}
-                placeholder="或输入自己的答案（可选）"
+                placeholder={t('或输入自己的答案（可选）')}
                 onChange={(event) => {
                   const value = event.target.value
                   setCustom((previous) => ({ ...previous, [index]: value }))
@@ -198,10 +200,10 @@ export default function QuestionCard({
 
       <div className="dragon-approval-actions">
         <Button type="primary" loading={deciding} onClick={submit}>
-          提交
+          {t('提交')}
         </Button>
         <Button loading={deciding} onClick={skip}>
-          跳过
+          {t('跳过')}
         </Button>
       </div>
     </div>

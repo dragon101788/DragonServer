@@ -1,4 +1,6 @@
 import { memo, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import i18n from '../i18n'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -132,7 +134,7 @@ function DiffBlock({ before, after }: { before: string; after: string }) {
       ))}
       {lines.length > shown.length && (
         <div className="dragon-diff-more">
-          … 还有 {lines.length - shown.length} 行未显示
+          {i18n.t('… 还有 {{count}} 行未显示', { count: lines.length - shown.length })}
         </div>
       )}
     </div>
@@ -162,7 +164,7 @@ function CodeBlock({
         </div>
       ))}
       {(lines.length > shown.length || clipped) && (
-        <div className="dragon-diff-more">… 输出已截断</div>
+        <div className="dragon-diff-more">{i18n.t('… 输出已截断')}</div>
       )}
     </pre>
   )
@@ -187,6 +189,7 @@ function TodoMini({ todos }: { todos: TodoItem[] }) {
 }
 
 function ToolCard({ tool }: { tool: ToolCall }) {
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const running = tool.status === 'running'
   const failed = Boolean(tool.error) || tool.status === 'error'
@@ -239,7 +242,10 @@ function ToolCard({ tool }: { tool: ToolCall }) {
       const offset = Number(input.offset) || 0
       const limit = Number(input.limit) || 0
       const range = offset || limit
-        ? ` · 第 ${offset || 1} 行起${limit ? `，${limit} 行` : ''}`
+        ? i18n.t(' · 第 {{start}} 行起{{count}}', {
+          start: offset || 1,
+          count: limit ? i18n.t('，{{count}} 行', { count: limit }) : '',
+        })
         : ''
       return (
         <>
@@ -271,12 +277,12 @@ function ToolCard({ tool }: { tool: ToolCall }) {
     }
     return (
       <>
-        <div className="dragon-tool-label">输入</div>
+        <div className="dragon-tool-label">{i18n.t('输入')}</div>
         <pre>{pretty(tool.input)}</pre>
         {resultText && (
           <>
             <div className="dragon-tool-label">
-              {failed ? <><AlertTriangle size={13} /> 错误</> : '结果'}
+              {failed ? <><AlertTriangle size={13} /> {i18n.t('错误')}</> : i18n.t('结果')}
             </div>
             <pre className={failed ? 'is-error' : ''}>{pretty(resultText, 8000)}</pre>
           </>
@@ -312,7 +318,7 @@ function ToolCard({ tool }: { tool: ToolCall }) {
           </Tag>
         )}
         <span className="dragon-tool-state">
-          {running ? '执行中' : failed ? '失败' : '完成'}
+          {running ? t('执行中') : failed ? t('失败') : t('完成')}
         </span>
       </summary>
       {expanded && <div className="dragon-tool-body">{renderBody()}</div>}

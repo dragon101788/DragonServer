@@ -79,6 +79,8 @@ export interface AgentPreferences {
   model: string | null
   /** 默认推理深度；为空时使用服务端全局配置。 */
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null
+  /** AI 回复语言：与界面语言同步，用于系统提示词里的“回复用{{language}}”。 */
+  language: 'zh' | 'en'
 }
 
 export function getAgentPreferences(): Promise<AgentPreferences> {
@@ -86,7 +88,9 @@ export function getAgentPreferences(): Promise<AgentPreferences> {
 }
 
 export function saveAgentPreferences(
-  patch: Partial<Pick<AgentPreferences, 'permission_mode' | 'model' | 'effort'>>,
+  patch: Partial<
+    Pick<AgentPreferences, 'permission_mode' | 'model' | 'effort' | 'language'>
+  >,
 ): Promise<AgentPreferences> {
   return apiJson<AgentPreferences>('/api/agent/preferences', {
     method: 'POST',

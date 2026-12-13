@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { App as AntdApp, Button, Input, Tooltip } from 'antd'
 import { Paperclip, Send, Square, X } from 'lucide-react'
 import { agentFileUrl } from './api'
@@ -54,6 +55,7 @@ export default function Composer({
   commands?: SlashCommand[]
   onSearchFiles?: (query: string) => Promise<FileMatch[]>
 }) {
+  const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [uploading, setUploading] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -155,7 +157,11 @@ export default function Composer({
                 <Paperclip size={16} />
               )}
               <span title={item.name}>{item.name}</span>
-              <button type="button" onClick={() => onRemoveAttachment(index)} aria-label="移除附件">
+              <button
+                type="button"
+                onClick={() => onRemoveAttachment(index)}
+                aria-label={t('移除附件')}
+              >
                 <X size={13} />
               </button>
             </div>
@@ -185,7 +191,7 @@ export default function Composer({
             </button>
           ))}
           {items.length === 0 && (
-            <div className="dragon-suggestion is-muted">正在搜索文件…</div>
+            <div className="dragon-suggestion is-muted">{t('正在搜索文件…')}</div>
           )}
         </div>
       )}
@@ -199,7 +205,7 @@ export default function Composer({
           accept="image/*,.pdf,.txt,.md,.json,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
           onChange={(event) => void pickFiles(event.target.files)}
         />
-        <Tooltip title="添加附件">
+        <Tooltip title={t('添加附件')}>
           <Button
             type="text"
             icon={<Paperclip size={18} />}
@@ -215,10 +221,10 @@ export default function Composer({
           }}
           placeholder={
             !connected
-              ? '正在连接 AI 服务…'
+              ? t('正在连接 AI 服务…')
               : planMode
-                ? '计划模式：描述目标，AI 会先给出计划，确认后再执行'
-                : '输入消息 · / 命令 · @ 引用文件 · Shift+Enter 换行'
+                ? t('计划模式：描述目标，AI 会先给出计划，确认后再执行')
+                : t('输入消息 · / 命令 · @ 引用文件 · Shift+Enter 换行')
           }
           autoSize={{ minRows: 1, maxRows: 6 }}
           onPaste={(event) => {
@@ -229,7 +235,7 @@ export default function Composer({
             if (!files.length) return
             event.preventDefault()
             message.loading({
-              content: `已粘贴 ${files.length} 张图片，正在上传…`,
+              content: t('已粘贴 {{count}} 张图片，正在上传…', { count: files.length }),
               key: 'chat-paste',
               duration: 0,
             })
@@ -271,11 +277,11 @@ export default function Composer({
           }}
         />
         {busy ? (
-          <Tooltip title="停止本轮">
+          <Tooltip title={t('停止本轮')}>
             <Button danger icon={<Square size={16} />} onClick={onStop} />
           </Tooltip>
         ) : (
-          <Tooltip title="发送">
+          <Tooltip title={t('发送')}>
             <Button
               type="primary"
               icon={<Send size={17} />}

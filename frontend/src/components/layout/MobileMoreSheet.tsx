@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Drawer } from 'antd'
 import type { MenuProps } from 'antd'
 import { ArrowDown, ArrowUp, Check, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type { SortKey } from '../../stores/files'
 
 type MenuItem = NonNullable<NonNullable<MenuProps['items']>[number]>
@@ -48,6 +49,7 @@ export function MobileMoreSheet({
   onToggleSortAsc,
   onAction,
 }: MobileMoreSheetProps) {
+  const { t } = useTranslation()
   const run = (key: string) => {
     if (!key) return
     onClose()
@@ -106,7 +108,7 @@ export function MobileMoreSheet({
     )
     return (
       <div className="dragon-more-sort" key="sort">
-        <div className="dragon-more-title">{'label' in item ? item.label : '排序'}</div>
+        <div className="dragon-more-title">{'label' in item ? item.label : t('排序')}</div>
         <div className="dragon-more-chips">
           {options.map((option) => {
             const key = entryKey(option)
@@ -132,7 +134,7 @@ export function MobileMoreSheet({
             onClick={onToggleSortAsc}
           >
             {sortAsc ? <ArrowUp size={13} /> : <ArrowDown size={13} />}
-            {sortAsc ? '升序' : '降序'}
+            {sortAsc ? t('升序') : t('降序')}
           </button>
         </div>
       </div>
@@ -184,8 +186,8 @@ export function MobileMoreSheet({
       <div className="dragon-more-sheet">
         <span className="dragon-more-sheet-grip" aria-hidden />
         <div className="dragon-more-sheet-head">
-          <span className="dragon-more-sheet-title">更多</span>
-          <button type="button" className="dragon-more-sheet-close" aria-label="关闭" onClick={onClose}>
+          <span className="dragon-more-sheet-title">{t('更多')}</span>
+          <button type="button" className="dragon-more-sheet-close" aria-label={t('关闭')} onClick={onClose}>
             <X size={18} />
           </button>
         </div>

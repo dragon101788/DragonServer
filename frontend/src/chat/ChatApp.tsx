@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   Alert, App as AntdApp, Button, Drawer, Input, Modal, Progress, Select, Space, Switch, Tag,
   Tooltip,
@@ -202,12 +203,14 @@ export default function ChatApp({
   active?: boolean
 } = {}) {
   const manageHash = contextPathProp === undefined
+  const { t } = useTranslation()
   const { message, modal } = AntdApp.useApp()
   const isMobile = useIsMobile()
   const username = useAuthStore((state) => state.username)
   const logout = useAuthStore((state) => state.logout)
   const theme = useUiStore((state) => state.theme)
   const toggleTheme = useUiStore((state) => state.toggleTheme)
+  const language = useUiStore((state) => state.language)
 
   const embed = useMemo(
     () => new URLSearchParams(window.location.search).get('embed') === '1',
@@ -306,6 +309,10 @@ export default function ChatApp({
         setDefaultPermission(value.permission_mode)
         setDefaultModel(value.model || '')
         setDefaultEffort(value.effort || 'default')
+        // 系统提示词里的“回复用{{language}}”在后端渲染，这里把界面语言同步过去。
+        if (value.language !== language) {
+          void saveAgentPreferences({ language }).catch(() => {})
+        }
       })
       .catch(() => {
         // 读取失败时保持内置默认值，不影响正常聊天。
@@ -313,7 +320,7 @@ export default function ChatApp({
     return () => {
       cancelled = true
     }
-  }, [username])
+  }, [username, language])
 
   useEffect(() => {
     setSettingsModel(currentConv?.model || '')
@@ -813,7 +820,7 @@ export default function ChatApp({
                 ? {
                     ...item,
                     status: String(body.status || 'done'),
-                    error: body.is_error ? String(body.content || '执行失败') : null,
+                    error: body.is_error ? String(body.content || t('执行失败')) : null,
                     result: { content: String(body.content || '') },
                     finished_at: Date.now(),
                   }
@@ -899,7 +906,7 @@ export default function ChatApp({
           break
         }
         case 'agent_error': {
-          const text = String(body.message || 'AI 请求失败')
+          const text = String(body.message || t('AI 请求失败'))
           if (!belongs) {
             // 后台会话出错时给个提示，避免用户切走后不知道任务已经失败。
             const title = conversationsRef.current.find(
@@ -1071,7 +1078,7 @@ export default function ChatApp({
         if (!target) target = list[0] || null
         if (target) await selectConversation(target)
       } catch (reason) {
-        setError(`加载对话失败：${errorText(reason)}`)
+        setError(t('加载对话失败：{{message}}', { message: errorText(reason) }))
       }
     })()
   }, [
@@ -1127,7 +1134,9 @@ export default function ChatApp({
         }
         if (target) await selectConversation(target)
       } catch (reason) {
-        if (switchSeqRef.current === seq) setError(`加载对话失败：${errorText(reason)}`)
+        if (switchSeqRef.current === seq) {
+          setError(t('加载对话失败：{{message}}', { message: errorText(reason) }))
+        }
       }
     })()
   }, [
@@ -1159,7 +1168,7 @@ export default function ChatApp({
       setDraft('')
       setAttachments([])
     } catch (reason) {
-      message.error(`新建对话失败：${errorText(reason)}`)
+      message.error(t('新建对话失败：{{message}}', { message: errorText(reason) }))
     }
   }, [
     contextPath, message, seedCachedHistory, selectConversation, upsertConversation,
@@ -1173,10 +1182,12 @@ export default function ChatApp({
       return
     }
     modal.confirm({
-      title: '下载并安装 APK？',
-      content: `「${name}」会下载到手机 Download 目录，完成后自动打开系统安装器。`,
-      okText: '下载并安装',
-      cancelText: '取消',
+      title: t('下载并安装 APK？'),
+      content: t('「{{name}}」会下载到手机 Download 目录，完成后自动打开系统安装器。', {
+        name,
+      }),
+      okText: t('下载并安装'),
+      cancelText: t('取消'),
       onOk: () => {
         let timer: number | undefined
         const finish = (ok: boolean, text?: string) => {
@@ -1185,8 +1196,8 @@ export default function ChatApp({
           delete window.__dragonApkProgress
           delete window.__dragonApkResult
           setChatApkTask(null)
-          if (ok) message.success('下载完成，正在打开安装器')
-          else message.error(text || '下载安装包失败')
+          if (ok) message.success(t('下载完成，正在打开安装器'))
+          else message.error(text || t('下载安装包失败'))
         }
         window.__dragonApkProgress = (percent) => {
           const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))
@@ -1206,10 +1217,13 @@ export default function ChatApp({
           return
         }
         if (!started) {
-          finish(false, '无法开始下载，请先在设置里允许安装未知应用')
+          finish(false, t('无法开始下载，请先在设置里允许安装未知应用'))
           return
         }
-        timer = window.setTimeout(() => finish(false, '下载没有开始，请重试'), 20000)
+        timer = window.setTimeout(
+          () => finish(false, t('下载没有开始，请重试')),
+          20000,
+        )
       },
     })
   }, [message, modal])
@@ -1218,7 +1232,7 @@ export default function ChatApp({
     const text = draft.trim()
     if (!text && attachments.length === 0) return
     if (!socket.connected) {
-      message.warning('AI 服务正在连接，请稍候')
+      message.warning(t('AI 服务正在连接，请稍候'))
       return
     }
     // 真实点击里预热 AudioContext，回合结束（异步）时才能正常出声。
@@ -1247,7 +1261,7 @@ export default function ChatApp({
           name: item.name,
         })),
       })
-      if (!ok) throw new Error('WebSocket 未连接')
+      if (!ok) throw new Error(t('WebSocket 未连接'))
       // 发出第一条消息后会话才算有效（空会话不显示在列表里），这里立即补进列表。
       const known =
         created || conversationsRef.current.find((item) => item.id === conversationId)
@@ -1261,7 +1275,7 @@ export default function ChatApp({
       setAttachments([])
       setAutoScroll(true)
     } catch (reason) {
-      message.error(`发送失败：${errorText(reason)}`)
+      message.error(t('发送失败：{{message}}', { message: errorText(reason) }))
     } finally {
       setSending(false)
     }
@@ -1285,14 +1299,19 @@ export default function ChatApp({
           setAttachments((previous) => [...previous, uploaded])
           added += 1
         } catch (reason) {
-          message.error(`上传 ${file.name} 失败：${errorText(reason)}`)
+          message.error(
+            t('上传 {{name}} 失败：{{message}}', {
+              name: file.name,
+              message: errorText(reason),
+            }),
+          )
         }
       }
       if (added > 0) {
-        message.success(`已添加 ${added} 个附件`)
+        message.success(t('已添加 {{count}} 个附件', { count: added }))
       }
     },
-    [message],
+    [message, t],
   )
 
   const decideApproval = useCallback(
@@ -1302,24 +1321,24 @@ export default function ChatApp({
         approval_id: approvalId,
         decision,
         answers,
-        note: decision === 'deny' ? '用户在界面拒绝' : undefined,
+        note: decision === 'deny' ? t('用户在界面拒绝') : undefined,
       })
       if (!ok) {
-        message.error('连接已断开，无法提交审批')
+        message.error(t('连接已断开，无法提交审批'))
         return
       }
       setApprovals((previous) =>
         previous.filter((item) => (item.id || item.approval_id) !== approvalId),
       )
     },
-    [message],
+    [message, t],
   )
 
   const openSettings = useCallback((
     section?: 'runtime' | 'permission' | 'display' | 'prompt' | 'notify',
   ) => {
     if (!currentConv) {
-      message.info('先创建或选择一个对话')
+      message.info(t('先创建或选择一个对话'))
       return
     }
     if (section) setSettingsSection(section)
@@ -1336,12 +1355,12 @@ export default function ChatApp({
         setPromptText(info.is_custom ? info.prompt : info.template)
         setPromptIsCustom(info.is_custom)
       } catch (reason) {
-        message.error(`读取提示词失败：${errorText(reason)}`)
+        message.error(t('读取提示词失败：{{message}}', { message: errorText(reason) }))
       } finally {
         setPromptLoading(false)
       }
     })()
-  }, [currentConv, message])
+  }, [currentConv, message, t])
 
   const savePrompt = useCallback(
     async (text: string, reset = false) => {
@@ -1351,17 +1370,17 @@ export default function ChatApp({
         setPromptIsCustom(result.is_custom)
         if (reset) {
           setPromptText(promptTemplate)
-          message.success('已恢复内置模板')
+          message.success(t('已恢复内置模板'))
         } else {
-          message.success('提示词已保存，新消息将使用新的提示词')
+          message.success(t('提示词已保存，新消息将使用新的提示词'))
         }
       } catch (reason) {
-        message.error(`保存失败：${errorText(reason)}`)
+        message.error(t('保存失败：{{message}}', { message: errorText(reason) }))
       } finally {
         setPromptSaving(false)
       }
     },
-    [message, promptTemplate],
+    [message, promptTemplate, t],
   )
 
   const saveSettings = useCallback(async () => {
@@ -1372,7 +1391,7 @@ export default function ChatApp({
         // 权限页配置的是用户默认权限：新建对话和选择“默认”的对话都跟随它。
         const saved = await saveAgentPreferences({ permission_mode: defaultPermission })
         setDefaultPermission(saved.permission_mode)
-        message.success('默认权限已保存')
+        message.success(t('默认权限已保存'))
       } else {
         // 模型页配置的是用户默认模型/推理，对话里选“默认”时跟随。
         const saved = await saveAgentPreferences({
@@ -1383,36 +1402,37 @@ export default function ChatApp({
         })
         setDefaultModel(saved.model || '')
         setDefaultEffort(saved.effort || 'default')
-        message.success('默认模型与推理已保存')
+        message.success(t('默认模型与推理已保存'))
       }
       setSettingsOpen(false)
     } catch (reason) {
-      message.error(`保存失败：${errorText(reason)}`)
+      message.error(t('保存失败：{{message}}', { message: errorText(reason) }))
     } finally {
       setSettingsSaving(false)
     }
   }, [
     currentConv, defaultEffort, defaultModel, defaultPermission,
-    message, settingsSection,
+    message, settingsSection, t,
   ])
 
   const rewindConversation = useCallback(
     (target?: Message) => {
       if (!currentConv) {
-        message.info('先创建或选择一个对话')
+        message.info(t('先创建或选择一个对话'))
         return
       }
       if (busy) {
-        message.info('当前回合仍在进行，结束后再回退')
+        message.info(t('当前回合仍在进行，结束后再回退'))
         return
       }
       modal.confirm({
-        title: target ? '回退到这一轮之前' : '回退上一轮',
-        content:
+        title: target ? t('回退到这一轮之前') : t('回退上一轮'),
+        content: t(
           '会撤销这一轮及之后的对话，并恢复 AI 对文件的修改。命令、安装、服务等副作用不会撤销。',
-        okText: '回退',
+        ),
+        okText: t('回退'),
         okButtonProps: { danger: true },
-        cancelText: '取消',
+        cancelText: t('取消'),
         onOk: async () => {
           try {
             const result = await agentApi.rewind(
@@ -1430,14 +1450,14 @@ export default function ChatApp({
             setBusy(false)
             setStatus('idle')
             if (result.text) setDraft(result.text)
-            message.success('已回退，修改后可以重新发送')
+            message.success(t('已回退，修改后可以重新发送'))
           } catch (reason) {
-            message.error(`回退失败：${errorText(reason)}`)
+            message.error(t('回退失败：{{message}}', { message: errorText(reason) }))
           }
         },
       })
     },
-    [busy, currentConv, message, modal, upsertConversation],
+    [busy, currentConv, message, modal, t, upsertConversation],
   )
 
   const compactConversation = useCallback(async () => {
@@ -1445,18 +1465,18 @@ export default function ChatApp({
     setCompacting(true)
     try {
       await agentApi.compact(currentConv.id)
-      message.success('已开始压缩上下文')
+      message.success(t('已开始压缩上下文'))
     } catch (reason) {
-      message.error(`压缩失败：${errorText(reason)}`)
+      message.error(t('压缩失败：{{message}}', { message: errorText(reason) }))
     } finally {
       setCompacting(false)
     }
-  }, [currentConv, message])
+  }, [currentConv, message, t])
 
   const applyRuntimeSetting = useCallback(
     async (patch: Record<string, unknown>) => {
       if (!currentConv) {
-        message.info('先创建或选择一个对话')
+        message.info(t('先创建或选择一个对话'))
         return
       }
       try {
@@ -1464,14 +1484,14 @@ export default function ChatApp({
         setCurrentConv((previous) => ({ ...(previous || currentConv), ...updated }))
         upsertConversation(updated)
       } catch (reason) {
-        message.error(`保存设置失败：${errorText(reason)}`)
+        message.error(t('保存设置失败：{{message}}', { message: errorText(reason) }))
         setSettingsModel(currentConv.model || '')
         setSettingsEffort(currentConv.effort || 'default')
         setSettingsMode(currentConv.permission_mode || 'default')
         setSettingsPlan(Boolean(currentConv.plan_mode))
       }
     },
-    [currentConv, message, upsertConversation],
+    [currentConv, message, t, upsertConversation],
   )
 
   const openRename = useCallback((conversation: Conversation) => {
@@ -1489,16 +1509,16 @@ export default function ChatApp({
       if (currentIdRef.current === updated.id) setCurrentConv(updated)
       setRenameTarget(null)
     } catch (reason) {
-      message.error(`重命名失败：${errorText(reason)}`)
+      message.error(t('重命名失败：{{message}}', { message: errorText(reason) }))
     }
-  }, [message, renameTarget, renameValue, upsertConversation])
+  }, [message, renameTarget, renameValue, t, upsertConversation])
 
   const deleteConversation = useCallback(
     async (conversation: Conversation) => {
       // 运行中的回合删除会丢失结果；服务端也会拒绝，这里提前提示。
       const state = activity[conversation.id]
       if (state?.running || conversation.running) {
-        message.warning('对话正在运行，结束后才能删除')
+        message.warning(t('对话正在运行，结束后才能删除'))
         return
       }
       try {
@@ -1507,15 +1527,15 @@ export default function ChatApp({
           previous.filter((item) => item.id !== conversation.id),
         )
         if (currentIdRef.current === conversation.id) resetConversationState()
-        message.success('对话已删除')
+        message.success(t('对话已删除'))
       } catch (reason) {
-        message.error(`删除失败：${errorText(reason)}`)
+        message.error(t('删除失败：{{message}}', { message: errorText(reason) }))
       }
     },
-    [activity, message, resetConversationState],
+    [activity, message, resetConversationState, t],
   )
 
-  const statusText = STATUS_TEXT[status] || status
+  const statusText = t(STATUS_TEXT[status] || status)
   const usage = contextUsage?.percentage
 
   const sidebarBrand = (
@@ -1523,7 +1543,7 @@ export default function ChatApp({
       <span className="dragon-chat-brand-mark"><Bot size={15} /></span>
       <div>
         <strong>Dragon AI</strong>
-        <small>文件与服务助手</small>
+        <small>{t('文件与服务助手')}</small>
       </div>
       {isMobile && (
         <Button
@@ -1550,18 +1570,18 @@ export default function ChatApp({
       />
       <div className="dragon-chat-sidebar-footer">
         <div className="dragon-chat-sidebar-user">
-          <span title={username || ''}>{username || '未登录'}</span>
+          <span title={username || ''}>{username || t('未登录')}</span>
           <div className="dragon-chat-sidebar-actions">
-            <Tooltip title="对话设置">
+            <Tooltip title={t('对话设置')}>
               <Button
                 type="text"
                 size="small"
-                aria-label="对话设置"
+                aria-label={t('对话设置')}
                 icon={<Settings size={15} />}
                 onClick={() => openSettings()}
               />
             </Tooltip>
-            <Tooltip title={theme === 'dark' ? '切换到浅色' : '切换到深色'}>
+            <Tooltip title={theme === 'dark' ? t('切换到浅色') : t('切换到深色')}>
               <Button
                 type="text"
                 size="small"
@@ -1569,7 +1589,7 @@ export default function ChatApp({
                 onClick={toggleTheme}
               />
             </Tooltip>
-            <Tooltip title="退出登录">
+            <Tooltip title={t('退出登录')}>
               <Button
                 type="text"
                 size="small"
@@ -1587,7 +1607,7 @@ export default function ChatApp({
   )
 
   const modelOptions = [
-    { value: 'default', label: '默认模型' },
+    { value: 'default', label: t('默认模型') },
     { value: 'haiku', label: 'Haiku' },
     { value: 'sonnet', label: 'Sonnet' },
     { value: 'opus', label: 'Opus' },
@@ -1605,13 +1625,13 @@ export default function ChatApp({
 
   const showCommandHelp = useCallback(() => {
     const text = [
-      '可用命令：',
-      '/compact  压缩当前上下文',
-      '/plan  切换计划模式',
-      '/model  打开模型与推理设置',
-      '/rewind  回退到上一轮之前',
-      '/new  新建对话',
-      '/help  查看命令',
+      t('可用命令：'),
+      `/compact  ${t('压缩当前上下文')}`,
+      `/plan  ${t('切换计划模式')}`,
+      `/model  ${t('打开模型与推理设置')}`,
+      `/rewind  ${t('回退到上一轮之前')}`,
+      `/new  ${t('新建对话')}`,
+      `/help  ${t('查看命令')}`,
     ].join('\n')
     setMessages((previous) => [
       ...previous,
@@ -1625,7 +1645,7 @@ export default function ChatApp({
         created_at: Date.now(),
       } as Message,
     ])
-  }, [])
+  }, [t])
 
   const searchFiles = useCallback(async (query: string) => {
     if (!currentConv || !agentInfo?.is_superadmin) return []
@@ -1640,49 +1660,49 @@ export default function ChatApp({
     {
       id: 'help',
       label: '/help',
-      description: '查看可用命令',
+      description: t('查看可用命令'),
       run: showCommandHelp,
     },
     {
       id: 'compact',
       label: '/compact',
-      description: '压缩当前上下文',
+      description: t('压缩当前上下文'),
       run: () => void compactConversation(),
     },
     {
       id: 'plan',
       label: '/plan',
-      description: settingsPlan ? '关闭计划模式' : '开启计划模式',
+      description: settingsPlan ? t('关闭计划模式') : t('开启计划模式'),
       run: togglePlanMode,
     },
     {
       id: 'model',
       label: '/model',
-      description: '模型、推理深度与权限',
+      description: t('模型、推理深度与权限'),
       run: () => openSettings('runtime'),
     },
     {
       id: 'rewind',
       label: '/rewind',
-      description: '回退到上一轮之前',
+      description: t('回退到上一轮之前'),
       run: () => rewindConversation(),
     },
     {
       id: 'new',
       label: '/new',
-      description: '新建对话',
+      description: t('新建对话'),
       run: () => void createConversation(),
     },
   ], [
     compactConversation, createConversation, openSettings, rewindConversation,
-    settingsPlan, showCommandHelp, togglePlanMode,
+    settingsPlan, showCommandHelp, t, togglePlanMode,
   ])
 
   const effectiveMode = settingsMode === 'default' ? defaultPermission : settingsMode
   const runtimeSettings = (
     <div className="dragon-chat-runtime-controls">
       <label className="dragon-chat-runtime-control">
-        <span>模型</span>
+        <span>{t('模型')}</span>
         <Select
           size="small"
           variant="borderless"
@@ -1698,7 +1718,7 @@ export default function ChatApp({
         />
       </label>
       <label className="dragon-chat-runtime-control">
-        <span>推理</span>
+        <span>{t('推理')}</span>
         <Select
           size="small"
           variant="borderless"
@@ -1706,12 +1726,12 @@ export default function ChatApp({
           disabled={!currentConv}
           popupMatchSelectWidth={false}
           options={[
-            { value: 'default', label: '默认' },
-            { value: 'low', label: '低' },
-            { value: 'medium', label: '中' },
-            { value: 'high', label: '高' },
-            { value: 'xhigh', label: '极高' },
-            { value: 'max', label: '最大' },
+            { value: 'default', label: t('默认') },
+            { value: 'low', label: t('低') },
+            { value: 'medium', label: t('中') },
+            { value: 'high', label: t('高') },
+            { value: 'xhigh', label: t('极高') },
+            { value: 'max', label: t('最大') },
           ]}
           onChange={(value) => {
             setSettingsEffort(value)
@@ -1726,7 +1746,7 @@ export default function ChatApp({
           effectiveMode === 'bypass' ? ' danger' : ''
         }`}
       >
-        <span>权限</span>
+        <span>{t('权限')}</span>
         <Select
           size="small"
           variant="borderless"
@@ -1734,9 +1754,9 @@ export default function ChatApp({
           disabled={!currentConv}
           popupMatchSelectWidth={false}
           options={[
-            { value: 'default', label: '默认' },
-            { value: 'standard', label: '标准' },
-            { value: 'auto', label: '自动' },
+            { value: 'default', label: t('默认') },
+            { value: 'standard', label: t('标准') },
+            { value: 'auto', label: t('自动') },
             { value: 'bypass', label: 'Bypass' },
           ]}
           onChange={(value) => {
@@ -1747,7 +1767,7 @@ export default function ChatApp({
           }}
         />
       </label>
-      <Tooltip title="计划模式（Shift+Tab）">
+      <Tooltip title={t('计划模式（Shift+Tab）')}>
         <Button
           type={settingsPlan ? 'primary' : 'text'}
           size="small"
@@ -1756,14 +1776,14 @@ export default function ChatApp({
           disabled={!currentConv}
           onClick={togglePlanMode}
         >
-          计划
+          {t('计划')}
         </Button>
       </Tooltip>
-      <Tooltip title="更多对话设置">
+      <Tooltip title={t('更多对话设置')}>
         <Button
           type="text"
           size="small"
-          aria-label="更多对话设置"
+          aria-label={t('更多对话设置')}
           icon={<SlidersHorizontal size={15} />}
           disabled={!currentConv}
           onClick={() => openSettings()}
@@ -1773,11 +1793,36 @@ export default function ChatApp({
   )
 
   const settingsNavItems = [
-    { key: 'runtime' as const, label: '默认模型与推理', description: '新建对话的模型、推理深度', icon: Cpu },
-    { key: 'permission' as const, label: '默认权限', description: '新建对话的确认方式', icon: ShieldCheck },
-    { key: 'display' as const, label: '显示', description: '思考过程折叠', icon: ListCollapse },
-    { key: 'notify' as const, label: '提醒', description: '完成与提问提示音', icon: Bell },
-    { key: 'prompt' as const, label: '系统提示词', description: '自定义 AI 行为', icon: ScrollText },
+    {
+      key: 'runtime' as const,
+      label: t('默认模型与推理'),
+      description: t('新建对话的模型、推理深度'),
+      icon: Cpu,
+    },
+    {
+      key: 'permission' as const,
+      label: t('默认权限'),
+      description: t('新建对话的确认方式'),
+      icon: ShieldCheck,
+    },
+    {
+      key: 'display' as const,
+      label: t('显示'),
+      description: t('思考过程折叠'),
+      icon: ListCollapse,
+    },
+    {
+      key: 'notify' as const,
+      label: t('提醒'),
+      description: t('完成与提问提示音'),
+      icon: Bell,
+    },
+    {
+      key: 'prompt' as const,
+      label: t('系统提示词'),
+      description: t('自定义 AI 行为'),
+      icon: ScrollText,
+    },
   ]
 
   const changeTurnSound = useCallback((value: boolean) => {
@@ -1806,12 +1851,20 @@ export default function ChatApp({
     label: string
     description: string
   }[] = [
-    { value: 'standard', label: '标准', description: '危险操作需要你在对话中确认。' },
-    { value: 'auto', label: '自动', description: '低、中风险操作自动执行，高风险仍需确认。' },
+    {
+      value: 'standard',
+      label: t('标准'),
+      description: t('危险操作需要你在对话中确认。'),
+    },
+    {
+      value: 'auto',
+      label: t('自动'),
+      description: t('低、中风险操作自动执行，高风险仍需确认。'),
+    },
     {
       value: 'bypass',
       label: 'Bypass',
-      description: '跳过大部分确认，仅在你完全信任当前任务时使用。',
+      description: t('跳过大部分确认，仅在你完全信任当前任务时使用。'),
     },
   ]
 
@@ -1819,25 +1872,28 @@ export default function ChatApp({
 
   const confirmCompactConversation = useCallback(() => {
     if (!currentConv) {
-      message.info('先创建或选择一个对话')
+      message.info(t('先创建或选择一个对话'))
       return
     }
     if (!currentConv.cli_session_id) {
-      message.info('发送过至少一条消息后即可压缩')
+      message.info(t('发送过至少一条消息后即可压缩'))
       return
     }
     if (busy) {
-      message.info('当前回合仍在进行，结束后再压缩')
+      message.info(t('当前回合仍在进行，结束后再压缩'))
       return
     }
     modal.confirm({
-      title: '压缩当前会话？',
-      content: `当前上下文已使用 ${usagePercent}%。压缩会把较早的对话总结成摘要以减少 token 占用，聊天记录仍会保留。`,
-      okText: '开始压缩',
-      cancelText: '取消',
+      title: t('压缩当前会话？'),
+      content: t(
+        '当前上下文已使用 {{percent}}%。压缩会把较早的对话总结成摘要以减少 token 占用，聊天记录仍会保留。',
+        { percent: usagePercent },
+      ),
+      okText: t('开始压缩'),
+      cancelText: t('取消'),
       onOk: () => compactConversation(),
     })
-  }, [busy, compactConversation, currentConv, message, modal, usagePercent])
+  }, [busy, compactConversation, currentConv, message, modal, t, usagePercent])
 
   // 上下文用量：40% 起橙色，60% 起红色；点击可直接压缩。
   // 没有统计数据时也显示进度条（0%），避免同一位置时有时无。
@@ -1846,14 +1902,19 @@ export default function ChatApp({
   const contextMeter = (
     <Tooltip
       title={usageKnown
-        ? `上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0} · 点击压缩`
-        : '上下文用量统计中 · 点击压缩'}
+        ? t('上下文 {{used}} / {{total}} · 点击压缩', {
+          used: contextUsage?.total_tokens || 0,
+          total: contextUsage?.max_tokens || 0,
+        })
+        : t('上下文用量统计中 · 点击压缩')}
     >
       <button
         type="button"
         className={`dragon-context-meter ${contextLevel}${usageKnown ? '' : ' unknown'}`}
         disabled={compacting}
-        aria-label={usageKnown ? `上下文已用 ${usagePercent}%，点击压缩` : '上下文用量统计中'}
+        aria-label={usageKnown
+          ? t('上下文已用 {{percent}}%，点击压缩', { percent: usagePercent })
+          : t('上下文用量统计中')}
         onClick={confirmCompactConversation}
       >
         <span className="dragon-context-meter-track">
@@ -1885,13 +1946,18 @@ export default function ChatApp({
       return (
         <section className="dragon-settings-panel">
           <header className="dragon-settings-panel-head">
-            <h3>默认权限</h3>
+            <h3>{t('默认权限')}</h3>
             <p>
-              新建对话默认使用的权限模式；输入框上方把权限设为「默认」的对话也会跟随这里。
-              修改后点击右上角保存生效。
+              {t(
+                '新建对话默认使用的权限模式；输入框上方把权限设为「默认」的对话也会跟随这里。修改后点击右上角保存生效。',
+              )}
             </p>
           </header>
-          <div className="dragon-settings-options" role="radiogroup" aria-label="默认权限">
+          <div
+            className="dragon-settings-options"
+            role="radiogroup"
+            aria-label={t('默认权限')}
+          >
             {permissionOptions.map((option) => {
               const active = defaultPermission === option.value
               return (
@@ -1915,7 +1981,7 @@ export default function ChatApp({
             <Alert
               type="warning"
               showIcon
-              message="Bypass 模式会跳过大部分确认，仅建议在你完全信任当前任务时使用。"
+              message={t('Bypass 模式会跳过大部分确认，仅建议在你完全信任当前任务时使用。')}
             />
           )}
         </section>
@@ -1926,18 +1992,18 @@ export default function ChatApp({
       return (
         <section className="dragon-settings-panel">
           <header className="dragon-settings-panel-head">
-            <h3>显示</h3>
-            <p>控制对话内容的展示方式。设置只保存在当前设备，随时可以修改。</p>
+            <h3>{t('显示')}</h3>
+            <p>{t('控制对话内容的展示方式。设置只保存在当前设备，随时可以修改。')}</p>
           </header>
           <div className="dragon-settings-switch-row">
             <div className="dragon-settings-switch-text">
-              <strong>思考过程默认折叠</strong>
-              <small>开启后思考过程保持折叠，点击「思考过程」即可展开查看。</small>
+              <strong>{t('思考过程默认折叠')}</strong>
+              <small>{t('开启后思考过程保持折叠，点击「思考过程」即可展开查看。')}</small>
             </div>
             <Switch checked={foldThinking} onChange={changeFoldThinking} />
           </div>
           <div className="dragon-settings-hint">
-            关闭后，正在输出的思考过程会自动展开；历史记录始终默认折叠。
+            {t('关闭后，正在输出的思考过程会自动展开；历史记录始终默认折叠。')}
           </div>
         </section>
       )
@@ -1948,20 +2014,25 @@ export default function ChatApp({
       return (
         <section className="dragon-settings-panel">
           <header className="dragon-settings-panel-head">
-            <h3>提醒</h3>
+            <h3>{t('提醒')}</h3>
             <p>
-              AI 回合结束或向你提问时播放提示音，切到别的页面或窗口时也能留意进度。
-              设置只保存在当前设备，随时可以关掉。
+              {t(
+                'AI 回合结束或向你提问时播放提示音，切到别的页面或窗口时也能留意进度。设置只保存在当前设备，随时可以关掉。',
+              )}
             </p>
           </header>
           <div className="dragon-settings-switch-row">
             <div className="dragon-settings-switch-text">
-              <strong>完成与提问提示音</strong>
-              <small>任意对话的回合结束或需要你回答时播放；手动停止的回合不响。</small>
+              <strong>{t('完成与提问提示音')}</strong>
+              <small>{t('任意对话的回合结束或需要你回答时播放；手动停止的回合不响。')}</small>
             </div>
             <Switch checked={turnSound} onChange={changeTurnSound} disabled={!supported} />
           </div>
-          <div className="dragon-settings-options" role="radiogroup" aria-label="提示音音色">
+          <div
+            className="dragon-settings-options"
+            role="radiogroup"
+            aria-label={t('提示音音色')}
+          >
             {TURN_SOUND_OPTIONS.map((option) => {
               const active = turnSoundPreset === option.value
               return (
@@ -1974,17 +2045,21 @@ export default function ChatApp({
                   disabled={!supported}
                   onClick={() => chooseTurnSound(option.value)}
                 >
-                  <strong>{option.label}</strong>
-                  <span>{option.description}</span>
+                  <strong>{t(option.label)}</strong>
+                  <span>{t(option.description)}</span>
                 </button>
               )
             })}
           </div>
           <div className="dragon-settings-hint">
-            点击音色即可试听；音量跟随系统媒体音量。
+            {t('点击音色即可试听；音量跟随系统媒体音量。')}
           </div>
           {!supported && (
-            <Alert type="warning" showIcon message="当前环境不支持 Web Audio，无法播放提示音。" />
+            <Alert
+              type="warning"
+              showIcon
+              message={t('当前环境不支持 Web Audio，无法播放提示音。')}
+            />
           )}
         </section>
       )
@@ -1994,21 +2069,27 @@ export default function ChatApp({
       return (
         <section className="dragon-settings-panel">
           <header className="dragon-settings-panel-head">
-            <h3>系统提示词</h3>
-            <p>决定 AI 的角色、规则和文件访问方式，对之后发送的消息生效。</p>
+            <h3>{t('系统提示词')}</h3>
+            <p>{t('决定 AI 的角色、规则和文件访问方式，对之后发送的消息生效。')}</p>
           </header>
           <div className="dragon-chat-prompt-editor">
             <div className="dragon-chat-prompt-head">
-              <span>{promptIsCustom ? '当前使用自定义提示词' : '当前使用内置模板'}</span>
-              <small>{promptIsCustom ? '已写入你的账号目录' : '保存后会复制为你的自定义文件'}</small>
+              <span>
+                {promptIsCustom ? t('当前使用自定义提示词') : t('当前使用内置模板')}
+              </span>
+              <small>
+                {promptIsCustom ? t('已写入你的账号目录') : t('保存后会复制为你的自定义文件')}
+              </small>
             </div>
             <Alert
               type="info"
               showIcon
               message={
                 promptIsCustom
-                  ? '修改后点击「保存提示词」写入你的账号目录，对之后的消息生效。'
-                  : '编辑后点击「保存提示词」会把模板复制成你的自定义文件，之后可以完全自由修改。'
+                  ? t('修改后点击「保存提示词」写入你的账号目录，对之后的消息生效。')
+                  : t(
+                    '编辑后点击「保存提示词」会把模板复制成你的自定义文件，之后可以完全自由修改。',
+                  )
               }
             />
             <Input.TextArea
@@ -2018,10 +2099,11 @@ export default function ChatApp({
               maxLength={20000}
               showCount
               disabled={promptLoading}
-              placeholder="加载中…"
+              placeholder={t('加载中…')}
             />
             <div className="dragon-chat-prompt-vars">
-              运行时变量：{'{{project_root}}'}、{'{{workspace_root}}'}、{'{{services}}'}、
+              {t('运行时变量：')}
+              {'{{project_root}}'}、{'{{workspace_root}}'}、{'{{services}}'}、
               {'{{virtual_labels}}'}、{'{{context_block}}'}
             </div>
             <Space size="small" wrap>
@@ -2032,21 +2114,21 @@ export default function ChatApp({
                 disabled={promptLoading}
                 onClick={() => void savePrompt(promptText)}
               >
-                保存提示词
+                {t('保存提示词')}
               </Button>
               <Button
                 size="small"
                 disabled={promptLoading}
                 onClick={() => setPromptText(promptTemplate)}
               >
-                载入模板
+                {t('载入模板')}
               </Button>
               <Button
                 size="small"
                 disabled={promptLoading || !promptIsCustom}
                 onClick={() => void savePrompt('', true)}
               >
-                恢复默认模板
+                {t('恢复默认模板')}
               </Button>
             </Space>
           </div>
@@ -2057,28 +2139,29 @@ export default function ChatApp({
     return (
       <section className="dragon-settings-panel">
         <header className="dragon-settings-panel-head">
-          <h3>默认模型与推理</h3>
+          <h3>{t('默认模型与推理')}</h3>
           <p>
-            新建对话默认使用的模型和推理深度；输入框上方把模型/推理设为「默认」的对话也会跟随这里。
-            修改后点击右上角保存，新设置在下一条消息生效。
+            {t(
+              '新建对话默认使用的模型和推理深度；输入框上方把模型/推理设为「默认」的对话也会跟随这里。修改后点击右上角保存，新设置在下一条消息生效。',
+            )}
           </p>
         </header>
         <label className="dragon-settings-field">
-          <span>模型</span>
+          <span>{t('模型')}</span>
           <Input
             value={defaultModel}
-            placeholder="留空使用服务端全局默认模型"
+            placeholder={t('留空使用服务端全局默认模型')}
             onChange={(event) => setDefaultModel(event.target.value)}
           />
-          <small>可以填模型 ID，也可以留空跟随 config/agent.py 里的全局设置。</small>
+          <small>{t('可以填模型 ID，也可以留空跟随 config/agent.py 里的全局设置。')}</small>
         </label>
         <label className="dragon-settings-field">
-          <span>推理深度</span>
+          <span>{t('推理深度')}</span>
           <Select
             value={defaultEffort}
             onChange={setDefaultEffort}
             options={[
-              { value: 'default', label: '默认' },
+              { value: 'default', label: t('默认') },
               { value: 'low', label: 'low' },
               { value: 'medium', label: 'medium' },
               { value: 'high', label: 'high' },
@@ -2086,7 +2169,7 @@ export default function ChatApp({
               { value: 'max', label: 'max' },
             ]}
           />
-          <small>推理越深通常越慢，也更耗费 token。</small>
+          <small>{t('推理越深通常越慢，也更耗费 token。')}</small>
         </label>
       </section>
     )
@@ -2095,7 +2178,7 @@ export default function ChatApp({
   const settingsNav = (
     <nav
       className={`dragon-settings-nav${isMobile ? ' mobile' : ''}`}
-      aria-label="设置分区"
+      aria-label={t('设置分区')}
     >
       {settingsNavItems.map((item) => {
         const Icon = item.icon
@@ -2129,10 +2212,10 @@ export default function ChatApp({
             <Button type="text" icon={<Menu size={18} />} onClick={() => setSidebarOpen(true)} />
           )}
           <div className="dragon-chat-title">
-            {currentConv?.title || 'AI 对话'}
+            {currentConv?.title || t('AI 对话')}
             <span className={`dragon-chat-conn ${socket.connected ? 'online' : 'offline'}`}>
               {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
-              {socket.connected ? statusText : '离线'}
+              {socket.connected ? statusText : t('离线')}
             </span>
             {contextPath && (
               <span className="dragon-chat-path-chip" title={contextPath}>
@@ -2140,7 +2223,7 @@ export default function ChatApp({
                 <span>{contextPath}</span>
                 <button
                   type="button"
-                  aria-label="清除上下文"
+                  aria-label={t('清除上下文')}
                   onClick={() => setContextPath(null)}
                 >
                   <X size={11} />
@@ -2153,17 +2236,17 @@ export default function ChatApp({
           {contextMeter}
           {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
           {messages.some((item) => item.role === 'user') && (
-            <Tooltip title="回退上一轮（撤销对话和文件改动）">
+            <Tooltip title={t('回退上一轮（撤销对话和文件改动）')}>
               <Button
                 type="text"
                 icon={<Undo2 size={18} />}
-                aria-label="回退上一轮"
+                aria-label={t('回退上一轮')}
                 disabled={busy}
                 onClick={() => rewindConversation()}
               />
             </Tooltip>
           )}
-          <Tooltip title="新对话">
+          <Tooltip title={t('新对话')}>
             <Button
               type="text"
               icon={<MessageSquarePlus size={18} />}
@@ -2171,7 +2254,7 @@ export default function ChatApp({
             />
           </Tooltip>
           {embed && (
-            <Tooltip title="对话设置">
+            <Tooltip title={t('对话设置')}>
               <Button type="text" icon={<Settings size={18} />} onClick={() => openSettings()} />
             </Tooltip>
           )}
@@ -2214,27 +2297,27 @@ export default function ChatApp({
                 />
               )}
               <div className="dragon-chat-subheader-title">
-                <span>{currentConv?.title || 'AI 对话'}</span>
+                <span>{currentConv?.title || t('AI 对话')}</span>
                 <span className={`dragon-chat-conn ${socket.connected ? 'online' : 'offline'}`}>
                   {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
-                  {socket.connected ? statusText : '离线'}
+                  {socket.connected ? statusText : t('离线')}
                 </span>
               </div>
               <div className="dragon-chat-subheader-actions">
                 {contextMeter}
                 {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
                 {messages.some((item) => item.role === 'user') && (
-                  <Tooltip title="回退上一轮（撤销对话和文件改动）">
+                  <Tooltip title={t('回退上一轮（撤销对话和文件改动）')}>
                     <Button
                       type="text"
                       icon={<Undo2 size={18} />}
-                      aria-label="回退上一轮"
+                      aria-label={t('回退上一轮')}
                       disabled={busy}
                       onClick={() => rewindConversation()}
                     />
                   </Tooltip>
                 )}
-                <Tooltip title="新对话">
+                <Tooltip title={t('新对话')}>
                   <Button
                     type="text"
                     icon={<MessageSquarePlus size={18} />}
@@ -2320,12 +2403,12 @@ export default function ChatApp({
         <div className="dragon-settings-page">
           <header className="dragon-settings-header">
             <div className="dragon-settings-heading">
-              <strong>对话设置</strong>
-              <small>{currentConv?.title || 'AI 对话'}</small>
+              <strong>{t('对话设置')}</strong>
+              <small>{currentConv?.title || t('AI 对话')}</small>
             </div>
             <div className="dragon-settings-header-actions">
               {!isMobile && (
-                <Button onClick={() => setSettingsOpen(false)}>取消</Button>
+                <Button onClick={() => setSettingsOpen(false)}>{t('取消')}</Button>
               )}
               {settingsSection === 'prompt' ? (
                 <Button
@@ -2334,7 +2417,7 @@ export default function ChatApp({
                   disabled={promptLoading}
                   onClick={() => void savePrompt(promptText)}
                 >
-                  保存提示词
+                  {t('保存提示词')}
                 </Button>
               ) : settingsSection === 'notify' ||
                 settingsSection === 'display' ? null : (
@@ -2343,12 +2426,12 @@ export default function ChatApp({
                   loading={settingsSaving}
                   onClick={() => void saveSettings()}
                 >
-                  保存
+                  {t('保存')}
                 </Button>
               )}
               <Button
                 type="text"
-                aria-label="关闭设置"
+                aria-label={t('关闭设置')}
                 icon={<X size={18} />}
                 onClick={() => setSettingsOpen(false)}
               />
@@ -2363,7 +2446,7 @@ export default function ChatApp({
 
       <Modal
         open={Boolean(chatApkTask)}
-        title="下载安装包"
+        title={t('下载安装包')}
         footer={null}
         closable={false}
         maskClosable={false}
@@ -2374,17 +2457,17 @@ export default function ChatApp({
             {chatApkTask?.name}
           </div>
           <Progress percent={chatApkTask?.percent ?? 0} status="active" />
-          <div className="dragon-transfer-name">下载完成后会自动打开系统安装器</div>
+          <div className="dragon-transfer-name">{t('下载完成后会自动打开系统安装器')}</div>
         </div>
       </Modal>
 
       <Modal
-        title="重命名对话"
+        title={t('重命名对话')}
         open={Boolean(renameTarget)}
         onCancel={() => setRenameTarget(null)}
         onOk={() => void saveRename()}
-        okText="保存"
-        cancelText="取消"
+        okText={t('保存')}
+        cancelText={t('取消')}
       >
         <Input
           value={renameValue}

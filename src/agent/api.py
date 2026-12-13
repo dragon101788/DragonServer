@@ -179,12 +179,18 @@ def create_agent_router(service):
         body = await _json_body(request)
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+        before = service.config.user_agent_settings(username)
         try:
             result = service.config.save_user_agent_settings(username, body)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        # 默认模型/推理发生变化时，让该用户已有会话在下一回合重建 client。
-        service.apply_user_settings(username)
+        # 模型/推理/回复语言会影响 SDK client（系统提示词），变化时让已有会话下回合重建。
+        changed = any(
+            before.get(key) != result.get(key)
+            for key in ("model", "effort", "language")
+        )
+        if changed:
+            service.apply_user_settings(username)
         return result
 
     @router.get("/api/agent/conversations")

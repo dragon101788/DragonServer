@@ -5,6 +5,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useTranslation } from 'react-i18next'
 import { Checkbox } from 'antd'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import type { Entry } from '../../api/types'
@@ -74,6 +75,7 @@ export function DesktopFileList({
   sortAsc,
   onSort,
 }: DesktopFileListProps) {
+  const { t } = useTranslation()
   const parentRef = useRef<HTMLDivElement>(null)
   const selected = new Set(selectedKeys.map(String))
   const visibleSelected = entries.filter((entry) => selected.has(entry.path))
@@ -102,7 +104,7 @@ export function DesktopFileList({
         <span className="dragon-list-check">
           {selectMode && (
             <Checkbox
-              aria-label="全选"
+              aria-label={t('全选')}
               checked={allSelected}
               indeterminate={someSelected}
               onChange={(event) => {
@@ -117,7 +119,7 @@ export function DesktopFileList({
         </span>
         <span className="dragon-list-col-name">
           <SortHeader
-            label="名称"
+            label={t('名称')}
             sortKey="name"
             activeKey={sortKey}
             asc={sortAsc}
@@ -126,7 +128,7 @@ export function DesktopFileList({
         </span>
         <span className="dragon-list-col-size">
           <SortHeader
-            label="大小"
+            label={t('大小')}
             sortKey="size"
             activeKey={sortKey}
             asc={sortAsc}
@@ -135,14 +137,16 @@ export function DesktopFileList({
         </span>
         <span className="dragon-list-col-modified">
           <SortHeader
-            label="修改时间"
+            label={t('修改时间')}
             sortKey="modified"
             activeKey={sortKey}
             asc={sortAsc}
             onSort={onSort}
           />
         </span>
-        <span className="dragon-list-col-type">{searchActive ? '位置' : '类型'}</span>
+        <span className="dragon-list-col-type">
+          {searchActive ? t('位置') : t('类型')}
+        </span>
         <span className="dragon-list-col-actions" />
       </div>
 
@@ -181,7 +185,7 @@ export function DesktopFileList({
                 <span className="dragon-list-check">
                   {selectMode && (
                     <Checkbox
-                      aria-label={`选择 ${entry.name}`}
+                      aria-label={t('选择 {{name}}', { name: entry.name })}
                       checked={isSelected}
                       onChange={(event) => {
                         event.stopPropagation()
