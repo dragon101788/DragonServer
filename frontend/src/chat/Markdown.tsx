@@ -45,6 +45,32 @@ if (!hookInstalled) {
   hookInstalled = true
 }
 
+/**
+ * 解析结果按原文缓存：切换会话时消息组件会整体卸载重挂，
+ * 没有这层缓存就要把所有历史 Markdown 重新解析一遍，长会话会明显卡顿。
+ */
+const HTML_CACHE_LIMIT = 400
+const htmlCache = new Map<string, string>()
+
+function renderHtml(text: string): string {
+  const cached = htmlCache.get(text)
+  if (cached !== undefined) {
+    // 刷新 LRU 顺序。
+    htmlCache.delete(text)
+    htmlCache.set(text, cached)
+    return cached
+  }
+  const raw = marked.parse(text) as string
+  const html = DOMPurify.sanitize(raw, { ALLOWED_URI_REGEXP: SAFE_URI })
+  htmlCache.set(text, html)
+  while (htmlCache.size > HTML_CACHE_LIMIT) {
+    const oldest = htmlCache.keys().next().value
+    if (oldest === undefined) break
+    htmlCache.delete(oldest)
+  }
+  return html
+}
+
 export default function Markdown({
   text,
   onInstallApk,
@@ -53,11 +79,7 @@ export default function Markdown({
   /** 点击 dragon-apk: 链接时触发；不传则按普通链接处理。 */
   onInstallApk?: (path: string, name: string) => void
 }) {
-  const html = useMemo(() => {
-    if (!text) return ''
-    const raw = marked.parse(text) as string
-    return DOMPurify.sanitize(raw, { ALLOWED_URI_REGEXP: SAFE_URI })
-  }, [text])
+  const html = useMemo(() => renderHtml(text), [text])
 
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     if (!onInstallApk) return

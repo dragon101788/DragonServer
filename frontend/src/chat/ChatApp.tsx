@@ -26,7 +26,7 @@ import { readFoldThinking, writeFoldThinking } from './prefs'
 import { useAgentSocket } from './useAgentSocket'
 import type {
   AgentInfo, Approval, Attachment, ContextUsage, Conversation,
-  ConversationActivity, Message, QuestionAnswers, TodoItem, ToolCall, TurnUsage,
+  ConversationActivity, History, Message, QuestionAnswers, TodoItem, ToolCall, TurnUsage,
 } from './types'
 import './chat.css'
 
@@ -141,6 +141,53 @@ function clearLastConversation(username: string | null) {
   }
 }
 
+/** 会话历史内存缓存上限；长会话单份可能接近 1MB，不宜缓存太多。 */
+const HISTORY_CACHE_LIMIT = 5
+/** 缓存超过这个时间就重新向服务端取一次快照。 */
+const HISTORY_TTL_MS = 60_000
+/** WebSocket 历史快照迟迟不回时的兜底等待。 */
+const HISTORY_FALLBACK_MS = 6_000
+
+interface CachedHistory {
+  history: History
+  /** 廉价签名，用于判断后台刷新回来的快照是否和当前渲染的一致。 */
+  signature: string
+  at: number
+  /** 非当前会话收到过新事件，下次切入需要刷新。 */
+  dirty: boolean
+}
+
+function historySignature(history: History): string {
+  const conversation = history.conversation
+  const messages = history.messages || []
+  const tools = history.tool_calls || []
+  const approvals = history.pending_approvals || []
+  const last = messages[messages.length - 1]
+  return [
+    conversation?.id || '',
+    conversation?.updated_at || 0,
+    messages.length,
+    last?.id ?? 0,
+    tools.length,
+    approvals.length,
+  ].join(':')
+}
+
+function trimHistoryCache(cache: Map<string, CachedHistory>) {
+  while (cache.size > HISTORY_CACHE_LIMIT) {
+    let oldestKey: string | null = null
+    let oldestAt = Number.POSITIVE_INFINITY
+    for (const [key, entry] of cache) {
+      if (entry.at < oldestAt) {
+        oldestAt = entry.at
+        oldestKey = key
+      }
+    }
+    if (!oldestKey) break
+    cache.delete(oldestKey)
+  }
+}
+
 export default function ChatApp({
   hideHeader = false,
   contextPath: contextPathProp,
@@ -173,6 +220,11 @@ export default function ChatApp({
   const [messages, setMessages] = useState<Message[]>([])
   const messagesRef = useRef<Message[]>([])
   const seenRef = useRef<Set<number>>(new Set())
+  // 已加载完历史的会话 id；只有它等于 currentIdRef 时，才把状态写回缓存，避免串会话。
+  const loadedIdRef = useRef<string | null>(null)
+  const historyCacheRef = useRef<Map<string, CachedHistory>>(new Map())
+  const historyFallbackTimerRef = useRef<number | null>(null)
+  const [historyLoading, setHistoryLoading] = useState(false)
   const [streaming, setStreaming] = useState<Record<string, StreamingBlock>>({})
   const streamingRef = useRef<Record<string, StreamingBlock>>({})
   const [tools, setTools] = useState<ToolCall[]>([])
@@ -254,6 +306,13 @@ export default function ChatApp({
     () => false,
   )
 
+  const clearHistoryFallback = useCallback(() => {
+    if (historyFallbackTimerRef.current != null) {
+      window.clearTimeout(historyFallbackTimerRef.current)
+      historyFallbackTimerRef.current = null
+    }
+  }, [])
+
   useEffect(() => {
     conversationsRef.current = conversations
   }, [conversations])
@@ -262,16 +321,46 @@ export default function ChatApp({
     messagesRef.current = messages
   }, [messages])
 
+  // 当前会话的状态变化写回缓存，切走再切回无需重新拉取。
+  useEffect(() => {
+    const id = currentIdRef.current
+    if (!id || loadedIdRef.current !== id) return
+    const entry = historyCacheRef.current.get(id)
+    if (!entry) return
+    const history: History = {
+      conversation: currentConv || entry.history.conversation,
+      messages,
+      tool_calls: tools,
+      pending_approvals: approvals,
+      context_usage: contextUsage ?? undefined,
+    }
+    entry.history = history
+    entry.signature = historySignature(history)
+    entry.at = Date.now()
+    entry.dirty = false
+  }, [currentConv, messages, tools, approvals, contextUsage])
+
+  // 切换账号时清掉上一位用户的历史缓存。
+  useEffect(() => {
+    historyCacheRef.current.clear()
+    loadedIdRef.current = null
+  }, [username])
+
+  useEffect(() => clearHistoryFallback, [clearHistoryFallback])
+
   // 订阅所有会话：切换会话时旧会话继续执行，列表也能实时显示运行状态。
-  // history=false 时只建立订阅，不触发历史回放（当前会话由 REST/REST+订阅自行加载）。
+  // history=false 时只建立订阅，不触发历史回放（当前会话由快照订阅或缓存恢复）。
   const subscribeConversation = useCallback(
-    (conversationId: string | null, withHistory = false) => {
-      if (!conversationId) return
-      subscribedRef.current.add(conversationId)
-      sendRef.current('agent_subscribe', {
+    (conversationId: string | null, withHistory = false): boolean => {
+      if (!conversationId) return false
+      // 只订阅增量时，已经订阅过就不必再发；需要历史快照时则总是重新请求。
+      if (!withHistory && subscribedRef.current.has(conversationId)) return true
+      const sent = sendRef.current('agent_subscribe', {
         conversation_id: conversationId,
         history: withHistory,
       })
+      if (sent) subscribedRef.current.add(conversationId)
+      return sent
     },
     [],
   )
@@ -352,6 +441,98 @@ export default function ChatApp({
     })
   }, [])
 
+  /** 历史快照的唯一落地点：缓存恢复、WS 回放、REST 兜底都走这里。 */
+  const applyHistory = useCallback(
+    (history: History, options?: { force?: boolean }) => {
+      const conversation = history.conversation
+      if (!conversation || conversation.id !== currentIdRef.current) return
+      const nextMessages = history.messages || []
+      const nextTools = history.tool_calls || []
+      const nextApprovals = history.pending_approvals || []
+      const signature = historySignature(history)
+      const cached = historyCacheRef.current.get(conversation.id)
+      // 快照和当前渲染完全一致时只同步会话元数据，避免后台刷新造成整屏重绘。
+      const same = !options?.force
+        && loadedIdRef.current === conversation.id
+        && cached?.signature === signature
+      setCurrentConv((previous) => {
+        if (!previous || previous.id !== conversation.id) return conversation
+        // 缓存里的会话元数据可能比列表旧，别把新标题/状态覆盖回去。
+        const previousAt = Number(previous.updated_at) || 0
+        const incomingAt = Number(conversation.updated_at) || 0
+        return incomingAt >= previousAt ? { ...previous, ...conversation } : previous
+      })
+      if (!same) {
+        setMessages(nextMessages)
+        seenRef.current = new Set(nextMessages.map((item) => item.id))
+        streamingRef.current = {}
+        setStreaming({})
+        setTools(nextTools)
+        setApprovals(nextApprovals)
+        setContextUsage((history.context_usage as ContextUsage | undefined) ?? null)
+        setTurnUsage(null)
+      }
+      loadedIdRef.current = conversation.id
+      const running = Boolean(conversation.running)
+      const waiting = Boolean(
+        conversation.waiting_approval
+        || nextApprovals.length > 0,
+      )
+      setBusy(running)
+      setStatus(running ? (waiting ? 'waiting_approval' : 'running') : 'idle')
+      setConversationActivity(conversation.id, { running, waiting })
+      setHistoryLoading(false)
+      clearHistoryFallback()
+      historyCacheRef.current.set(conversation.id, {
+        history: {
+          conversation,
+          messages: nextMessages,
+          tool_calls: nextTools,
+          pending_approvals: nextApprovals,
+          context_usage: history.context_usage,
+        },
+        signature,
+        at: Date.now(),
+        dirty: false,
+      })
+      trimHistoryCache(historyCacheRef.current)
+    },
+    [clearHistoryFallback, setConversationActivity],
+  )
+
+  /** 新建会话时先放一份空历史，避免首次切入再要一次全量快照。 */
+  const seedCachedHistory = useCallback((conversation: Conversation) => {
+    const history: History = {
+      conversation,
+      messages: [],
+      tool_calls: [],
+      pending_approvals: [],
+    }
+    historyCacheRef.current.set(conversation.id, {
+      history,
+      signature: historySignature(history),
+      at: Date.now(),
+      dirty: false,
+    })
+    trimHistoryCache(historyCacheRef.current)
+  }, [])
+
+  const fetchHistoryViaRest = useCallback(
+    async (conversationId: string) => {
+      try {
+        const history = await agentApi.history(conversationId)
+        if (currentIdRef.current !== conversationId) return
+        applyHistory(history, { force: true })
+      } catch (reason) {
+        if (currentIdRef.current !== conversationId) return
+        setError(errorText(reason))
+        setHistoryLoading(false)
+        clearHistoryFallback()
+      }
+    },
+    [applyHistory, clearHistoryFallback],
+  )
+
   const resetConversationState = useCallback(() => {
     const activeId = currentIdRef.current
     if (activeId) {
@@ -360,6 +541,7 @@ export default function ChatApp({
     }
     subscribeConversation(null)
     currentIdRef.current = null
+    loadedIdRef.current = null
     setCurrentId(null)
     setCurrentConv(null)
     setMessages([])
@@ -371,8 +553,10 @@ export default function ChatApp({
     setContextUsage(null)
     setTurnUsage(null)
     setError(null)
+    setHistoryLoading(false)
+    clearHistoryFallback()
     syncHash(null, contextPath)
-  }, [contextPath, subscribeConversation, syncHash, username])
+  }, [clearHistoryFallback, contextPath, subscribeConversation, syncHash, username])
 
   const finalizeStreaming = useCallback((messageId: number) => {
     const entry = streamingRef.current[String(messageId)]
@@ -432,24 +616,22 @@ export default function ChatApp({
     try {
       const history = await agentApi.history(id)
       if (currentIdRef.current !== id) return
-      const historyMessages = history.messages || []
-      setCurrentConv(history.conversation)
-      setMessages(historyMessages)
-      seenRef.current = new Set(historyMessages.map((item) => item.id))
-      setTools(history.tool_calls || [])
-      setApprovals(history.pending_approvals || [])
-      setContextUsage((history.context_usage as ContextUsage | undefined) ?? null)
-      setTurnUsage(null)
+      applyHistory(history, { force: true })
     } catch {
       // 纠正失败时保持现状，下一回合会继续覆盖。
     }
-  }, [])
+  }, [applyHistory])
 
   const handleEvent = useCallback(
     (tag: string, body: Record<string, unknown>) => {
       const activeId = currentIdRef.current
       const conversationId = String(body.conversation_id || '')
       const belongs = !body.conversation_id || body.conversation_id === activeId
+      // 非当前会话发生了变化：缓存先标记为脏，下次切入时静默刷新。
+      if (conversationId && conversationId !== activeId && tag !== 'pong') {
+        const cached = historyCacheRef.current.get(conversationId)
+        if (cached) cached.dirty = true
+      }
 
       switch (tag) {
         case 'agent_hello':
@@ -492,30 +674,13 @@ export default function ChatApp({
           )
           if (conversationId) {
             subscribedRef.current.delete(conversationId)
+            historyCacheRef.current.delete(conversationId)
             setConversationActivity(conversationId, {}, true)
           }
           if (body.conversation_id === activeId) resetConversationState()
           break
         case 'agent_history': {
-          const conversation = body.conversation as Conversation | undefined
-          if (!conversation || conversation.id !== activeId) return
-          setCurrentConv(conversation)
-          const historyMessages = (body.messages as Message[]) || []
-          setMessages(historyMessages)
-          seenRef.current = new Set(historyMessages.map((item) => item.id))
-          streamingRef.current = {}
-          setStreaming({})
-          setTools((body.tool_calls as ToolCall[]) || [])
-          setApprovals((body.pending_approvals as Approval[]) || [])
-          setContextUsage((body.context_usage as ContextUsage | null | undefined) ?? null)
-          setTurnUsage(null)
-          if (conversation.id) {
-            setConversationActivity(conversation.id, {
-              running: Boolean(conversation.running),
-              waiting: Boolean(conversation.waiting_approval),
-            })
-          }
-          setBusy(Boolean(conversation.running))
+          applyHistory(body as unknown as History)
           break
         }
         case 'agent_turn_started':
@@ -731,9 +896,9 @@ export default function ChatApp({
       }
     },
     [
-      finalizeStreaming, mergeActivity, message, reconcileCurrentHistory,
-      resetConversationState, seedStreamingFromMessage, setConversationActivity,
-      subscribeConversation, upsertConversation,
+      applyHistory, finalizeStreaming, mergeActivity, message,
+      reconcileCurrentHistory, resetConversationState, seedStreamingFromMessage,
+      setConversationActivity, subscribeConversation, upsertConversation,
     ],
   )
 
@@ -759,22 +924,32 @@ export default function ChatApp({
   }, [socket.connected, subscribeConversation])
 
   const selectConversation = useCallback(
-    async (conversation: Conversation) => {
+    (conversation: Conversation) => {
+      // 重复点击已加载完成的当前会话不重新加载；加载失败时允许再点一次重试。
+      if (
+        conversation.id === currentIdRef.current
+        && loadedIdRef.current === conversation.id
+      ) {
+        if (isMobile) setSidebarOpen(false)
+        return
+      }
       currentIdRef.current = conversation.id
       setCurrentId(conversation.id)
       setCurrentConv(conversation)
-      setMessages([])
-      seenRef.current = new Set()
-      streamingRef.current = {}
-      setStreaming({})
-      setTools([])
       setApprovals([])
       setContextUsage(null)
+      setTurnUsage(null)
       setError(null)
+      // 新会话从底部开始，不沿用上一个会话“用户已上翻”的状态。
+      setAutoScroll(true)
       // 立即反映目标会话的运行状态，避免从运行中的会话切走时仍显示“停止”。
       const knownRunning = Boolean(conversation.running)
       setBusy(knownRunning)
-      setStatus(knownRunning ? 'running' : 'idle')
+      setStatus(
+        knownRunning
+          ? (conversation.waiting_approval ? 'waiting_approval' : 'running')
+          : 'idle',
+      )
       if (knownRunning) setConversationActivity(conversation.id, { running: true })
       const nextContext = conversation.context_path || contextPath || null
       setContextPath(nextContext)
@@ -786,31 +961,43 @@ export default function ChatApp({
       })
       if (isMobile) setSidebarOpen(false)
 
-      try {
-        const history = await agentApi.history(conversation.id)
-        if (currentIdRef.current !== conversation.id) return
-        setCurrentConv(history.conversation)
-        setMessages(history.messages || [])
-        seenRef.current = new Set((history.messages || []).map((item) => item.id))
-        setTools(history.tool_calls || [])
-        setApprovals(history.pending_approvals || [])
-        setContextUsage((history.context_usage as ContextUsage | undefined) ?? null)
-        const running = Boolean(history.conversation.running)
-        const waiting = Boolean(
-          history.conversation.waiting_approval
-          || (history.pending_approvals && history.pending_approvals.length),
-        )
-        setBusy(running)
-        setStatus(running ? (waiting ? 'waiting_approval' : 'running') : 'idle')
-        setConversationActivity(conversation.id, { running, waiting })
-      } catch (reason) {
-        setError(errorText(reason))
+      const cached = historyCacheRef.current.get(conversation.id)
+      if (cached) {
+        // 缓存先秒开，后台再静默校验。
+        applyHistory(cached.history)
+      } else {
+        setHistoryLoading(true)
       }
-      // 订阅时回放一次服务端历史，补齐 REST 请求期间产生的事件。
-      subscribeConversation(conversation.id, true)
+
+      const fresh = Boolean(
+        cached
+        && !cached.dirty
+        && Date.now() - cached.at < HISTORY_TTL_MS
+        && !knownRunning,
+      )
+      if (fresh) {
+        // 缓存足够新：只确保订阅，不再拉全量历史。
+        subscribeConversation(conversation.id)
+        return
+      }
+
+      // 原子“订阅 + 历史快照”，避免 REST 与 WebSocket 各加载一遍。
+      clearHistoryFallback()
+      const sent = subscribeConversation(conversation.id, true)
+      if (!sent) {
+        void fetchHistoryViaRest(conversation.id)
+        return
+      }
+      historyFallbackTimerRef.current = window.setTimeout(() => {
+        historyFallbackTimerRef.current = null
+        if (currentIdRef.current !== conversation.id) return
+        if (loadedIdRef.current === conversation.id) return
+        void fetchHistoryViaRest(conversation.id)
+      }, HISTORY_FALLBACK_MS)
     },
     [
-      contextPathProp, isMobile, contextPath, setConversationActivity,
+      applyHistory, clearHistoryFallback, contextPath, contextPathProp,
+      fetchHistoryViaRest, isMobile, setConversationActivity,
       subscribeConversation, syncHash, username,
     ],
   )
@@ -917,13 +1104,16 @@ export default function ChatApp({
     try {
       const conversation = await agentApi.createConversation(contextTitle(contextPath), contextPath)
       upsertConversation(conversation)
+      seedCachedHistory(conversation)
       await selectConversation(conversation)
       setDraft('')
       setAttachments([])
     } catch (reason) {
       message.error(`新建对话失败：${errorText(reason)}`)
     }
-  }, [contextPath, message, selectConversation, upsertConversation])
+  }, [
+    contextPath, message, seedCachedHistory, selectConversation, upsertConversation,
+  ])
 
   /** AI 在聊天里推送的 APK：确认后下载到手机 Download 并唤起安装器。 */
   const installApkFromChat = useCallback((path: string, name: string) => {
@@ -991,8 +1181,10 @@ export default function ChatApp({
         created = await agentApi.createConversation(contextTitle(contextPath), contextPath)
         conversationId = created.id
         currentIdRef.current = created.id
+        loadedIdRef.current = created.id
         setCurrentId(created.id)
         setCurrentConv(created)
+        seedCachedHistory(created)
         syncHash(created.id, contextPath)
         subscribeConversation(created.id)
       }
@@ -1024,8 +1216,8 @@ export default function ChatApp({
       setSending(false)
     }
   }, [
-    attachments, contextPath, draft, message, socket.connected, subscribeConversation,
-    syncHash, upsertConversation,
+    attachments, contextPath, draft, message, seedCachedHistory, socket.connected,
+    subscribeConversation, syncHash, upsertConversation,
   ])
 
   const stopTurn = useCallback(() => {
@@ -2050,6 +2242,8 @@ export default function ChatApp({
           usage={turnUsage}
           foldThinking={foldThinking}
           onInstallApk={installApkFromChat}
+          loading={historyLoading}
+          conversationId={currentId}
         />
 
         {todos.length > 0 && <TodoPanel todos={todos} />}

@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { Bot, FileDown, Sparkles, Undo2, UserRound } from 'lucide-react'
-import { Button } from 'antd'
+import { Button, Spin } from 'antd'
 import { agentFileUrl } from './api'
 import ApprovalCard from './ApprovalCard'
 import Markdown from './Markdown'
@@ -45,6 +45,99 @@ type TimelineEntry =
   | { kind: 'tool'; key: string; at: number; order: number; tool: ToolCall }
   | { kind: 'approval'; key: string; at: number; order: number; approval: Approval }
 
+/** 单条消息独立 memo：流式输出时不会重渲染全部历史消息。 */
+const MessageItem = memo(function MessageItem({
+  message,
+  busy,
+  onRewind,
+  onInstallApk,
+}: {
+  message: Message
+  busy: boolean
+  onRewind?: (message: Message) => void
+  onInstallApk?: (path: string, name: string) => void
+}) {
+  const content = message.content || {}
+  if (message.role === 'user') {
+    return (
+      <div className="dragon-msg user">
+        {onRewind && (
+          <button
+            type="button"
+            className="dragon-msg-rewind"
+            title="回退到这一轮之前"
+            aria-label="回退到这一轮之前"
+            disabled={busy}
+            onClick={(event) => {
+              event.stopPropagation()
+              onRewind(message)
+            }}
+          >
+            <Undo2 size={14} />
+          </button>
+        )}
+        <div className="dragon-msg-bubble">
+          {content.text && <div className="dragon-msg-text">{content.text}</div>}
+          {content.attachments && content.attachments.length > 0 && (
+            <div className="dragon-msg-attachments">
+              {content.attachments.map((item) =>
+                item.kind === 'image' ? (
+                  <a
+                    key={item.stored_name}
+                    href={agentFileUrl(item.stored_name)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <img src={agentFileUrl(item.stored_name)} alt={item.name} />
+                  </a>
+                ) : (
+                  <a
+                    key={item.stored_name}
+                    className="dragon-msg-file"
+                    href={agentFileUrl(item.stored_name, true)}
+                  >
+                    <FileDown size={15} />
+                    {item.name}
+                  </a>
+                ),
+              )}
+            </div>
+          )}
+        </div>
+        <span className="dragon-msg-avatar user">
+          <UserRound size={16} />
+        </span>
+      </div>
+    )
+  }
+
+  if (message.role === 'system' || message.kind === 'command') {
+    return (
+      <div className="dragon-msg-notice">
+        {content.text || ''}
+      </div>
+    )
+  }
+
+  return (
+    <div className="dragon-msg assistant">
+      <span className="dragon-msg-avatar">
+        <Bot size={17} />
+      </span>
+      {message.kind === 'thinking' ? (
+        <details className="dragon-thinking">
+          <summary>思考过程</summary>
+          <Markdown text={content.text || ''} onInstallApk={onInstallApk} />
+        </details>
+      ) : (
+        <div className="dragon-msg-body">
+          <Markdown text={content.text || ''} onInstallApk={onInstallApk} />
+        </div>
+      )}
+    </div>
+  )
+})
+
 export default function MessageThread({
   messages,
   streaming,
@@ -60,6 +153,8 @@ export default function MessageThread({
   usage = null,
   foldThinking = false,
   onInstallApk,
+  loading = false,
+  conversationId = null,
 }: {
   messages: Message[]
   streaming: Record<string, StreamingBlock>
@@ -83,6 +178,10 @@ export default function MessageThread({
   foldThinking?: boolean
   /** AI 推送的 APK 安装链接（dragon-apk:）。 */
   onInstallApk?: (path: string, name: string) => void
+  /** 首次切入且没有缓存时显示轻量骨架，避免闪出空状态。 */
+  loading?: boolean
+  /** 会话切换时先在绘制前把视口定位到底部。 */
+  conversationId?: string | null
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -94,6 +193,14 @@ export default function MessageThread({
     if (!container) return
     container.scrollTop = container.scrollHeight
   }, [messages, streaming, tools, approvals, autoScroll])
+
+  // 切会话 / 骨架结束时在绘制前贴底，避免先画顶部再跳到底部造成闪烁。
+  useLayoutEffect(() => {
+    if (!autoScroll) return
+    const container = containerRef.current
+    if (!container) return
+    container.scrollTop = container.scrollHeight
+  }, [conversationId, loading, autoScroll])
 
   useEffect(() => {
     if (!active || !autoScroll) return
@@ -175,87 +282,15 @@ export default function MessageThread({
   })
   timeline.sort((left, right) => left.at - right.at || left.order - right.order)
 
-  const renderMessage = (message: Message) => {
-    const content = message.content || {}
-    if (message.role === 'user') {
-      return (
-        <div className="dragon-msg user" key={`m-${message.id}`}>
-          {onRewind && (
-            <button
-              type="button"
-              className="dragon-msg-rewind"
-              title="回退到这一轮之前"
-              aria-label="回退到这一轮之前"
-              disabled={busy}
-              onClick={(event) => {
-                event.stopPropagation()
-                onRewind(message)
-              }}
-            >
-              <Undo2 size={14} />
-            </button>
-          )}
-          <div className="dragon-msg-bubble">
-            {content.text && <div className="dragon-msg-text">{content.text}</div>}
-            {content.attachments && content.attachments.length > 0 && (
-              <div className="dragon-msg-attachments">
-                {content.attachments.map((item) =>
-                  item.kind === 'image' ? (
-                    <a
-                      key={item.stored_name}
-                      href={agentFileUrl(item.stored_name)}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <img src={agentFileUrl(item.stored_name)} alt={item.name} />
-                    </a>
-                  ) : (
-                    <a
-                      key={item.stored_name}
-                      className="dragon-msg-file"
-                      href={agentFileUrl(item.stored_name, true)}
-                    >
-                      <FileDown size={15} />
-                      {item.name}
-                    </a>
-                  ),
-                )}
-              </div>
-            )}
-          </div>
-          <span className="dragon-msg-avatar user">
-            <UserRound size={16} />
-          </span>
-        </div>
-      )
-    }
-
-    if (message.role === 'system' || message.kind === 'command') {
-      return (
-        <div className="dragon-msg-notice" key={`m-${message.id}`}>
-          {content.text || ''}
-        </div>
-      )
-    }
-
-    return (
-      <div className="dragon-msg assistant" key={`m-${message.id}`}>
-        <span className="dragon-msg-avatar">
-          <Bot size={17} />
-        </span>
-        {message.kind === 'thinking' ? (
-          <details className="dragon-thinking">
-            <summary>思考过程</summary>
-            <Markdown text={content.text || ''} onInstallApk={onInstallApk} />
-          </details>
-        ) : (
-          <div className="dragon-msg-body">
-            <Markdown text={content.text || ''} onInstallApk={onInstallApk} />
-          </div>
-        )}
-      </div>
-    )
-  }
+  const renderMessage = (message: Message) => (
+    <MessageItem
+      key={`m-${message.id}`}
+      message={message}
+      busy={busy}
+      onRewind={onRewind}
+      onInstallApk={onInstallApk}
+    />
+  )
 
   const empty = timeline.length === 0
   const currentRequest = busy
@@ -265,7 +300,11 @@ export default function MessageThread({
 
   return (
     <div className="dragon-chat-messages" ref={containerRef} onScroll={handleScroll}>
-      {empty ? (
+      {loading ? (
+        <div className="dragon-chat-loading" role="status" aria-label="正在加载对话">
+          <Spin />
+        </div>
+      ) : empty ? (
         <div className="dragon-chat-empty">
           <div className="dragon-chat-empty-mark">
             <Sparkles size={28} />

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -186,7 +186,8 @@ function TodoMini({ todos }: { todos: TodoItem[] }) {
   )
 }
 
-export default function ToolCard({ tool }: { tool: ToolCall }) {
+function ToolCard({ tool }: { tool: ToolCall }) {
+  const [expanded, setExpanded] = useState(false)
   const running = tool.status === 'running'
   const failed = Boolean(tool.error) || tool.status === 'error'
   const resultText =
@@ -195,74 +196,80 @@ export default function ToolCard({ tool }: { tool: ToolCall }) {
   const target = toolTarget(tool)
   const name = tool.tool_name
 
-  let body = null
-  if (name === 'Edit') {
-    body = (
-      <>
-        <div className="dragon-tool-file">{asString(input.file_path)}</div>
-        <DiffBlock
-          before={asString(input.old_string)}
-          after={asString(input.new_string)}
-        />
-      </>
-    )
-  } else if (name === 'MultiEdit') {
-    const edits = Array.isArray(input.edits) ? input.edits : []
-    body = (
-      <>
-        <div className="dragon-tool-file">{asString(input.file_path)}</div>
-        {edits.map((edit, index) => {
-          const item = (edit || {}) as Record<string, unknown>
-          return (
-            <DiffBlock
-              key={index}
-              before={asString(item.old_string)}
-              after={asString(item.new_string)}
-            />
-          )
-        })}
-      </>
-    )
-  } else if (name === 'Write') {
-    body = (
-      <>
-        <div className="dragon-tool-file">{asString(input.file_path)}</div>
-        <CodeBlock text={asString(input.content)} numbered />
-      </>
-    )
-  } else if (name === 'Read') {
-    const offset = Number(input.offset) || 0
-    const limit = Number(input.limit) || 0
-    const range = offset || limit
-      ? ` · 第 ${offset || 1} 行起${limit ? `，${limit} 行` : ''}`
-      : ''
-    body = (
-      <>
-        <div className="dragon-tool-file">
-          {asString(input.file_path)}
-          <span className="dragon-tool-range">{range}</span>
-        </div>
-        <CodeBlock text={resultText} />
-      </>
-    )
-  } else if (name === 'Bash') {
-    body = (
-      <>
-        {input.description ? (
-          <div className="dragon-tool-label">{String(input.description)}</div>
-        ) : null}
-        <pre className="dragon-tool-command">
-          <span className="dragon-tool-prompt">$</span>
-          {asString(input.command)}
-        </pre>
-        <CodeBlock text={resultText} maxLines={260} />
-      </>
-    )
-  } else if (name === 'TodoWrite') {
-    const todos = Array.isArray(input.todos) ? (input.todos as TodoItem[]) : []
-    body = <TodoMini todos={todos} />
-  } else {
-    body = (
+  // 折叠状态下不构建 body；长会话里几百张工具卡因此只保留 summary。
+  const renderBody = () => {
+    if (name === 'Edit') {
+      return (
+        <>
+          <div className="dragon-tool-file">{asString(input.file_path)}</div>
+          <DiffBlock
+            before={asString(input.old_string)}
+            after={asString(input.new_string)}
+          />
+        </>
+      )
+    }
+    if (name === 'MultiEdit') {
+      const edits = Array.isArray(input.edits) ? input.edits : []
+      return (
+        <>
+          <div className="dragon-tool-file">{asString(input.file_path)}</div>
+          {edits.map((edit, index) => {
+            const item = (edit || {}) as Record<string, unknown>
+            return (
+              <DiffBlock
+                key={index}
+                before={asString(item.old_string)}
+                after={asString(item.new_string)}
+              />
+            )
+          })}
+        </>
+      )
+    }
+    if (name === 'Write') {
+      return (
+        <>
+          <div className="dragon-tool-file">{asString(input.file_path)}</div>
+          <CodeBlock text={asString(input.content)} numbered />
+        </>
+      )
+    }
+    if (name === 'Read') {
+      const offset = Number(input.offset) || 0
+      const limit = Number(input.limit) || 0
+      const range = offset || limit
+        ? ` · 第 ${offset || 1} 行起${limit ? `，${limit} 行` : ''}`
+        : ''
+      return (
+        <>
+          <div className="dragon-tool-file">
+            {asString(input.file_path)}
+            <span className="dragon-tool-range">{range}</span>
+          </div>
+          <CodeBlock text={resultText} />
+        </>
+      )
+    }
+    if (name === 'Bash') {
+      return (
+        <>
+          {input.description ? (
+            <div className="dragon-tool-label">{String(input.description)}</div>
+          ) : null}
+          <pre className="dragon-tool-command">
+            <span className="dragon-tool-prompt">$</span>
+            {asString(input.command)}
+          </pre>
+          <CodeBlock text={resultText} maxLines={260} />
+        </>
+      )
+    }
+    if (name === 'TodoWrite') {
+      const todos = Array.isArray(input.todos) ? (input.todos as TodoItem[]) : []
+      return <TodoMini todos={todos} />
+    }
+    return (
       <>
         <div className="dragon-tool-label">输入</div>
         <pre>{pretty(tool.input)}</pre>
@@ -279,7 +286,10 @@ export default function ToolCard({ tool }: { tool: ToolCall }) {
   }
 
   return (
-    <details className={`dragon-tool ${failed ? 'is-error' : ''}`}>
+    <details
+      className={`dragon-tool ${failed ? 'is-error' : ''}`}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
       <summary>
         <ChevronRight size={15} className="dragon-tool-chevron" />
         {running ? (
@@ -305,7 +315,9 @@ export default function ToolCard({ tool }: { tool: ToolCall }) {
           {running ? '执行中' : failed ? '失败' : '完成'}
         </span>
       </summary>
-      <div className="dragon-tool-body">{body}</div>
+      {expanded && <div className="dragon-tool-body">{renderBody()}</div>}
     </details>
   )
 }
+
+export default memo(ToolCard)
