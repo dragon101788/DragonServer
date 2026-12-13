@@ -28,7 +28,7 @@ from claude_agent_sdk import (
 from src.account import is_superadmin
 
 from . import events
-from .file_proxy import FILE_PROXY_TOOLS, build_user_file_mcp
+from .file_proxy import READ_PROXY_TOOLS, FILE_PROXY_TOOLS, build_user_file_mcp
 from .prompts import render_agent_system_prompt
 from .risk import AUTO_TOOLS
 from .uploads import MAX_IMAGES, MAX_IMAGE_BYTES
@@ -80,6 +80,7 @@ class AgentSession:
         admin = is_superadmin(self.username)
         virtual_labels = []
         isolated = {}
+        file_write = False
         context_path = str((self.conversation or {}).get("context_path") or "").strip() or None
 
         if admin:
@@ -107,8 +108,14 @@ class AgentSession:
             virtual_labels = [label for label, _ in roots[1:]]
             cwd = self.config.agent_sandbox(self.username)
             add_dirs = []
-            allowed = list(FILE_PROXY_TOOLS)
-            mcp_servers = {"files": build_user_file_mcp(service, self.username)}
+            # 写权限是用户级开关：开启后只多出 WebDAV 主目录内的写工具，
+            # 主机命令、原生 Read/Write/Bash 仍然全部禁用。
+            file_write = self.config.user_write_enabled(self.username)
+            allowed = list(FILE_PROXY_TOOLS if file_write else READ_PROXY_TOOLS)
+            mcp_servers = {"files": build_user_file_mcp(
+                service, self.username, allow_write=file_write,
+                conversation_id=self.conversation_id,
+            )}
             disallowed = list(dict.fromkeys(list(self.config.disallowed_tools) + [
                 "Read", "Glob", "Grep", "Bash", "Write", "Edit", "MultiEdit",
                 "NotebookEdit", "WebFetch", "WebSearch", "Task", "BashOutput",
@@ -130,6 +137,7 @@ class AgentSession:
             virtual_labels=virtual_labels,
             context_path=context_path,
             prompt_text=self.config.user_agent_prompt(self.username),
+            file_write=file_write if not admin else False,
             language=defaults["language"],
         )
         model = self.model_override or defaults["model"] or self.config.model
@@ -720,16 +728,25 @@ class AgentSession:
             self.cli_session_id = session_id
             self.storage.update_conversation(self.conversation_id, cli_session_id=session_id)
         cost = getattr(message, "total_cost_usd", None) or 0
-        if cost:
-            conv = self.storage.get_conversation(self.conversation_id) or {}
-            total = float(conv.get("total_cost_usd") or 0) + float(cost)
-            self.storage.update_conversation(self.conversation_id, total_cost_usd=total)
-        self.broker.publish(self.conversation_id, events.EV_USAGE, {
+        usage = getattr(message, "usage", None)
+        payload = {
             "turn_id": self.turn_id,
-            "usage": getattr(message, "usage", None),
+            "usage": usage,
             "cost_usd": cost,
             "duration_ms": getattr(message, "duration_ms", None),
-        })
+        }
+        tokens = 0
+        if isinstance(usage, dict):
+            tokens = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+        conv = self.storage.get_conversation(self.conversation_id) or {}
+        # 最近一轮用量快照：切回会话/刷新页面时由 history 恢复底部用量行。
+        updates = {"last_usage_json": json.dumps(payload, ensure_ascii=False)}
+        if cost:
+            updates["total_cost_usd"] = float(conv.get("total_cost_usd") or 0) + float(cost)
+        if tokens:
+            updates["total_tokens"] = int(conv.get("total_tokens") or 0) + tokens
+        self.storage.update_conversation(self.conversation_id, **updates)
+        self.broker.publish(self.conversation_id, events.EV_USAGE, payload)
 
     @staticmethod
     def _result_to_dict(message):

@@ -371,12 +371,13 @@ export default function ChatApp({
       tool_calls: tools,
       pending_approvals: approvals,
       context_usage: contextUsage ?? undefined,
+      last_usage: turnUsage ?? undefined,
     }
     entry.history = history
     entry.signature = historySignature(history)
     entry.at = Date.now()
     entry.dirty = false
-  }, [currentConv, messages, tools, approvals, contextUsage])
+  }, [currentConv, messages, tools, approvals, contextUsage, turnUsage])
 
   // 切换账号时清掉上一位用户的历史缓存。
   useEffect(() => {
@@ -508,7 +509,7 @@ export default function ChatApp({
         setTools(nextTools)
         setApprovals(nextApprovals)
         setContextUsage((history.context_usage as ContextUsage | undefined) ?? null)
-        setTurnUsage(null)
+        setTurnUsage((history.last_usage as TurnUsage | undefined) ?? null)
       }
       loadedIdRef.current = conversation.id
       const running = Boolean(conversation.running)
@@ -528,6 +529,7 @@ export default function ChatApp({
           tool_calls: nextTools,
           pending_approvals: nextApprovals,
           context_usage: history.context_usage,
+          last_usage: history.last_usage,
         },
         signature,
         at: Date.now(),

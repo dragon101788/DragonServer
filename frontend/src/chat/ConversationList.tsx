@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, Empty, Input } from 'antd'
 import { MessageSquarePlus, Search, Trash2, Pencil } from 'lucide-react'
 import type { Conversation, ConversationActivity } from './types'
+import { formatTokenVolume } from './usage'
 
 function formatTime(ts: number | undefined, locale: string): string {
   if (!ts) return ''
@@ -101,7 +102,9 @@ export default function ConversationList({
                 </div>
                 <div className="dragon-chat-conv-meta">
                   {formatTime(conversation.updated_at, locale)}
-                  {conversation.total_cost_usd ? ` · $${Number(conversation.total_cost_usd).toFixed(3)}` : ''}
+                  {formatTokenVolume(conversation.total_tokens)
+                    ? ` · ${formatTokenVolume(conversation.total_tokens)}`
+                    : ''}
                 </div>
               </div>
               <div className="dragon-chat-conv-actions">

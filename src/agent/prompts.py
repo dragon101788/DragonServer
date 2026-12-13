@@ -35,6 +35,26 @@ def _context_block(context_path, is_admin):
     )
 
 
+def _write_block(file_write):
+    """普通用户开启写权限后追加的能力说明；未开启时为空。"""
+    if not file_write:
+        return ""
+    return (
+        "## 写权限（已开启）\n\n"
+        "只能在 WebDAV 主目录（\"/\" 下，不含虚拟目录）内修改文件：\n"
+        "- mcp__files__write_file(path=\"/...\", content=\"...\", overwrite=false)  新建或整体覆盖\n"
+        "- mcp__files__edit_file(path=\"/...\", old_text=\"...\", new_text=\"...\", replace_all=false)  精确替换\n"
+        "- mcp__files__make_dir(path=\"/...\")  创建目录\n"
+        "- mcp__files__move_file(source=\"/...\", target=\"/...\")  重命名/移动\n"
+        "- mcp__files__delete_file(path=\"/...\", confirm=true, recursive=false)  删除（不可恢复）\n\n"
+        "写入规则：\n"
+        "- 修改已有文件优先用 edit_file，保留其余内容；只有整体重写才用 write_file(overwrite=true)。\n"
+        "- 覆盖、移动、删除前先向用户说明会改动哪些文件；删除必须由用户明确同意。\n"
+        "- 父目录不存在时先 make_dir；单次写入不超过 2MB。\n"
+        "- 虚拟目录始终只读；不能执行命令或访问主目录之外的路径。"
+    )
+
+
 def render_agent_system_prompt(
     config,
     service_names=None,
@@ -42,6 +62,7 @@ def render_agent_system_prompt(
     virtual_labels=None,
     context_path=None,
     prompt_text=None,
+    file_write=False,
     language=None,
 ):
     """把模板/用户文件里的变量替换成运行环境。"""
@@ -53,6 +74,7 @@ def render_agent_system_prompt(
         "{{services}}": "、".join(service_names or []) or "（暂无）",
         "{{virtual_labels}}": "、".join(virtual_labels or []) or "（无）",
         "{{context_block}}": _context_block(context_path, is_admin),
+        "{{write_block}}": _write_block(file_write) if not is_admin else "",
         "{{language}}": reply_language,
     }
     text = template

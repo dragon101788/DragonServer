@@ -1,3 +1,4 @@
+import { isDevicePath } from '../api/device'
 import type { Entry } from '../api/types'
 
 export type PreviewKind =
@@ -78,6 +79,24 @@ export function isVideoPreview(entry: Entry): boolean {
 
 export function isPreviewable(entry: Entry): boolean {
   return previewKind(entry) !== 'none'
+}
+
+/** 在线编辑的文本文件上限，与后端 /api/text 保持一致。 */
+export const MAX_EDIT_BYTES = 2 * 1024 * 1024
+
+/**
+ * 是否允许在线编辑：所有能按文本预览的格式，外加按图片预览但实为文本的 SVG。
+ * 手机本机路径（Android 原生存储）不在此开放，仍走下载/上传流程。
+ */
+export function isTextEditable(entry: Entry): boolean {
+  if (entry.type !== 'file' || entry.size > MAX_EDIT_BYTES) return false
+  if (isDevicePath(entry.path)) return false
+  const kind = previewKind(entry)
+  if (kind === 'text' || kind === 'markdown' || kind === 'csv' || kind === 'json' ||
+      kind === 'html') {
+    return true
+  }
+  return extensionOf(entry.name) === 'svg'
 }
 
 /** 预览器内部使用：根据扩展名猜高亮语言。 */

@@ -104,7 +104,15 @@ class AgentConfig:
             "effort": effort if effort in EFFORT_LEVELS else None,
             # AI 回复语言：zh = 中文，en = English。
             "language": language if language in ("zh", "en") else "zh",
+            # 是否允许 AI 在用户自己的 WebDAV 主目录内写文件（默认关闭）。
+            "file_write": self._as_bool(data.get("file_write")),
         }
+
+    @staticmethod
+    def _as_bool(value):
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "on")
+        return bool(value)
 
     def save_user_agent_settings(self, username, fields):
         """更新用户 AI 偏好，只处理传入的字段并保留其他设置。"""
@@ -136,12 +144,13 @@ class AgentConfig:
                 data["effort"] = value
             else:
                 raise ValueError("非法推理深度")
-
         if "language" in fields:
             value = str(fields.get("language") or "").strip().lower()
             if value not in ("zh", "en"):
                 raise ValueError("非法语言")
             data["language"] = value
+        if "file_write" in fields:
+            data["file_write"] = self._as_bool(fields.get("file_write"))
 
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
@@ -152,6 +161,16 @@ class AgentConfig:
 
     def user_default_permission(self, username):
         return self.user_agent_settings(username)["permission_mode"]
+
+    def user_write_enabled(self, username):
+        """普通用户的 AI 是否可在自己的 WebDAV 主目录内写文件。
+
+        需要同时满足：用户在 agent_settings.json 里开启 file_write，
+        且其 WebDAV 配置不是只读。虚拟目录不在此列（始终只读）。
+        """
+        if not self.user_agent_settings(username).get("file_write"):
+            return False
+        return not bool(self._webdav_config(username).get("readonly"))
 
     def user_agent_prompt(self, username):
         """读取用户提示词文件；没有或为空时返回空字符串（继续使用模板）。"""

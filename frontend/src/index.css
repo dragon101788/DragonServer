@@ -1744,6 +1744,51 @@ html[data-theme='dark'] .dragon-share-note {
   justify-content: center;
 }
 
+/* ---------- 在线文本编辑器（CodeMirror） ---------- */
+.dragon-text-editor-body {
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  overflow: hidden;
+}
+
+.dragon-text-editor-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.dragon-text-editor-host .cm-editor {
+  height: 100%;
+  font-size: 13px;
+}
+
+.dragon-text-editor-host .cm-scroller {
+  font-family: 'Cascadia Code', Consolas, 'SFMono-Regular', Menlo, monospace;
+  line-height: 1.55;
+}
+
+.dragon-text-editor-dirty {
+  margin-right: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+@media (max-width: 640px) {
+  .dragon-doc-header {
+    gap: 8px;
+  }
+
+  .dragon-doc-actions .ant-select {
+    max-width: 120px;
+  }
+}
+
 /* ============================================================
    PDF / 文本 / Markdown / CSV / JSON 预览
    ============================================================ */

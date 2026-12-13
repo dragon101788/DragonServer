@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS conversations(
     max_turns INTEGER,
     permission_mode TEXT DEFAULT 'standard',
     total_cost_usd REAL DEFAULT 0,
+    total_tokens INTEGER DEFAULT 0,
+    last_usage_json TEXT,
     last_error TEXT,
     resume_at TEXT,
     resume_drops_turn TEXT
@@ -224,6 +226,10 @@ class AgentStorage:
             ("plan_mode", "INTEGER DEFAULT 0"),
             # 旧对话默认不参与自动命名，避免覆盖用户手动改过的标题。
             ("title_auto", "INTEGER NOT NULL DEFAULT 0"),
+            # 会话累计 token 用量；旧库补列后从 0 开始累计。
+            ("total_tokens", "INTEGER DEFAULT 0"),
+            # 最近一轮的用量快照（JSON），用于切回会话时恢复底部用量行。
+            ("last_usage_json", "TEXT"),
         ):
             if name not in columns:
                 self._conn.execute(
@@ -367,7 +373,8 @@ class AgentStorage:
         allowed = {
             "title", "title_auto", "archived", "cli_session_id", "cwd", "context_path",
             "model", "effort",
-            "permission_mode", "plan_mode", "total_cost_usd", "last_error",
+            "permission_mode", "plan_mode", "total_cost_usd", "total_tokens",
+            "last_usage_json", "last_error",
             "resume_at", "resume_drops_turn",
             "updated_at",
         }

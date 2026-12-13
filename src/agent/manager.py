@@ -1,6 +1,7 @@
 """AgentService：会话管理、事件分发与工具编排。"""
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -321,7 +322,7 @@ class AgentService:
                 )
             if not admin:
                 return PermissionResultDeny(
-                    message="当前用户没有主机管理权限，只能对话和读取 WebDAV 目录"
+                    message="当前用户没有主机管理权限，只能对话和使用 WebDAV 文件工具"
                 )
             return await self.approvals.can_use_tool(
                 conversation_id, tool_name, input_data, context, admin=True
@@ -347,10 +348,11 @@ class AgentService:
                 current_admin = username is None
 
             if not current_admin:
-                # 普通用户只能使用只读 WebDAV 文件代理；真实路径由代理内部解析
+                # 普通用户只能使用 WebDAV 文件代理；真实路径和读写边界由代理内部解析。
+                # 写工具是否注册由用户级 file_write 开关决定，这里不额外放行其它工具。
                 if tool_name in FILE_PROXY_TOOLS or tool_name in SAFE_INTERNAL_TOOLS:
                     return {}
-                return decision("deny", "普通用户只能使用只读 WebDAV 文件工具，请新建对话")
+                return decision("deny", "普通用户只能使用 WebDAV 文件工具，请新建对话")
 
             # SuperAdmin：整机访问；写操作/命令走审批，这里只硬拦高危命令
             if tool_name == "Bash":
@@ -417,6 +419,12 @@ class AgentService:
             conv["message_count"] = storage.count_messages(conversation_id)
         except Exception:
             pass
+        raw_usage = conv.pop("last_usage_json", None)
+        if raw_usage:
+            try:
+                conv["last_usage"] = json.loads(raw_usage)
+            except (TypeError, ValueError):
+                pass
         task = self.active_turns.get(conversation_id)
         running = bool(task is not None and not task.done())
         conv["running"] = running
@@ -450,6 +458,8 @@ class AgentService:
             "tool_calls": storage.get_tool_calls(conversation_id),
             "pending_approvals": storage.get_pending_approvals(conversation_id),
             "context_usage": self.context_usage_cache.get(conversation_id),
+            # 最近一轮用量：前端加载历史时恢复底部用量行。
+            "last_usage": conv.get("last_usage"),
         }
 
     async def update_conversation_settings(self, username, conversation_id, fields):

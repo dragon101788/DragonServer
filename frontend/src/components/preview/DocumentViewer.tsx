@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo } from 'react'
 import { Alert, Button, Empty, Spin } from 'antd'
 import { useQuery } from '@tanstack/react-query'
-import { Download, X } from 'lucide-react'
+import { Download, SquarePen, X } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { dirname, download, fetchText, webdavUrl } from '../../api/webdav'
-import { previewKind, type PreviewKind } from '../../utils/preview'
+import { can } from '../../utils/permissions'
+import { isTextEditable, previewKind, type PreviewKind } from '../../utils/preview'
 
 const PdfPreview = lazy(() =>
   import('./PdfPreview').then((module) => ({ default: module.PdfPreview })),
@@ -24,9 +25,10 @@ const TEXT_KINDS: PreviewKind[] = ['text', 'markdown', 'csv', 'json']
 interface DocumentViewerProps {
   entry: Entry
   onClose: () => void
+  onEdit?: (entry: Entry) => void
 }
 
-export function DocumentViewer({ entry, onClose }: DocumentViewerProps) {
+export function DocumentViewer({ entry, onClose, onEdit }: DocumentViewerProps) {
   const kind = previewKind(entry)
   const isHtml = kind === 'html'
 
@@ -158,6 +160,15 @@ export function DocumentViewer({ entry, onClose }: DocumentViewerProps) {
           {entry.name}
         </span>
         <div className="dragon-doc-actions">
+          {onEdit && isTextEditable(entry) && can('upload', entry) && (
+            <Button
+              type="text"
+              icon={<SquarePen size={17} />}
+              onClick={() => onEdit(entry)}
+            >
+              编辑
+            </Button>
+          )}
           <Button
             type="text"
             icon={<Download size={17} />}

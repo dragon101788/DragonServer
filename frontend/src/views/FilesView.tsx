@@ -130,6 +130,11 @@ const DocumentViewer = lazy(() =>
     default: module.DocumentViewer,
   })),
 )
+const TextEditor = lazy(() =>
+  import('../components/preview/TextEditor').then((module) => ({
+    default: module.TextEditor,
+  })),
+)
 const VideoViewer = lazy(() =>
   import('../components/preview/VideoViewer').then((module) => ({
     default: module.VideoViewer,
@@ -281,6 +286,7 @@ export default function FilesView() {
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [detailEntry, setDetailEntry] = useState<Entry | null>(null)
   const [previewEntry, setPreviewEntry] = useState<Entry | null>(null)
+  const [editEntry, setEditEntry] = useState<Entry | null>(null)
   const [viewerPipActive, setViewerPipActive] = useState(false)
   const [shareEntry, setShareEntry] = useState<Entry | null>(null)
   const [apkTask, setApkTask] = useState<{ name: string; percent: number } | null>(null)
@@ -615,6 +621,12 @@ export default function FilesView() {
     if (previewName) {
       updateQuery((next) => next.delete('preview'))
     }
+  }
+
+  // 右键「编辑」或预览页的「编辑」按钮：收起预览，打开全屏编辑器。
+  const openEditor = (entry: Entry) => {
+    closePreview()
+    setEditEntry(entry)
   }
 
   const refresh = useCallback(() => {
@@ -1354,6 +1366,7 @@ export default function FilesView() {
   const fileMenuHandlers = {
     onOpen: openEntry,
     onPreview: setPreviewEntry,
+    onEdit: openEditor,
     onDownload: handleDownload,
     onRename: openRename,
     onMove: openMove,
@@ -1404,6 +1417,10 @@ export default function FilesView() {
       if (contextMenu || blankMenu) {
         setContextMenu(null)
         setBlankMenu(null)
+        return 'handled'
+      }
+      if (editEntry) {
+        setEditEntry(null)
         return 'handled'
       }
       if (previewTarget) {
@@ -1483,6 +1500,7 @@ export default function FilesView() {
   }, [
     contextMenu,
     blankMenu,
+    editEntry,
     previewTarget,
     shareEntry,
     transfer,
@@ -2613,8 +2631,16 @@ export default function FilesView() {
         {previewTarget &&
           !isVideoPreview(previewTarget) &&
           !isLightboxMedia(previewTarget) && (
-            <DocumentViewer entry={previewTarget} onClose={closePreview} />
+            <DocumentViewer entry={previewTarget} onClose={closePreview} onEdit={openEditor} />
           )}
+
+        {editEntry && (
+          <TextEditor
+            entry={editEntry}
+            onClose={() => setEditEntry(null)}
+            onSaved={refresh}
+          />
+        )}
 
         {shareEntry && <ShareDialog entry={shareEntry} onClose={() => setShareEntry(null)} />}
 

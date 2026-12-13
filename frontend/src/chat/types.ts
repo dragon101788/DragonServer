@@ -16,6 +16,10 @@ export interface Conversation {
   /** 1 表示计划模式：只读规划，提交计划后才执行。 */
   plan_mode?: number | null
   total_cost_usd?: number | null
+  /** 会话累计消耗的 tokens（input + output）。 */
+  total_tokens?: number | null
+  /** 最近一轮的用量快照；切回会话时用于恢复底部用量行。 */
+  last_usage?: TurnUsage | null
   last_error?: string | null
   /** 服务端补充：该会话的消息条数；为 0 说明还没发过消息，不进入列表。 */
   message_count?: number
@@ -134,6 +138,7 @@ export interface History {
   tool_calls: ToolCall[]
   pending_approvals: Approval[]
   context_usage?: unknown
+  last_usage?: TurnUsage | null
 }
 
 export interface RewindResult {
