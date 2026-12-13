@@ -69,6 +69,50 @@ class AgentConfig:
             return None
         return os.path.join(self.project_root, "account", safe_name, "agent_prompt.md")
 
+    def user_agent_settings_path(self, username):
+        """用户级 AI 偏好：account/<用户名>/agent_settings.json。"""
+        safe_name = str(username or "")
+        if not safe_name or safe_name in (".", "..") or os.path.basename(safe_name) != safe_name:
+            return None
+        return os.path.join(self.project_root, "account", safe_name, "agent_settings.json")
+
+    def user_default_permission(self, username):
+        """用户设置里的默认权限模式；未设置时回退到 standard。"""
+        path = self.user_agent_settings_path(username)
+        if not path:
+            return "standard"
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return "standard"
+        value = str((data or {}).get("permission_mode") or "").strip().lower()
+        return value if value in ("standard", "auto", "bypass") else "standard"
+
+    def save_user_default_permission(self, username, value):
+        """保存用户默认权限模式，保留文件里的其他偏好。"""
+        value = str(value or "").strip().lower()
+        if value not in ("standard", "auto", "bypass"):
+            raise ValueError("非法权限模式")
+        path = self.user_agent_settings_path(username)
+        if not path:
+            raise ValueError("非法用户名")
+        data = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                data = saved
+        except (OSError, ValueError):
+            pass
+        data["permission_mode"] = value
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+        return value
+
     def user_agent_prompt(self, username):
         """读取用户提示词文件；没有或为空时返回空字符串（继续使用模板）。"""
         path = self.user_agent_prompt_path(username)

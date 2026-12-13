@@ -72,6 +72,24 @@ export interface AgentPromptInfo {
   file: string
 }
 
+export interface AgentPreferences {
+  /** 用户默认权限模式：新建对话和“默认”选项都跟随它。 */
+  permission_mode: 'standard' | 'auto' | 'bypass'
+}
+
+export function getAgentPreferences(): Promise<AgentPreferences> {
+  return apiJson<AgentPreferences>('/api/agent/preferences')
+}
+
+export function saveAgentPreferences(
+  permission_mode: string,
+): Promise<AgentPreferences> {
+  return apiJson<AgentPreferences>('/api/agent/preferences', {
+    method: 'POST',
+    body: JSON.stringify({ permission_mode }),
+  })
+}
+
 export function getAgentPrompt(): Promise<AgentPromptInfo> {
   return apiJson<AgentPromptInfo>('/api/agent/prompt')
 }

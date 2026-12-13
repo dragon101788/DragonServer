@@ -229,9 +229,10 @@ class AgentStorage:
                 self._conn.execute(
                     f"ALTER TABLE conversations ADD COLUMN {name} {ddl}"
                 )
+        # 空字符串统一成 NULL：NULL 表示“跟随用户默认权限”，
+        # 旧的显式 'standard' 行保持原样，不做迁移。
         self._conn.execute(
-            "UPDATE conversations SET permission_mode='standard' "
-            "WHERE permission_mode IS NULL OR permission_mode=''"
+            "UPDATE conversations SET permission_mode=NULL WHERE permission_mode=''"
         )
         self._conn.commit()
 
@@ -326,7 +327,7 @@ class AgentStorage:
 
     # ---------- conversations ----------
     def create_conversation(self, username, title="", cwd=None, model=None,
-                            effort=None, permission_mode="standard",
+                            effort=None, permission_mode=None,
                             context_path=None):
         conv_id = uuid.uuid4().hex[:12]
         ts = now_ms()
@@ -336,7 +337,7 @@ class AgentStorage:
                 "updated_at, cwd, context_path, model, effort, permission_mode) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (conv_id, username, title or "新对话", 1, ts, ts, cwd, context_path,
-                 model, effort, permission_mode or "standard"),
+                 model, effort, permission_mode),
             )
             self._conn.commit()
         return self.get_conversation(conv_id)

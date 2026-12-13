@@ -12,7 +12,10 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
 import { useMusicStore } from '../music/store'
 import { useUiStore } from '../stores/ui'
-import { agentApi, getAgentPrompt, saveAgentPrompt } from './api'
+import {
+  agentApi, getAgentPreferences, getAgentPrompt, saveAgentPreferences, saveAgentPrompt,
+  type AgentPreferences,
+} from './api'
 import ConversationList from './ConversationList'
 import MessageThread from './MessageThread'
 import Composer from './Composer'
@@ -267,7 +270,10 @@ export default function ChatApp({
   >('runtime')
   const [settingsModel, setSettingsModel] = useState('')
   const [settingsEffort, setSettingsEffort] = useState('default')
-  const [settingsMode, setSettingsMode] = useState('standard')
+  const [settingsMode, setSettingsMode] = useState('default')
+  // 设置页里配置的默认权限；对话权限选“默认”时跟随它。
+  const [defaultPermission, setDefaultPermission] =
+    useState<AgentPreferences['permission_mode']>('standard')
   const [settingsPlan, setSettingsPlan] = useState(false)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [compacting, setCompacting] = useState(false)
@@ -291,9 +297,23 @@ export default function ChatApp({
   const soundedQuestionsRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
+    let cancelled = false
+    void getAgentPreferences()
+      .then((value) => {
+        if (!cancelled) setDefaultPermission(value.permission_mode)
+      })
+      .catch(() => {
+        // 读取失败时保持 standard，不影响正常聊天。
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [username])
+
+  useEffect(() => {
     setSettingsModel(currentConv?.model || '')
     setSettingsEffort(currentConv?.effort || 'default')
-    setSettingsMode(currentConv?.permission_mode || 'standard')
+    setSettingsMode(currentConv?.permission_mode || 'default')
     setSettingsPlan(Boolean(currentConv?.plan_mode))
   }, [
     currentConv?.id,
@@ -1300,7 +1320,7 @@ export default function ChatApp({
     if (section) setSettingsSection(section)
     setSettingsModel(currentConv.model || '')
     setSettingsEffort(currentConv.effort || 'default')
-    setSettingsMode(currentConv.permission_mode || 'standard')
+    setSettingsMode(currentConv.permission_mode || 'default')
     setSettingsPlan(Boolean(currentConv.plan_mode))
     setSettingsOpen(true)
     setPromptLoading(true)
@@ -1343,10 +1363,17 @@ export default function ChatApp({
     if (!currentConv) return
     setSettingsSaving(true)
     try {
+      if (settingsSection === 'permission') {
+        // 权限页配置的是用户默认权限：新建对话和选择“默认”的对话都跟随它。
+        const saved = await saveAgentPreferences(defaultPermission)
+        setDefaultPermission(saved.permission_mode)
+        setSettingsOpen(false)
+        message.success('默认权限已保存')
+        return
+      }
       const updated = await agentApi.updateSettings(currentConv.id, {
         model: settingsModel.trim() || null,
         effort: settingsEffort === 'default' ? null : settingsEffort,
-        permission_mode: settingsMode,
       })
       setCurrentConv((previous) => ({ ...(previous || currentConv), ...updated }))
       upsertConversation(updated)
@@ -1358,8 +1385,8 @@ export default function ChatApp({
       setSettingsSaving(false)
     }
   }, [
-    currentConv, message, settingsEffort, settingsMode,
-    settingsModel, upsertConversation,
+    currentConv, defaultPermission, message, settingsEffort,
+    settingsModel, settingsSection, upsertConversation,
   ])
 
   const rewindConversation = useCallback(
@@ -1433,7 +1460,7 @@ export default function ChatApp({
         message.error(`保存设置失败：${errorText(reason)}`)
         setSettingsModel(currentConv.model || '')
         setSettingsEffort(currentConv.effort || 'default')
-        setSettingsMode(currentConv.permission_mode || 'standard')
+        setSettingsMode(currentConv.permission_mode || 'default')
         setSettingsPlan(Boolean(currentConv.plan_mode))
       }
     },
@@ -1644,6 +1671,7 @@ export default function ChatApp({
     settingsPlan, showCommandHelp, togglePlanMode,
   ])
 
+  const effectiveMode = settingsMode === 'default' ? defaultPermission : settingsMode
   const runtimeSettings = (
     <div className="dragon-chat-runtime-controls">
       <label className="dragon-chat-runtime-control">
@@ -1688,7 +1716,7 @@ export default function ChatApp({
       </label>
       <label
         className={`dragon-chat-runtime-control${
-          settingsMode === 'bypass' ? ' danger' : ''
+          effectiveMode === 'bypass' ? ' danger' : ''
         }`}
       >
         <span>权限</span>
@@ -1699,13 +1727,16 @@ export default function ChatApp({
           disabled={!currentConv}
           popupMatchSelectWidth={false}
           options={[
+            { value: 'default', label: '默认' },
             { value: 'standard', label: '标准' },
             { value: 'auto', label: '自动' },
             { value: 'bypass', label: 'Bypass' },
           ]}
           onChange={(value) => {
             setSettingsMode(value)
-            void applyRuntimeSetting({ permission_mode: value })
+            void applyRuntimeSetting({
+              permission_mode: value === 'default' ? null : value,
+            })
           }}
         />
       </label>
@@ -1736,7 +1767,7 @@ export default function ChatApp({
 
   const settingsNavItems = [
     { key: 'runtime' as const, label: '模型与推理', description: '模型、推理深度', icon: Cpu },
-    { key: 'permission' as const, label: '权限模式', description: '工具调用的确认方式', icon: ShieldCheck },
+    { key: 'permission' as const, label: '默认权限', description: '新建对话的确认方式', icon: ShieldCheck },
     { key: 'context' as const, label: '上下文', description: '用量查看与压缩', icon: Gauge },
     { key: 'display' as const, label: '显示', description: '思考过程折叠', icon: ListCollapse },
     { key: 'notify' as const, label: '提醒', description: '完成与提问提示音', icon: Bell },
@@ -1764,7 +1795,11 @@ export default function ChatApp({
     writeFoldThinking(value)
   }, [])
 
-  const permissionOptions = [
+  const permissionOptions: {
+    value: AgentPreferences['permission_mode']
+    label: string
+    description: string
+  }[] = [
     { value: 'standard', label: '标准', description: '危险操作需要你在对话中确认。' },
     { value: 'auto', label: '自动', description: '低、中风险操作自动执行，高风险仍需确认。' },
     {
@@ -1816,12 +1851,15 @@ export default function ChatApp({
       return (
         <section className="dragon-settings-panel">
           <header className="dragon-settings-panel-head">
-            <h3>权限模式</h3>
-            <p>控制 AI 调用命令、写文件等工具前是否需要你确认。修改后点击右上角保存生效。</p>
+            <h3>默认权限</h3>
+            <p>
+              新建对话默认使用的权限模式；输入框上方把权限设为「默认」的对话也会跟随这里。
+              修改后点击右上角保存生效。
+            </p>
           </header>
-          <div className="dragon-settings-options" role="radiogroup" aria-label="权限模式">
+          <div className="dragon-settings-options" role="radiogroup" aria-label="默认权限">
             {permissionOptions.map((option) => {
-              const active = settingsMode === option.value
+              const active = defaultPermission === option.value
               return (
                 <button
                   key={option.value}
@@ -1831,7 +1869,7 @@ export default function ChatApp({
                   className={`dragon-settings-option${
                     active ? ' active' : ''
                   }${option.value === 'bypass' ? ' warning' : ''}`}
-                  onClick={() => setSettingsMode(option.value)}
+                  onClick={() => setDefaultPermission(option.value)}
                 >
                   <strong>{option.label}</strong>
                   <span>{option.description}</span>
@@ -1839,7 +1877,7 @@ export default function ChatApp({
               )
             })}
           </div>
-          {settingsMode === 'bypass' && (
+          {defaultPermission === 'bypass' && (
             <Alert
               type="warning"
               showIcon

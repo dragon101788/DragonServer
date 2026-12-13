@@ -44,7 +44,10 @@ class ApprovalBroker:
                       if admin else self.risk.assess(tool_name, input_data))
         tool_use_id = getattr(context, "tool_use_id", None) if context else None
         conversation = storage.get_conversation(conversation_id) or {}
-        mode = str(conversation.get("permission_mode") or "standard").lower()
+        mode = str(conversation.get("permission_mode") or "").strip().lower()
+        if mode not in ("standard", "auto", "bypass"):
+            # 会话没有显式模式：跟随用户在设置页里配置的默认权限。
+            mode = self.config.user_default_permission(conversation.get("username"))
         if mode not in ("standard", "auto", "bypass"):
             mode = "standard"
 

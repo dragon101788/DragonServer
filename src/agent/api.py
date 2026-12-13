@@ -168,6 +168,25 @@ def create_agent_router(service):
         await service.apply_user_prompt(username)
         return {"message": "已保存", "is_custom": bool(prompt.strip())}
 
+    @router.get("/api/agent/preferences")
+    async def get_agent_preferences(request: Request):
+        username = await _auth(request)
+        return {"permission_mode": service.config.user_default_permission(username)}
+
+    @router.post("/api/agent/preferences")
+    async def save_agent_preferences(request: Request):
+        username = await _auth(request)
+        body = await _json_body(request)
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+        try:
+            value = service.config.save_user_default_permission(
+                username, body.get("permission_mode")
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"permission_mode": value}
+
     @router.get("/api/agent/conversations")
     async def list_conversations(request: Request):
         username = await _auth(request)

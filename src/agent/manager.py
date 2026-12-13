@@ -399,7 +399,8 @@ class AgentService:
         storage = self.storage_for(username)
         conv = storage.create_conversation(
             username, title or "新对话", cwd=cwd, context_path=context_path,
-            model=None, permission_mode="standard",
+            # 空值表示跟随用户默认权限（设置页里配置）。
+            model=None, permission_mode=None,
         )
         self._conversation_users[conv["id"]] = username
         self._decorate_conversation(conv, storage)
@@ -461,14 +462,19 @@ class AgentService:
         if not isinstance(fields, dict):
             raise ValueError("参数错误")
 
-        old_mode = (conv.get("permission_mode") or "standard").lower()
+        old_mode = (conv.get("permission_mode") or "default").lower()
         old_plan = bool(conv.get("plan_mode"))
         updates = {}
         if "permission_mode" in fields:
-            value = str(fields.get("permission_mode") or "standard").strip().lower()
-            if value not in ("standard", "auto", "bypass"):
+            raw = fields.get("permission_mode")
+            value = "" if raw is None else str(raw).strip().lower()
+            if value in ("", "default"):
+                # 清空显式模式，跟随用户默认权限。
+                updates["permission_mode"] = None
+            elif value in ("standard", "auto", "bypass"):
+                updates["permission_mode"] = value
+            else:
                 raise ValueError("非法权限模式")
-            updates["permission_mode"] = value
         if "plan_mode" in fields:
             value = fields.get("plan_mode")
             updates["plan_mode"] = 1 if value in (True, 1, "1", "true", "on") else 0
@@ -492,7 +498,7 @@ class AgentService:
         if updates:
             storage.update_conversation(conversation_id, **updates)
         conv = storage.get_conversation(conversation_id)
-        new_mode = (conv.get("permission_mode") or "standard").lower()
+        new_mode = (conv.get("permission_mode") or "default").lower()
         if new_mode != old_mode:
             storage.audit(
                 "permission_mode_changed", username,
