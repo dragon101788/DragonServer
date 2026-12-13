@@ -3,8 +3,8 @@ import {
   Alert, App as AntdApp, Button, Drawer, Input, Modal, Select, Space, Tag, Tooltip,
 } from 'antd'
 import {
-  Bot, Cpu, Folder, Gauge, LogOut, Menu, MessageSquarePlus, Moon, ScrollText,
-  Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
+  Bot, ClipboardList, Cpu, Folder, Gauge, LogOut, Menu, MessageSquarePlus, Moon,
+  ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
@@ -14,10 +14,11 @@ import { agentApi, getAgentPrompt, saveAgentPrompt } from './api'
 import ConversationList from './ConversationList'
 import MessageThread from './MessageThread'
 import Composer from './Composer'
+import TodoPanel from './TodoPanel'
 import { useAgentSocket } from './useAgentSocket'
 import type {
   AgentInfo, Approval, Attachment, ContextUsage, Conversation,
-  ConversationActivity, Message, QuestionAnswers, ToolCall,
+  ConversationActivity, Message, QuestionAnswers, TodoItem, ToolCall,
 } from './types'
 import './chat.css'
 
@@ -200,6 +201,7 @@ export default function ChatApp({
   const [settingsModel, setSettingsModel] = useState('')
   const [settingsEffort, setSettingsEffort] = useState('default')
   const [settingsMode, setSettingsMode] = useState('standard')
+  const [settingsPlan, setSettingsPlan] = useState(false)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [compacting, setCompacting] = useState(false)
   const [promptText, setPromptText] = useState('')
@@ -212,11 +214,13 @@ export default function ChatApp({
     setSettingsModel(currentConv?.model || '')
     setSettingsEffort(currentConv?.effort || 'default')
     setSettingsMode(currentConv?.permission_mode || 'standard')
+    setSettingsPlan(Boolean(currentConv?.plan_mode))
   }, [
     currentConv?.id,
     currentConv?.model,
     currentConv?.effort,
     currentConv?.permission_mode,
+    currentConv?.plan_mode,
   ])
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [renameValue, setRenameValue] = useState('')
@@ -440,6 +444,12 @@ export default function ChatApp({
         case 'agent_conversation_updated': {
           const updated = body as unknown as Conversation
           upsertConversation(updated)
+          if (updated.id === activeId && updated.plan_mode !== undefined) {
+            // 计划获批后后端会关闭计划模式，同步回输入栏开关。
+            setCurrentConv((previous) => (
+              previous ? { ...previous, plan_mode: updated.plan_mode } : updated
+            ))
+          }
           // 只有带运行状态的会话更新才同步列表圈圈，避免普通重命名清掉状态。
           if (updated.running !== undefined || updated.waiting_approval !== undefined) {
             mergeActivity([updated])
@@ -965,6 +975,7 @@ export default function ChatApp({
     setSettingsModel(currentConv.model || '')
     setSettingsEffort(currentConv.effort || 'default')
     setSettingsMode(currentConv.permission_mode || 'standard')
+    setSettingsPlan(Boolean(currentConv.plan_mode))
     setSettingsOpen(true)
     setPromptLoading(true)
     void (async () => {
@@ -1097,6 +1108,7 @@ export default function ChatApp({
         setSettingsModel(currentConv.model || '')
         setSettingsEffort(currentConv.effort || 'default')
         setSettingsMode(currentConv.permission_mode || 'standard')
+        setSettingsPlan(Boolean(currentConv.plan_mode))
       }
     },
     [currentConv, message, upsertConversation],
@@ -1224,6 +1236,13 @@ export default function ChatApp({
     modelOptions.push({ value: settingsModel, label: settingsModel })
   }
 
+  const togglePlanMode = useCallback(() => {
+    if (!currentConv) return
+    const next = !settingsPlan
+    setSettingsPlan(next)
+    void applyRuntimeSetting({ plan_mode: next ? 1 : 0 })
+  }, [applyRuntimeSetting, currentConv, settingsPlan])
+
   const runtimeSettings = (
     <div className="dragon-chat-runtime-controls">
       <label className="dragon-chat-runtime-control">
@@ -1289,6 +1308,18 @@ export default function ChatApp({
           }}
         />
       </label>
+      <Tooltip title="计划模式（Shift+Tab）">
+        <Button
+          type={settingsPlan ? 'primary' : 'text'}
+          size="small"
+          className="dragon-chat-plan-toggle"
+          icon={<ClipboardList size={15} />}
+          disabled={!currentConv}
+          onClick={togglePlanMode}
+        >
+          计划
+        </Button>
+      </Tooltip>
       <Tooltip title="更多对话设置">
         <Button
           type="text"
@@ -1320,6 +1351,19 @@ export default function ChatApp({
   ]
 
   const usagePercent = Math.max(0, Math.min(100, Number(usage) || 0))
+
+  const todos = useMemo<TodoItem[]>(() => {
+    for (let index = tools.length - 1; index >= 0; index -= 1) {
+      const tool = tools[index]
+      if (tool.tool_name !== 'TodoWrite') continue
+      const raw = (tool.input as Record<string, unknown> | undefined)?.todos
+      if (!Array.isArray(raw)) continue
+      return raw.filter(
+        (item): item is TodoItem => Boolean(item) && typeof item === 'object',
+      )
+    }
+    return []
+  }, [tools])
 
   const settingsPanel = (() => {
     if (settingsSection === 'permission') {
@@ -1694,6 +1738,8 @@ export default function ChatApp({
           active={active}
         />
 
+        {todos.length > 0 && <TodoPanel todos={todos} />}
+
         <Composer
           value={draft}
           onChange={setDraft}
@@ -1707,6 +1753,8 @@ export default function ChatApp({
           }
           connected={socket.connected}
           settingsBar={runtimeSettings}
+          planMode={settingsPlan}
+          onTogglePlanMode={togglePlanMode}
         />
         </main>
       </div>

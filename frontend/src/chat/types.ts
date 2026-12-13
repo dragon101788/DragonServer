@@ -13,6 +13,8 @@ export interface Conversation {
   model?: string | null
   effort?: string | null
   permission_mode?: string | null
+  /** 1 表示计划模式：只读规划，提交计划后才执行。 */
+  plan_mode?: number | null
   total_cost_usd?: number | null
   last_error?: string | null
   /** 服务端补充：该会话的消息条数；为 0 说明还没发过消息，不进入列表。 */
@@ -106,9 +108,17 @@ export interface Approval {
   can_always_allow?: boolean
   status?: string
   expires_at?: number
-  /** question 表示这是 AskUserQuestion 的交互卡片。 */
-  kind?: 'approval' | 'question' | string
+  /** question 表示 AskUserQuestion，plan 表示 ExitPlanMode 计划审批。 */
+  kind?: 'approval' | 'question' | 'plan' | string
   questions?: Question[]
+  /** 计划模式的计划正文。 */
+  plan?: string
+}
+
+export interface TodoItem {
+  content: string
+  status?: 'pending' | 'in_progress' | 'completed' | string
+  activeForm?: string
 }
 
 export interface History {

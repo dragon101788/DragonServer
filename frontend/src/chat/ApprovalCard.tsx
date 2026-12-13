@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AlertTriangle, ShieldAlert } from 'lucide-react'
 import { Button, Tag } from 'antd'
+import PlanCard from './PlanCard'
 import QuestionCard from './QuestionCard'
 import type { Approval, QuestionAnswers } from './types'
 
@@ -29,6 +30,10 @@ export default function ApprovalCard({
 
   if (approval.tool_name === 'AskUserQuestion' || approval.kind === 'question') {
     return <QuestionCard approval={approval} onDecide={onDecide} />
+  }
+
+  if (approval.tool_name === 'ExitPlanMode' || approval.kind === 'plan') {
+    return <PlanCard approval={approval} onDecide={onDecide} />
   }
 
   const decide = (decision: string) => {

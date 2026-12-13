@@ -13,6 +13,11 @@ interface StreamingBlock {
   started_at?: number
 }
 
+// 这些工具已有专用卡片或面板，不再重复显示原始工具卡。
+const HIDDEN_TOOL_CARDS = new Set([
+  'TodoWrite', 'EnterPlanMode', 'ExitPlanMode', 'AskUserQuestion',
+])
+
 type TimelineEntry =
   | { kind: 'message'; key: string; at: number; order: number; message: Message }
   | { kind: 'stream'; key: string; at: number; order: number; block: StreamingBlock }
@@ -107,13 +112,15 @@ export default function MessageThread({
   const renderedApprovals = new Set<Approval>()
   tools.forEach((tool, index) => {
     const at = Number(tool.started_at) || 0
-    timeline.push({
-      kind: 'tool',
-      key: `t-${tool.tool_use_id}`,
-      at,
-      order: Number(tool.id) || index,
-      tool,
-    })
+    if (!HIDDEN_TOOL_CARDS.has(tool.tool_name)) {
+      timeline.push({
+        kind: 'tool',
+        key: `t-${tool.tool_use_id}`,
+        at,
+        order: Number(tool.id) || index,
+        tool,
+      })
+    }
     const matched = approvalsByTool.get(tool.tool_use_id) || []
     matched.forEach((approval, approvalIndex) => {
       renderedApprovals.add(approval)

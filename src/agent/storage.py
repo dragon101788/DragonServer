@@ -220,6 +220,7 @@ class AgentStorage:
             ("context_path", "TEXT"),
             ("resume_at", "TEXT"),
             ("resume_drops_turn", "TEXT"),
+            ("plan_mode", "INTEGER DEFAULT 0"),
         ):
             if name not in columns:
                 self._conn.execute(
@@ -361,7 +362,7 @@ class AgentStorage:
     def update_conversation(self, conversation_id, **fields):
         allowed = {
             "title", "archived", "cli_session_id", "cwd", "context_path", "model", "effort",
-            "permission_mode", "total_cost_usd", "last_error",
+            "permission_mode", "plan_mode", "total_cost_usd", "last_error",
             "resume_at", "resume_drops_turn",
             "updated_at",
         }

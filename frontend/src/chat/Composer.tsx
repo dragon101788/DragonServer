@@ -15,6 +15,8 @@ export default function Composer({
   onRemoveAttachment,
   connected,
   settingsBar,
+  planMode = false,
+  onTogglePlanMode,
 }: {
   value: string
   onChange: (value: string) => void
@@ -26,6 +28,8 @@ export default function Composer({
   onRemoveAttachment: (index: number) => void
   connected: boolean
   settingsBar?: ReactNode
+  planMode?: boolean
+  onTogglePlanMode?: () => void
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [uploading, setUploading] = useState(false)
@@ -86,9 +90,11 @@ export default function Composer({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           placeholder={
-            connected
-              ? '输入消息，Enter 发送 · Shift+Enter 换行 · Ctrl+V 粘贴图片'
-              : '正在连接 AI 服务…'
+            !connected
+              ? '正在连接 AI 服务…'
+              : planMode
+                ? '计划模式：描述目标，AI 会先给出计划，确认后再执行'
+                : '输入消息，Enter 发送 · Shift+Enter 换行 · Ctrl+V 粘贴图片'
           }
           autoSize={{ minRows: 1, maxRows: 6 }}
           onPaste={(event) => {
@@ -106,6 +112,11 @@ export default function Composer({
             void onUpload(files).finally(() => message.destroy('chat-paste'))
           }}
           onKeyDown={(event) => {
+            if (event.key === 'Tab' && event.shiftKey) {
+              event.preventDefault()
+              onTogglePlanMode?.()
+              return
+            }
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
               if (!disabledSend) onSend()

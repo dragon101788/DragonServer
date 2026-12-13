@@ -13,6 +13,9 @@ from .models import (
 
 QUESTION_TOOL = "AskUserQuestion"
 QUESTION_NO_ANSWER = "[No preference]"
+PLAN_TOOL = "ExitPlanMode"
+# 这些工具只影响对话展示或进入只读规划，不需要审批。
+AUTO_INTERNAL_TOOLS = {"ToolSearch", "EnterPlanMode", "TodoWrite"}
 
 
 class ApprovalBroker:
@@ -29,6 +32,14 @@ class ApprovalBroker:
     async def can_use_tool(self, conversation_id, tool_name, input_data, context=None,
                            admin=False):
         storage = self._storage(conversation_id)
+        if tool_name in AUTO_INTERNAL_TOOLS:
+            storage.audit(
+                action="tool_auto_allowed", conversation_id=conversation_id,
+                target=tool_name, risk_level=RISK_LOW,
+                detail={"category": "internal"}, result="allowed",
+            )
+            return PermissionResultAllow()
+
         assessment = (self.risk.assess_admin(tool_name, input_data)
                       if admin else self.risk.assess(tool_name, input_data))
         tool_use_id = getattr(context, "tool_use_id", None) if context else None
@@ -46,6 +57,12 @@ class ApprovalBroker:
             if isinstance(raw_questions, list):
                 questions = [item for item in raw_questions if isinstance(item, dict)]
 
+        # ExitPlanMode 是计划模式的收尾：计划必须经用户确认，超时也不能自动放行。
+        is_plan = tool_name == PLAN_TOOL
+        plan_text = ""
+        if is_plan and isinstance(input_data, dict):
+            plan_text = str(input_data.get("plan") or input_data.get("plan_text") or "").strip()
+
         if assessment.deny:
             storage.audit(
                 action="tool_denied", conversation_id=conversation_id,
@@ -57,7 +74,7 @@ class ApprovalBroker:
             return PermissionResultDeny(message=f"操作被安全策略拒绝：{assessment.reason}")
 
         matcher = None
-        if not is_question:
+        if not (is_question or is_plan):
             if mode == "bypass":
                 storage.audit(
                     action="tool_bypass_allowed", conversation_id=conversation_id,
@@ -103,18 +120,36 @@ class ApprovalBroker:
                 return PermissionResultAllow()
 
         grant_sec = self.config.bash_project_grant_sec
-        can_grant_project = not is_question and assessment.category == "project_dev" and grant_sec > 0
-        risk_level = RISK_LOW if is_question else assessment.level
+        can_grant_project = (not (is_question or is_plan)
+                             and assessment.category == "project_dev" and grant_sec > 0)
+        risk_level = RISK_LOW if (is_question or is_plan) else assessment.level
         summary = assessment.summary
         if is_question:
             first_question = questions[0].get("question") if questions else ""
             summary = str(first_question or "需要你回答一个问题")
+        elif is_plan:
+            summary = "计划已就绪，确认后开始执行"
+            if not plan_text:
+                session = self.service.sessions.get(conversation_id)
+                if session is not None:
+                    try:
+                        plan_doc = await session.get_plan()
+                    except Exception:
+                        plan_doc = None
+                    if plan_doc and plan_doc.get("content"):
+                        plan_text = str(plan_doc["content"]).strip()
+
+        stored_input = input_data
+        if is_plan and plan_text:
+            # 计划正文要随审批记录一起保存，刷新页面后仍能展示。
+            stored_input = dict(input_data or {})
+            stored_input["plan"] = plan_text
 
         approval_id = storage.add_approval(
             conversation_id=conversation_id,
             tool_call_id=tool_use_id,
             tool_name=tool_name,
-            input_data=input_data,
+            input_data=stored_input,
             summary=summary,
             risk_level=risk_level,
         )
@@ -125,20 +160,25 @@ class ApprovalBroker:
             "approval_id": approval_id,
             "tool_use_id": tool_use_id,
             "tool_name": tool_name,
-            "input": input_data,
+            "input": stored_input,
             "summary": summary,
             "risk_level": risk_level,
             "reason": assessment.reason,
-            "can_always_allow": (not is_question) and assessment.level in ("low", "medium"),
-            "bash_category": "" if is_question else assessment.category,
+            "can_always_allow": (
+                not (is_question or is_plan) and assessment.level in ("low", "medium")
+            ),
+            "bash_category": "" if (is_question or is_plan) else assessment.category,
             "can_grant_project": can_grant_project,
             "grant_minutes": max(1, grant_sec // 60) if grant_sec else 0,
             "mode": mode,
-            "kind": "question" if is_question else "approval",
+            "kind": "question" if is_question else ("plan" if is_plan else "approval"),
             "expires_at": events.now_ms() + self.config.approval_timeout_sec * 1000,
         }
         if is_question:
             payload["questions"] = questions
+        if is_plan:
+            payload["plan"] = plan_text
+            payload["plan_mode"] = True
         self.broker.publish(conversation_id, events.EV_APPROVAL_REQUEST, payload)
 
         try:
@@ -156,9 +196,47 @@ class ApprovalBroker:
                 return PermissionResultAllow(
                     updated_input=self._question_updated_input(input_data, questions)
                 )
+            if is_plan:
+                return PermissionResultDeny(message="计划确认超时，请稍后重试或继续完善计划")
             return PermissionResultDeny(message="审批超时，操作已取消")
 
         self.pending.pop(approval_id, None)
+
+        if is_plan:
+            if decision in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS,
+                            DECISION_ALLOW_PROJECT):
+                storage.resolve_approval(approval_id, "allowed", username, note)
+                self.service.clear_plan_mode(conversation_id)
+                storage.audit(
+                    action="plan_approved", username=username,
+                    conversation_id=conversation_id, target=tool_name,
+                    risk_level=risk_level,
+                    detail={"plan": plan_text[:4000], "decision": decision},
+                    result="allowed",
+                )
+                self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
+                    "approval_id": approval_id, "status": "allowed",
+                    "decided_by": username, "note": note, "decision": decision,
+                })
+                # CLI 要求审批结果里带回计划正文，否则不会退出计划模式。
+                if plan_text:
+                    return PermissionResultAllow(updated_input=stored_input)
+                return PermissionResultAllow()
+            storage.resolve_approval(approval_id, "denied", username, note)
+            storage.audit(
+                action="plan_rejected", username=username,
+                conversation_id=conversation_id, target=tool_name,
+                risk_level=risk_level,
+                detail={"plan": plan_text[:4000], "decision": decision, "note": note},
+                result="denied",
+            )
+            self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
+                "approval_id": approval_id, "status": "denied",
+                "decided_by": username, "note": note,
+            })
+            return PermissionResultDeny(
+                message=note or "用户未批准该计划，请继续完善计划后再提交"
+            )
 
         if is_question:
             if decision == DECISION_SKIP:

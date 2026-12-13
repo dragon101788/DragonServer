@@ -58,6 +58,8 @@ class AgentSession:
         self.resume_drops_turn = conversation.get("resume_drops_turn") or None
         self.effort = conversation.get("effort") or None
         self.model_override = conversation.get("model") or None
+        self.plan_mode = bool(conversation.get("plan_mode"))
+        self.plan_file_path = None
         self.client = None
         self.turn_id = None
         self.last_used = time.time()
@@ -133,7 +135,8 @@ class AgentSession:
             add_dirs=add_dirs,
             setting_sources=setting_sources,
             strict_mcp_config=True,
-            permission_mode="default",
+            # 计划模式交给 CLI 原生实现：写操作被拦截，模型用 ExitPlanMode 提交计划。
+            permission_mode="plan" if self.plan_mode else "default",
             allowed_tools=allowed,
             disallowed_tools=disallowed,
             mcp_servers=mcp_servers,
@@ -201,6 +204,7 @@ class AgentSession:
         """应用对话设置；下一条消息通过 resume 重连，上下文不丢。"""
         self.effort = conversation.get("effort") or None
         self.model_override = conversation.get("model") or None
+        self.plan_mode = bool(conversation.get("plan_mode"))
         self.cli_session_id = conversation.get("cli_session_id") or self.cli_session_id
         self.resume_at = conversation.get("resume_at") or None
         self.resume_drops_turn = conversation.get("resume_drops_turn") or None
@@ -210,6 +214,35 @@ class AgentSession:
                 self._client_stale = True
             else:
                 await self.close()
+
+    def mark_stale(self):
+        """下次 ensure_client 时重建 SDK client（用于计划模式切换等）。"""
+        if self.client is not None:
+            self._client_stale = True
+
+    async def get_plan(self):
+        """读取当前会话的计划文件（CLI 的 get_plan 控制请求）。"""
+        if self.client is None:
+            return None
+        query = getattr(self.client, "_query", None)
+        send = getattr(query, "_send_control_request", None)
+        if send is None:
+            return None
+        try:
+            data = await asyncio.wait_for(send({"subtype": "get_plan"}), timeout=10)
+        except Exception:
+            return None
+        if not isinstance(data, dict):
+            return None
+        content = data.get("content")
+        path = data.get("path")
+        if isinstance(path, str):
+            self.plan_file_path = path
+        return {
+            "exists": bool(data.get("exists")),
+            "content": content if isinstance(content, str) else "",
+            "path": self.plan_file_path,
+        }
 
     # ---------- turn ----------
     @staticmethod

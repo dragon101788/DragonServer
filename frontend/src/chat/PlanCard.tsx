@@ -1,0 +1,64 @@
+import { useMemo, useState } from 'react'
+import { ClipboardList } from 'lucide-react'
+import { Button } from 'antd'
+import Markdown from './Markdown'
+import type { Approval, QuestionAnswers } from './types'
+
+function planText(approval: Approval): string {
+  if (approval.plan) return approval.plan
+  const raw = approval.input?.plan
+  if (typeof raw === 'string') return raw
+  const fallback = approval.input?.plan_text
+  return typeof fallback === 'string' ? fallback : ''
+}
+
+export default function PlanCard({
+  approval,
+  onDecide,
+}: {
+  approval: Approval
+  onDecide: (
+    approvalId: string,
+    decision: string,
+    answers?: QuestionAnswers,
+  ) => void
+}) {
+  const [deciding, setDeciding] = useState(false)
+  const id = approval.id || approval.approval_id || ''
+  const text = useMemo(() => planText(approval), [approval])
+
+  const decide = (decision: string) => {
+    if (!id) return
+    setDeciding(true)
+    onDecide(id, decision)
+  }
+
+  return (
+    <div className="dragon-approval dragon-plan">
+      <div className="dragon-approval-head">
+        <ClipboardList size={18} />
+        <div>
+          <strong>计划已就绪</strong>
+          <p>批准后 AI 会退出计划模式并开始执行；也可以让它继续完善。</p>
+        </div>
+      </div>
+      <div className="dragon-plan-body">
+        {text ? (
+          <Markdown text={text} />
+        ) : (
+          <pre className="dragon-plan-raw">
+            {JSON.stringify(approval.input || {}, null, 2)}
+          </pre>
+        )}
+      </div>
+      <div className="dragon-approval-actions">
+        <Button type="primary" loading={deciding} onClick={() => decide('allow_once')}>
+          批准并执行
+        </Button>
+        <Button loading={deciding} onClick={() => decide('deny')}>
+          继续完善
+        </Button>
+      </div>
+    </div>
+  )
+}

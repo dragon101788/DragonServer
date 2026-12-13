@@ -26,7 +26,9 @@ from .tools import build_launcher_mcp
 from .uploads import normalize_attachments, public_attachment
 from .workspace import WorkspaceManager
 
-SAFE_INTERNAL_TOOLS = {"ToolSearch", "AskUserQuestion"}
+SAFE_INTERNAL_TOOLS = {
+    "ToolSearch", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "TodoWrite",
+}
 EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
 
 
@@ -312,8 +314,8 @@ class AgentService:
                 admin = is_superadmin(username) if username is not None else True
             except Exception:
                 admin = username is None
-            # 提问不是主机操作，普通用户也必须能回答，否则 AI 会拿不到任何选择。
-            if tool_name == "AskUserQuestion":
+            # 提问、计划模式、待办清单是对话内交互，普通用户也必须能用。
+            if tool_name in SAFE_INTERNAL_TOOLS:
                 return await self.approvals.can_use_tool(
                     conversation_id, tool_name, input_data, context, admin=admin
                 )
@@ -460,12 +462,16 @@ class AgentService:
             raise ValueError("参数错误")
 
         old_mode = (conv.get("permission_mode") or "standard").lower()
+        old_plan = bool(conv.get("plan_mode"))
         updates = {}
         if "permission_mode" in fields:
             value = str(fields.get("permission_mode") or "standard").strip().lower()
             if value not in ("standard", "auto", "bypass"):
                 raise ValueError("非法权限模式")
             updates["permission_mode"] = value
+        if "plan_mode" in fields:
+            value = fields.get("plan_mode")
+            updates["plan_mode"] = 1 if value in (True, 1, "1", "true", "on") else 0
         if "effort" in fields:
             value = fields.get("effort")
             if value in (None, "", "default"):
@@ -493,6 +499,13 @@ class AgentService:
                 conversation_id=conversation_id,
                 detail={"from": old_mode, "to": new_mode},
             )
+        new_plan = bool(conv.get("plan_mode"))
+        if new_plan != old_plan:
+            storage.audit(
+                "plan_mode_changed", username,
+                conversation_id=conversation_id,
+                detail={"from": old_plan, "to": new_plan},
+            )
         session = self.sessions.get(conversation_id)
         if session is not None:
             # 权限模式由审批回调每次从 DB 读取，可立即生效；
@@ -501,6 +514,22 @@ class AgentService:
         self._decorate_conversation(conv, storage)
         self.broker.publish(conversation_id, events.EV_CONVERSATION_UPDATED, conv)
         return conv
+
+    def clear_plan_mode(self, conversation_id):
+        """计划获批后退出计划模式：持久化状态并让会话下一回合重建 client。"""
+        storage = self.storage_for_conversation(conversation_id)
+        conv = storage.get_conversation(conversation_id)
+        if not conv or not bool(conv.get("plan_mode")):
+            return
+        storage.update_conversation(conversation_id, plan_mode=0)
+        updated = storage.get_conversation(conversation_id)
+        session = self.sessions.get(conversation_id)
+        if session is not None:
+            session.mark_stale()
+        self._decorate_conversation(updated, storage)
+        username = updated.get("username")
+        if username:
+            self.broker.publish_user(username, events.EV_CONVERSATION_UPDATED, updated)
 
     async def apply_user_prompt(self, username):
         """用户提示词保存后，让该用户的会话在下一回合重建 SDK client 以生效。"""
