@@ -373,6 +373,11 @@
   flex: 1;
 }
 
+.dragon-context-tag {
+  cursor: pointer;
+  user-select: none;
+}
+
 .dragon-chat-title {
   display: flex;
   align-items: center;

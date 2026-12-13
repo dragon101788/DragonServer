@@ -1439,6 +1439,28 @@ export default function ChatApp({
 
   const usagePercent = Math.max(0, Math.min(100, Number(usage) || 0))
 
+  const confirmCompactConversation = useCallback(() => {
+    if (!currentConv) {
+      message.info('先创建或选择一个对话')
+      return
+    }
+    if (!currentConv.cli_session_id) {
+      message.info('发送过至少一条消息后即可压缩')
+      return
+    }
+    if (busy) {
+      message.info('当前回合仍在进行，结束后再压缩')
+      return
+    }
+    modal.confirm({
+      title: '压缩当前会话？',
+      content: `当前上下文已使用 ${usagePercent}%。压缩会把较早的对话总结成摘要以减少 token 占用，聊天记录仍会保留。`,
+      okText: '开始压缩',
+      cancelText: '取消',
+      onOk: () => compactConversation(),
+    })
+  }, [busy, compactConversation, currentConv, message, modal, usagePercent])
+
   const todos = useMemo<TodoItem[]>(() => {
     for (let index = tools.length - 1; index >= 0; index -= 1) {
       const tool = tools[index]
@@ -1696,8 +1718,16 @@ export default function ChatApp({
         </div>
         <div className="dragon-chat-header-right">
           {typeof usage === 'number' && (
-            <Tooltip title={`上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0}`}>
-              <Tag color={usage > 80 ? 'orange' : 'blue'}>{usage}%</Tag>
+            <Tooltip
+              title={`上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0} · 点击压缩`}
+            >
+              <Tag
+                color={usage > 80 ? 'orange' : 'blue'}
+                className="dragon-context-tag"
+                onClick={confirmCompactConversation}
+              >
+                {usage}%
+              </Tag>
             </Tooltip>
           )}
           {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
@@ -1772,9 +1802,15 @@ export default function ChatApp({
               <div className="dragon-chat-subheader-actions">
                 {typeof usage === 'number' && (
                   <Tooltip
-                    title={`上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0}`}
+                    title={`上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0} · 点击压缩`}
                   >
-                    <Tag color={usage > 80 ? 'orange' : 'blue'}>{usage}%</Tag>
+                    <Tag
+                      color={usage > 80 ? 'orange' : 'blue'}
+                      className="dragon-context-tag"
+                      onClick={confirmCompactConversation}
+                    >
+                      {usage}%
+                    </Tag>
                   </Tooltip>
                 )}
                 {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
