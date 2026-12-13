@@ -67,6 +67,31 @@ export interface ToolCall {
   finished_at?: number | null
 }
 
+export interface QuestionOption {
+  label: string
+  description?: string
+  preview?: string
+}
+
+export interface Question {
+  question: string
+  header?: string
+  /** choice 为默认；text 是自由输入；number 是数值区间。 */
+  kind?: 'choice' | 'text' | 'number'
+  description?: string
+  options?: QuestionOption[]
+  multiSelect?: boolean
+  placeholder?: string
+  min?: number
+  max?: number
+  step?: number
+  defaultValue?: number
+  unit?: string
+}
+
+/** 键是问题原文，值是选项 label（多选时是数组）。 */
+export type QuestionAnswers = Record<string, string | string[]>
+
 export interface Approval {
   id: string
   approval_id?: string
@@ -81,6 +106,9 @@ export interface Approval {
   can_always_allow?: boolean
   status?: string
   expires_at?: number
+  /** question 表示这是 AskUserQuestion 的交互卡片。 */
+  kind?: 'approval' | 'question' | string
+  questions?: Question[]
 }
 
 export interface History {

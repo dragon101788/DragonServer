@@ -5,7 +5,7 @@ import { agentFileUrl } from './api'
 import ApprovalCard from './ApprovalCard'
 import Markdown from './Markdown'
 import ToolCard from './ToolCard'
-import type { Approval, Message, ToolCall } from './types'
+import type { Approval, Message, QuestionAnswers, ToolCall } from './types'
 
 interface StreamingBlock {
   kind: string
@@ -36,7 +36,11 @@ export default function MessageThread({
   streaming: Record<string, StreamingBlock>
   tools: ToolCall[]
   approvals: Approval[]
-  onDecide: (approvalId: string, decision: string) => void
+  onDecide: (
+    approvalId: string,
+    decision: string,
+    answers?: QuestionAnswers,
+  ) => void
   onSuggestion: (text: string) => void
   onRewind?: (message: Message) => void
   busy?: boolean

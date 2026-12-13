@@ -7,8 +7,12 @@ from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 from . import events
 from .models import (
     DECISION_ALLOW_ALWAYS, DECISION_ALLOW_ONCE, DECISION_ALLOW_PROJECT, DECISION_DENY,
-    RISK_LOW, RISK_MEDIUM,
+    DECISION_SKIP, RISK_LOW, RISK_MEDIUM,
 )
+
+
+QUESTION_TOOL = "AskUserQuestion"
+QUESTION_NO_ANSWER = "[No preference]"
 
 
 class ApprovalBroker:
@@ -33,6 +37,15 @@ class ApprovalBroker:
         if mode not in ("standard", "auto", "bypass"):
             mode = "standard"
 
+        # AskUserQuestion 不是真正的工具操作，而是向用户提问；它必须始终经过
+        # 交互确认，不能因为 bypass/auto 模式或免审批规则被直接跳过。
+        is_question = tool_name == QUESTION_TOOL
+        questions = []
+        if is_question and isinstance(input_data, dict):
+            raw_questions = input_data.get("questions")
+            if isinstance(raw_questions, list):
+                questions = [item for item in raw_questions if isinstance(item, dict)]
+
         if assessment.deny:
             storage.audit(
                 action="tool_denied", conversation_id=conversation_id,
@@ -43,82 +56,93 @@ class ApprovalBroker:
             )
             return PermissionResultDeny(message=f"操作被安全策略拒绝：{assessment.reason}")
 
-        if mode == "bypass":
-            storage.audit(
-                action="tool_bypass_allowed", conversation_id=conversation_id,
-                target=tool_name, risk_level=assessment.level,
-                detail={"input": input_data, "category": assessment.category,
-                        "mode": mode},
-                result="allowed",
-            )
-            return PermissionResultAllow()
+        matcher = None
+        if not is_question:
+            if mode == "bypass":
+                storage.audit(
+                    action="tool_bypass_allowed", conversation_id=conversation_id,
+                    target=tool_name, risk_level=assessment.level,
+                    detail={"input": input_data, "category": assessment.category,
+                            "mode": mode},
+                    result="allowed",
+                )
+                return PermissionResultAllow()
 
-        if mode == "auto" and assessment.level in (RISK_LOW, RISK_MEDIUM):
-            storage.audit(
-                action="tool_auto_allowed", conversation_id=conversation_id,
-                target=tool_name, risk_level=assessment.level,
-                detail={"input": input_data, "category": assessment.category,
-                        "mode": mode},
-                result="allowed",
-            )
-            return PermissionResultAllow()
+            if mode == "auto" and assessment.level in (RISK_LOW, RISK_MEDIUM):
+                storage.audit(
+                    action="tool_auto_allowed", conversation_id=conversation_id,
+                    target=tool_name, risk_level=assessment.level,
+                    detail={"input": input_data, "category": assessment.category,
+                            "mode": mode},
+                    result="allowed",
+                )
+                return PermissionResultAllow()
 
-        matcher = self.risk.matcher_for(tool_name, input_data)
-        if assessment.auto_allow:
-            storage.audit(
-                action="tool_auto_allowed", conversation_id=conversation_id,
-                target=tool_name, risk_level=assessment.level,
-                detail={"input": input_data, "category": assessment.category,
-                        "mode": mode},
-                result="allowed",
-            )
-            return PermissionResultAllow()
+            matcher = self.risk.matcher_for(tool_name, input_data)
+            if assessment.auto_allow:
+                storage.audit(
+                    action="tool_auto_allowed", conversation_id=conversation_id,
+                    target=tool_name, risk_level=assessment.level,
+                    detail={"input": input_data, "category": assessment.category,
+                            "mode": mode},
+                    result="allowed",
+                )
+                return PermissionResultAllow()
 
-        if assessment.category == "project_dev" and storage.match_grant(
-                conversation_id, tool_name, assessment.category):
-            storage.audit(
-                action="tool_grant_allowed", conversation_id=conversation_id,
-                target=tool_name, risk_level=assessment.level,
-                detail={"input": input_data, "category": assessment.category},
-                result="allowed",
-            )
-            return PermissionResultAllow()
+            if assessment.category == "project_dev" and storage.match_grant(
+                    conversation_id, tool_name, assessment.category):
+                storage.audit(
+                    action="tool_grant_allowed", conversation_id=conversation_id,
+                    target=tool_name, risk_level=assessment.level,
+                    detail={"input": input_data, "category": assessment.category},
+                    result="allowed",
+                )
+                return PermissionResultAllow()
 
-        if storage.match_rule(conversation_id, tool_name, matcher) == "allow":
-            return PermissionResultAllow()
+            if storage.match_rule(conversation_id, tool_name, matcher) == "allow":
+                return PermissionResultAllow()
 
         grant_sec = self.config.bash_project_grant_sec
-        can_grant_project = assessment.category == "project_dev" and grant_sec > 0
+        can_grant_project = not is_question and assessment.category == "project_dev" and grant_sec > 0
+        risk_level = RISK_LOW if is_question else assessment.level
+        summary = assessment.summary
+        if is_question:
+            first_question = questions[0].get("question") if questions else ""
+            summary = str(first_question or "需要你回答一个问题")
 
         approval_id = storage.add_approval(
             conversation_id=conversation_id,
             tool_call_id=tool_use_id,
             tool_name=tool_name,
             input_data=input_data,
-            summary=assessment.summary,
-            risk_level=assessment.level,
+            summary=summary,
+            risk_level=risk_level,
         )
         future = asyncio.get_running_loop().create_future()
         self.pending[approval_id] = future
 
-        self.broker.publish(conversation_id, events.EV_APPROVAL_REQUEST, {
+        payload = {
             "approval_id": approval_id,
             "tool_use_id": tool_use_id,
             "tool_name": tool_name,
             "input": input_data,
-            "summary": assessment.summary,
-            "risk_level": assessment.level,
+            "summary": summary,
+            "risk_level": risk_level,
             "reason": assessment.reason,
-            "can_always_allow": assessment.level in ("low", "medium"),
-            "bash_category": assessment.category,
+            "can_always_allow": (not is_question) and assessment.level in ("low", "medium"),
+            "bash_category": "" if is_question else assessment.category,
             "can_grant_project": can_grant_project,
             "grant_minutes": max(1, grant_sec // 60) if grant_sec else 0,
             "mode": mode,
+            "kind": "question" if is_question else "approval",
             "expires_at": events.now_ms() + self.config.approval_timeout_sec * 1000,
-        })
+        }
+        if is_question:
+            payload["questions"] = questions
+        self.broker.publish(conversation_id, events.EV_APPROVAL_REQUEST, payload)
 
         try:
-            decision, username, note = await asyncio.wait_for(
+            decision, username, note, answers, annotations = await asyncio.wait_for(
                 future, timeout=self.config.approval_timeout_sec
             )
         except asyncio.TimeoutError:
@@ -127,9 +151,65 @@ class ApprovalBroker:
             self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
                 "approval_id": approval_id, "status": "expired",
             })
+            if is_question:
+                # 超时不是拒绝：告诉模型问题没有收到回答，让它自行决定下一步。
+                return PermissionResultAllow(
+                    updated_input=self._question_updated_input(input_data, questions)
+                )
             return PermissionResultDeny(message="审批超时，操作已取消")
 
         self.pending.pop(approval_id, None)
+
+        if is_question:
+            if decision == DECISION_SKIP:
+                storage.resolve_approval(approval_id, "skipped", username, note)
+                storage.audit(
+                    action="question_skipped", username=username,
+                    conversation_id=conversation_id, target=tool_name,
+                    risk_level=risk_level,
+                    detail={"input": input_data, "decision": decision},
+                    result="skipped",
+                )
+                self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
+                    "approval_id": approval_id, "status": "skipped",
+                    "decided_by": username, "note": note, "decision": decision,
+                })
+                return PermissionResultAllow(
+                    updated_input=self._question_updated_input(input_data, questions)
+                )
+            if decision in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS,
+                            DECISION_ALLOW_PROJECT):
+                storage.resolve_approval(approval_id, "allowed", username, note)
+                storage.audit(
+                    action="question_answered", username=username,
+                    conversation_id=conversation_id, target=tool_name,
+                    risk_level=risk_level,
+                    detail={"input": input_data, "answers": answers},
+                    result="allowed",
+                )
+                self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
+                    "approval_id": approval_id, "status": "allowed",
+                    "decided_by": username, "note": note, "decision": decision,
+                })
+                return PermissionResultAllow(
+                    updated_input=self._question_updated_input(
+                        input_data, questions, answers, annotations
+                    )
+                )
+            storage.resolve_approval(approval_id, "denied", username, note)
+            storage.audit(
+                action="question_denied", username=username,
+                conversation_id=conversation_id, target=tool_name,
+                risk_level=risk_level,
+                detail={"input": input_data, "decision": decision, "note": note},
+                result="denied",
+            )
+            self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
+                "approval_id": approval_id, "status": "denied",
+                "decided_by": username, "note": note,
+            })
+            return PermissionResultDeny(message=note or "用户拒绝了该操作")
+
         if decision == DECISION_ALLOW_ALWAYS:
             storage.add_rule(conversation_id, tool_name, matcher, "allow")
 
@@ -167,12 +247,45 @@ class ApprovalBroker:
         })
         return PermissionResultDeny(message=note or "用户拒绝了该操作")
 
-    def resolve(self, approval_id, decision, username, note=None):
+    @staticmethod
+    def _question_updated_input(input_data, questions, answers=None, annotations=None):
+        """把界面上的选择拼成 CLI 认可的 updatedInput（answers 以问题文本为键）。"""
+        updated = dict(input_data or {})
+        collected = {}
+        if isinstance(answers, dict):
+            for item in questions:
+                key = str(item.get("question") or "")
+                if not key or key not in answers:
+                    continue
+                value = answers[key]
+                if item.get("multiSelect") is True:
+                    if isinstance(value, list):
+                        values = [str(v).strip()[:2000] for v in value if str(v).strip()]
+                    elif isinstance(value, str) and value.strip():
+                        values = [value.strip()[:2000]]
+                    else:
+                        values = []
+                    limit = max(1, len(item.get("options") or []) + 1)
+                    collected[key] = values[:limit] or [QUESTION_NO_ANSWER]
+                else:
+                    text = str(value).strip()[:2000] if value is not None else ""
+                    collected[key] = text or QUESTION_NO_ANSWER
+        for item in questions:
+            key = str(item.get("question") or "")
+            if key and key not in collected:
+                collected[key] = QUESTION_NO_ANSWER
+        updated["answers"] = collected
+        if isinstance(annotations, dict) and annotations:
+            updated["annotations"] = annotations
+        return updated
+
+    def resolve(self, approval_id, decision, username, note=None,
+                answers=None, annotations=None):
         future = self.pending.get(approval_id)
         if future is None or future.done():
             return False
         if decision not in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS,
-                            DECISION_ALLOW_PROJECT, DECISION_DENY):
+                            DECISION_ALLOW_PROJECT, DECISION_DENY, DECISION_SKIP):
             return False
         # 只能审批自己会话里的请求，防止跨用户审批
         storage = self.service.storage_for(username)
@@ -184,7 +297,7 @@ class ApprovalBroker:
         )
         if conversation is None:
             return False
-        future.set_result((decision, username, note))
+        future.set_result((decision, username, note, answers, annotations))
         return True
 
     def deny_all(self, conversation_id):
@@ -194,7 +307,7 @@ class ApprovalBroker:
             future = self.pending.get(approval_id)
             storage.resolve_approval(approval_id, "denied", note="conversation canceled")
             if future and not future.done():
-                future.set_result((DECISION_DENY, "system", "会话已取消"))
+                future.set_result((DECISION_DENY, "system", "会话已取消", None, None))
             self.pending.pop(approval_id, None)
             self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
                 "approval_id": approval_id, "status": "denied", "decided_by": "system",

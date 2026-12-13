@@ -13,6 +13,8 @@ DECISION_ALLOW_ONCE = "allow_once"
 DECISION_ALLOW_ALWAYS = "allow_always"
 DECISION_ALLOW_PROJECT = "allow_project"
 DECISION_DENY = "deny"
+# AskUserQuestion 专用：用户跳过回答，模型会收到“无偏好”的结果。
+DECISION_SKIP = "skip"
 
 
 @dataclass

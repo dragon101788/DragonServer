@@ -17,7 +17,7 @@ import Composer from './Composer'
 import { useAgentSocket } from './useAgentSocket'
 import type {
   AgentInfo, Approval, Attachment, ContextUsage, Conversation,
-  ConversationActivity, Message, ToolCall,
+  ConversationActivity, Message, QuestionAnswers, ToolCall,
 } from './types'
 import './chat.css'
 
@@ -938,11 +938,12 @@ export default function ChatApp({
   )
 
   const decideApproval = useCallback(
-    (approvalId: string, decision: string) => {
+    (approvalId: string, decision: string, answers?: QuestionAnswers) => {
       if (!approvalId) return
       const ok = sendRef.current('agent_approval_response', {
         approval_id: approvalId,
         decision,
+        answers,
         note: decision === 'deny' ? '用户在界面拒绝' : undefined,
       })
       if (!ok) {

@@ -26,7 +26,7 @@ from .tools import build_launcher_mcp
 from .uploads import normalize_attachments, public_attachment
 from .workspace import WorkspaceManager
 
-SAFE_INTERNAL_TOOLS = {"ToolSearch"}
+SAFE_INTERNAL_TOOLS = {"ToolSearch", "AskUserQuestion"}
 EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
 
 
@@ -312,6 +312,11 @@ class AgentService:
                 admin = is_superadmin(username) if username is not None else True
             except Exception:
                 admin = username is None
+            # 提问不是主机操作，普通用户也必须能回答，否则 AI 会拿不到任何选择。
+            if tool_name == "AskUserQuestion":
+                return await self.approvals.can_use_tool(
+                    conversation_id, tool_name, input_data, context, admin=admin
+                )
             if not admin:
                 return PermissionResultDeny(
                     message="当前用户没有主机管理权限，只能对话和读取 WebDAV 目录"

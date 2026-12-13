@@ -614,7 +614,8 @@ async def _dispatch(service, conn, tag, body):
 
     if tag == events.CMD_APPROVAL_RESPONSE:
         ok = service.approvals.resolve(
-            body.get("approval_id"), body.get("decision"), username, body.get("note")
+            body.get("approval_id"), body.get("decision"), username, body.get("note"),
+            answers=body.get("answers"), annotations=body.get("annotations"),
         )
         if not ok:
             _push(conn, events.EV_ERROR, {"code": "APPROVAL_FAILED",

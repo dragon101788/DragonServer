@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { AlertTriangle, ShieldAlert } from 'lucide-react'
 import { Button, Tag } from 'antd'
-import type { Approval } from './types'
+import QuestionCard from './QuestionCard'
+import type { Approval, QuestionAnswers } from './types'
 
 function pretty(value: unknown, limit = 1600): string {
   try {
@@ -17,10 +18,18 @@ export default function ApprovalCard({
   onDecide,
 }: {
   approval: Approval
-  onDecide: (approvalId: string, decision: string) => void
+  onDecide: (
+    approvalId: string,
+    decision: string,
+    answers?: QuestionAnswers,
+  ) => void
 }) {
   const [deciding, setDeciding] = useState(false)
   const risk = approval.risk_level || 'medium'
+
+  if (approval.tool_name === 'AskUserQuestion' || approval.kind === 'question') {
+    return <QuestionCard approval={approval} onDecide={onDecide} />
+  }
 
   const decide = (decision: string) => {
     setDeciding(true)

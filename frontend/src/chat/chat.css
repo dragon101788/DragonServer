@@ -874,6 +874,70 @@
   flex-wrap: wrap;
 }
 
+/* ---------------- AskUserQuestion ---------------- */
+.dragon-approval.dragon-question {
+  border-color: rgba(59, 130, 246, 0.45);
+  background: rgba(59, 130, 246, 0.06);
+}
+
+.dragon-question .dragon-approval-head > svg {
+  color: #2563eb;
+}
+
+.dragon-question-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.dragon-question-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dragon-question-desc {
+  margin: 0;
+  color: var(--dragon-muted);
+  font-size: 12px;
+}
+
+.dragon-question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dragon-question-options .ant-radio-wrapper,
+.dragon-question-options .ant-checkbox-wrapper {
+  display: flex;
+  align-items: flex-start;
+  margin-inline-start: 0;
+}
+
+.dragon-question-option-label {
+  font-size: 12.5px;
+}
+
+.dragon-question-option-desc {
+  display: block;
+  color: var(--dragon-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.dragon-question-number {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dragon-muted);
+  font-size: 12px;
+}
+
 /* ---------------- composer ---------------- */
 .dragon-chat-composer {
   flex: 0 0 auto;
