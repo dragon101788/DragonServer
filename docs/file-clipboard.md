@@ -109,7 +109,8 @@ cd frontend
 node scripts/build-android.mjs
 ```
 
-产物在项目根目录 `DragonFiles-debug.apk`，重新安装到手机即可。
+产物在项目根目录 `DragonFiles-debug.apk`，同时复制到
+`release\DragonFiles-<版本号>-debug.apk`，重新安装到手机即可。
 
 ## 测试
 

@@ -24,23 +24,23 @@ set "ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/"
 set "ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/"
 
 if not exist "node_modules" (
-    echo [1/5] 安装依赖（首次需要几分钟）...
+    echo [1/6] 安装依赖（首次需要几分钟）...
     call npm install
     if errorlevel 1 goto :end_fail
 ) else (
-    echo [1/5] 依赖已存在，跳过安装。
+    echo [1/6] 依赖已存在，跳过安装。
 )
 
 if not exist "node_modules\electron\dist\electron.exe" (
-    echo [1/5] 下载 Electron 运行时...
+    echo [1/6] 下载 Electron 运行时...
     call node "node_modules\electron\install.js"
     if errorlevel 1 goto :end_fail
 )
 
-echo [2/5] 清理旧构建...
+echo [2/6] 清理旧构建...
 if exist "dist" rmdir /s /q "dist"
 
-echo [3/5] 构建 DragonClient...
+echo [3/6] 构建 DragonClient...
 call npm run dist
 if errorlevel 1 goto :end_fail
 
@@ -49,7 +49,7 @@ if not exist "dist\win-unpacked\DragonClient.exe" (
     goto :end_fail
 )
 
-echo [4/5] 同步到项目根目录 DragonClient\ ...
+echo [4/6] 同步到项目根目录 DragonClient\ ...
 tasklist /fi "imagename eq DragonClient.exe" 2>nul | find /i "DragonClient.exe" >nul
 if not errorlevel 1 (
     echo.
@@ -63,11 +63,20 @@ if %ERRORLEVEL% GEQ 8 (
     goto :end_fail
 )
 
-echo [5/5] 完成。
+echo [5/6] 复制发布包到 release\ ...
+if not exist "%~dp0..\release" mkdir "%~dp0..\release"
+copy /y "dist\DragonClient-*-win-x64.zip" "%~dp0..\release\" >nul
+if errorlevel 1 (
+    echo [错误] 未找到 dist\DragonClient-*-win-x64.zip，发布包复制失败。
+    goto :end_fail
+)
+
+echo [6/6] 完成。
 echo.
 echo ==========================================
 echo   打包完成: %~dp0..\DragonClient\DragonClient.exe
-echo   双击它即可启动；默认打开 https://dragon101788.top:8900/
+echo   发布包:   %~dp0..\release\DragonClient-*-win-x64.zip
+echo   双击 exe 即可启动；默认打开 https://dragon101788.top:8900/
 echo ==========================================
 echo.
 pause

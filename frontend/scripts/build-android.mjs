@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -76,4 +76,13 @@ if (!existsSync(apk)) {
 
 const target = join(rootDir, 'DragonFiles-debug.apk')
 copyFileSync(apk, target)
+
+// 发布产物统一放进 release/，文件名带版本号
+const gradleText = readFileSync(join(androidDir, 'app', 'build.gradle'), 'utf8')
+const versionName = gradleText.match(/versionName\s+"([^"]+)"/)?.[1] ?? 'dev'
+const releaseDir = join(rootDir, 'release')
+mkdirSync(releaseDir, { recursive: true })
+const releaseTarget = join(releaseDir, `DragonFiles-${versionName}-debug.apk`)
+copyFileSync(apk, releaseTarget)
 console.log(`\nAPK 已生成: ${target}`)
+console.log(`发布产物: ${releaseTarget}`)

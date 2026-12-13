@@ -88,7 +88,9 @@ APP_BASE=http://127.0.0.1:8804 TEST_USER=guest TEST_PASS=guest CHROME_PATH="C:\p
 npm run android:apk
 ```
 
-产物：项目根目录 `DragonFiles-debug.apk`。
+产物：项目根目录 `DragonFiles-debug.apk`，同时复制一份到
+`D:\DragonServer\release\DragonFiles-<版本号>-debug.apk`（版本号取自
+`android/app/build.gradle` 的 `versionName`）。
 
 服务器地址在 `capacitor.config.json` 的 `server.url`，默认：
 

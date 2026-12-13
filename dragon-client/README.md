@@ -32,8 +32,9 @@ npm start
 打包客户端.bat
 ```
 
-产物输出到 `D:\DragonServer\DragonClient\DragonClient.exe`。构建目录
-`dist/`、依赖 `node_modules/` 和运行时目录 `DragonClient/` 都不入库。
+产物输出到 `D:\DragonServer\DragonClient\DragonClient.exe`，发布包
+`DragonClient-<版本号>-win-x64.zip` 复制到 `D:\DragonServer\release\`。
+构建目录 `dist/`、依赖 `node_modules/` 和运行时目录 `DragonClient/` 都不入库。
 
 ## 系统剪贴板
 

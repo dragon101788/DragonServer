@@ -87,6 +87,9 @@ config/site_hosting.py
 # Android 调试 APK
 /DragonFiles-*.apk
 
+# 桌面客户端 / Android 发布产物
+/release/
+
 # DragonClient（8900 Electron 客户端）
 dragon-client/node_modules/
 dragon-client/dist/
