@@ -21,6 +21,7 @@ from claude_agent_sdk import (
     ToolResultBlock,
     ToolUseBlock,
     UserMessage,
+    get_session_info,
     get_session_messages,
 )
 
@@ -342,19 +343,44 @@ class AgentSession:
             return None
         return self.config.agent_config_dir(self.username)
 
-    def _read_session_messages(self, session_id, cwd, config_dir):
+    def _run_with_config_dir(self, func, config_dir=None):
+        """在正确的 CLAUDE_CONFIG_DIR 下执行同步读取（普通用户会话是隔离目录）。"""
         if config_dir is None:
-            return get_session_messages(session_id, directory=cwd)
+            config_dir = self._config_dir()
+        if config_dir is None:
+            return func()
         with _CLAUDE_CONFIG_LOCK:
             previous = os.environ.get("CLAUDE_CONFIG_DIR")
             try:
                 os.environ["CLAUDE_CONFIG_DIR"] = config_dir
-                return get_session_messages(session_id, directory=cwd)
+                return func()
             finally:
                 if previous is None:
                     os.environ.pop("CLAUDE_CONFIG_DIR", None)
                 else:
                     os.environ["CLAUDE_CONFIG_DIR"] = previous
+
+    def _read_session_messages(self, session_id, cwd, config_dir):
+        return self._run_with_config_dir(
+            lambda: get_session_messages(session_id, directory=cwd), config_dir
+        )
+
+    async def ai_title(self):
+        """读取 CLI 根据对话内容生成的标题（会话记录里的 ai-title）。"""
+        if not self.cli_session_id:
+            return None
+        try:
+            info = await asyncio.to_thread(
+                self._run_with_config_dir,
+                lambda: get_session_info(self.cli_session_id, directory=self.work_cwd),
+            )
+        except Exception:
+            return None
+        if info is None:
+            return None
+        title = (getattr(info, "custom_title", None) or "").strip()
+        title = " ".join(title.split())
+        return title[:60] or None
 
     async def find_keep_entry(self, session_id, user_uuid, cwd=None):
         """找到被回退轮次之前的最后一个 transcript entry。"""

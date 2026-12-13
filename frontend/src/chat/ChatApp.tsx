@@ -470,6 +470,12 @@ export default function ChatApp({
               previous ? { ...previous, plan_mode: updated.plan_mode } : updated
             ))
           }
+          if (updated.id === activeId && updated.title) {
+            // AI 自动命名或手动改名后，同步标题栏。
+            setCurrentConv((previous) => (
+              previous ? { ...previous, title: updated.title } : updated
+            ))
+          }
           // 只有带运行状态的会话更新才同步列表圈圈，避免普通重命名清掉状态。
           if (updated.running !== undefined || updated.waiting_approval !== undefined) {
             mergeActivity([updated])

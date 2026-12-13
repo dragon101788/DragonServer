@@ -550,7 +550,8 @@ class AgentService:
         if conv is None:
             raise ValueError("会话不存在")
         title = (title or "").strip()[:120] or "新对话"
-        storage.update_conversation(conversation_id, title=title)
+        # 用户手动改过标题后，不再用 AI 标题覆盖。
+        storage.update_conversation(conversation_id, title=title, title_auto=0)
         updated = storage.get_conversation(conversation_id)
         return self._decorate_conversation(updated, storage)
 
@@ -681,10 +682,58 @@ class AgentService:
                             user_uuid,
                         )
                 await self.publish_context_usage(conversation_id)
+                # CLI 会在回合结束后异步生成 ai-title，稍等再读取更新列表标题。
+                if session.cli_session_id:
+                    asyncio.create_task(self._refresh_ai_title(session))
                 self.broker.publish(conversation_id, events.EV_TURN_COMPLETE, {
                     "turn_id": turn_id, "status": status,
                 })
                 self.broker.publish(conversation_id, events.EV_STATUS, {"status": "idle"})
+
+    async def _refresh_ai_title(self, session, delay=2.0):
+        """等 CLI 写完 ai-title 后同步到会话标题；失败不影响对话。"""
+        await asyncio.sleep(delay)
+        try:
+            await self._apply_ai_title(session)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _title_is_auto(conv):
+        """判断标题是否仍是自动生成的占位标题（路径名 / 新对话）。"""
+        if conv.get("title_auto"):
+            return True
+        title = str(conv.get("title") or "").strip()
+        if not title or title == "新对话":
+            return True
+        context_path = str(conv.get("context_path") or "").strip().rstrip("/")
+        segment = context_path.rsplit("/", 1)[-1] if context_path else ""
+        # 旧版本用当前目录名作为初始标题，这类会话也允许改成 AI 标题。
+        return bool(segment) and title == segment
+
+    async def _apply_ai_title(self, session):
+        conversation_id = session.conversation_id
+        conv = session.storage.get_conversation(conversation_id)
+        if not conv or not self._title_is_auto(conv):
+            return
+        title = await session.ai_title()
+        if not title:
+            return
+        # 读取期间用户可能已经手动改名，再确认一次。
+        current = session.storage.get_conversation(conversation_id)
+        if (not current or not self._title_is_auto(current)
+                or current.get("title") == title):
+            return
+        session.storage.update_conversation(conversation_id, title=title, title_auto=1)
+        updated = self._decorate_conversation(
+            session.storage.get_conversation(conversation_id), session.storage
+        )
+        # 用 publish_user：标题变化要更新侧边栏列表，即使当前没订阅该会话。
+        self.broker.publish_user(
+            updated.get("username") or session.username,
+            events.EV_CONVERSATION_UPDATED,
+            updated,
+        )
 
     async def rewind_conversation(self, username, conversation_id, message_id=None,
                                   turn_id=None):

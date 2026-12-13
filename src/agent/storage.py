@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS conversations(
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL,
     title TEXT NOT NULL DEFAULT '',
+    title_auto INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     archived INTEGER NOT NULL DEFAULT 0,
@@ -221,6 +222,8 @@ class AgentStorage:
             ("resume_at", "TEXT"),
             ("resume_drops_turn", "TEXT"),
             ("plan_mode", "INTEGER DEFAULT 0"),
+            # 旧对话默认不参与自动命名，避免覆盖用户手动改过的标题。
+            ("title_auto", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if name not in columns:
                 self._conn.execute(
@@ -329,11 +332,11 @@ class AgentStorage:
         ts = now_ms()
         with self._lock:
             self._conn.execute(
-                "INSERT INTO conversations(id, username, title, created_at, updated_at, "
-                "cwd, context_path, model, effort, permission_mode) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (conv_id, username, title or "新对话", ts, ts, cwd, context_path, model,
-                 effort, permission_mode or "standard"),
+                "INSERT INTO conversations(id, username, title, title_auto, created_at, "
+                "updated_at, cwd, context_path, model, effort, permission_mode) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (conv_id, username, title or "新对话", 1, ts, ts, cwd, context_path,
+                 model, effort, permission_mode or "standard"),
             )
             self._conn.commit()
         return self.get_conversation(conv_id)
@@ -361,7 +364,8 @@ class AgentStorage:
 
     def update_conversation(self, conversation_id, **fields):
         allowed = {
-            "title", "archived", "cli_session_id", "cwd", "context_path", "model", "effort",
+            "title", "title_auto", "archived", "cli_session_id", "cwd", "context_path",
+            "model", "effort",
             "permission_mode", "plan_mode", "total_cost_usd", "last_error",
             "resume_at", "resume_drops_turn",
             "updated_at",
