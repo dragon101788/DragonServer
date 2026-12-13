@@ -115,6 +115,13 @@ export interface Approval {
   plan?: string
 }
 
+export interface TurnUsage {
+  turn_id?: string
+  cost_usd?: number
+  duration_ms?: number
+  usage?: Record<string, unknown> | null
+}
+
 export interface TodoItem {
   content: string
   status?: 'pending' | 'in_progress' | 'completed' | string

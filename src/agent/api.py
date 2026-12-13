@@ -20,6 +20,59 @@ from .uploads import (
 
 MAX_UPLOAD = 200 * 1024 * 1024
 
+# @ 文件引用：只搜索项目/工作区，跳过依赖、构建产物与敏感目录。
+FILE_SEARCH_SKIP_DIRS = {
+    ".git", ".venv", "venv", "env", "node_modules", "__pycache__",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".next", ".nuxt",
+    ".cache", ".idea", ".vscode", "dist", "build", "target", "release",
+    "log", "logs", "cache", "tmp", "temp", "history", "users",
+    ".claude", "account", "config", "data",
+}
+FILE_SEARCH_SKIP_FILES = {".env", "settings.json"}
+FILE_SEARCH_MAX_ENTRIES = 20000
+FILE_SEARCH_MAX_DEPTH = 8
+
+
+def _search_project_files(risk, cwd, query, limit=20):
+    """在项目目录内按路径子串搜索文件，跳过依赖/构建/敏感目录。"""
+    base_depth = cwd.rstrip(os.sep).count(os.sep)
+    matches = []
+    scanned = 0
+    stopped = False
+    for root, dirs, names in os.walk(cwd):
+        depth = root.rstrip(os.sep).count(os.sep) - base_depth
+        dirs[:] = sorted(
+            name for name in dirs
+            if name not in FILE_SEARCH_SKIP_DIRS and not name.startswith(".")
+        )
+        if depth >= FILE_SEARCH_MAX_DEPTH:
+            dirs[:] = []
+        for name in names:
+            scanned += 1
+            if scanned > FILE_SEARCH_MAX_ENTRIES:
+                stopped = True
+                break
+            if name in FILE_SEARCH_SKIP_FILES:
+                continue
+            full = os.path.join(root, name)
+            if risk.sensitive_reason(full):
+                continue
+            rel = os.path.relpath(full, cwd).replace(os.sep, "/")
+            lowered = rel.lower()
+            if query not in lowered:
+                continue
+            if name.lower().startswith(query):
+                score = 0
+            elif lowered.startswith(query):
+                score = 1
+            else:
+                score = 2
+            matches.append((score, len(rel), rel))
+        if stopped:
+            break
+    matches.sort()
+    return [rel for _, _, rel in matches[:limit]]
+
 
 async def _auth(request):
     # 允许局域网访问，但必须通过账号鉴权（guest 不算），由 verfiy_by_request 校验。
@@ -140,6 +193,34 @@ def create_agent_router(service):
             return service.get_history(username, conversation_id)
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
+
+    @router.get("/api/agent/files")
+    async def search_files(request: Request):
+        """为 @ 文件引用搜索会话工作目录下的文件。"""
+        username = await _auth(request)
+        if not is_superadmin(username):
+            # 普通用户只有 WebDAV 虚拟路径，不暴露本机文件列表。
+            return {"files": []}
+        conversation_id = request.query_params.get("conversation_id") or ""
+        query = (request.query_params.get("q") or "").strip().lower()
+        if not query or len(query) > 200:
+            return {"files": []}
+        storage = service.storage_for(username)
+        conv = (
+            storage.get_conversation(conversation_id, username)
+            if conversation_id else None
+        )
+        cwd = os.path.abspath(str((conv or {}).get("cwd") or service.config.project_root))
+        if not os.path.isdir(cwd) or not service.risk.inside_roots(cwd):
+            return {"files": []}
+
+        matches = _search_project_files(service.risk, cwd, query)
+        return {
+            "files": [
+                {"path": rel, "name": rel.rsplit("/", 1)[-1]}
+                for rel in matches
+            ]
+        }
 
     @router.post("/api/agent/conversations/{conversation_id}/rename")
     async def rename_conversation(request: Request, conversation_id: str):

@@ -1241,6 +1241,70 @@
   resize: none;
 }
 
+.dragon-suggestion-menu {
+  max-width: 1200px;
+  margin: 0 auto 6px;
+  max-height: 240px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  background: var(--dragon-surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dragon-suggestion {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dragon-text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.dragon-suggestion.active {
+  background: rgba(59, 130, 246, 0.14);
+}
+
+.dragon-suggestion-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.dragon-suggestion-desc {
+  flex: 0 0 auto;
+  color: var(--dragon-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.dragon-suggestion.is-muted {
+  color: var(--dragon-muted);
+  font-size: 12px;
+  cursor: default;
+}
+
+.dragon-turn-usage {
+  margin: 10px 0 4px 37px;
+  color: var(--dragon-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------------- markdown ---------------- */
 .dragon-md {
   font-size: inherit;
@@ -1697,9 +1761,21 @@
   }
 
   .dragon-tools,
-  .dragon-approval {
+  .dragon-approval,
+  .dragon-tool-item,
+  .dragon-turn-usage {
     margin-left: 0;
   }
+
+  .dragon-suggestion-menu {
+    max-height: 200px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dragon-chat-plan-toggle {
+    flex: 0 0 auto;
+  }
+
 
   .dragon-chat-composer {
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom));

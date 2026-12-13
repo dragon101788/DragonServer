@@ -684,6 +684,7 @@ class AgentSession:
             total = float(conv.get("total_cost_usd") or 0) + float(cost)
             self.storage.update_conversation(self.conversation_id, total_cost_usd=total)
         self.broker.publish(self.conversation_id, events.EV_USAGE, {
+            "turn_id": self.turn_id,
             "usage": getattr(message, "usage", None),
             "cost_usd": cost,
             "duration_ms": getattr(message, "duration_ms", None),

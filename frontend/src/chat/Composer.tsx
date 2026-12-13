@@ -1,8 +1,27 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { App as AntdApp, Button, Input, Tooltip } from 'antd'
 import { Paperclip, Send, Square, X } from 'lucide-react'
 import { agentFileUrl } from './api'
 import type { Attachment } from './types'
+
+export interface SlashCommand {
+  id: string
+  label: string
+  description?: string
+  run: () => void
+}
+
+export interface FileMatch {
+  path: string
+  name: string
+}
+
+interface MenuItem {
+  key: string
+  label: string
+  description?: string
+  run: () => void
+}
 
 export default function Composer({
   value,
@@ -17,6 +36,8 @@ export default function Composer({
   settingsBar,
   planMode = false,
   onTogglePlanMode,
+  commands = [],
+  onSearchFiles,
 }: {
   value: string
   onChange: (value: string) => void
@@ -30,9 +51,15 @@ export default function Composer({
   settingsBar?: ReactNode
   planMode?: boolean
   onTogglePlanMode?: () => void
+  commands?: SlashCommand[]
+  onSearchFiles?: (query: string) => Promise<FileMatch[]>
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [dismissed, setDismissed] = useState(false)
+  const [fileMatches, setFileMatches] = useState<FileMatch[]>([])
+  const [searching, setSearching] = useState(false)
   const { message } = AntdApp.useApp()
 
   const pickFiles = async (files: FileList | null) => {
@@ -45,6 +72,73 @@ export default function Composer({
       if (inputRef.current) inputRef.current.value = ''
     }
   }
+
+  const slashQuery = !dismissed && value.startsWith('/') && !value.includes('\n')
+    ? value.slice(1)
+    : null
+  const slashItems = slackFilter(commands, slashQuery)
+  const mention = !dismissed ? /(?:^|\s)@([^\s@]*)$/.exec(value) : null
+  const mentionQuery = mention ? mention[1] : ''
+  const showFileMenu = Boolean(mention && onSearchFiles && mentionQuery.length > 0)
+
+  useEffect(() => {
+    if (!showFileMenu || !onSearchFiles) {
+      setFileMatches([])
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      setSearching(true)
+      void onSearchFiles(mentionQuery)
+        .then((items) => {
+          if (!cancelled) setFileMatches(items.slice(0, 20))
+        })
+        .catch(() => {
+          if (!cancelled) setFileMatches([])
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false)
+        })
+    }, 180)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [mentionQuery, onSearchFiles, showFileMenu])
+
+  useEffect(() => {
+    setActiveIndex(0)
+  }, [value, showFileMenu, fileMatches.length])
+
+  const insertFile = (file: FileMatch) => {
+    if (!mention) return
+    const leading = mention[0].startsWith('@') ? '' : mention[0][0]
+    const prefix = value.slice(0, mention.index)
+    onChange(`${prefix}${leading}@${file.path} `)
+    setDismissed(true)
+    setFileMatches([])
+  }
+
+  const runCommand = (command: SlashCommand) => {
+    setDismissed(true)
+    onChange('')
+    window.setTimeout(() => command.run(), 0)
+  }
+
+  const items: MenuItem[] = showFileMenu
+    ? fileMatches.map((file) => ({
+      key: `f-${file.path}`,
+      label: `@${file.path}`,
+      description: file.name === file.path ? undefined : file.name,
+      run: () => insertFile(file),
+    }))
+    : slashItems.map((command) => ({
+      key: `c-${command.id}`,
+      label: command.label,
+      description: command.description,
+      run: () => runCommand(command),
+    }))
+  const menuVisible = !dismissed && (items.length > 0 || (showFileMenu && searching))
 
   const disabledSend = !connected || uploading || busy || (!value.trim() && attachments.length === 0)
 
@@ -69,6 +163,33 @@ export default function Composer({
         </div>
       )}
 
+      {menuVisible && (
+        <div className="dragon-suggestion-menu" role="listbox">
+          {items.map((item, index) => (
+            <button
+              type="button"
+              role="option"
+              aria-selected={index === activeIndex}
+              className={`dragon-suggestion${index === activeIndex ? ' active' : ''}`}
+              key={item.key}
+              onMouseDown={(event) => {
+                event.preventDefault()
+                item.run()
+              }}
+              onMouseEnter={() => setActiveIndex(index)}
+            >
+              <span className="dragon-suggestion-label">{item.label}</span>
+              {item.description && (
+                <span className="dragon-suggestion-desc">{item.description}</span>
+              )}
+            </button>
+          ))}
+          {items.length === 0 && (
+            <div className="dragon-suggestion is-muted">正在搜索文件…</div>
+          )}
+        </div>
+      )}
+
       <div className="dragon-chat-input-row">
         <input
           ref={inputRef}
@@ -88,13 +209,16 @@ export default function Composer({
         </Tooltip>
         <Input.TextArea
           value={value}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => {
+            setDismissed(false)
+            onChange(event.target.value)
+          }}
           placeholder={
             !connected
               ? '正在连接 AI 服务…'
               : planMode
                 ? '计划模式：描述目标，AI 会先给出计划，确认后再执行'
-                : '输入消息，Enter 发送 · Shift+Enter 换行 · Ctrl+V 粘贴图片'
+                : '输入消息 · / 命令 · @ 引用文件 · Shift+Enter 换行'
           }
           autoSize={{ minRows: 1, maxRows: 6 }}
           onPaste={(event) => {
@@ -112,6 +236,29 @@ export default function Composer({
             void onUpload(files).finally(() => message.destroy('chat-paste'))
           }}
           onKeyDown={(event) => {
+            if (menuVisible) {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                setActiveIndex((index) => (index + 1) % Math.max(1, items.length))
+                return
+              }
+              if (event.key === 'ArrowUp') {
+                event.preventDefault()
+                setActiveIndex((index) =>
+                  (index - 1 + Math.max(1, items.length)) % Math.max(1, items.length))
+                return
+              }
+              if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) {
+                event.preventDefault()
+                items[Math.min(activeIndex, items.length - 1)]?.run()
+                return
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                setDismissed(true)
+                return
+              }
+            }
             if (event.key === 'Tab' && event.shiftKey) {
               event.preventDefault()
               onTogglePlanMode?.()
@@ -140,4 +287,15 @@ export default function Composer({
       </div>
     </div>
   )
+}
+
+function slackFilter(commands: SlashCommand[], query: string | null): SlashCommand[] {
+  if (query === null) return []
+  const lowered = query.trim().toLowerCase()
+  if (!lowered) return commands
+  return commands.filter((command) => (
+    command.id.toLowerCase().startsWith(lowered)
+    || command.label.toLowerCase().includes(lowered)
+    || (command.description || '').toLowerCase().includes(lowered)
+  ))
 }

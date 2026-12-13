@@ -18,7 +18,7 @@ import TodoPanel from './TodoPanel'
 import { useAgentSocket } from './useAgentSocket'
 import type {
   AgentInfo, Approval, Attachment, ContextUsage, Conversation,
-  ConversationActivity, Message, QuestionAnswers, TodoItem, ToolCall,
+  ConversationActivity, Message, QuestionAnswers, TodoItem, ToolCall, TurnUsage,
 } from './types'
 import './chat.css'
 
@@ -170,6 +170,7 @@ export default function ChatApp({
   const [tools, setTools] = useState<ToolCall[]>([])
   const [approvals, setApprovals] = useState<Approval[]>([])
   const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null)
+  const [turnUsage, setTurnUsage] = useState<TurnUsage | null>(null)
   const [agentInfo, setAgentInfo] = useState<AgentInfo | null>(null)
   const [status, setStatus] = useState('idle')
   const [busy, setBusy] = useState(false)
@@ -347,6 +348,7 @@ export default function ChatApp({
     setTools([])
     setApprovals([])
     setContextUsage(null)
+    setTurnUsage(null)
     setError(null)
     syncHash(null, contextPath)
   }, [contextPath, subscribeConversation, syncHash, username])
@@ -416,6 +418,7 @@ export default function ChatApp({
       setTools(history.tool_calls || [])
       setApprovals(history.pending_approvals || [])
       setContextUsage((history.context_usage as ContextUsage | undefined) ?? null)
+      setTurnUsage(null)
     } catch {
       // 纠正失败时保持现状，下一回合会继续覆盖。
     }
@@ -478,6 +481,7 @@ export default function ChatApp({
           setTools((body.tool_calls as ToolCall[]) || [])
           setApprovals((body.pending_approvals as Approval[]) || [])
           setContextUsage((body.context_usage as ContextUsage | null | undefined) ?? null)
+          setTurnUsage(null)
           if (conversation.id) {
             setConversationActivity(conversation.id, {
               running: Boolean(conversation.running),
@@ -495,6 +499,7 @@ export default function ChatApp({
           setBusy(true)
           setStatus('running')
           setError(null)
+          setTurnUsage(null)
           break
         case 'agent_status': {
           const nextStatus = String(body.status || 'idle')
@@ -666,6 +671,10 @@ export default function ChatApp({
           message.error(text)
           break
         }
+        case 'agent_usage':
+          if (!belongs) break
+          setTurnUsage(body as unknown as TurnUsage)
+          break
         case 'agent_context_usage':
           if (!belongs) break
           setContextUsage(body as ContextUsage)
@@ -967,11 +976,14 @@ export default function ChatApp({
     [message],
   )
 
-  const openSettings = useCallback(() => {
+  const openSettings = useCallback((
+    section?: 'runtime' | 'permission' | 'context' | 'prompt',
+  ) => {
     if (!currentConv) {
       message.info('先创建或选择一个对话')
       return
     }
+    if (section) setSettingsSection(section)
     setSettingsModel(currentConv.model || '')
     setSettingsEffort(currentConv.effort || 'default')
     setSettingsMode(currentConv.permission_mode || 'standard')
@@ -1198,7 +1210,7 @@ export default function ChatApp({
                 size="small"
                 aria-label="对话设置"
                 icon={<Settings size={15} />}
-                onClick={openSettings}
+                onClick={() => openSettings()}
               />
             </Tooltip>
             <Tooltip title={theme === 'dark' ? '切换到浅色' : '切换到深色'}>
@@ -1242,6 +1254,81 @@ export default function ChatApp({
     setSettingsPlan(next)
     void applyRuntimeSetting({ plan_mode: next ? 1 : 0 })
   }, [applyRuntimeSetting, currentConv, settingsPlan])
+
+  const showCommandHelp = useCallback(() => {
+    const text = [
+      '可用命令：',
+      '/compact  压缩当前上下文',
+      '/plan  切换计划模式',
+      '/model  打开模型与推理设置',
+      '/rewind  回退到上一轮之前',
+      '/new  新建对话',
+      '/help  查看命令',
+    ].join('\n')
+    setMessages((previous) => [
+      ...previous,
+      {
+        id: -Date.now(),
+        conversation_id: currentIdRef.current || '',
+        seq: -1,
+        role: 'system',
+        kind: 'notice',
+        content: { text },
+        created_at: Date.now(),
+      } as Message,
+    ])
+  }, [])
+
+  const searchFiles = useCallback(async (query: string) => {
+    if (!currentConv || !agentInfo?.is_superadmin) return []
+    try {
+      return await agentApi.searchFiles(currentConv.id, query)
+    } catch {
+      return []
+    }
+  }, [agentInfo?.is_superadmin, currentConv])
+
+  const slashCommands = useMemo(() => [
+    {
+      id: 'help',
+      label: '/help',
+      description: '查看可用命令',
+      run: showCommandHelp,
+    },
+    {
+      id: 'compact',
+      label: '/compact',
+      description: '压缩当前上下文',
+      run: () => void compactConversation(),
+    },
+    {
+      id: 'plan',
+      label: '/plan',
+      description: settingsPlan ? '关闭计划模式' : '开启计划模式',
+      run: togglePlanMode,
+    },
+    {
+      id: 'model',
+      label: '/model',
+      description: '模型、推理深度与权限',
+      run: () => openSettings('runtime'),
+    },
+    {
+      id: 'rewind',
+      label: '/rewind',
+      description: '回退到上一轮之前',
+      run: () => rewindConversation(),
+    },
+    {
+      id: 'new',
+      label: '/new',
+      description: '新建对话',
+      run: () => void createConversation(),
+    },
+  ], [
+    compactConversation, createConversation, openSettings, rewindConversation,
+    settingsPlan, showCommandHelp, togglePlanMode,
+  ])
 
   const runtimeSettings = (
     <div className="dragon-chat-runtime-controls">
@@ -1327,7 +1414,7 @@ export default function ChatApp({
           aria-label="更多对话设置"
           icon={<SlidersHorizontal size={15} />}
           disabled={!currentConv}
-          onClick={openSettings}
+          onClick={() => openSettings()}
         />
       </Tooltip>
     </div>
@@ -1634,7 +1721,7 @@ export default function ChatApp({
           </Tooltip>
           {embed && (
             <Tooltip title="对话设置">
-              <Button type="text" icon={<Settings size={18} />} onClick={openSettings} />
+              <Button type="text" icon={<Settings size={18} />} onClick={() => openSettings()} />
             </Tooltip>
           )}
         </div>
@@ -1736,6 +1823,7 @@ export default function ChatApp({
           autoScroll={autoScroll}
           onScrollState={setAutoScroll}
           active={active}
+          usage={turnUsage}
         />
 
         {todos.length > 0 && <TodoPanel todos={todos} />}
@@ -1755,6 +1843,8 @@ export default function ChatApp({
           settingsBar={runtimeSettings}
           planMode={settingsPlan}
           onTogglePlanMode={togglePlanMode}
+          commands={slashCommands}
+          onSearchFiles={searchFiles}
         />
         </main>
       </div>

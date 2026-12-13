@@ -35,6 +35,12 @@ export const agentApi = {
       `/api/agent/conversations/${encodeURIComponent(id)}/compact`,
       { method: 'POST', body: JSON.stringify({}) },
     ),
+  searchFiles: async (id: string, query: string) => {
+    const data = await apiJson<{ files?: { path: string; name: string }[] }>(
+      `/api/agent/files?conversation_id=${encodeURIComponent(id)}&q=${encodeURIComponent(query)}`,
+    )
+    return data.files ?? []
+  },
   rewind: (id: string, body: { message_id?: number; turn_id?: string } = {}) =>
     apiJson<RewindResult>(
       `/api/agent/conversations/${encodeURIComponent(id)}/rewind`,

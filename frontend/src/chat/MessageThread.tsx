@@ -5,7 +5,7 @@ import { agentFileUrl } from './api'
 import ApprovalCard from './ApprovalCard'
 import Markdown from './Markdown'
 import ToolCard from './ToolCard'
-import type { Approval, Message, QuestionAnswers, ToolCall } from './types'
+import type { Approval, Message, QuestionAnswers, ToolCall, TurnUsage } from './types'
 
 interface StreamingBlock {
   kind: string
@@ -17,6 +17,27 @@ interface StreamingBlock {
 const HIDDEN_TOOL_CARDS = new Set([
   'TodoWrite', 'EnterPlanMode', 'ExitPlanMode', 'AskUserQuestion',
 ])
+
+function formatDuration(ms?: number): string {
+  const value = Number(ms) || 0
+  if (value <= 0) return ''
+  if (value < 60_000) return `${(value / 1000).toFixed(1)}s`
+  const minutes = Math.floor(value / 60_000)
+  const seconds = Math.round((value % 60_000) / 1000)
+  return `${minutes}m ${String(seconds).padStart(2, '0')}s`
+}
+
+function formatCost(cost?: number): string {
+  const value = Number(cost) || 0
+  if (value <= 0) return ''
+  return value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`
+}
+
+function formatTokens(usage?: Record<string, unknown> | null): string {
+  if (!usage) return ''
+  const total = (Number(usage.input_tokens) || 0) + (Number(usage.output_tokens) || 0)
+  return total > 0 ? `${total.toLocaleString()} tokens` : ''
+}
 
 type TimelineEntry =
   | { kind: 'message'; key: string; at: number; order: number; message: Message }
@@ -36,6 +57,7 @@ export default function MessageThread({
   autoScroll,
   onScrollState,
   active = true,
+  usage = null,
 }: {
   messages: Message[]
   streaming: Record<string, StreamingBlock>
@@ -53,6 +75,8 @@ export default function MessageThread({
   onScrollState: (value: boolean) => void
   /** 视图重新显示时补一次贴底：隐藏期间不会触发尺寸变化。 */
   active?: boolean
+  /** 最近一轮的耗时/费用/用量。 */
+  usage?: TurnUsage | null
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -301,6 +325,16 @@ export default function MessageThread({
               </div>
             )
           })}
+
+          {usage && (formatDuration(usage.duration_ms) || formatCost(usage.cost_usd)) && (
+            <div className="dragon-turn-usage">
+              {[
+                formatDuration(usage.duration_ms),
+                formatCost(usage.cost_usd),
+                formatTokens(usage.usage),
+              ].filter(Boolean).join(' · ')}
+            </div>
+          )}
 
           <div ref={endRef} />
         </div>
