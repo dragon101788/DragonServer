@@ -10,6 +10,7 @@ import src.config as config
 import os
 import time
 import io
+import asyncio
 from contextlib import asynccontextmanager
 from src.server_config import *
 import timestamp
@@ -34,6 +35,18 @@ _AGENT_SERVICE_PORT = int(os.environ.get("DRAGON_AGENT_HOST_PORT", "8805"))
 
 @asynccontextmanager
 async def _lifespan(_app):
+    # Windows Proactor 在客户端 RST 后清理连接时会对已断开的 socket 调用 shutdown，
+    # 抛出 ConnectionResetError 并以 "Exception in callback" 刷屏。连接此时已经结束，
+    # 这类异常不影响请求，直接忽略，避免日志/告警邮件被噪音淹没。
+    loop = asyncio.get_running_loop()
+    default_handler = loop.get_exception_handler()
+
+    def _ignore_connection_reset(loop, context):
+        if isinstance(context.get("exception"), ConnectionResetError):
+            return
+        (default_handler or loop.default_exception_handler)(context)
+
+    loop.set_exception_handler(_ignore_connection_reset)
     yield
 
 
