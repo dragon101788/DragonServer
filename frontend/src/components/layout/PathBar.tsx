@@ -39,6 +39,8 @@ interface PathBarProps {
   onToggleSelectMode: () => void
 
   moreMenu: MenuProps
+  /** 移动端点击「更多」时交给底部面板，避免二级菜单在窄屏上溢出。 */
+  onMoreClick?: () => void
   treeAvailable: boolean
   onToggleTree: () => void
   statusText?: string
@@ -64,6 +66,7 @@ export function PathBar({
   selectMode,
   onToggleSelectMode,
   moreMenu,
+  onMoreClick,
   treeAvailable,
   onToggleTree,
   statusText,
@@ -292,11 +295,17 @@ export function PathBar({
         </button>
       )}
 
-      <Dropdown menu={moreMenu} trigger={['click']} placement="bottomRight">
-        <button type="button" className="dragon-icon-btn" aria-label="更多">
+      {isMobile && onMoreClick ? (
+        <button type="button" className="dragon-icon-btn" aria-label="更多" onClick={onMoreClick}>
           <MoreHorizontal size={18} />
         </button>
-      </Dropdown>
+      ) : (
+        <Dropdown menu={moreMenu} trigger={['click']} placement="bottomRight">
+          <button type="button" className="dragon-icon-btn" aria-label="更多">
+            <MoreHorizontal size={18} />
+          </button>
+        </Dropdown>
+      )}
     </header>
   )
 }

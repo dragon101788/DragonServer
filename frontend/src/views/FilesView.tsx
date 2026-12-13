@@ -107,6 +107,7 @@ import { MobileFileList } from '../components/files/MobileFileList'
 import { MobileFileGrid } from '../components/files/MobileFileGrid'
 import { DirectoryTree } from '../components/layout/DirectoryTree'
 import { PathBar } from '../components/layout/PathBar'
+import { MobileMoreSheet } from '../components/layout/MobileMoreSheet'
 import { MobileViewNav } from '../components/layout/MobileViewNav'
 import ChatApp from '../chat/ChatApp'
 import PersonalSettingsDrawer from '../components/settings/PersonalSettingsDrawer'
@@ -278,6 +279,12 @@ export default function FilesView() {
   const [dragActive, setDragActive] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [treeOverlayOpen, setTreeOverlayOpen] = useState(false)
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false)
+
+  // 切回桌面宽度时收起底部面板，避免再次变窄时意外弹开。
+  useEffect(() => {
+    if (!isMobile) setMobileMoreOpen(false)
+  }, [isMobile])
   const [embedBarVisible, setEmbedBarVisible] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState('profile')
@@ -1649,6 +1656,75 @@ export default function FilesView() {
     window.DragonAndroid?.openSettings()
   }
 
+  // 桌面下拉菜单与移动端底部面板共用同一套动作。
+  const handleMoreAction = (key: string) => {
+    switch (key) {
+      case 'upload':
+        openUpload()
+        break
+      case 'upload-folder':
+        openFolderUpload()
+        break
+      case 'new-folder':
+        openNewFolder()
+        break
+      case 'paste':
+        void pasteClipboard()
+        break
+      case 'play-music':
+        useMusicStore.getState().playEntries(entries)
+        break
+      case 'sort-name':
+        setSortKey('name')
+        break
+      case 'sort-modified':
+        setSortKey('modified')
+        break
+      case 'sort-size':
+        setSortKey('size')
+        break
+      case 'sort-dir':
+        toggleSortAsc()
+        break
+      case 'refresh':
+        contentRefetch()
+        break
+      case 'theme':
+        toggleTheme()
+        break
+      case 'select':
+        toggleSelectMode()
+        break
+      case 'client-settings':
+        openClientSettings()
+        break
+      case 'settings':
+        openSettings()
+        break
+      case 'logout':
+        useMusicStore.getState().stop()
+        if (isAndroidDevice()) {
+          skipAuthRedirectRef.current = true
+          navigate('/_device')
+        }
+        logout()
+        break
+      case 'source-device':
+        goTo(useFilesStore.getState().lastDevicePath)
+        break
+      case 'source-cloud':
+        if (loggedIn) goTo(useFilesStore.getState().lastCloudPath)
+        else navigate('/_login')
+        break
+      case 'ui-update':
+        if (isAndroidDevice()) window.DragonAndroid?.checkUiUpdate?.(true)
+        else window.dragonDesktop?.checkUiUpdate?.(true)
+        break
+      default:
+        break
+    }
+  }
+
   const moreMenu: MenuProps = {
     items: [
       {
@@ -1784,73 +1860,7 @@ export default function FilesView() {
           ]
         : []),
     ],
-    onClick: ({ key }) => {
-      switch (key) {
-        case 'upload':
-          openUpload()
-          break
-        case 'upload-folder':
-          openFolderUpload()
-          break
-        case 'new-folder':
-          openNewFolder()
-          break
-        case 'paste':
-          void pasteClipboard()
-          break
-        case 'play-music':
-          useMusicStore.getState().playEntries(entries)
-          break
-        case 'sort-name':
-          setSortKey('name')
-          break
-        case 'sort-modified':
-          setSortKey('modified')
-          break
-        case 'sort-size':
-          setSortKey('size')
-          break
-        case 'sort-dir':
-          toggleSortAsc()
-          break
-        case 'refresh':
-          contentRefetch()
-          break
-        case 'theme':
-          toggleTheme()
-          break
-        case 'select':
-          toggleSelectMode()
-          break
-        case 'client-settings':
-          openClientSettings()
-          break
-        case 'settings':
-          openSettings()
-          break
-        case 'logout':
-          useMusicStore.getState().stop()
-          if (isAndroidDevice()) {
-            skipAuthRedirectRef.current = true
-            navigate('/_device')
-          }
-          logout()
-          break
-        case 'source-device':
-          goTo(useFilesStore.getState().lastDevicePath)
-          break
-        case 'source-cloud':
-          if (loggedIn) goTo(useFilesStore.getState().lastCloudPath)
-          else navigate('/_login')
-          break
-        case 'ui-update':
-          if (isAndroidDevice()) window.DragonAndroid?.checkUiUpdate?.(true)
-          else window.dragonDesktop?.checkUiUpdate?.(true)
-          break
-        default:
-          break
-      }
-    },
+    onClick: ({ key }) => handleMoreAction(key),
   }
 
   const blankMenuItems: MenuProps['items'] = [
@@ -2112,6 +2122,7 @@ export default function FilesView() {
       selectMode={selectMode}
       onToggleSelectMode={toggleSelectMode}
       moreMenu={moreMenu}
+      onMoreClick={() => setMobileMoreOpen(true)}
       treeAvailable={viewMode === 'grid' && !isMobile && embed && !deviceMode}
       onToggleTree={() => setTreeOverlayOpen(true)}
       statusText={statusText}
@@ -2537,6 +2548,17 @@ export default function FilesView() {
           <div className="dragon-transfer-name">下载完成后会自动打开系统安装器</div>
         </div>
       </Modal>
+
+      <MobileMoreSheet
+        open={mobileMoreOpen && isMobile}
+        onClose={() => setMobileMoreOpen(false)}
+        items={moreMenu.items}
+        sortKey={sortKey}
+        sortAsc={sortAsc}
+        onSortKey={setSortKey}
+        onToggleSortAsc={toggleSortAsc}
+        onAction={handleMoreAction}
+      />
 
       <PersonalSettingsDrawer
         open={settingsOpen}
