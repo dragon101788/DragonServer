@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { Button, Dropdown } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { MoreHorizontal } from 'lucide-react'
 import type { Entry } from '../../api/types'
+import { extensionOf, isDesktopOpenWithAvailable, useOpenWithApps } from '../../utils/openWith'
 import { buildFileMenu, type FileMenuHandlers } from './fileMenu'
 
 interface FileActionsProps extends FileMenuHandlers {
@@ -11,12 +13,17 @@ interface FileActionsProps extends FileMenuHandlers {
 
 export function FileActions({ entry, className, ...handlers }: FileActionsProps) {
   const { t } = useTranslation()
-  const { items, onClick } = buildFileMenu(entry, handlers)
+  const [open, setOpen] = useState(false)
+  const openWith = useOpenWithApps(
+    extensionOf(entry.name),
+    open && isDesktopOpenWithAvailable(),
+  )
+  const { items, onClick } = buildFileMenu(entry, handlers, { openWith })
 
   if (!items.length) return null
 
   return (
-    <Dropdown trigger={['click']} menu={{ items, onClick }}>
+    <Dropdown trigger={['click']} menu={{ items, onClick }} onOpenChange={setOpen}>
       <Button
         type="text"
         size="small"

@@ -100,10 +100,19 @@ import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
 import { isSameOrInside, uniquePath } from '../utils/paths'
 import { copyToSystemClipboard, importFromSystemClipboard, isDesktop } from '../utils/desktop'
+import {
+  extensionOf,
+  forgetOpenWith,
+  isDesktopOpenWithAvailable,
+  openWithExternal,
+  preferredAppFor,
+  subscribeOpenWithProgress,
+  useOpenWithApps,
+} from '../utils/openWith'
 import { isLightboxMedia, isVideoPreview, previewKind } from '../utils/preview'
 import { isTouchContextMenu } from '../utils/touch'
 import { FileActions } from '../components/files/FileActions'
-import { buildFileMenu } from '../components/files/fileMenu'
+import { buildFileMenu, type OpenWithChoice } from '../components/files/fileMenu'
 import { PhotoWall } from '../components/files/PhotoWall'
 import { VirtualFileGrid } from '../components/files/VirtualFileGrid'
 import { DesktopFileList } from '../components/files/DesktopFileList'
@@ -295,6 +304,11 @@ export default function FilesView() {
     null,
   )
   const [blankMenu, setBlankMenu] = useState<{ x: number; y: number } | null>(null)
+  const [openWithTask, setOpenWithTask] = useState<{ name: string; percent: number } | null>(null)
+  const contextOpenWith = useOpenWithApps(
+    contextMenu ? extensionOf(contextMenu.entry.name) : null,
+    Boolean(contextMenu) && isDesktopOpenWithAvailable(),
+  )
   const [destination, setDestination] = useState<{ entry: Entry; mode: 'move' | 'copy' } | null>(
     null,
   )
@@ -337,6 +351,15 @@ export default function FilesView() {
   useEffect(() => {
     setSourcePath(deviceMode ? 'device' : 'cloud', currentPath)
   }, [currentPath, deviceMode, setSourcePath])
+
+  useEffect(
+    () =>
+      subscribeOpenWithProgress(({ percent }) => {
+        const value = Math.max(0, Math.min(99, Number(percent) || 0))
+        setOpenWithTask((current) => (current ? { ...current, percent: value } : current))
+      }),
+    [],
+  )
 
   // 未登录时访问云盘路径（旧链接/深链接）直接去登录页；本机路径不受影响。
   useEffect(() => {
@@ -588,6 +611,36 @@ export default function FilesView() {
     })
   }
 
+  /** 交给系统应用打开；下载超过 250ms 才显示进度框，避免流式打开时闪一下。 */
+  const runOpenWith = async (
+    entry: Entry,
+    mode: 'default' | 'app' | 'choose',
+    appId?: string,
+  ) => {
+    let timer: number | undefined = window.setTimeout(() => {
+      timer = undefined
+      setOpenWithTask({ name: entry.name, percent: 0 })
+    }, 250)
+    try {
+      return await openWithExternal(entry, mode, appId)
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer)
+      setOpenWithTask(null)
+    }
+  }
+
+  const openPreferredEntry = async (entry: Entry) => {
+    const preferred = preferredAppFor(entry.name)
+    if (!preferred) return
+    const mode = preferred === '__default__' ? 'default' : 'app'
+    const result = await runOpenWith(entry, mode, mode === 'app' ? preferred : undefined)
+    if (!result.ok) {
+      message.error(
+        i18n.t('无法打开文件：{{error}}', { error: result.error || i18n.t('未知错误') }),
+      )
+    }
+  }
+
   const openEntry = (entry: Entry) => {
     if (entry.path === CLOUD_SOURCE_PATH) {
       if (loggedIn) goTo('/')
@@ -617,6 +670,9 @@ export default function FilesView() {
     } else if (isApk && window.DragonAndroid?.downloadAndInstallApk) {
       // 云盘 APK：下载到 Download 后安装
       installApkFromCloud(entry)
+    } else if (isDesktopOpenWithAvailable() && preferredAppFor(entry.name)) {
+      // 记住了「打开方式」的类型，双击直接交给系统应用。
+      void openPreferredEntry(entry)
     } else if (previewKind(entry) === 'audio') {
       // 音频交给全局音乐播放器，播放列表取当前目录里的全部音频。
       useMusicStore.getState().playEntries(entries.length ? entries : [entry], entry.path)
@@ -1257,6 +1313,45 @@ export default function FilesView() {
     download(entry.path)
   }
 
+  const handleOpenWith = async (entry: Entry, choice: OpenWithChoice) => {
+    if (choice.mode === 'preview') {
+      const result = await forgetOpenWith(entry)
+      if (!result.ok && result.error) message.error(result.error)
+      openEntry(entry)
+      return
+    }
+    if (choice.mode === 'forget') {
+      const result = await forgetOpenWith(entry)
+      if (result.ok) message.success(i18n.t('已恢复客户端默认打开方式'))
+      else message.error(result.error || i18n.t('操作失败'))
+      return
+    }
+
+    const result = await runOpenWith(
+      entry,
+      choice.mode,
+      choice.mode === 'app' ? choice.appId : undefined,
+    )
+    if (!result.ok) {
+      message.error(
+        i18n.t('无法打开文件：{{error}}', { error: result.error || i18n.t('未知错误') }),
+      )
+      return
+    }
+    if (choice.mode === 'app') {
+      message.success(
+        i18n.t('已记住：{{ext}} 使用 {{app}} 打开', {
+          ext: extensionOf(entry.name),
+          app: choice.appName,
+        }),
+      )
+    } else if (choice.mode === 'default') {
+      message.success(
+        i18n.t('已记住：{{ext}} 使用系统默认应用打开', { ext: extensionOf(entry.name) }),
+      )
+    }
+  }
+
   const openMove = (entry: Entry) => setDestination({ entry, mode: 'move' })
   const openCopy = (entry: Entry) => setDestination({ entry, mode: 'copy' })
 
@@ -1376,6 +1471,7 @@ export default function FilesView() {
   const fileMenuHandlers = {
     onOpen: openEntry,
     onPreview: setPreviewEntry,
+    onOpenWith: handleOpenWith,
     onEdit: openEditor,
     onDownload: handleDownload,
     onRename: openRename,
@@ -2575,9 +2671,15 @@ export default function FilesView() {
             <Menu
               autoFocus
               selectable={false}
-              items={buildFileMenu(contextMenu.entry, fileMenuHandlers).items}
+              items={
+                buildFileMenu(contextMenu.entry, fileMenuHandlers, {
+                  openWith: contextOpenWith,
+                }).items
+              }
               onClick={(info) => {
-                buildFileMenu(contextMenu.entry, fileMenuHandlers).onClick(info)
+                buildFileMenu(contextMenu.entry, fileMenuHandlers, {
+                  openWith: contextOpenWith,
+                }).onClick(info)
                 setContextMenu(null)
               }}
             />
@@ -2711,6 +2813,22 @@ export default function FilesView() {
           </div>
           <Progress percent={apkTask?.percent ?? 0} status="active" />
           <div className="dragon-transfer-name">{t('下载完成后会自动打开系统安装器')}</div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(openWithTask)}
+        title={t('正在准备文件…')}
+        footer={null}
+        closable={false}
+        maskClosable={false}
+        keyboard={false}
+      >
+        <div className="dragon-transfer-body">
+          <div className="dragon-transfer-name" title={openWithTask?.name}>
+            {openWithTask?.name}
+          </div>
+          <Progress percent={openWithTask?.percent ?? 0} status="active" />
         </div>
       </Modal>
 

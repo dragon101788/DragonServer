@@ -606,5 +606,7 @@ module.exports = {
   validateToken,
   safeWebdavPath,
   normalizePath,
+  encodeWebdavPath,
+  sanitizeLocalName,
   isSameOrInside,
 };

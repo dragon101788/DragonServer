@@ -26,6 +26,22 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   offUiUpdateResult: () => ipcRenderer.removeAllListeners('dragon-client:ui-update-result'),
   syncAuthToken: (token) => ipcRenderer.send('dragon-client:sync-auth', token),
   clearAuthToken: () => ipcRenderer.send('dragon-client:clear-auth'),
+  listOpenWithApps: (extension) =>
+    ipcRenderer.invoke('dragon-client:open-with:list', { extension }),
+  getOpenWithPrefs: () => ipcRenderer.sendSync('dragon-client:open-with:prefs'),
+  openWith: (payload) => ipcRenderer.invoke('dragon-client:open-with', payload),
+  forgetOpenWith: (extension) =>
+    ipcRenderer.invoke('dragon-client:open-with:forget', { extension }),
+  onOpenWithProgress: (callback) => {
+    ipcRenderer.on('dragon-client:open-with-progress', (_event, info) => {
+      try {
+        callback(info);
+      } catch {
+        /* 渲染进程异常不影响打开流程 */
+      }
+    });
+  },
+  offOpenWithProgress: () => ipcRenderer.removeAllListeners('dragon-client:open-with-progress'),
 });
 
 contextBridge.exposeInMainWorld('dragonClientError', {

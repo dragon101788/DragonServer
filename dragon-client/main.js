@@ -18,6 +18,7 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 
 const client = require('./clipboard');
 const settingsStore = require('./settings');
+const { createOpenWith } = require('./open-with');
 const { UiUpdater } = require('./ui-updater');
 
 const APP_SCHEME = 'dragon';
@@ -81,6 +82,12 @@ if (!serverOrigin && appSettings.serverUrl) {
 }
 let allowedOrigins = new Set([serverOrigin, APP_ORIGIN].filter(Boolean));
 let uiUpdater = null;
+
+const openWith = createOpenWith({
+  userData: app.getPath('userData'),
+  getServerOrigin: () => serverOrigin,
+  shell,
+});
 
 let mainWindow = null;
 let settingsWindow = null;
@@ -258,6 +265,75 @@ ipcMain.handle('dragon-client:paste-files', async (event, target, token, apiBase
     };
   } catch (error) {
     return { status: 'error', error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+function originMatchesServer(value) {
+  try {
+    return Boolean(serverOrigin) && originKey(value) === originKey(serverOrigin);
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle('dragon-client:open-with:list', async (event, payload) => {
+  if (!frameAllowed(event)) return { ok: false, apps: [], error: '当前页面不允许打开本机应用' };
+  try {
+    const extension = typeof payload?.extension === 'string' ? payload.extension : '';
+    const info = await openWith.list(extension);
+    return { ok: true, apps: info.apps, preferred: info.preferred };
+  } catch (error) {
+    return {
+      ok: false,
+      apps: [],
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+});
+
+ipcMain.on('dragon-client:open-with:prefs', (event) => {
+  event.returnValue = frameAllowed(event) ? openWith.getPrefs() : {};
+});
+
+ipcMain.handle('dragon-client:open-with', async (event, payload) => {
+  if (!frameAllowed(event)) return { ok: false, error: '当前页面不允许打开本机应用' };
+  try {
+    if (!originMatchesServer(payload?.apiBase)) throw new Error('服务器地址不允许');
+    const token = client.validateToken(payload?.token);
+    const webdavPath = client.safeWebdavPath(payload?.path);
+    const mode = payload?.mode;
+    if (mode !== 'default' && mode !== 'app' && mode !== 'choose') {
+      throw new Error('不支持的打开方式');
+    }
+    const appId = typeof payload?.appId === 'string' ? payload.appId : '';
+    return await openWith.open({
+      token,
+      webdavPath,
+      mode,
+      appId,
+      onProgress: (percent) => {
+        try {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('dragon-client:open-with-progress', { percent });
+          }
+        } catch {
+          /* 窗口已关闭 */
+        }
+      },
+    });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+ipcMain.handle('dragon-client:open-with:forget', (event, payload) => {
+  if (!frameAllowed(event)) return { ok: false, error: '当前页面不允许' };
+  try {
+    const extension = typeof payload?.extension === 'string' ? payload.extension : '';
+    openWith.clearPref(extension);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 });
 
@@ -556,6 +632,10 @@ if (!gotLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
+  });
+
+  app.on('will-quit', () => {
+    openWith.close();
   });
 
   app.on('window-all-closed', () => {

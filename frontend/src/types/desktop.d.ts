@@ -22,6 +22,35 @@ export interface DragonDesktopPasteResult {
   error?: string
 }
 
+export interface DragonOpenWithApp {
+  id: string
+  name: string
+  isDefault?: boolean
+}
+
+export interface DragonOpenWithListResult {
+  ok: boolean
+  apps: DragonOpenWithApp[]
+  preferred?: string | null
+  error?: string
+}
+
+export type DragonOpenWithMode = 'default' | 'app' | 'choose'
+
+export interface DragonOpenWithPayload {
+  path: string
+  mode: DragonOpenWithMode
+  appId?: string
+  token: string
+  apiBase: string
+}
+
+export interface DragonOpenWithResult {
+  ok: boolean
+  error?: string
+  preferred?: string | null
+}
+
 export interface DragonDesktopBridge {
   isDesktop: true
   copyFiles: (
@@ -51,6 +80,16 @@ export interface DragonDesktopBridge {
   /** 登录后同步云盘域名的 Cookie（跨站媒体/HTML 预览用）。 */
   syncAuthToken?: (token: string) => void
   clearAuthToken?: () => void
+  /** 枚举系统里可打开该扩展名的应用与当前记住的偏好。 */
+  listOpenWithApps?: (extension: string) => Promise<DragonOpenWithListResult>
+  /** 同步读取「扩展名 → 应用」偏好（双击时判定）。 */
+  getOpenWithPrefs?: () => Record<string, string>
+  /** 用系统默认应用 / 指定应用 / Windows 原生对话框打开。 */
+  openWith?: (payload: DragonOpenWithPayload) => Promise<DragonOpenWithResult>
+  /** 忘记某个扩展名的打开方式。 */
+  forgetOpenWith?: (extension: string) => Promise<{ ok: boolean; error?: string }>
+  onOpenWithProgress?: (callback: (info: { percent: number }) => void) => void
+  offOpenWithProgress?: () => void
 }
 
 export interface AndroidBridge {

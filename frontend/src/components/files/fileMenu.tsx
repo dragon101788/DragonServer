@@ -1,7 +1,9 @@
 import type { MenuProps } from 'antd'
 import i18n from '../../i18n'
 import {
+  AppWindow,
   Archive,
+  Check,
   Copy,
   Download,
   Eye,
@@ -19,12 +21,31 @@ import {
 import { archiveFormatOf } from '../../api/archive'
 import { isDevicePath } from '../../api/device'
 import type { Entry } from '../../api/types'
+import type { DragonOpenWithApp } from '../../types/desktop'
 import { can } from '../../utils/permissions'
+import { isDesktopOpenWithAvailable } from '../../utils/openWith'
 import { isTextEditable } from '../../utils/preview'
+
+export type OpenWithChoice =
+  | { mode: 'preview' }
+  | { mode: 'default' }
+  | { mode: 'app'; appId: string; appName: string }
+  | { mode: 'choose' }
+  | { mode: 'forget' }
+
+export interface FileMenuOpenWith {
+  apps: DragonOpenWithApp[]
+  preferred: string | null
+}
+
+export interface FileMenuOptions {
+  openWith?: FileMenuOpenWith | null
+}
 
 export interface FileMenuHandlers {
   onOpen?: (entry: Entry) => void
   onPreview?: (entry: Entry) => void
+  onOpenWith?: (entry: Entry, choice: OpenWithChoice) => void
   onEdit?: (entry: Entry) => void
   onDownload?: (entry: Entry) => void
   onRename?: (entry: Entry) => void
@@ -40,9 +61,51 @@ export interface FileMenuHandlers {
   onCompress?: (entries: Entry[]) => void
 }
 
+function buildOpenWithChildren(
+  openWith: FileMenuOpenWith | null,
+): NonNullable<MenuProps['items']> {
+  const preferred = openWith?.preferred ?? null
+  const apps = [...(openWith?.apps ?? [])]
+  apps.sort((a, b) => {
+    const aPreferred = preferred === a.id
+    const bPreferred = preferred === b.id
+    if (aPreferred !== bPreferred) return aPreferred ? -1 : 1
+    if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1
+    return a.name.localeCompare(b.name, 'zh-CN')
+  })
+
+  const children: NonNullable<MenuProps['items']> = [
+    { key: 'open-with:preview', icon: <Eye size={14} />, label: i18n.t('客户端预览') },
+    {
+      key: 'open-with:default',
+      icon: preferred === '__default__' ? <Check size={14} /> : <AppWindow size={14} />,
+      label: i18n.t('系统默认应用'),
+    },
+  ]
+
+  if (apps.length) {
+    children.push({ type: 'divider' })
+    for (const app of apps) {
+      children.push({
+        key: `open-with:app:${app.id}`,
+        icon: preferred === app.id ? <Check size={14} /> : undefined,
+        label: app.name,
+      })
+    }
+  }
+
+  children.push({ type: 'divider' })
+  children.push({ key: 'open-with:choose', label: i18n.t('选择其他应用…') })
+  if (preferred) {
+    children.push({ key: 'open-with:forget', label: i18n.t('忘记此类型的打开方式') })
+  }
+  return children
+}
+
 export function buildFileMenu(
   entry: Entry,
   handlers: FileMenuHandlers,
+  options?: FileMenuOptions,
 ): { items: NonNullable<MenuProps['items']>; onClick: NonNullable<MenuProps['onClick']> } {
   const items: NonNullable<MenuProps['items']> = []
 
@@ -52,6 +115,14 @@ export function buildFileMenu(
     items.push({ key: 'preview', icon: <Eye size={14} />, label: i18n.t('预览') })
     if (isTextEditable(entry) && can('upload', entry)) {
       items.push({ key: 'edit', icon: <SquarePen size={14} />, label: i18n.t('编辑') })
+    }
+    if (!isDevicePath(entry.path) && isDesktopOpenWithAvailable()) {
+      items.push({
+        key: 'open-with',
+        icon: <AppWindow size={14} />,
+        label: i18n.t('打开方式'),
+        children: buildOpenWithChildren(options?.openWith ?? null),
+      })
     }
     if (can('download', entry)) {
       items.push({
@@ -107,6 +178,18 @@ export function buildFileMenu(
       case 'preview':
         handlers.onPreview?.(entry)
         break
+      case 'open-with:preview':
+        handlers.onOpenWith?.(entry, { mode: 'preview' })
+        break
+      case 'open-with:default':
+        handlers.onOpenWith?.(entry, { mode: 'default' })
+        break
+      case 'open-with:choose':
+        handlers.onOpenWith?.(entry, { mode: 'choose' })
+        break
+      case 'open-with:forget':
+        handlers.onOpenWith?.(entry, { mode: 'forget' })
+        break
       case 'edit':
         handlers.onEdit?.(entry)
         break
@@ -147,6 +230,11 @@ export function buildFileMenu(
         handlers.onProperties?.(entry)
         break
       default:
+        if (String(key).startsWith('open-with:app:')) {
+          const appId = String(key).slice('open-with:app:'.length)
+          const app = (options?.openWith?.apps ?? []).find((item) => item.id === appId)
+          handlers.onOpenWith?.(entry, { mode: 'app', appId, appName: app?.name || appId })
+        }
         break
     }
   }
