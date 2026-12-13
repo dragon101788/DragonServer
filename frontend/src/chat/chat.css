@@ -1314,6 +1314,15 @@
 .dragon-md {
   font-size: inherit;
   line-height: 1.65;
+  max-width: 100%;
+}
+
+/* 内联 SVG / 图片按容器宽度缩放：带固定 width 的图形不能撑开移动端对话区。 */
+.dragon-md svg,
+.dragon-md img {
+  display: block;
+  max-width: 100%;
+  height: auto;
 }
 
 .dragon-md > :first-child {
