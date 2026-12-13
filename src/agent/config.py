@@ -11,6 +11,9 @@ import tempfile
 from src.config import PythonConfig
 import Resource
 
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+MODEL_RE = re.compile(r"[A-Za-z0-9._:/\[\]@-]{1,120}")
+
 DEFAULT_CONFIG = {
     "cli_path": "",
     "model": "",
@@ -76,42 +79,70 @@ class AgentConfig:
             return None
         return os.path.join(self.project_root, "account", safe_name, "agent_settings.json")
 
-    def user_default_permission(self, username):
-        """用户设置里的默认权限模式；未设置时回退到 standard。"""
+    def _read_user_agent_settings(self, username):
         path = self.user_agent_settings_path(username)
         if not path:
-            return "standard"
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            return "standard"
-        value = str((data or {}).get("permission_mode") or "").strip().lower()
-        return value if value in ("standard", "auto", "bypass") else "standard"
-
-    def save_user_default_permission(self, username, value):
-        """保存用户默认权限模式，保留文件里的其他偏好。"""
-        value = str(value or "").strip().lower()
-        if value not in ("standard", "auto", "bypass"):
-            raise ValueError("非法权限模式")
-        path = self.user_agent_settings_path(username)
-        if not path:
-            raise ValueError("非法用户名")
-        data = {}
+            return {}
         try:
             with open(path, "r", encoding="utf-8") as f:
                 saved = json.load(f)
-            if isinstance(saved, dict):
-                data = saved
         except (OSError, ValueError):
-            pass
-        data["permission_mode"] = value
+            return {}
+        return saved if isinstance(saved, dict) else {}
+
+    def user_agent_settings(self, username):
+        """用户默认权限/模型/推理；缺省或非法时回退到全局默认。"""
+        data = self._read_user_agent_settings(username)
+        permission = str(data.get("permission_mode") or "").strip().lower()
+        model = str(data.get("model") or "").strip()
+        effort = str(data.get("effort") or "").strip().lower()
+        return {
+            "permission_mode":
+                permission if permission in ("standard", "auto", "bypass") else "standard",
+            "model": model or None,
+            "effort": effort if effort in EFFORT_LEVELS else None,
+        }
+
+    def save_user_agent_settings(self, username, fields):
+        """更新用户 AI 偏好，只处理传入的字段并保留其他设置。"""
+        path = self.user_agent_settings_path(username)
+        if not path:
+            raise ValueError("非法用户名")
+        data = self._read_user_agent_settings(username)
+
+        if "permission_mode" in fields:
+            value = str(fields.get("permission_mode") or "").strip().lower()
+            if value not in ("standard", "auto", "bypass"):
+                raise ValueError("非法权限模式")
+            data["permission_mode"] = value
+        if "model" in fields:
+            raw = fields.get("model")
+            value = "" if raw is None else str(raw).strip()
+            if value:
+                if not MODEL_RE.fullmatch(value):
+                    raise ValueError("非法模型名称")
+                data["model"] = value
+            else:
+                data.pop("model", None)
+        if "effort" in fields:
+            raw = fields.get("effort")
+            value = "" if raw is None else str(raw).strip().lower()
+            if value in ("", "default"):
+                data.pop("effort", None)
+            elif value in EFFORT_LEVELS:
+                data["effort"] = value
+            else:
+                raise ValueError("非法推理深度")
+
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
         os.replace(tmp, path)
-        return value
+        return self.user_agent_settings(username)
+
+    def user_default_permission(self, username):
+        return self.user_agent_settings(username)["permission_mode"]
 
     def user_agent_prompt(self, username):
         """读取用户提示词文件；没有或为空时返回空字符串（继续使用模板）。"""

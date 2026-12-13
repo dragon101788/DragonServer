@@ -373,9 +373,64 @@
   flex: 1;
 }
 
-.dragon-context-tag {
+.dragon-context-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dragon-muted);
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.dragon-context-meter:hover:not(:disabled) {
+  border-color: #165dff;
+  color: #165dff;
+}
+
+.dragon-context-meter:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.dragon-context-meter-track {
+  display: block;
+  width: 56px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.dragon-context-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #165dff, #36cfc9);
+  transition: width 0.25s ease;
+}
+
+.dragon-context-meter.warn .dragon-context-meter-fill {
+  background: linear-gradient(90deg, #fa8c16, #faad14);
+}
+
+.dragon-context-meter.danger .dragon-context-meter-fill {
+  background: linear-gradient(90deg, #fa541c, #f5222d);
+}
+
+.dragon-context-meter.warn .dragon-context-meter-text {
+  color: #fa8c16;
+}
+
+.dragon-context-meter.danger .dragon-context-meter-text {
+  color: #f5222d;
 }
 
 .dragon-chat-title {
@@ -1921,6 +1976,10 @@
 
   .dragon-chat-header-right {
     gap: 2px;
+  }
+
+  .dragon-context-meter-track {
+    width: 40px;
   }
 
   .dragon-chat-title {

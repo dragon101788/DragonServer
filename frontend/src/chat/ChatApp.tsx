@@ -4,7 +4,7 @@ import {
   Tooltip,
 } from 'antd'
 import {
-  Bell, Bot, ClipboardList, Cpu, Folder, Gauge, ListCollapse, LogOut, Menu, MessageSquarePlus, Moon,
+  Bell, Bot, ClipboardList, Cpu, Folder, ListCollapse, LogOut, Menu, MessageSquarePlus, Moon,
   ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
@@ -266,14 +266,16 @@ export default function ChatApp({
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<
-    'runtime' | 'permission' | 'context' | 'display' | 'prompt' | 'notify'
+    'runtime' | 'permission' | 'display' | 'prompt' | 'notify'
   >('runtime')
   const [settingsModel, setSettingsModel] = useState('')
   const [settingsEffort, setSettingsEffort] = useState('default')
   const [settingsMode, setSettingsMode] = useState('default')
-  // 设置页里配置的默认权限；对话权限选“默认”时跟随它。
+  // 设置页里配置的用户默认值；对话选“默认”时跟随它们。
   const [defaultPermission, setDefaultPermission] =
     useState<AgentPreferences['permission_mode']>('standard')
+  const [defaultModel, setDefaultModel] = useState('')
+  const [defaultEffort, setDefaultEffort] = useState('default')
   const [settingsPlan, setSettingsPlan] = useState(false)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [compacting, setCompacting] = useState(false)
@@ -300,10 +302,13 @@ export default function ChatApp({
     let cancelled = false
     void getAgentPreferences()
       .then((value) => {
-        if (!cancelled) setDefaultPermission(value.permission_mode)
+        if (cancelled) return
+        setDefaultPermission(value.permission_mode)
+        setDefaultModel(value.model || '')
+        setDefaultEffort(value.effort || 'default')
       })
       .catch(() => {
-        // 读取失败时保持 standard，不影响正常聊天。
+        // 读取失败时保持内置默认值，不影响正常聊天。
       })
     return () => {
       cancelled = true
@@ -1311,7 +1316,7 @@ export default function ChatApp({
   )
 
   const openSettings = useCallback((
-    section?: 'runtime' | 'permission' | 'context' | 'display' | 'prompt' | 'notify',
+    section?: 'runtime' | 'permission' | 'display' | 'prompt' | 'notify',
   ) => {
     if (!currentConv) {
       message.info('先创建或选择一个对话')
@@ -1365,28 +1370,30 @@ export default function ChatApp({
     try {
       if (settingsSection === 'permission') {
         // 权限页配置的是用户默认权限：新建对话和选择“默认”的对话都跟随它。
-        const saved = await saveAgentPreferences(defaultPermission)
+        const saved = await saveAgentPreferences({ permission_mode: defaultPermission })
         setDefaultPermission(saved.permission_mode)
-        setSettingsOpen(false)
         message.success('默认权限已保存')
-        return
+      } else {
+        // 模型页配置的是用户默认模型/推理，对话里选“默认”时跟随。
+        const saved = await saveAgentPreferences({
+          model: defaultModel.trim() || null,
+          effort: defaultEffort === 'default'
+            ? null
+            : (defaultEffort as AgentPreferences['effort']),
+        })
+        setDefaultModel(saved.model || '')
+        setDefaultEffort(saved.effort || 'default')
+        message.success('默认模型与推理已保存')
       }
-      const updated = await agentApi.updateSettings(currentConv.id, {
-        model: settingsModel.trim() || null,
-        effort: settingsEffort === 'default' ? null : settingsEffort,
-      })
-      setCurrentConv((previous) => ({ ...(previous || currentConv), ...updated }))
-      upsertConversation(updated)
       setSettingsOpen(false)
-      message.success('设置已保存')
     } catch (reason) {
       message.error(`保存失败：${errorText(reason)}`)
     } finally {
       setSettingsSaving(false)
     }
   }, [
-    currentConv, defaultPermission, message, settingsEffort,
-    settingsModel, settingsSection, upsertConversation,
+    currentConv, defaultEffort, defaultModel, defaultPermission,
+    message, settingsSection,
   ])
 
   const rewindConversation = useCallback(
@@ -1766,9 +1773,8 @@ export default function ChatApp({
   )
 
   const settingsNavItems = [
-    { key: 'runtime' as const, label: '模型与推理', description: '模型、推理深度', icon: Cpu },
+    { key: 'runtime' as const, label: '默认模型与推理', description: '新建对话的模型、推理深度', icon: Cpu },
     { key: 'permission' as const, label: '默认权限', description: '新建对话的确认方式', icon: ShieldCheck },
-    { key: 'context' as const, label: '上下文', description: '用量查看与压缩', icon: Gauge },
     { key: 'display' as const, label: '显示', description: '思考过程折叠', icon: ListCollapse },
     { key: 'notify' as const, label: '提醒', description: '完成与提问提示音', icon: Bell },
     { key: 'prompt' as const, label: '系统提示词', description: '自定义 AI 行为', icon: ScrollText },
@@ -1833,6 +1839,34 @@ export default function ChatApp({
     })
   }, [busy, compactConversation, currentConv, message, modal, usagePercent])
 
+  // 上下文用量：40% 起橙色，60% 起红色；点击可直接压缩。
+  // 没有统计数据时也显示进度条（0%），避免同一位置时有时无。
+  const contextLevel = usagePercent >= 60 ? 'danger' : usagePercent >= 40 ? 'warn' : 'normal'
+  const usageKnown = typeof usage === 'number'
+  const contextMeter = (
+    <Tooltip
+      title={usageKnown
+        ? `上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0} · 点击压缩`
+        : '上下文用量统计中 · 点击压缩'}
+    >
+      <button
+        type="button"
+        className={`dragon-context-meter ${contextLevel}${usageKnown ? '' : ' unknown'}`}
+        disabled={compacting}
+        aria-label={usageKnown ? `上下文已用 ${usagePercent}%，点击压缩` : '上下文用量统计中'}
+        onClick={confirmCompactConversation}
+      >
+        <span className="dragon-context-meter-track">
+          <span
+            className="dragon-context-meter-fill"
+            style={{ width: `${usagePercent}%` }}
+          />
+        </span>
+        <span className="dragon-context-meter-text">{usageKnown ? `${usagePercent}%` : '—'}</span>
+      </button>
+    </Tooltip>
+  )
+
   const todos = useMemo<TodoItem[]>(() => {
     for (let index = tools.length - 1; index >= 0; index -= 1) {
       const tool = tools[index]
@@ -1883,53 +1917,6 @@ export default function ChatApp({
               showIcon
               message="Bypass 模式会跳过大部分确认，仅建议在你完全信任当前任务时使用。"
             />
-          )}
-        </section>
-      )
-    }
-
-    if (settingsSection === 'context') {
-      return (
-        <section className="dragon-settings-panel">
-          <header className="dragon-settings-panel-head">
-            <h3>上下文</h3>
-            <p>上下文接近上限时，可以把较早的对话总结成摘要，聊天记录仍会保留。</p>
-          </header>
-          <div className="dragon-settings-context">
-            <div className="dragon-settings-context-head">
-              <span>当前用量</span>
-              <strong>{typeof usage === 'number' ? `${usagePercent}%` : '暂无数据'}</strong>
-            </div>
-            <div className={`dragon-settings-meter${usagePercent > 80 ? ' warn' : ''}`}>
-              <span style={{ width: `${usagePercent}%` }} />
-            </div>
-            {typeof usage === 'number' && (
-              <small>
-                {Number(contextUsage?.total_tokens) || 0} /{' '}
-                {Number(contextUsage?.max_tokens) || 0} tokens
-              </small>
-            )}
-          </div>
-          <div className="dragon-chat-settings-compact">
-            <div className="dragon-chat-settings-compact-text">
-              <span>压缩上下文</span>
-              <small>
-                {typeof usage === 'number'
-                  ? `当前上下文已用 ${usagePercent}%。会把较早的对话总结成摘要，减少 token 占用。`
-                  : '把较早的对话总结成摘要，减少 token 占用；聊天记录仍保留。'}
-              </small>
-            </div>
-            <Button
-              size="small"
-              loading={compacting}
-              disabled={!currentConv?.cli_session_id}
-              onClick={() => void compactConversation()}
-            >
-              立即压缩
-            </Button>
-          </div>
-          {!currentConv?.cli_session_id && (
-            <Alert type="info" showIcon message="发送过至少一条消息后即可压缩。" />
           )}
         </section>
       )
@@ -2070,23 +2057,26 @@ export default function ChatApp({
     return (
       <section className="dragon-settings-panel">
         <header className="dragon-settings-panel-head">
-          <h3>模型与推理</h3>
-          <p>选择这个对话使用的模型和推理深度。修改后点击右上角保存，新设置在下一条消息生效。</p>
+          <h3>默认模型与推理</h3>
+          <p>
+            新建对话默认使用的模型和推理深度；输入框上方把模型/推理设为「默认」的对话也会跟随这里。
+            修改后点击右上角保存，新设置在下一条消息生效。
+          </p>
         </header>
         <label className="dragon-settings-field">
           <span>模型</span>
           <Input
-            value={settingsModel}
-            placeholder="留空使用默认模型"
-            onChange={(event) => setSettingsModel(event.target.value)}
+            value={defaultModel}
+            placeholder="留空使用服务端全局默认模型"
+            onChange={(event) => setDefaultModel(event.target.value)}
           />
-          <small>可以填模型 ID，也可以留空跟随全局默认设置。</small>
+          <small>可以填模型 ID，也可以留空跟随 config/agent.py 里的全局设置。</small>
         </label>
         <label className="dragon-settings-field">
           <span>推理深度</span>
           <Select
-            value={settingsEffort}
-            onChange={setSettingsEffort}
+            value={defaultEffort}
+            onChange={setDefaultEffort}
             options={[
               { value: 'default', label: '默认' },
               { value: 'low', label: 'low' },
@@ -2160,19 +2150,7 @@ export default function ChatApp({
           </div>
         </div>
         <div className="dragon-chat-header-right">
-          {typeof usage === 'number' && (
-            <Tooltip
-              title={`上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0} · 点击压缩`}
-            >
-              <Tag
-                color={usage > 80 ? 'orange' : 'blue'}
-                className="dragon-context-tag"
-                onClick={confirmCompactConversation}
-              >
-                {usage}%
-              </Tag>
-            </Tooltip>
-          )}
+          {contextMeter}
           {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
           {messages.some((item) => item.role === 'user') && (
             <Tooltip title="回退上一轮（撤销对话和文件改动）">
@@ -2243,19 +2221,7 @@ export default function ChatApp({
                 </span>
               </div>
               <div className="dragon-chat-subheader-actions">
-                {typeof usage === 'number' && (
-                  <Tooltip
-                    title={`上下文 ${contextUsage?.total_tokens || 0} / ${contextUsage?.max_tokens || 0} · 点击压缩`}
-                  >
-                    <Tag
-                      color={usage > 80 ? 'orange' : 'blue'}
-                      className="dragon-context-tag"
-                      onClick={confirmCompactConversation}
-                    >
-                      {usage}%
-                    </Tag>
-                  </Tooltip>
-                )}
+                {contextMeter}
                 {agentInfo?.is_superadmin && <Tag color="gold">SuperAdmin</Tag>}
                 {messages.some((item) => item.role === 'user') && (
                   <Tooltip title="回退上一轮（撤销对话和文件改动）">
@@ -2370,8 +2336,7 @@ export default function ChatApp({
                 >
                   保存提示词
                 </Button>
-              ) : settingsSection === 'context' ||
-                settingsSection === 'notify' ||
+              ) : settingsSection === 'notify' ||
                 settingsSection === 'display' ? null : (
                 <Button
                   type="primary"

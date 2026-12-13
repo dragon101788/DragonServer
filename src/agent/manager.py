@@ -537,6 +537,13 @@ class AgentService:
         if username:
             self.broker.publish_user(username, events.EV_CONVERSATION_UPDATED, updated)
 
+    def apply_user_settings(self, username):
+        """用户默认模型/推理变化后，已有会话下一回合重建 SDK client。"""
+        for conversation_id, session in list(self.sessions.items()):
+            if getattr(session, "username", None) != username:
+                continue
+            session.mark_stale()
+
     async def apply_user_prompt(self, username):
         """用户提示词保存后，让该用户的会话在下一回合重建 SDK client 以生效。"""
         for conversation_id, session in list(self.sessions.items()):

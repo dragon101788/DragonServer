@@ -75,6 +75,10 @@ export interface AgentPromptInfo {
 export interface AgentPreferences {
   /** 用户默认权限模式：新建对话和“默认”选项都跟随它。 */
   permission_mode: 'standard' | 'auto' | 'bypass'
+  /** 默认模型 ID；为空时使用服务端全局配置。 */
+  model: string | null
+  /** 默认推理深度；为空时使用服务端全局配置。 */
+  effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null
 }
 
 export function getAgentPreferences(): Promise<AgentPreferences> {
@@ -82,11 +86,11 @@ export function getAgentPreferences(): Promise<AgentPreferences> {
 }
 
 export function saveAgentPreferences(
-  permission_mode: string,
+  patch: Partial<Pick<AgentPreferences, 'permission_mode' | 'model' | 'effort'>>,
 ): Promise<AgentPreferences> {
   return apiJson<AgentPreferences>('/api/agent/preferences', {
     method: 'POST',
-    body: JSON.stringify({ permission_mode }),
+    body: JSON.stringify(patch),
   })
 }
 
