@@ -1,8 +1,32 @@
 import { useMemo, type MouseEvent } from 'react'
 import DOMPurify from 'dompurify'
+import hljs from 'highlight.js/lib/common'
 import { marked } from 'marked'
 
 marked.setOptions({ gfm: true, breaks: true })
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+/** 代码块用 highlight.js 着色；未知语言保持纯文本。 */
+const renderer = new marked.Renderer()
+renderer.code = ({ text, lang }) => {
+  const language = (lang || '').trim().split(/\s+/)[0].toLowerCase()
+  const valid = language && hljs.getLanguage(language) ? language : ''
+  const body = valid
+    ? hljs.highlight(text, { language: valid, ignoreIllegals: true }).value
+    : escapeHtml(text)
+  const label = valid || 'text'
+  const langClass = valid ? `language-${valid}` : 'language-plaintext'
+  return `<pre class="dragon-md-code" data-lang="${label}">`
+    + `<code class="hljs ${langClass}">${body}</code></pre>`
+}
+marked.use({ renderer })
 
 /** AI 推送 APK 安装的链接协议，形如 [安装 xx.apk](dragon-apk:/云盘/路径.apk)。 */
 const APK_LINK_SCHEME = 'dragon-apk:'

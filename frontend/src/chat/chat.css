@@ -1399,6 +1399,142 @@
   font-size: 12.5px;
 }
 
+/* ---------------- 代码块：背景 + 语法高亮（随主题切换） ---------------- */
+.dragon-md {
+  --md-code-bg: #f6f8fa;
+  --md-code-border: #d8dee4;
+  --md-code-text: #24292f;
+  --md-code-muted: #6e7781;
+  --md-code-keyword: #cf222e;
+  --md-code-string: #0a3069;
+  --md-code-number: #0550ae;
+  --md-code-title: #8250df;
+  --md-code-builtin: #953800;
+  --md-code-attr: #0550ae;
+  --md-code-tag: #116329;
+  --md-code-addition: #116329;
+  --md-code-deletion: #82071e;
+}
+
+html[data-theme='dark'] .dragon-md {
+  --md-code-bg: #0d1117;
+  --md-code-border: #30363d;
+  --md-code-text: #c9d1d9;
+  --md-code-muted: #8b949e;
+  --md-code-keyword: #ff7b72;
+  --md-code-string: #a5d6ff;
+  --md-code-number: #79c0ff;
+  --md-code-title: #d2a8ff;
+  --md-code-builtin: #ffa657;
+  --md-code-attr: #79c0ff;
+  --md-code-tag: #7ee787;
+  --md-code-addition: #aff5b4;
+  --md-code-deletion: #ffdcd7;
+}
+
+.dragon-md pre.dragon-md-code {
+  position: relative;
+  padding: 26px 12px 12px;
+  background: var(--md-code-bg);
+  border: 1px solid var(--md-code-border);
+  color: var(--md-code-text);
+}
+
+/* 右上角显示语言名 */
+.dragon-md pre.dragon-md-code::before {
+  content: attr(data-lang);
+  position: absolute;
+  top: 7px;
+  right: 10px;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--md-code-muted);
+}
+
+.dragon-md pre.dragon-md-code > code.hljs {
+  display: block;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  line-height: 1.6;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.dragon-md .hljs-comment,
+.dragon-md .hljs-quote {
+  color: var(--md-code-muted);
+  font-style: italic;
+}
+
+.dragon-md .hljs-keyword,
+.dragon-md .hljs-selector-tag,
+.dragon-md .hljs-doctag {
+  color: var(--md-code-keyword);
+}
+
+.dragon-md .hljs-string,
+.dragon-md .hljs-regexp,
+.dragon-md .hljs-symbol,
+.dragon-md .hljs-template-tag,
+.dragon-md .hljs-template-variable {
+  color: var(--md-code-string);
+}
+
+.dragon-md .hljs-number,
+.dragon-md .hljs-literal,
+.dragon-md .hljs-variable {
+  color: var(--md-code-number);
+}
+
+.dragon-md .hljs-title,
+.dragon-md .hljs-section,
+.dragon-md .hljs-selector-id {
+  color: var(--md-code-title);
+}
+
+.dragon-md .hljs-built_in,
+.dragon-md .hljs-type,
+.dragon-md .hljs-title.class_ {
+  color: var(--md-code-builtin);
+}
+
+.dragon-md .hljs-attr,
+.dragon-md .hljs-attribute,
+.dragon-md .hljs-property,
+.dragon-md .hljs-selector-class,
+.dragon-md .hljs-selector-attr,
+.dragon-md .hljs-selector-pseudo {
+  color: var(--md-code-attr);
+}
+
+.dragon-md .hljs-name,
+.dragon-md .hljs-tag {
+  color: var(--md-code-tag);
+}
+
+.dragon-md .hljs-meta {
+  color: var(--md-code-muted);
+}
+
+.dragon-md .hljs-addition {
+  color: var(--md-code-addition);
+}
+
+.dragon-md .hljs-deletion {
+  color: var(--md-code-deletion);
+}
+
+.dragon-md .hljs-emphasis {
+  font-style: italic;
+}
+
+.dragon-md .hljs-strong {
+  font-weight: 600;
+}
+
 .dragon-md blockquote {
   margin: 0.6em 0;
   padding: 2px 0 2px 10px;
@@ -1407,9 +1543,14 @@
 }
 
 .dragon-md table {
+  /* 宽表格在自己的容器里横向滚动，不撑开消息区。 */
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
   margin: 0.6em 0;
   font-size: 12.5px;
+  -webkit-overflow-scrolling: touch;
 }
 
 .dragon-md th,
