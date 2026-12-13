@@ -14,7 +14,7 @@
 
 | 路径 | 说明 |
 |---|---|
-| `config/ssl_renew.py` | 本机配置（gitignored），AccessKey、域名、路径 |
+| `config/aliyun.py` | 本机配置（gitignored），AccessKey、域名、路径 |
 | `scripts/ssl_renew.py` | 续期/部署/重启/校验/告警主脚本 |
 | `src/supervisor/tasks.py` | 8804 通用任务调度器 |
 | `src/supervisor/ssl_status.py` | 证书状态（给页面/API 读） |
@@ -32,7 +32,7 @@
    - 名称：`acme-dns`
    - 访问方式：勾选 **OpenAPI 调用访问**
    - 权限：`AliyunDNSFullAccess`（只给这个专用子用户；如要更严格，可改为只允许本域名 DNS 记录的自定义策略）
-2. 创建 AccessKey，把 **AccessKey ID / Secret** 填进 `config/ssl_renew.py` 的 `access_key` / `secret_key`。
+2. 创建 AccessKey，把 **AccessKey ID / Secret** 填进 `config/aliyun.py` 的 `access_key` / `secret_key`。
    - 不要发到聊天/仓库；该文件已在 `.gitignore`。
 3. 不需要注册系统计划任务。8804 启动时会自动创建/加载 `ssl-renew` 任务；调度时间在状态页“计划任务”里编辑，或改 `config/tasks.json`。
 
@@ -104,7 +104,7 @@ D:\DragonServer\.venv\Scripts\python.exe D:\DragonServer\scripts\ssl_renew.py
 
 ## 安全
 
-- AccessKey 只存在 gitignored 的 `config/ssl_renew.py`，也可用 `ALICLOUD_ACCESS_KEY` / `ALICLOUD_SECRET_KEY` 环境变量覆盖。
+- AccessKey 只存在 gitignored 的 `config/aliyun.py`，也可用 `ALICLOUD_ACCESS_KEY` / `ALICLOUD_SECRET_KEY` 环境变量覆盖。
 - SMTP 密码只在 gitignored 的 `config/task_manager.py`；脚本不打印凭据，日志会对 AccessKey/Secret 做替换。
 - 私钥在 `config/certs/`，已 gitignored；部署时原子写入并尽量设为 0600。
 - 监管 token 只从 `config/supervisor_token` 或环境变量读取，不写入证书/邮件。

@@ -32,7 +32,7 @@ https://<slug>.dragon101788.top:8900/
 
 2. **证书**
 
-   现有证书已经包含 `*.dragon101788.top`，`config/ssl_renew.py` 的续期域名也是 `["dragon101788.top", "*.dragon101788.top"]`，不需要为每个用户单独签证书。
+   现有证书已经包含 `*.dragon101788.top`，`config/aliyun.py` 的续期域名也是 `["dragon101788.top", "*.dragon101788.top"]`，不需要为每个用户单独签证书。
 
 3. **本机配置** `config/site_hosting.py`（已 gitignore）：
 

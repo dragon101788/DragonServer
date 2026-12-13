@@ -9,7 +9,7 @@ from typing import Optional
 
 import Resource
 
-CONFIG_REL = os.path.join("config", "ssl_renew.py")
+CONFIG_REL = os.path.join("config", "aliyun.py")
 
 
 def _resolve(root: str, path: str) -> str:
@@ -24,7 +24,7 @@ def load_ssl_config(root: str = None) -> dict:
     if not os.path.exists(path):
         return {}
     try:
-        spec = importlib.util.spec_from_file_location("ssl_renew_config_status", path)
+        spec = importlib.util.spec_from_file_location("aliyun_config_status", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)  # type: ignore[union-attr]
         data = getattr(module, "config", {})

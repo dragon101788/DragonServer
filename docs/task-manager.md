@@ -128,7 +128,7 @@
 - 每天 03:30，`run_on_start=true`
 - 超时 1200 秒
 
-它的调度、启停、日志都和其他任务一样，可以在“计划任务”页签里编辑，不需要改 `config/ssl_renew.py` 的调度字段（那里现在只保留证书参数和 AccessKey）。
+它的调度、启停、日志都和其他任务一样，可以在“计划任务”页签里编辑，不需要改 `config/aliyun.py` 的调度字段（那里现在只保留证书参数和 AccessKey）。
 
 证书剩余天数仍显示在页面顶部“证书 N 天”徽标，数据来自 `GET /api/supervisor/ssl/status`。
 

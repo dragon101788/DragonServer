@@ -40,7 +40,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-CONFIG_PATH = os.path.join(ROOT, "config", "ssl_renew.py")
+CONFIG_PATH = os.path.join(ROOT, "config", "aliyun.py")
 LOG_PATH = os.path.join(ROOT, "log", "ssl", "renew.log")
 STATE_PATH = os.path.join(ROOT, "data", "ssl", "state.json")
 LOCK_PATH = os.path.join(ROOT, "data", "ssl", ".renew.lock")
@@ -84,12 +84,12 @@ def _redact(text: str, cfg: dict) -> str:
 def load_config() -> dict:
     if not os.path.exists(CONFIG_PATH):
         raise RenewError(f"缺少配置文件: {CONFIG_PATH}")
-    spec = importlib.util.spec_from_file_location("ssl_renew_config", CONFIG_PATH)
+    spec = importlib.util.spec_from_file_location("aliyun_config", CONFIG_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)  # type: ignore[union-attr]
     cfg = getattr(module, "config", None)
     if not isinstance(cfg, dict):
-        raise RenewError("config/ssl_renew.py 里没有 config 字典")
+        raise RenewError("config/aliyun.py 里没有 config 字典")
     return cfg
 
 
@@ -192,7 +192,7 @@ def run_lego(cfg: dict, staging: bool, force: bool) -> tuple[str, str]:
 
     access, secret, security_token = _credentials(cfg)
     if not access or not secret:
-        raise RenewError("未配置阿里云 AccessKey（config/ssl_renew.py 的 access_key/secret_key）")
+        raise RenewError("未配置阿里云 AccessKey（config/aliyun.py 的 access_key/secret_key）")
 
     lego_path = resolve(cfg, "lego_path")
     if staging:
@@ -534,7 +534,7 @@ def command_check(cfg: dict) -> int:
 def command_renew(cfg: dict, args) -> int:
     access, secret, _ = _credentials(cfg)
     if not access or not secret:
-        _log("[config] 尚未填写阿里云 AccessKey，跳过续期。请编辑 config/ssl_renew.py")
+        _log("[config] 尚未填写阿里云 AccessKey，跳过续期。请编辑 config/aliyun.py")
         return 3
 
     cert_path, key_path = run_lego(cfg, staging=args.staging, force=args.force)

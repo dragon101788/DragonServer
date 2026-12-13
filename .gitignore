@@ -49,7 +49,7 @@ launcher-app/
 *.crt
 *.zip
 config/certs/
-config/ssl_renew.py
+config/aliyun.py
 config/tasks.json
 tools/lego.exe
 

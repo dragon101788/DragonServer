@@ -516,8 +516,8 @@ class TaskScheduler:
         self._tasks = tasks
 
     def _seed_tasks(self) -> list[dict]:
-        # 没有 SSL 配置的机器不凭空创建 SSL 任务。
-        if not os.path.exists(os.path.join(self.root, "config", "ssl_renew.py")):
+        # 没有阿里云/证书配置的机器不凭空创建 SSL 任务。
+        if not os.path.exists(os.path.join(self.root, "config", "aliyun.py")):
             return []
         return [normalize_task({
             "id": "ssl-renew",
