@@ -180,7 +180,15 @@ export default function QuestionCard({
                 onChange={(event) => {
                   const value = event.target.value
                   setCustom((previous) => ({ ...previous, [index]: value }))
-                  if (value.trim()) chooseSingle(index, '')
+                  // 输入自定义答案时清掉选项；不能复用 chooseSingle，它会连自定义值一起删掉。
+                  if (value.trim()) {
+                    setSingle((previous) => {
+                      if (!previous[index]) return previous
+                      const next = { ...previous }
+                      delete next[index]
+                      return next
+                    })
+                  }
                 }}
               />
             )}
