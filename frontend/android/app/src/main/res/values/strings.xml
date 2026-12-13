@@ -19,4 +19,12 @@
     <string name="storage_granted">已获得「所有文件访问权限」，可以浏览内部存储和 SD 卡。</string>
     <string name="storage_denied">未授权。开启「所有文件访问权限」后可浏览手机内部存储和 SD 卡；系统分区与部分应用目录始终不可访问。</string>
     <string name="storage_grant">开启所有文件访问权限</string>
+    <string name="install_title">安装与更新</string>
+    <string name="install_granted">已允许安装应用：可以在文件浏览器里直接安装 APK，也用于客户端自更新。</string>
+    <string name="install_denied">未允许。开启后可在文件浏览器里直接安装 APK，客户端自更新也需要它。</string>
+    <string name="install_grant">允许安装未知应用</string>
+    <string name="battery_title">后台运行</string>
+    <string name="battery_granted">已忽略电池优化，后台音乐播放和大文件传输更稳定。</string>
+    <string name="battery_denied">未加入白名单。部分系统会在后台冻结应用，导致播放或传输中断。</string>
+    <string name="battery_grant">忽略电池优化</string>
 </resources>

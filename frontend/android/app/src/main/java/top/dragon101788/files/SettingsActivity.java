@@ -25,6 +25,10 @@ public class SettingsActivity extends AppCompatActivity {
         Button storageButton = findViewById(R.id.storage_permission);
 
         storageButton.setOnClickListener(v -> requestStorageAccess());
+        findViewById(R.id.install_permission).setOnClickListener(
+                v -> InstallSupport.requestInstallPermission(this));
+        findViewById(R.id.battery_permission).setOnClickListener(
+                v -> InstallSupport.requestIgnoreBatteryOptimizations(this));
 
         input.setText(ServerSettings.getUrl(this));
         hint.setText(getString(R.string.server_default_hint, ServerSettings.DEFAULT_URL));
@@ -57,6 +61,8 @@ public class SettingsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         refreshStorageUi();
+        refreshInstallUi();
+        refreshBatteryUi();
     }
 
     private void refreshStorageUi() {
@@ -64,6 +70,22 @@ public class SettingsActivity extends AppCompatActivity {
         TextView status = findViewById(R.id.storage_status);
         Button button = findViewById(R.id.storage_permission);
         status.setText(granted ? R.string.storage_granted : R.string.storage_denied);
+        button.setEnabled(!granted);
+    }
+
+    private void refreshInstallUi() {
+        boolean granted = InstallSupport.canInstall(this);
+        TextView status = findViewById(R.id.install_status);
+        Button button = findViewById(R.id.install_permission);
+        status.setText(granted ? R.string.install_granted : R.string.install_denied);
+        button.setEnabled(!granted);
+    }
+
+    private void refreshBatteryUi() {
+        boolean granted = InstallSupport.ignoresBatteryOptimizations(this);
+        TextView status = findViewById(R.id.battery_status);
+        Button button = findViewById(R.id.battery_permission);
+        status.setText(granted ? R.string.battery_granted : R.string.battery_denied);
         button.setEnabled(!granted);
     }
 

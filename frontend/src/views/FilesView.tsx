@@ -66,6 +66,7 @@ import {
   normalizePath,
   remove,
   searchFiles,
+  webdavUrl,
 } from '../api/webdav'
 import type { Entry } from '../api/types'
 import {
@@ -77,6 +78,7 @@ import {
 import {
   CLOUD_SOURCE_PATH,
   DEVICE_ROOT,
+  deviceOpen,
   hasStorageAccess,
   isAndroidDevice,
   isDevicePath,
@@ -260,6 +262,7 @@ export default function FilesView() {
   const [previewEntry, setPreviewEntry] = useState<Entry | null>(null)
   const [viewerPipActive, setViewerPipActive] = useState(false)
   const [shareEntry, setShareEntry] = useState<Entry | null>(null)
+  const [apkTask, setApkTask] = useState<{ name: string; percent: number } | null>(null)
   const [activeEntry, setActiveEntry] = useState<Entry | null>(null)
   const [contextMenu, setContextMenu] = useState<{ entry: Entry; x: number; y: number } | null>(
     null,
@@ -483,6 +486,55 @@ export default function FilesView() {
     if (previewName) updateQuery((next) => next.delete('preview'))
   }, [entries, previewName, previewTarget, updateQuery])
 
+  /** Android 客户端：云盘里的 APK 单击即下载到 Download 目录，完成后直接唤起安装器。 */
+  const installApkFromCloud = (entry: Entry) => {
+    if (!window.DragonAndroid?.downloadAndInstallApk) {
+      download(entry.path)
+      return
+    }
+    modal.confirm({
+      title: '下载并安装 APK？',
+      content: `「${entry.name}」会下载到手机 Download 目录，完成后自动打开系统安装器。`,
+      okText: '下载并安装',
+      cancelText: '取消',
+      onOk: () => {
+        let timer: number | undefined
+        const finish = (ok: boolean, text?: string) => {
+          if (timer !== undefined) window.clearTimeout(timer)
+          timer = undefined
+          delete window.__dragonApkProgress
+          delete window.__dragonApkResult
+          setApkTask(null)
+          if (ok) message.success('下载完成，正在打开安装器')
+          else message.error(text || '下载安装包失败')
+        }
+        window.__dragonApkProgress = (percent) => {
+          const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)))
+          setApkTask((current) => (current ? { ...current, percent: value } : current))
+        }
+        window.__dragonApkResult = (ok, text) => finish(ok, text)
+        setApkTask({ name: entry.name, percent: 0 })
+        let started = false
+        try {
+          // 必须通过 DragonAndroid 对象调用：Java 桥方法不能脱离注入对象执行。
+          started = window.DragonAndroid?.downloadAndInstallApk?.(
+            webdavUrl(entry.path),
+            entry.name,
+          ) ?? false
+        } catch (error) {
+          finish(false, error instanceof Error ? error.message : String(error))
+          return
+        }
+        if (!started) {
+          finish(false, '无法开始下载，请先在设置里允许安装未知应用')
+          return
+        }
+        // 兜底：原生一直没回调时不要让进度条永远停在 0%。
+        timer = window.setTimeout(() => finish(false, '下载没有开始，请重试'), 20000)
+      },
+    })
+  }
+
   const openEntry = (entry: Entry) => {
     if (entry.path === CLOUD_SOURCE_PATH) {
       if (loggedIn) goTo('/')
@@ -503,8 +555,15 @@ export default function FilesView() {
       return
     }
     setActiveEntry(entry)
+    const isApk = entry.type === 'file' && /\.apk$/i.test(entry.name)
     if (entry.type === 'directory') {
       goTo(entry.path)
+    } else if (isApk && isDevicePath(entry.path)) {
+      // 手机本机 APK：系统安装器
+      deviceOpen(entry.path)
+    } else if (isApk && window.DragonAndroid?.downloadAndInstallApk) {
+      // 云盘 APK：下载到 Download 后安装
+      installApkFromCloud(entry)
     } else if (previewKind(entry) === 'audio') {
       // 音频交给全局音乐播放器，播放列表取当前目录里的全部音频。
       useMusicStore.getState().playEntries(entries.length ? entries : [entry], entry.path)
@@ -1087,6 +1146,16 @@ export default function FilesView() {
   }
 
   const handleDownload = (entry: Entry) => {
+    // 云盘 APK 走「下载到 Download + 安装器」，和单击行为保持一致。
+    if (
+      entry.type === 'file'
+      && !isDevicePath(entry.path)
+      && /\.apk$/i.test(entry.name)
+      && window.DragonAndroid?.downloadAndInstallApk
+    ) {
+      installApkFromCloud(entry)
+      return
+    }
     download(entry.path)
   }
 
@@ -2449,6 +2518,23 @@ export default function FilesView() {
               取消
             </Button>
           </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(apkTask)}
+        title="下载安装包"
+        footer={null}
+        closable={false}
+        maskClosable={false}
+        keyboard={false}
+      >
+        <div className="dragon-transfer-body">
+          <div className="dragon-transfer-name" title={apkTask?.name}>
+            {apkTask?.name}
+          </div>
+          <Progress percent={apkTask?.percent ?? 0} status="active" />
+          <div className="dragon-transfer-name">下载完成后会自动打开系统安装器</div>
         </div>
       </Modal>
 

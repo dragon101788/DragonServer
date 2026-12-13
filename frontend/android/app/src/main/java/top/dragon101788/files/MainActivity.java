@@ -6,6 +6,7 @@ import android.app.PictureInPictureParams;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.net.Uri;
@@ -15,8 +16,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
 import android.util.Rational;
 import android.webkit.CookieManager;
+import android.widget.Toast;
 import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceRequest;
@@ -311,17 +314,174 @@ public class MainActivity extends BridgeActivity {
             });
         }
 
-        /** 用系统应用打开本地文件。 */
+        /** 用系统应用打开本地文件；APK 走安装流程。 */
         @JavascriptInterface
         public void openLocalFile(String path) {
             runOnUiThread(() -> {
                 try {
                     File file = LocalFs.resolve(MainActivity.this, path);
+                    if (file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
+                        try {
+                            InstallSupport.install(MainActivity.this, file);
+                        } catch (IOException denied) {
+                            // 未授权时直接跳「安装未知应用」页，用户返回后再点一次即可
+                            if (!InstallSupport.requestInstallPermission(MainActivity.this)) {
+                                Toast.makeText(
+                                        MainActivity.this,
+                                        denied.getMessage(),
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                        return;
+                    }
                     LocalFs.open(MainActivity.this, file);
                 } catch (Exception ignored) {
                     // 前端会给出失败提示
                 }
             });
+        }
+
+        /* ------------------------------------------------------ 安装与更新 */
+
+        /** 是否已允许本应用安装 APK（自更新、文件浏览器装包都依赖它）。 */
+        @JavascriptInterface
+        public boolean canInstallApk() {
+            return InstallSupport.canInstall(MainActivity.this);
+        }
+
+        /** 跳系统「安装未知应用」授权页。 */
+        @JavascriptInterface
+        public boolean requestInstallPermission() {
+            runOnUiThread(() -> {
+                if (!InstallSupport.requestInstallPermission(MainActivity.this)) {
+                    Toast.makeText(
+                            MainActivity.this,
+                            "系统没有提供安装未知应用的设置页",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            return true;
+        }
+
+        /**
+         * 安装指定本地 APK（自更新入口）。返回 false 表示路径无效或尚未授权，
+         * 前端可先调用 requestInstallPermission() 再重试。
+         */
+        @JavascriptInterface
+        public boolean installLocalApk(final String path) {
+            try {
+                final File file = LocalFs.resolve(MainActivity.this, path);
+                if (!file.isFile()) return false;
+                if (!InstallSupport.canInstall(MainActivity.this)) return false;
+                runOnUiThread(() -> {
+                    try {
+                        InstallSupport.install(MainActivity.this, file);
+                    } catch (Exception error) {
+                        Toast.makeText(
+                                MainActivity.this,
+                                String.valueOf(error.getMessage()),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return true;
+            } catch (Exception error) {
+                return false;
+            }
+        }
+
+        /** 云盘里的 APK：下载到 Download 目录，边下边回传进度，完成后打开安装器。 */
+        @JavascriptInterface
+        public boolean downloadAndInstallApk(final String url, final String fileName) {
+            if (url == null
+                    || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                return false;
+            }
+            if (!InstallSupport.canInstall(MainActivity.this)) {
+                runOnUiThread(() -> {
+                    Toast.makeText(
+                            MainActivity.this,
+                            "请先在设置里允许本应用安装未知应用",
+                            Toast.LENGTH_SHORT).show();
+                    InstallSupport.requestInstallPermission(MainActivity.this);
+                });
+                return false;
+            }
+            final WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            ApkDownloader.start(MainActivity.this, url, fileName, new ApkDownloader.Callback() {
+                @Override
+                public void onProgress(int percent) {
+                    evalJs(
+                            webView,
+                            "window.__dragonApkProgress&&window.__dragonApkProgress("
+                                    + percent + ")");
+                }
+
+                @Override
+                public void onSuccess(final Uri uri, final File file) {
+                    runOnUiThread(() -> {
+                        evalJs(
+                                webView,
+                                "window.__dragonApkResult&&window.__dragonApkResult(true,'')");
+                        try {
+                            if (uri != null) {
+                                InstallSupport.installUri(MainActivity.this, uri);
+                            } else {
+                                InstallSupport.install(MainActivity.this, file);
+                            }
+                        } catch (Exception error) {
+                            Log.w("DragonApk", "install intent failed", error);
+                            Toast.makeText(
+                                    MainActivity.this,
+                                    String.valueOf(error.getMessage()),
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+
+                @Override
+                public void onError(final String message) {
+                    evalJs(
+                            webView,
+                            "window.__dragonApkResult&&window.__dragonApkResult(false,"
+                                    + JSONObject.quote(message) + ")");
+                }
+            });
+            return true;
+        }
+
+        /** 当前安装包版本号，形如 "1.6 (7)"，供自更新比较。 */
+        @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                        ? info.getLongVersionCode()
+                        : info.versionCode;
+                return info.versionName + " (" + code + ")";
+            } catch (Exception error) {
+                return "";
+            }
+        }
+
+        /* ------------------------------------------------------ 后台运行 */
+
+        @JavascriptInterface
+        public boolean ignoresBatteryOptimizations() {
+            return InstallSupport.ignoresBatteryOptimizations(MainActivity.this);
+        }
+
+        /** 弹「忽略电池优化」确认框。 */
+        @JavascriptInterface
+        public boolean requestIgnoreBatteryOptimizations() {
+            runOnUiThread(() -> {
+                if (!InstallSupport.requestIgnoreBatteryOptimizations(MainActivity.this)) {
+                    Toast.makeText(
+                            MainActivity.this,
+                            "系统没有提供电池优化设置页",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            return true;
         }
 
         /** 通过系统分享面板发送本地文件。 */
@@ -705,6 +865,18 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {
             // 非法播放列表时保持当前播放
         }
+    }
+
+    /** 从后台线程安全地把结果回传给 WebView。 */
+    private void evalJs(final WebView webView, final String script) {
+        if (webView == null) return;
+        runOnUiThread(() -> {
+            try {
+                webView.evaluateJavascript(script, null);
+            } catch (Exception ignored) {
+                // WebView 已销毁时保持静默
+            }
+        });
     }
 
     private void requestNotificationPermission() {

@@ -79,6 +79,12 @@ export interface AndroidBridge {
   requestStorageAccess?: () => void
   openLocalFile?: (absolutePath: string) => void
   shareLocalFile?: (absolutePath: string) => void
+  /** 下载云盘 APK 到 Download 目录并打开安装器；进度回调 window.__dragonApkProgress。 */
+  downloadAndInstallApk?: (url: string, fileName: string) => boolean
+  /** 是否已允许安装 APK（自更新、装包都依赖它）。 */
+  canInstallApk?: () => boolean
+  requestInstallPermission?: () => boolean
+  installLocalApk?: (absolutePath: string) => boolean
   // 音乐播放：Media3 前台服务
   musicLoad?: (json: string) => void
   musicPlay?: () => void
@@ -119,5 +125,9 @@ declare global {
     __dragonMusicState?: (json: string) => void
     /** Android 进入/退出画中画。 */
     __dragonPipChanged?: (active: boolean) => void
+    /** 云盘 APK 下载进度（0~100）。 */
+    __dragonApkProgress?: (percent: number) => void
+    /** 云盘 APK 下载/安装结果。 */
+    __dragonApkResult?: (ok: boolean, message?: string) => void
   }
 }
