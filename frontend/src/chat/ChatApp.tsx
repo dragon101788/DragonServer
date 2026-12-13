@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Alert, App as AntdApp, Button, Drawer, Input, Modal, Select, Space, Tag, Tooltip,
+  Alert, App as AntdApp, Button, Drawer, Input, Modal, Select, Space, Switch, Tag, Tooltip,
 } from 'antd'
 import {
-  Bot, ClipboardList, Cpu, Folder, Gauge, LogOut, Menu, MessageSquarePlus, Moon,
+  Bell, Bot, ClipboardList, Cpu, Folder, Gauge, LogOut, Menu, MessageSquarePlus, Moon,
   ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -15,6 +15,11 @@ import ConversationList from './ConversationList'
 import MessageThread from './MessageThread'
 import Composer from './Composer'
 import TodoPanel from './TodoPanel'
+import {
+  playTurnSound, readTurnSound, readTurnSoundPreset, TURN_SOUND_OPTIONS,
+  turnSoundSupported, unlockTurnSound, writeTurnSound, writeTurnSoundPreset,
+  type TurnSoundPreset,
+} from './notify'
 import { useAgentSocket } from './useAgentSocket'
 import type {
   AgentInfo, Approval, Attachment, ContextUsage, Conversation,
@@ -197,7 +202,7 @@ export default function ChatApp({
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<
-    'runtime' | 'permission' | 'context' | 'prompt'
+    'runtime' | 'permission' | 'context' | 'prompt' | 'notify'
   >('runtime')
   const [settingsModel, setSettingsModel] = useState('')
   const [settingsEffort, setSettingsEffort] = useState('default')
@@ -210,6 +215,15 @@ export default function ChatApp({
   const [promptIsCustom, setPromptIsCustom] = useState(false)
   const [promptLoading, setPromptLoading] = useState(false)
   const [promptSaving, setPromptSaving] = useState(false)
+  const [turnSound, setTurnSound] = useState(readTurnSound)
+  const [turnSoundPreset, setTurnSoundPreset] = useState(readTurnSoundPreset)
+  // 事件回调里读取最新开关，避免把状态塞进依赖导致重复订阅。
+  const turnSoundRef = useRef(turnSound)
+  useEffect(() => {
+    turnSoundRef.current = turnSound
+  }, [turnSound])
+  // 手动停止的会话不播放完成音；回合真正开始时清掉标记。
+  const stoppedRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     setSettingsModel(currentConv?.model || '')
@@ -493,6 +507,7 @@ export default function ChatApp({
         }
         case 'agent_turn_started':
           if (conversationId) {
+            stoppedRef.current.delete(conversationId)
             setConversationActivity(conversationId, { running: true })
           }
           if (!belongs) break
@@ -628,7 +643,12 @@ export default function ChatApp({
             ),
           )
           break
-        case 'agent_turn_complete':
+        case 'agent_turn_complete': {
+          // 手动停止的回合不响；后台会话完成也提醒，切走时也能知道跑完了。
+          const stoppedByUser = conversationId
+            ? stoppedRef.current.delete(conversationId)
+            : false
+          if (turnSoundRef.current && !stoppedByUser) playTurnSound()
           if (conversationId) {
             setConversationActivity(conversationId, {
               running: false,
@@ -657,6 +677,7 @@ export default function ChatApp({
             })
             .catch(() => undefined)
           break
+        }
         case 'agent_error': {
           const text = String(body.message || 'AI 请求失败')
           if (!belongs) {
@@ -887,6 +908,8 @@ export default function ChatApp({
       message.warning('AI 服务正在连接，请稍候')
       return
     }
+    // 真实点击里预热 AudioContext，回合结束（异步）时才能正常出声。
+    unlockTurnSound()
     setSending(true)
     try {
       let conversationId = currentIdRef.current
@@ -934,6 +957,7 @@ export default function ChatApp({
 
   const stopTurn = useCallback(() => {
     if (!currentIdRef.current) return
+    stoppedRef.current.add(currentIdRef.current)
     sendRef.current('agent_cancel', { conversation_id: currentIdRef.current })
   }, [])
 
@@ -977,7 +1001,7 @@ export default function ChatApp({
   )
 
   const openSettings = useCallback((
-    section?: 'runtime' | 'permission' | 'context' | 'prompt',
+    section?: 'runtime' | 'permission' | 'context' | 'prompt' | 'notify',
   ) => {
     if (!currentConv) {
       message.info('先创建或选择一个对话')
@@ -1424,8 +1448,25 @@ export default function ChatApp({
     { key: 'runtime' as const, label: '模型与推理', description: '模型、推理深度', icon: Cpu },
     { key: 'permission' as const, label: '权限模式', description: '工具调用的确认方式', icon: ShieldCheck },
     { key: 'context' as const, label: '上下文', description: '用量查看与压缩', icon: Gauge },
+    { key: 'notify' as const, label: '提醒', description: '回合完成提示音', icon: Bell },
     { key: 'prompt' as const, label: '系统提示词', description: '自定义 AI 行为', icon: ScrollText },
   ]
+
+  const changeTurnSound = useCallback((value: boolean) => {
+    setTurnSound(value)
+    writeTurnSound(value)
+    if (!value) return
+    // 开启时顺手试听当前音色，也顺便解锁 AudioContext。
+    unlockTurnSound()
+    playTurnSound(turnSoundPreset)
+  }, [turnSoundPreset])
+
+  const chooseTurnSound = useCallback((preset: TurnSoundPreset) => {
+    setTurnSoundPreset(preset)
+    writeTurnSoundPreset(preset)
+    unlockTurnSound()
+    playTurnSound(preset)
+  }, [])
 
   const permissionOptions = [
     { value: 'standard', label: '标准', description: '危险操作需要你在对话中确认。' },
@@ -1555,6 +1596,53 @@ export default function ChatApp({
           </div>
           {!currentConv?.cli_session_id && (
             <Alert type="info" showIcon message="发送过至少一条消息后即可压缩。" />
+          )}
+        </section>
+      )
+    }
+
+    if (settingsSection === 'notify') {
+      const supported = turnSoundSupported()
+      return (
+        <section className="dragon-settings-panel">
+          <header className="dragon-settings-panel-head">
+            <h3>提醒</h3>
+            <p>
+              AI 回合结束时播放提示音，切到别的页面或窗口时也能留意进度。设置只保存在当前设备，
+              随时可以关掉。
+            </p>
+          </header>
+          <div className="dragon-settings-switch-row">
+            <div className="dragon-settings-switch-text">
+              <strong>完成提示音</strong>
+              <small>任意对话的回合结束时播放；手动停止的回合不响。</small>
+            </div>
+            <Switch checked={turnSound} onChange={changeTurnSound} disabled={!supported} />
+          </div>
+          <div className="dragon-settings-options" role="radiogroup" aria-label="提示音音色">
+            {TURN_SOUND_OPTIONS.map((option) => {
+              const active = turnSoundPreset === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={`dragon-settings-option${active ? ' active' : ''}`}
+                  disabled={!supported}
+                  onClick={() => chooseTurnSound(option.value)}
+                >
+                  <strong>{option.label}</strong>
+                  <span>{option.description}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="dragon-settings-hint">
+            点击音色即可试听；音量跟随系统媒体音量。
+          </div>
+          {!supported && (
+            <Alert type="warning" showIcon message="当前环境不支持 Web Audio，无法播放提示音。" />
           )}
         </section>
       )
@@ -1923,7 +2011,7 @@ export default function ChatApp({
                 >
                   保存提示词
                 </Button>
-              ) : settingsSection === 'context' ? null : (
+              ) : settingsSection === 'context' || settingsSection === 'notify' ? null : (
                 <Button
                   type="primary"
                   loading={settingsSaving}
