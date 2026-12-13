@@ -1,5 +1,5 @@
 /**
- * 回合完成提示音：用 Web Audio 实时合成，不依赖任何音频文件，离线可用。
+ * 回合完成 / AI 提问提示音：用 Web Audio 实时合成，不依赖任何音频文件，离线可用。
  *
  * 移动端 WebView（以及桌面 Chrome）要求 AudioContext 在用户手势之后才能出声，
  * 所以发送消息、切换开关这类真实点击里会调用 unlockTurnSound() 预热。

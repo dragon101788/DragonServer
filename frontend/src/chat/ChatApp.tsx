@@ -4,7 +4,7 @@ import {
   Tooltip,
 } from 'antd'
 import {
-  Bell, Bot, ClipboardList, Cpu, Folder, Gauge, LogOut, Menu, MessageSquarePlus, Moon,
+  Bell, Bot, ClipboardList, Cpu, Folder, Gauge, ListCollapse, LogOut, Menu, MessageSquarePlus, Moon,
   ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
@@ -22,6 +22,7 @@ import {
   turnSoundSupported, unlockTurnSound, writeTurnSound, writeTurnSoundPreset,
   type TurnSoundPreset,
 } from './notify'
+import { readFoldThinking, writeFoldThinking } from './prefs'
 import { useAgentSocket } from './useAgentSocket'
 import type {
   AgentInfo, Approval, Attachment, ContextUsage, Conversation,
@@ -204,7 +205,7 @@ export default function ChatApp({
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<
-    'runtime' | 'permission' | 'context' | 'prompt' | 'notify'
+    'runtime' | 'permission' | 'context' | 'display' | 'prompt' | 'notify'
   >('runtime')
   const [settingsModel, setSettingsModel] = useState('')
   const [settingsEffort, setSettingsEffort] = useState('default')
@@ -219,6 +220,7 @@ export default function ChatApp({
   const [promptSaving, setPromptSaving] = useState(false)
   const [turnSound, setTurnSound] = useState(readTurnSound)
   const [turnSoundPreset, setTurnSoundPreset] = useState(readTurnSoundPreset)
+  const [foldThinking, setFoldThinking] = useState(readFoldThinking)
   const [chatApkTask, setChatApkTask] = useState<{ name: string; percent: number } | null>(null)
   // 事件回调里读取最新开关，避免把状态塞进依赖导致重复订阅。
   const turnSoundRef = useRef(turnSound)
@@ -227,6 +229,8 @@ export default function ChatApp({
   }, [turnSound])
   // 手动停止的会话不播放完成音；回合真正开始时清掉标记。
   const stoppedRef = useRef<Set<string>>(new Set())
+  // 已经响过的提问，避免同一审批被重复推送时反复响铃。
+  const soundedQuestionsRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     setSettingsModel(currentConv?.model || '')
@@ -633,8 +637,19 @@ export default function ChatApp({
               waiting: true,
             })
           }
-          if (!belongs) return
           if (!approval?.approval_id) return
+          // AI 提问需要用户回答时也响一次，后台会话同样提醒。
+          const isQuestion = approval.kind === 'question'
+            || approval.tool_name === 'AskUserQuestion'
+          if (
+            isQuestion &&
+            turnSoundRef.current &&
+            !soundedQuestionsRef.current.has(approval.approval_id)
+          ) {
+            soundedQuestionsRef.current.add(approval.approval_id)
+            playTurnSound()
+          }
+          if (!belongs) return
           setApprovals((previous) =>
             previous.some((item) => (item.id || item.approval_id) === approval.approval_id)
               ? previous
@@ -1059,7 +1074,7 @@ export default function ChatApp({
   )
 
   const openSettings = useCallback((
-    section?: 'runtime' | 'permission' | 'context' | 'prompt' | 'notify',
+    section?: 'runtime' | 'permission' | 'context' | 'display' | 'prompt' | 'notify',
   ) => {
     if (!currentConv) {
       message.info('先创建或选择一个对话')
@@ -1506,7 +1521,8 @@ export default function ChatApp({
     { key: 'runtime' as const, label: '模型与推理', description: '模型、推理深度', icon: Cpu },
     { key: 'permission' as const, label: '权限模式', description: '工具调用的确认方式', icon: ShieldCheck },
     { key: 'context' as const, label: '上下文', description: '用量查看与压缩', icon: Gauge },
-    { key: 'notify' as const, label: '提醒', description: '回合完成提示音', icon: Bell },
+    { key: 'display' as const, label: '显示', description: '思考过程折叠', icon: ListCollapse },
+    { key: 'notify' as const, label: '提醒', description: '完成与提问提示音', icon: Bell },
     { key: 'prompt' as const, label: '系统提示词', description: '自定义 AI 行为', icon: ScrollText },
   ]
 
@@ -1524,6 +1540,11 @@ export default function ChatApp({
     writeTurnSoundPreset(preset)
     unlockTurnSound()
     playTurnSound(preset)
+  }, [])
+
+  const changeFoldThinking = useCallback((value: boolean) => {
+    setFoldThinking(value)
+    writeFoldThinking(value)
   }, [])
 
   const permissionOptions = [
@@ -1659,6 +1680,27 @@ export default function ChatApp({
       )
     }
 
+    if (settingsSection === 'display') {
+      return (
+        <section className="dragon-settings-panel">
+          <header className="dragon-settings-panel-head">
+            <h3>显示</h3>
+            <p>控制对话内容的展示方式。设置只保存在当前设备，随时可以修改。</p>
+          </header>
+          <div className="dragon-settings-switch-row">
+            <div className="dragon-settings-switch-text">
+              <strong>思考过程默认折叠</strong>
+              <small>开启后思考过程保持折叠，点击「思考过程」即可展开查看。</small>
+            </div>
+            <Switch checked={foldThinking} onChange={changeFoldThinking} />
+          </div>
+          <div className="dragon-settings-hint">
+            关闭后，正在输出的思考过程会自动展开；历史记录始终默认折叠。
+          </div>
+        </section>
+      )
+    }
+
     if (settingsSection === 'notify') {
       const supported = turnSoundSupported()
       return (
@@ -1666,14 +1708,14 @@ export default function ChatApp({
           <header className="dragon-settings-panel-head">
             <h3>提醒</h3>
             <p>
-              AI 回合结束时播放提示音，切到别的页面或窗口时也能留意进度。设置只保存在当前设备，
-              随时可以关掉。
+              AI 回合结束或向你提问时播放提示音，切到别的页面或窗口时也能留意进度。
+              设置只保存在当前设备，随时可以关掉。
             </p>
           </header>
           <div className="dragon-settings-switch-row">
             <div className="dragon-settings-switch-text">
-              <strong>完成提示音</strong>
-              <small>任意对话的回合结束时播放；手动停止的回合不响。</small>
+              <strong>完成与提问提示音</strong>
+              <small>任意对话的回合结束或需要你回答时播放；手动停止的回合不响。</small>
             </div>
             <Switch checked={turnSound} onChange={changeTurnSound} disabled={!supported} />
           </div>
@@ -2006,6 +2048,7 @@ export default function ChatApp({
           onScrollState={setAutoScroll}
           active={active}
           usage={turnUsage}
+          foldThinking={foldThinking}
           onInstallApk={installApkFromChat}
         />
 
@@ -2070,7 +2113,9 @@ export default function ChatApp({
                 >
                   保存提示词
                 </Button>
-              ) : settingsSection === 'context' || settingsSection === 'notify' ? null : (
+              ) : settingsSection === 'context' ||
+                settingsSection === 'notify' ||
+                settingsSection === 'display' ? null : (
                 <Button
                   type="primary"
                   loading={settingsSaving}

@@ -58,6 +58,7 @@ export default function MessageThread({
   onScrollState,
   active = true,
   usage = null,
+  foldThinking = false,
   onInstallApk,
 }: {
   messages: Message[]
@@ -78,6 +79,8 @@ export default function MessageThread({
   active?: boolean
   /** 最近一轮的耗时/费用/用量。 */
   usage?: TurnUsage | null
+  /** 思考过程是否默认折叠（历史记录本就折叠，这里影响正在输出的思考）。 */
+  foldThinking?: boolean
   /** AI 推送的 APK 安装链接（dragon-apk:）。 */
   onInstallApk?: (path: string, name: string) => void
 }) {
@@ -315,7 +318,7 @@ export default function MessageThread({
                   <Bot size={17} />
                 </span>
                 {block.kind === 'thinking' ? (
-                  <details className="dragon-thinking" open>
+                  <details className="dragon-thinking" open={!foldThinking}>
                     <summary>思考过程</summary>
                     <Markdown text={block.text} onInstallApk={onInstallApk} />
                   </details>
