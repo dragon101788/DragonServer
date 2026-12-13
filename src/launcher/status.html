@@ -262,6 +262,29 @@
   label.field textarea { min-height: 64px; resize: vertical; font-family: ui-monospace, Consolas, monospace; }
   .inline { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; }
   .hint { color: var(--muted); font-size: 11px; line-height: 1.5; }
+  .hint.ok { color: var(--green); }
+  .hint.bad { color: var(--red); }
+  .section-title {
+    margin: 16px 0 7px; font-size: 12px; font-weight: 600;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .dns-list { display: flex; flex-direction: column; gap: 6px; }
+  .dns-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--bg); font-size: 12px;
+  }
+  .dns-row .rr { font-weight: 600; min-width: 54px; }
+  .dns-row .type {
+    border-radius: 5px; padding: 1px 6px; font-size: 10px;
+    background: var(--primary-weak); color: var(--primary);
+  }
+  .dns-row code {
+    flex: 1; min-width: 0; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+    font: 11px/1.5 ui-monospace, Consolas, monospace;
+  }
+  .dns-row .ttl { color: var(--muted); font-size: 11px; white-space: nowrap; }
   .modal-error {
     margin-top: 10px; color: var(--red); font-size: 12px;
     background: color-mix(in srgb, var(--red) 8%, transparent);
@@ -301,6 +324,7 @@
       <button id="logout" class="btn small hidden" type="button">退出登录</button>
       <span id="email-chip" class="chip"><span class="dot"></span>邮件检查中…</span>
       <span id="cert-chip" class="chip"><span class="dot"></span>证书检查中…</span>
+      <button id="aliyun-open" class="btn small" type="button">阿里云设置</button>
       <button id="test-email" class="btn small" type="button">测试邮件</button>
       <button id="refresh" class="btn small" type="button">刷新</button>
     </div>
@@ -530,6 +554,54 @@
     <div class="modal-foot">
       <button class="btn" type="button" data-close="task-modal">取消</button>
       <button id="task-save" class="btn primary" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 阿里云设置（AccessKey 与 DNS 记录） -->
+<div id="aliyun-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2>阿里云设置</h2>
+      <button class="btn small" type="button" data-close="aliyun-modal">关闭</button>
+    </div>
+    <div class="modal-body">
+      <p id="aliyun-summary" class="hint">读取中…</p>
+      <div class="form-grid" style="margin-top:10px">
+        <label class="field full">AccessKey ID
+          <input id="a-access-key" placeholder="LTAI..." autocomplete="off" />
+        </label>
+        <label class="field full">AccessKey Secret
+          <input id="a-secret-key" type="password" placeholder="已配置，留空则不修改" autocomplete="new-password" />
+        </label>
+        <label class="field">Region
+          <input id="a-region" list="a-region-options" placeholder="cn-hangzhou" autocomplete="off" />
+          <datalist id="a-region-options">
+            <option value="cn-hangzhou">cn-hangzhou（杭州）</option>
+            <option value="cn-shanghai">cn-shanghai（上海）</option>
+            <option value="cn-beijing">cn-beijing（北京）</option>
+            <option value="cn-shenzhen">cn-shenzhen（深圳）</option>
+          </datalist>
+        </label>
+      </div>
+      <div class="hint" style="margin-top:8px">
+        Secret 只保存在服务器本机 config/aliyun.py，页面和接口都不会回显。
+      </div>
+      <div id="aliyun-error" class="modal-error hidden"></div>
+      <div id="aliyun-test-result" class="hint" style="margin-top:8px"></div>
+
+      <div class="section-title">
+        <span>DNS 记录 <span id="aliyun-domain" class="hint"></span></span>
+        <button id="aliyun-dns-refresh" class="btn small" type="button">刷新</button>
+      </div>
+      <div id="aliyun-dns" class="dns-list">
+        <span class="hint">配置 AccessKey 后自动读取。</span>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" type="button" data-close="aliyun-modal">关闭</button>
+      <button id="aliyun-test" class="btn" type="button">测试连接</button>
+      <button id="aliyun-save" class="btn primary" type="button">保存</button>
     </div>
   </div>
 </div>
@@ -1590,6 +1662,178 @@ $('test-email').addEventListener('click', async () => {
     void loadEmail();
   }
 });
+
+// ---------- aliyun ----------
+function showAliyunError(text) {
+  const node = $('aliyun-error');
+  if (!text) {
+    node.textContent = '';
+    node.classList.add('hidden');
+    return;
+  }
+  node.textContent = text;
+  node.classList.remove('hidden');
+}
+
+function renderAliyunSummary(data) {
+  const parts = [
+    data.configured ? '密钥已配置' : '密钥未配置',
+    data.access_key_id ? `AccessKey ${data.access_key_id}` : '',
+    data.secret_configured ? 'Secret 已保存' : 'Secret 未保存',
+    data.region_id ? `Region ${data.region_id}` : '',
+  ].filter(Boolean);
+  if (data.env_override) parts.push('环境变量优先');
+  if (!data.config_exists) parts.push('config/aliyun.py 不存在');
+  if (data.error) parts.push(data.error);
+  $('aliyun-summary').textContent = parts.join(' · ');
+  $('aliyun-domain').textContent = data.domain ? `· ${data.domain}` : '';
+}
+
+async function loadAliyunDns() {
+  const box = $('aliyun-dns');
+  box.replaceChildren();
+  const loading = document.createElement('span');
+  loading.className = 'hint';
+  loading.textContent = '读取 DNS 记录…';
+  box.appendChild(loading);
+  try {
+    const data = await api('/aliyun/dns-records');
+    box.replaceChildren();
+    const records = data.records || [];
+    if (!records.length) {
+      const empty = document.createElement('span');
+      empty.className = 'hint';
+      empty.textContent = '没有解析记录。';
+      box.appendChild(empty);
+      return;
+    }
+    for (const record of records) {
+      const row = document.createElement('div');
+      row.className = 'dns-row';
+      const rr = document.createElement('span');
+      rr.className = 'rr';
+      rr.textContent = record.rr || '@';
+      const type = document.createElement('span');
+      type.className = 'type';
+      type.textContent = record.type || '—';
+      const value = document.createElement('code');
+      value.textContent = record.value || '';
+      value.title = record.value || '';
+      const ttl = document.createElement('span');
+      ttl.className = 'ttl';
+      ttl.textContent = `TTL ${record.ttl ?? '—'}`;
+      row.append(rr, type, value, ttl);
+      box.appendChild(row);
+    }
+  } catch (error) {
+    box.replaceChildren();
+    const failed = document.createElement('span');
+    failed.className = 'hint bad';
+    failed.textContent = `读取 DNS 记录失败：${error.message}`;
+    box.appendChild(failed);
+  }
+}
+
+async function loadAliyunStatus(withDns = true) {
+  try {
+    const data = await api('/aliyun');
+    renderAliyunSummary(data);
+    $('a-access-key').value = data.access_key_id || '';
+    $('a-region').value = data.region_id || 'cn-hangzhou';
+    $('a-secret-key').value = '';
+    $('a-secret-key').placeholder = data.secret_configured
+      ? '已配置，留空则不修改'
+      : '请输入 AccessKey Secret';
+    showAliyunError('');
+    if (withDns) {
+      if (data.configured) {
+        void loadAliyunDns();
+      } else {
+        $('aliyun-dns').replaceChildren();
+        const hint = document.createElement('span');
+        hint.className = 'hint';
+        hint.textContent = '配置 AccessKey 后才能读取 DNS 记录。';
+        $('aliyun-dns').appendChild(hint);
+      }
+    }
+    return data;
+  } catch (error) {
+    $('aliyun-summary').textContent = `读取配置失败：${error.message}`;
+    return null;
+  }
+}
+
+async function saveAliyun() {
+  const access = $('a-access-key').value.trim();
+  if (!access) {
+    showAliyunError('请填写 AccessKey ID');
+    return;
+  }
+  const secret = $('a-secret-key').value.trim();
+  const payload = {
+    access_key_id: access,
+    region_id: $('a-region').value.trim() || 'cn-hangzhou',
+  };
+  if (secret) payload.secret_key = secret;
+
+  const button = $('aliyun-save');
+  button.disabled = true;
+  showAliyunError('');
+  try {
+    await api('/aliyun', { method: 'PUT', body: JSON.stringify(payload) });
+    $('aliyun-test-result').textContent = '';
+    $('aliyun-test-result').className = 'hint';
+    toast('阿里云配置已保存');
+    await loadAliyunStatus();
+  } catch (error) {
+    showAliyunError(`保存失败：${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function testAliyun() {
+  const access = $('a-access-key').value.trim();
+  if (!access) {
+    showAliyunError('请先填写 AccessKey ID');
+    return;
+  }
+  const secret = $('a-secret-key').value.trim();
+  const payload = { access_key_id: access };
+  if (secret) payload.secret_key = secret;
+
+  const button = $('aliyun-test');
+  const resultNode = $('aliyun-test-result');
+  button.disabled = true;
+  showAliyunError('');
+  resultNode.className = 'hint';
+  resultNode.textContent = '正在连接阿里云…';
+  try {
+    const result = await api('/aliyun/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    resultNode.className = `hint ${result.ok ? 'ok' : 'bad'}`;
+    resultNode.textContent = result.message || (result.ok ? '连接成功' : '连接失败');
+    toast(result.message || (result.ok ? '连接成功' : '连接失败'), !result.ok);
+  } catch (error) {
+    resultNode.className = 'hint bad';
+    resultNode.textContent = `测试失败：${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$('aliyun-open').addEventListener('click', () => {
+  openModal('aliyun-modal');
+  showAliyunError('');
+  $('aliyun-test-result').textContent = '';
+  $('aliyun-test-result').className = 'hint';
+  void loadAliyunStatus();
+});
+$('aliyun-save').addEventListener('click', () => void saveAliyun());
+$('aliyun-test').addEventListener('click', () => void testAliyun());
+$('aliyun-dns-refresh').addEventListener('click', () => void loadAliyunDns());
 
 // ---------- boot ----------
 $('refresh').addEventListener('click', () => {

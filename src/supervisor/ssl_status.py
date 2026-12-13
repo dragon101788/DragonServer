@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
-import importlib.util
 import os
 from typing import Optional
 
 import Resource
 
-CONFIG_REL = os.path.join("config", "aliyun.py")
+from src import aliyun_config
+
+CONFIG_REL = aliyun_config.CONFIG_REL
 
 
 def _resolve(root: str, path: str) -> str:
@@ -19,18 +20,7 @@ def _resolve(root: str, path: str) -> str:
 
 
 def load_ssl_config(root: str = None) -> dict:
-    root = os.path.abspath(root or Resource.get_executable_path())
-    path = os.path.join(root, CONFIG_REL)
-    if not os.path.exists(path):
-        return {}
-    try:
-        spec = importlib.util.spec_from_file_location("aliyun_config_status", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-        data = getattr(module, "config", {})
-        return dict(data) if isinstance(data, dict) else {}
-    except Exception:
-        return {"_error": "配置读取失败"}
+    return aliyun_config.load_config(root)
 
 
 def cert_info(path: str) -> Optional[dict]:

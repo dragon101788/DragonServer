@@ -13,7 +13,9 @@ import socket
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from src import aliyun_config
 from src.agent.notify import notification_status, send_notification
+from src.aliyun_dns import AliyunDnsError, describe_records
 
 from .config import SupervisorConfig
 from .hub import SupervisorEventHub
@@ -276,6 +278,104 @@ def create_supervisor_router(process_manager, token=None, hub=None, task_schedul
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         return {"started": bool(started)}
+
+    # ---------- 阿里云配置（与 8800 服务器设置共用 config/aliyun.py） ----------
+    aliyun_lock = asyncio.Lock()
+
+    def _aliyun_error(exc):
+        return HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    @router.get("/aliyun")
+    async def aliyun_status(request: Request):
+        _require_token(request, token)
+        return aliyun_config.status_payload()
+
+    @router.put("/aliyun")
+    async def update_aliyun(request: Request):
+        _require_token(request, token)
+        body = await _json_body(request)
+        updates = {}
+        try:
+            if body.get("access_key_id") not in (None, ""):
+                updates["access_key"] = aliyun_config.validate_access_key(
+                    str(body.get("access_key_id"))
+                )
+            if body.get("secret_key") not in (None, ""):
+                updates["secret_key"] = aliyun_config.validate_secret(
+                    str(body.get("secret_key"))
+                )
+            if body.get("region_id") not in (None, ""):
+                updates["region_id"] = aliyun_config.validate_region(
+                    str(body.get("region_id"))
+                )
+        except aliyun_config.AliyunConfigError as exc:
+            raise _aliyun_error(exc) from None
+
+        if not updates:
+            raise HTTPException(status_code=400, detail="没有需要保存的修改")
+
+        async with aliyun_lock:
+            try:
+                changed = aliyun_config.rewrite_config(updates)
+            except aliyun_config.AliyunConfigError as exc:
+                raise _aliyun_error(exc) from None
+
+        payload = aliyun_config.status_payload()
+        payload["changed"] = changed
+        return payload
+
+    @router.post("/aliyun/test")
+    async def test_aliyun(request: Request):
+        _require_token(request, token)
+        body = await _json_body(request)
+        cfg = aliyun_config.load_config()
+        saved_access, saved_secret, saved_token = aliyun_config.credentials(cfg)
+
+        access = str(body.get("access_key_id") or "").strip() or saved_access
+        secret = str(body.get("secret_key") or "").strip() or saved_secret
+        if not access or not secret:
+            return {"ok": False, "message": "尚未配置 AccessKey ID 和 Secret"}
+        try:
+            if body.get("access_key_id"):
+                access = aliyun_config.validate_access_key(access)
+            if body.get("secret_key"):
+                secret = aliyun_config.validate_secret(secret)
+        except aliyun_config.AliyunConfigError as exc:
+            raise _aliyun_error(exc) from None
+
+        domain = aliyun_config.domain_for_dns(cfg)
+        if not domain:
+            return {"ok": False, "message": "配置里没有可用于验证的域名"}
+        try:
+            result = await asyncio.to_thread(
+                describe_records, access, secret, domain, saved_token
+            )
+        except AliyunDnsError as exc:
+            return {"ok": False, "message": str(exc), "code": exc.code}
+        return {
+            "ok": True,
+            "message": f"连接成功：{domain} 共 {result['total']} 条解析记录",
+            "domain": domain,
+            "total": result["total"],
+        }
+
+    @router.get("/aliyun/dns-records")
+    async def aliyun_dns_records(request: Request):
+        _require_token(request, token)
+        cfg = aliyun_config.load_config()
+        access, secret, security_token = aliyun_config.credentials(cfg)
+        if not access or not secret:
+            raise HTTPException(status_code=400, detail="尚未配置 AccessKey")
+        domain = aliyun_config.domain_for_dns(cfg)
+        if not domain:
+            raise HTTPException(status_code=400, detail="配置里没有可用于验证的域名")
+        try:
+            result = await asyncio.to_thread(
+                describe_records, access, secret, domain, security_token
+            )
+        except AliyunDnsError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        return {"domain": domain, **result}
 
     @router.get("/tasks")
     async def list_tasks(request: Request):

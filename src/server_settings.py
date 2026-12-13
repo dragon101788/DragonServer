@@ -12,28 +12,21 @@ Secret 永远不会出现在响应、日志或审计记录里。
 from __future__ import annotations
 
 import asyncio
-import importlib
 import json
-import os
-import re
-import tempfile
 
 from fastapi import APIRouter, HTTPException, Request
 
-import Resource
 import src.account as account
+from src import aliyun_config
 from src.aliyun_dns import AliyunDnsError, describe_records
 from src.supervisor.client import SupervisorClient, SupervisorError
-from src.supervisor.ssl_status import load_ssl_config, ssl_status as local_ssl_status
+from src.supervisor.ssl_status import ssl_status as local_ssl_status
 from src.user_manager import _audit
 
 router = APIRouter()
 
-CONFIG_REL = os.path.join("config", "aliyun.py")
+CONFIG_REL = aliyun_config.CONFIG_REL
 _config_lock = asyncio.Lock()
-
-_ACCESS_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$")
-_REGION_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")
 
 
 async def _superadmin(request: Request) -> str:
@@ -58,141 +51,63 @@ async def _json_body(request: Request) -> dict:
 
 
 def _root() -> str:
-    return os.path.abspath(Resource.get_executable_path())
+    return aliyun_config.project_root()
 
 
 def _config_path() -> str:
-    return os.path.join(_root(), CONFIG_REL)
+    return aliyun_config.config_path(_root())
 
 
 def _load_config() -> dict:
-    cfg = load_ssl_config(_root())
-    return cfg if isinstance(cfg, dict) else {}
+    return aliyun_config.load_config(_root())
 
 
 def _credentials(cfg: dict) -> tuple[str, str, str]:
-    access = os.environ.get("ALICLOUD_ACCESS_KEY") or str(cfg.get("access_key") or "")
-    secret = os.environ.get("ALICLOUD_SECRET_KEY") or str(cfg.get("secret_key") or "")
-    token = os.environ.get("ALICLOUD_SECURITY_TOKEN") or str(cfg.get("security_token") or "")
-    return access.strip(), secret.strip(), token.strip()
+    return aliyun_config.credentials(cfg)
 
 
 def _domain_for_dns(cfg: dict) -> str:
-    direct = str(cfg.get("domain") or "").strip().lstrip("*.").strip(".")
-    if direct:
-        return direct
-    for item in cfg.get("domains") or []:
-        name = str(item).strip().lstrip("*.").strip(".")
-        if name:
-            return name
-    raise HTTPException(status_code=400, detail="配置里没有可用于验证的域名")
+    domain = aliyun_config.domain_for_dns(cfg)
+    if not domain:
+        raise HTTPException(status_code=400, detail="配置里没有可用于验证的域名")
+    return domain
 
 
 def _status_payload() -> dict:
-    cfg = _load_config()
-    env_access = (os.environ.get("ALICLOUD_ACCESS_KEY") or "").strip()
-    env_secret = (os.environ.get("ALICLOUD_SECRET_KEY") or "").strip()
-    access = env_access or str(cfg.get("access_key") or "").strip()
-    secret = env_secret or str(cfg.get("secret_key") or "").strip()
-    path = _config_path()
-    return {
-        "configured": bool(access and secret),
-        "access_key_id": access,
-        "secret_configured": bool(secret),
-        "region_id": str(cfg.get("region_id") or "cn-hangzhou"),
-        "domains": [str(item) for item in (cfg.get("domains") or [])],
-        "config_exists": os.path.exists(path),
-        "config_writable": os.access(path, os.W_OK),
-        "env_override": bool(env_access or env_secret),
-        "error": cfg.get("_error"),
-    }
+    return aliyun_config.status_payload(_root())
+
+
+def _raise(exc: aliyun_config.AliyunConfigError):
+    raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
 
 def _validate_access_key(value: str) -> str:
-    value = value.strip()
-    if not _ACCESS_KEY_RE.match(value):
-        raise HTTPException(status_code=400, detail="AccessKey ID 格式不正确")
-    return value
+    try:
+        return aliyun_config.validate_access_key(value)
+    except aliyun_config.AliyunConfigError as exc:
+        _raise(exc)
 
 
 def _validate_secret(value: str) -> str:
-    value = value.strip()
-    if not 8 <= len(value) <= 128 or any(char.isspace() for char in value):
-        raise HTTPException(status_code=400, detail="AccessKey Secret 格式不正确")
-    return value
+    try:
+        return aliyun_config.validate_secret(value)
+    except aliyun_config.AliyunConfigError as exc:
+        _raise(exc)
 
 
 def _validate_region(value: str) -> str:
-    value = value.strip()
-    if not _REGION_RE.match(value):
-        raise HTTPException(status_code=400, detail="Region 格式不正确")
-    return value
+    try:
+        return aliyun_config.validate_region(value)
+    except aliyun_config.AliyunConfigError as exc:
+        _raise(exc)
 
 
 def _rewrite_config(updates: dict) -> bool:
     """只替换字典里对应字段的字符串值，保留注释、缩进和其他配置。"""
-    path = _config_path()
-    if not os.path.exists(path):
-        raise HTTPException(
-            status_code=500,
-            detail="config/aliyun.py 不存在，请先恢复服务器配置",
-        )
     try:
-        with open(path, "r", encoding="utf-8", newline="") as handle:
-            text = handle.read()
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"读取配置文件失败：{exc}")
-
-    original = text
-    for field, value in updates.items():
-        pattern = re.compile(r'("' + re.escape(field) + r'"\s*:\s*)"(?:[^"\\]|\\.)*"')
-        text, count = pattern.subn(
-            lambda match, val=value: match.group(1) + json.dumps(val, ensure_ascii=False),
-            text,
-            count=1,
-        )
-        if not count:
-            raise HTTPException(
-                status_code=500,
-                detail=f"配置文件里找不到 {field} 字段，请检查 config/aliyun.py",
-            )
-
-    if text == original:
-        return False
-    try:
-        compile(text, path, "exec")
-    except SyntaxError as exc:
-        raise HTTPException(status_code=500, detail=f"更新后的配置语法错误：{exc}")
-
-    directory = os.path.dirname(path)
-    fd, tmp_path = tempfile.mkstemp(prefix=".aliyun-", suffix=".tmp", dir=directory)
-    os.close(fd)
-    try:
-        with open(tmp_path, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, path)
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"写入配置文件失败：{exc}")
-    finally:
-        try:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-        except OSError:
-            pass
-
-    # config/aliyun.py 通过 importlib 动态加载；同秒、同长度的修改会命中
-    # Python 的旧 .pyc（校验只比较 mtime 秒级 + 文件大小），必须主动失效。
-    cache_dir = os.path.join(directory, "__pycache__")
-    try:
-        for name in os.listdir(cache_dir):
-            if name.startswith("aliyun.") and name.endswith(".pyc"):
-                os.remove(os.path.join(cache_dir, name))
-    except OSError:
-        pass
-    importlib.invalidate_caches()
-    return True
+        return aliyun_config.rewrite_config(updates, _root())
+    except aliyun_config.AliyunConfigError as exc:
+        _raise(exc)
 
 
 async def _ssl_status() -> dict:
