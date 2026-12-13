@@ -17,6 +17,8 @@ import { thumbUrl } from '../../api/webdav'
 import { useFilesStore } from '../../stores/files'
 import { isTouchContextMenu } from '../../utils/touch'
 import { FileIcon } from '../common/FileIcon'
+import { usePullToRefresh } from '../../hooks/usePullToRefresh'
+import { PullToRefreshIndicator } from './PullToRefreshIndicator'
 
 const RATIO_STORAGE_KEY = 'dragon.photoRatios'
 const ratioCache = new Map<string, number>()
@@ -140,6 +142,8 @@ interface PhotoWallProps {
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   renderActions: (entry: Entry) => ReactNode
+  /** 顶部下拉刷新；返回 Promise 时指示器会等到刷新结束再收起。 */
+  onRefresh?: () => Promise<unknown> | void
 }
 
 interface PhotoCardProps {
@@ -156,6 +160,8 @@ interface PhotoCardProps {
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   onMediaRatio: (entry: Entry, ratio: number, element: HTMLElement | null) => void
   actions: ReactNode
+  /** 与下拉刷新共用：下拉松手后的短时间内忽略点击。 */
+  suppressClickUntil: { current: number }
 }
 
 const LONG_PRESS_MS = 480
@@ -174,6 +180,7 @@ function PhotoCard({
   onContextMenu,
   onMediaRatio,
   actions,
+  suppressClickUntil,
 }: PhotoCardProps) {
   const [failed, setFailed] = useState(false)
   const folder = entry.type === 'directory'
@@ -181,7 +188,6 @@ function PhotoCard({
   const longPressTimer = useRef<number | null>(null)
   const touchStartPoint = useRef<{ x: number; y: number } | null>(null)
   const touchActive = useRef(false)
-  const suppressClickUntil = useRef(0)
 
   const clearLongPress = () => {
     if (longPressTimer.current !== null) {
@@ -305,9 +311,14 @@ export function PhotoWall({
   onLongPress,
   onContextMenu,
   renderActions,
+  onRefresh,
 }: PhotoWallProps) {
   const parentRef = useRef<HTMLDivElement>(null)
   const selected = new Set(selectedKeys.map(String))
+  const suppressClickUntil = useRef(0)
+  const { pull, dragging, phase } = usePullToRefresh(parentRef, onRefresh, {
+    suppressClickUntil,
+  })
   const [containerWidth, setContainerWidth] = useState(0)
   const [containerHeight, setContainerHeight] = useState(0)
   const [, forceRender] = useReducer((value: number) => value + 1, 0)
@@ -489,11 +500,17 @@ export function PhotoWall({
           aria-hidden="true"
         />
       )}
-      <div ref={parentRef} className="dragon-photo-wall">
+      <div
+        ref={parentRef}
+        className="dragon-photo-wall"
+        data-pulling={dragging ? 'true' : undefined}
+      >
+        {onRefresh && <PullToRefreshIndicator pull={pull} phase={phase} />}
         <div
+          className="dragon-pull-body"
           style={{
             height: innerHeight,
-            position: 'relative',
+            transform: pull ? `translateY(${pull}px)` : undefined,
           }}
         >
           {virtualizer.getVirtualItems().map((item) => {
@@ -525,6 +542,7 @@ export function PhotoWall({
                   onContextMenu={onContextMenu}
                   onMediaRatio={handleMediaRatio}
                   actions={renderActions(entry)}
+                  suppressClickUntil={suppressClickUntil}
                 />
               </div>
             )

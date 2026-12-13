@@ -422,6 +422,16 @@ export default function FilesView() {
     }
   }
 
+  // 移动端下拉刷新：等目录/搜索结果和配额都刷新完再收起指示器。
+  const pullToRefresh = useCallback(
+    () =>
+      Promise.all([
+        searchActive ? searchQuery.refetch() : refetch(),
+        queryClient.invalidateQueries({ queryKey: ['quota'] }),
+      ]),
+    [searchActive, searchQuery, refetch, queryClient],
+  )
+
   const updateQuery = useCallback(
     (mutate: (next: URLSearchParams) => void) => {
       const next = new URLSearchParams(searchParams)
@@ -2088,6 +2098,7 @@ export default function FilesView() {
           onOpen={openEntry}
           onLongPress={selectEntryFromLongPress}
           onContextMenu={openContextMenu}
+          onRefresh={pullToRefresh}
           renderActions={(entry) => (
             <FileActions className="dragon-photo-action" entry={entry} {...fileMenuHandlers} />
           )}
@@ -2107,6 +2118,7 @@ export default function FilesView() {
             onOpen={openEntry}
             onLongPress={selectEntryFromLongPress}
             onContextMenu={openContextMenu}
+            onRefresh={pullToRefresh}
           />
         )
       }
@@ -2119,6 +2131,7 @@ export default function FilesView() {
           onOpen={openEntry}
           onLongPress={selectEntryFromLongPress}
           onContextMenu={openContextMenu}
+          onRefresh={pullToRefresh}
         />
       )
     }

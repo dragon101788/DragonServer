@@ -1,9 +1,4 @@
-import {
-  useRef,
-  type Key,
-  type MouseEvent,
-  type TouchEvent,
-} from 'react'
+import { useRef, type Key, type MouseEvent, type TouchEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useTranslation } from 'react-i18next'
 import { Checkbox } from 'antd'
@@ -13,6 +8,8 @@ import { FileThumb } from '../common/FileThumb'
 import { FolderThumb } from '../common/FolderThumb'
 import { formatBytes } from '../../utils/format'
 import { isTouchContextMenu } from '../../utils/touch'
+import { usePullToRefresh } from '../../hooks/usePullToRefresh'
+import { PullToRefreshIndicator } from './PullToRefreshIndicator'
 
 interface MobileFileListProps {
   entries: Entry[]
@@ -22,6 +19,8 @@ interface MobileFileListProps {
   onOpen: (entry: Entry) => void
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
+  /** 顶部下拉刷新；返回 Promise 时指示器会等到刷新结束再收起。 */
+  onRefresh?: () => Promise<unknown> | void
 }
 
 const ROW_HEIGHT = 58
@@ -41,6 +40,7 @@ export function MobileFileList({
   onOpen,
   onLongPress,
   onContextMenu,
+  onRefresh,
 }: MobileFileListProps) {
   const { t } = useTranslation()
   const parentRef = useRef<HTMLDivElement>(null)
@@ -52,6 +52,9 @@ export function MobileFileList({
     y: number
   } | null>(null)
   const suppressClickUntil = useRef(0)
+  const { pull, dragging, phase } = usePullToRefresh(parentRef, onRefresh, {
+    suppressClickUntil,
+  })
 
   // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useVirtualizer({
@@ -107,9 +110,18 @@ export function MobileFileList({
   }
 
   return (
-    <div ref={parentRef} className="dragon-m-list">
+    <div
+      ref={parentRef}
+      className="dragon-m-list"
+      data-pulling={dragging ? 'true' : undefined}
+    >
+      {onRefresh && <PullToRefreshIndicator pull={pull} phase={phase} />}
       <div
-        style={{ height: virtualizer.getTotalSize(), width: '100%', position: 'relative' }}
+        className="dragon-pull-body"
+        style={{
+          height: virtualizer.getTotalSize(),
+          transform: pull ? `translateY(${pull}px)` : undefined,
+        }}
       >
         {virtualizer.getVirtualItems().map((item) => {
           const entry = entries[item.index]

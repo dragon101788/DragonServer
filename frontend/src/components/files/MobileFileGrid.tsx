@@ -13,6 +13,8 @@ import type { Entry } from '../../api/types'
 import { FileThumb } from '../common/FileThumb'
 import { FolderThumb } from '../common/FolderThumb'
 import { isTouchContextMenu } from '../../utils/touch'
+import { usePullToRefresh } from '../../hooks/usePullToRefresh'
+import { PullToRefreshIndicator } from './PullToRefreshIndicator'
 
 interface MobileFileGridProps {
   entries: Entry[]
@@ -23,6 +25,8 @@ interface MobileFileGridProps {
   onOpen: (entry: Entry) => void
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
+  /** 顶部下拉刷新；返回 Promise 时指示器会等到刷新结束再收起。 */
+  onRefresh?: () => Promise<unknown> | void
 }
 
 const GAP = 8
@@ -40,6 +44,7 @@ function Card({
   onOpen,
   onLongPress,
   onContextMenu,
+  suppressClickUntil,
 }: {
   entry: Entry
   active: boolean
@@ -49,12 +54,13 @@ function Card({
   onOpen: (entry: Entry) => void
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
+  /** 与下拉刷新共用：下拉松手后的短时间内忽略点击。 */
+  suppressClickUntil: { current: number }
 }) {
   const { t } = useTranslation()
   const timer = useRef<number | null>(null)
   const startPoint = useRef<{ x: number; y: number } | null>(null)
   const touchActive = useRef(false)
-  const suppressClickUntil = useRef(0)
 
   const clear = () => {
     if (timer.current !== null) {
@@ -154,10 +160,15 @@ export function MobileFileGrid({
   onOpen,
   onLongPress,
   onContextMenu,
+  onRefresh,
 }: MobileFileGridProps) {
   const parentRef = useRef<HTMLDivElement>(null)
   const [metrics, setMetrics] = useState({ columns: 3, cardWidth: 110 })
   const selected = new Set(selectedKeys.map(String))
+  const suppressClickUntil = useRef(0)
+  const { pull, dragging, phase } = usePullToRefresh(parentRef, onRefresh, {
+    suppressClickUntil,
+  })
 
   useEffect(() => {
     const element = parentRef.current
@@ -195,12 +206,17 @@ export function MobileFileGrid({
   }, [cardHeight, columns, virtualizer])
 
   return (
-    <div ref={parentRef} className="dragon-m-grid">
+    <div
+      ref={parentRef}
+      className="dragon-m-grid"
+      data-pulling={dragging ? 'true' : undefined}
+    >
+      {onRefresh && <PullToRefreshIndicator pull={pull} phase={phase} />}
       <div
+        className="dragon-pull-body"
         style={{
           height: virtualizer.getTotalSize() + PAD * 2,
-          width: '100%',
-          position: 'relative',
+          transform: pull ? `translateY(${pull}px)` : undefined,
         }}
       >
         {virtualizer.getVirtualItems().map((row) => {
@@ -227,6 +243,7 @@ export function MobileFileGrid({
                   onOpen={onOpen}
                   onLongPress={onLongPress}
                   onContextMenu={onContextMenu}
+                  suppressClickUntil={suppressClickUntil}
                 />
               ))}
             </div>
