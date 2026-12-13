@@ -249,6 +249,12 @@ export default function ChatApp({
     setContextPath(contextPathProp)
   }, [contextPathProp])
 
+  // 事件/选择逻辑里读取“当前对话”的最新值，避免闭包拿到旧会话。
+  const currentConvRef = useRef<Conversation | null>(null)
+  useEffect(() => {
+    currentConvRef.current = currentConv
+  }, [currentConv])
+
   const syncHash = useCallback(
     (id: string | null, context: string | null = contextPath) => {
       if (manageHash) setHashId(id, context)
@@ -956,8 +962,8 @@ export default function ChatApp({
       syncHash(conversation.id, nextContext)
       writeLastConversation(username, {
         id: conversation.id,
-        // 记住当前浏览目录：切换视图回来时，同一目录恢复上次的对话。
-        browse: contextPathProp !== undefined ? contextPathProp || null : null,
+        // 记住对话自己的工作目录：只有和当前浏览目录一致时，切回视图才恢复它。
+        browse: contextPathProp !== undefined ? conversation.context_path || null : null,
       })
       if (isMobile) setSidebarOpen(false)
 
@@ -1016,13 +1022,16 @@ export default function ChatApp({
         const browse = contextPathProp !== undefined ? contextPathProp || null : null
         let target: Conversation | null =
           (hashId && list.find((item) => item.id === hashId)) || null
-        // 从其他视图切回来时恢复上次打开的对话；只有浏览目录变了才按目录重新选择。
-        if (
-          !target &&
-          stored &&
-          (contextPathProp === undefined || stored.browse === browse)
-        ) {
-          target = list.find((item) => item.id === stored.id) || null
+        // 从其他视图切回来时恢复上次打开的对话；但对话的工作目录必须和当前浏览目录一致。
+        if (!target && stored) {
+          const storedConv = list.find((item) => item.id === stored.id) || null
+          if (
+            storedConv &&
+            (contextPathProp === undefined
+              || (storedConv.context_path || null) === browse)
+          ) {
+            target = storedConv
+          }
         }
         if (!target && contextPath) {
           target =
@@ -1045,21 +1054,40 @@ export default function ChatApp({
     subscribeConversation, upsertConversation, username,
   ])
 
-  // 隐藏期间浏览目录可能已经变化；重新进入聊天视图时按新目录切换/新建会话。
+  // 进入聊天视图、或在聊天视图内切换目录时，确保当前对话的工作目录 = 当前浏览目录。
+  // 一致就保留；不一致时复用该目录已有的对话，没有则新建。这样聊天视图和其他视图的目录保持一致。
   const activeRef = useRef(active)
+  const browseRef = useRef<string | null>(contextPathProp ?? null)
+  // 目录切换是异步的；只让最后一次切换生效。不能依赖 effect cleanup，
+  // 因为上下文状态更新会重建 selectConversation，触发无关的 effect 重跑。
+  const switchSeqRef = useRef(0)
   useEffect(() => {
     const becameActive = active && !activeRef.current
     activeRef.current = active
-    if (!becameActive || contextPathProp === undefined) return
+    if (contextPathProp === undefined) return
     const browse = contextPathProp || null
     // 本机目录没有服务端上下文，保持当前对话即可。
-    if (!browse) return
-    if (readLastConversation(username)?.browse === browse) return
-    let cancelled = false
+    if (!browse) {
+      browseRef.current = browse
+      return
+    }
+    if (!active) {
+      // 隐藏期间只记录目录，重新进入时再校验对话，避免后台无谓切换。
+      browseRef.current = browse
+      return
+    }
+    const browseChanged = browseRef.current !== browse
+    browseRef.current = browse
+    if (!becameActive && !browseChanged) return
+    const current = currentConvRef.current
+    if (current && (current.context_path || null) === browse) return
+    // 首次挂载由 boot 流程负责选择会话，这里不并发创建。
+    if (!current && !currentIdRef.current) return
+    const seq = ++switchSeqRef.current
     void (async () => {
       try {
         const list = await agentApi.conversations()
-        if (cancelled) return
+        if (switchSeqRef.current !== seq) return
         setConversations(list)
         mergeActivity(list)
         subscribeAll(list)
@@ -1067,22 +1095,19 @@ export default function ChatApp({
           list.find((item) => (item.context_path || null) === browse) || null
         if (!target) {
           const created = await agentApi.createConversation(contextTitle(browse), browse)
-          if (cancelled) return
+          if (switchSeqRef.current !== seq) return
           upsertConversation(created)
           subscribeConversation(created.id)
           target = created
         }
         if (target) await selectConversation(target)
       } catch (reason) {
-        if (!cancelled) setError(`加载对话失败：${errorText(reason)}`)
+        if (switchSeqRef.current === seq) setError(`加载对话失败：${errorText(reason)}`)
       }
     })()
-    return () => {
-      cancelled = true
-    }
   }, [
     active, contextPathProp, mergeActivity, selectConversation, subscribeAll,
-    subscribeConversation, upsertConversation, username,
+    subscribeConversation, upsertConversation,
   ])
 
   useEffect(() => {
