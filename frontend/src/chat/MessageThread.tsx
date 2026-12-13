@@ -174,9 +174,16 @@ export default function MessageThread({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
   const streamEntries = Object.entries(streaming)
+  // 与 autoScroll 同步的同步 ref：点击浮条时立刻置 false，防止已排队的贴底 effect
+  // 抢在父组件状态提交前把视口拽回底部（移动端偶尔能撞上）。
+  const followBottomRef = useRef(autoScroll)
+  followBottomRef.current = autoScroll
+  // 平滑定位进行中忽略 scroll 事件：动画第一帧滚动距离很小，若按常规阈值
+  // 判断会误把 autoScroll 重新打开，流式输出随即把视口拽回底部。
+  const jumpUntilRef = useRef(0)
 
   useEffect(() => {
-    if (!autoScroll) return
+    if (!autoScroll || !followBottomRef.current) return
     const container = containerRef.current
     if (!container) return
     container.scrollTop = container.scrollHeight
@@ -184,24 +191,51 @@ export default function MessageThread({
 
   // 切会话 / 骨架结束时在绘制前贴底，避免先画顶部再跳到底部造成闪烁。
   useLayoutEffect(() => {
-    if (!autoScroll) return
+    if (!autoScroll || !followBottomRef.current) return
     const container = containerRef.current
     if (!container) return
     container.scrollTop = container.scrollHeight
   }, [conversationId, loading, autoScroll])
 
   useEffect(() => {
-    if (!active || !autoScroll) return
+    if (!active || !autoScroll || !followBottomRef.current) return
     const container = containerRef.current
     if (!container) return
     container.scrollTop = container.scrollHeight
   }, [active, autoScroll])
 
   const handleScroll = () => {
+    if (performance.now() < jumpUntilRef.current) return
     const container = containerRef.current
     if (!container) return
     const distance = container.scrollHeight - container.scrollTop - container.clientHeight
     onScrollState(distance < 80)
+  }
+
+  // 点「本轮要求」时滚到当前这轮用户消息的位置。
+  const scrollToCurrentRequest = () => {
+    const container = containerRef.current
+    if (!container) return
+    // 内容不足一屏时没有可定位的位置，保持原来的贴底行为。
+    if (container.scrollHeight - container.clientHeight < 80) return
+    const userMessages = container.querySelectorAll<HTMLElement>('.dragon-msg.user')
+    const target = userMessages[userMessages.length - 1]
+    if (!target) return
+    // 先关掉贴底跟随，并在一小段时间内忽略 scroll 事件：
+    // 平滑滚动第一帧的位移很小，若此时按阈值判断会把 autoScroll 重新打开，
+    // 流式输出就会把视口拽回底部。后面的滚动事件会继续保持关闭状态。
+    followBottomRef.current = false
+    onScrollState(false)
+    jumpUntilRef.current = performance.now() + 1200
+    // 顶部这条「本轮要求」是 sticky 的，落点要避开它的高度。
+    const banner = container.querySelector<HTMLElement>('.dragon-chat-current-request')
+    const top =
+      container.scrollTop +
+      target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top -
+      (banner?.offsetHeight || 0) -
+      12
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
   }
 
   // 把消息、流式块、工具调用、审批按发生时间交错排序，而不是把工具统一堆到最后。
@@ -315,10 +349,18 @@ export default function MessageThread({
       ) : (
         <div className="dragon-chat-thread">
           {busy && currentRequestText && (
-            <div className="dragon-chat-current-request" role="note">
+            <button
+              type="button"
+              className="dragon-chat-current-request"
+              onClick={scrollToCurrentRequest}
+              title={t('跳转到本轮提问')}
+              aria-label={t('跳转到本轮提问')}
+            >
               <span>{t('本轮要求')}</span>
-              <p title={currentRequestText}>{currentRequestText}</p>
-            </div>
+              <span className="dragon-chat-current-request-text">
+                {currentRequestText}
+              </span>
+            </button>
           )}
           {timeline.map((entry) => {
             if (entry.kind === 'message') return renderMessage(entry.message)

@@ -463,6 +463,7 @@ const en: Record<string, string> = {
     'Find a document I uploaded recently and summarize it',
   '把这个目录里的图片按日期分类': 'Sort the images in this folder by date',
   '本轮要求': 'Current request',
+  '跳转到本轮提问': 'Jump to this turn’s question',
   '本轮消耗 tokens': 'Tokens used this turn',
   '需要确认：': 'Confirmation required: ',
   '允许一次': 'Allow once',

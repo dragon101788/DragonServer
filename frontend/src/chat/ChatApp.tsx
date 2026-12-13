@@ -2252,6 +2252,7 @@ export default function ChatApp({
             <Button
               type="text"
               icon={<MessageSquarePlus size={18} />}
+              aria-label={t('新对话')}
               onClick={() => void createConversation()}
             />
           </Tooltip>
@@ -2323,6 +2324,7 @@ export default function ChatApp({
                   <Button
                     type="text"
                     icon={<MessageSquarePlus size={18} />}
+                    aria-label={t('新对话')}
                     onClick={() => void createConversation()}
                   />
                 </Tooltip>

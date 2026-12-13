@@ -579,6 +579,21 @@
   background: color-mix(in srgb, var(--dragon-surface) 94%, transparent);
   box-shadow: 0 6px 18px var(--dragon-shadow);
   backdrop-filter: blur(12px);
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dragon-chat-current-request:hover {
+  border-color: var(--dragon-primary);
+}
+
+.dragon-chat-current-request:focus-visible {
+  outline: 2px solid var(--dragon-primary);
+  outline-offset: 2px;
 }
 
 .dragon-chat-current-request > span {
@@ -589,7 +604,7 @@
   color: var(--dragon-primary);
 }
 
-.dragon-chat-current-request p {
+.dragon-chat-current-request-text {
   margin: 0;
   min-width: 0;
   font-size: 12.5px;
