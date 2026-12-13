@@ -11,12 +11,4 @@ const target = resolve(process.cwd(), '..', 'src', 'webapp')
 rmSync(target, { recursive: true, force: true })
 mkdirSync(target, { recursive: true })
 cpSync(dist, target, { recursive: true })
-
-// 独立用户管理入口：/userManager/
-const userManagerSource = resolve(dist, 'userManager.html')
-if (existsSync(userManagerSource)) {
-  const userManagerTarget = resolve(target, 'userManager')
-  mkdirSync(userManagerTarget, { recursive: true })
-  cpSync(userManagerSource, resolve(userManagerTarget, 'index.html'))
-}
 console.log(`已复制 dist -> ${target}`)

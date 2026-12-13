@@ -58,7 +58,8 @@ AI 运行时（8805 进程内）
 - `src/supervisor/tasks.py`：通用计划任务调度器（启动项/间隔/每日/每周/cron），不依赖系统计划任务。
 - `src/supervisor/ssl_status.py`：证书剩余天数与 `ssl-renew` 任务状态。
 - `src/user_manager.py`：用户管理 API（SuperAdmin）与个人设置 API；`src/webdav/config_validation.py` 负责 WebDAV 配置校验/脱敏。
-- `/userManager/`：新的用户管理页；个人设置在文件管理器“更多 → 个人设置”抽屉。详见 `docs/user-manager.md`。
+- `src/server_settings.py`：服务器设置 API（阿里云 AccessKey、证书/续期状态、DNS 记录、立即检查）。
+- `/files/` → 右上角“更多 → 服务器设置”：仅 SuperAdmin，抽屉内包含用户管理、阿里云与证书；个人设置在“更多 → 个人设置”抽屉。详见 `docs/user-manager.md`。
 - `/list/`、`/file/`、`/albums/`、`/chat/`：统一主应用的四个视图，共享文件浏览器 header；视图切换用 `dragon-view-switch`，不刷新页面。`/chat/#/path` 以当前目录为对话工作目录。详见 `docs/views-and-chat.md`。
 - 8804 不再挂载账户/WebDAV/AI 接口，也不再提供旧启动器聊天 UI；用户与文件管理统一走 8800。
 

@@ -14,7 +14,7 @@
     "chat-smoke": "node scripts/chat-smoke.mjs",
     "chat-origin-smoke": "node scripts/chat-origin-smoke.mjs",
     "supervisor-smoke": "node scripts/supervisor-smoke.mjs",
-    "user-manager-smoke": "node scripts/user-manager-smoke.mjs",
+    "server-settings-smoke": "node scripts/server-settings-smoke.mjs",
     "user-switch-smoke": "node scripts/user-switch-smoke.mjs",
     "site-smoke": "node scripts/site-smoke.mjs",
     "clipboard-smoke": "node scripts/clipboard-smoke.mjs",

@@ -5,7 +5,7 @@
 | 页面 | 地址 | 谁能用 |
 |---|---|---|
 | 个人设置 | `/files/` → 右上角“更多” → 个人设置；网格视图侧栏底部齿轮 | 所有登录用户 |
-| 用户管理 | `/userManager/` | 仅 SuperAdmin |
+| 服务器设置（含用户管理、阿里云/证书） | `/files/` → 右上角“更多” → 服务器设置 | 仅 SuperAdmin |
 
 旧版的 `/SystemManager/`（`UserConfig.js` + `WebdavConfigComponent.js`）仍然保留，但新功能以这两个入口为准。
 
@@ -19,14 +19,14 @@
   - 目录映射和权限由 SuperAdmin 配置
 - **安全**：修改密码（必须输入当前密码）、生成访问令牌（天数可选）
 
-SuperAdmin 还会看到“打开用户管理”按钮。
-
 ## 用户管理（SuperAdmin）
+
+SuperAdmin 在“服务器设置”抽屉左侧选择“用户管理”。桌面端左侧是账号列表，移动端是列表 → 详情两级页面（详情左上角返回）。
 
 - 左侧：全部账号列表（不只 WebDAV 用户）、搜索、新建用户
 - 右侧三个页签：
   - **资料**：昵称、描述、角色（User/Admin/SuperAdmin）、头像
-  - **WebDAV**：主目录、只读、磁盘配额、虚拟目录表格
+  - **WebDAV**：主目录、只读、磁盘配额、虚拟目录（桌面/移动端统一为卡片式编辑器）
     - 虚拟目录：URL 名称、主机路径、只读、下载/上传/删除/分享权限
     - 保存时校验路径、名称、limits、配额；路径不存在会返回提醒但不阻止保存
     - 没有 WebDAV 配置的用户，首次保存会自动创建默认配置
@@ -77,15 +77,14 @@ SuperAdmin 还会看到“打开用户管理”按钮。
 
 ## 构建
 
-`frontend/` 现在有三个入口：
+`frontend/` 现在有两个入口：
 
-- `index.html` → `/files/`
+- `index.html` → `/files/`（服务器设置抽屉也在主应用里）
 - `chat.html` → `/chat/`
-- `userManager.html` → `/userManager/`
 
 ```bash
 cd frontend
 npm run deploy
 ```
 
-`src/WebServer.py` 会把 `src/webapp/userManager/` 挂到 `/userManager`。构建产物 `src/webapp/` 已 gitignored，部署后需要执行一次 `npm run deploy`。
+独立的 `/userManager/` 路由已下线，用户管理作为「服务器设置」抽屉的懒加载面板存在。构建产物 `src/webapp/` 已 gitignored，部署后需要执行一次 `npm run deploy`。

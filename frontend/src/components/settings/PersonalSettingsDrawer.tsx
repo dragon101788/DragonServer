@@ -18,9 +18,9 @@ import {
   Typography,
   Upload,
 } from 'antd'
-import { Globe, KeyRound, Save, Shield, UserCog } from 'lucide-react'
+import { Globe, KeyRound, Save, Shield } from 'lucide-react'
 import { fetchProfile } from '../../api/account'
-import { ensureApiBase, serverOrigin } from '../../api/http'
+import { ensureApiBase } from '../../api/http'
 import { getStoredToken } from '../../api/token'
 import { getQuota } from '../../api/webdav'
 import { useAuthStore } from '../../stores/auth'
@@ -40,12 +40,6 @@ const LIMIT_LABELS: Record<string, string> = {
   upload: '上传',
   delete: '删除',
   shared: '分享',
-}
-
-function roleList(profile: Record<string, unknown> | undefined): string[] {
-  const role = profile?.role
-  if (Array.isArray(role)) return role.map(String)
-  return role ? [String(role)] : []
 }
 
 function avatarUrl(username: string, version = 0): string {
@@ -96,8 +90,6 @@ export default function PersonalSettingsDrawer({
   })
 
   const profile = profileQuery.data
-  const roles = roleList(profile)
-  const isSuperAdmin = roles.includes('SuperAdmin')
   const webdav = webdavQuery.data?.webdav
   const quota = quotaQuery.data
   const percent = quota && quota.total > 0 ? Math.min(100, Math.round((quota.used / quota.total) * 100)) : 0
@@ -202,19 +194,6 @@ export default function PersonalSettingsDrawer({
                     </Space>
                   )}
 
-                  {isSuperAdmin && (
-                    <>
-                      <Divider />
-                      <Button
-                        icon={<UserCog size={15} />}
-                        onClick={() => {
-                          window.location.href = `${serverOrigin()}/userManager/`
-                        }}
-                      >
-                        打开用户管理
-                      </Button>
-                    </>
-                  )}
                 </div>
               ),
             },

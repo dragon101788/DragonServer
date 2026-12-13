@@ -24,7 +24,6 @@ export default defineConfig(({ mode }) => {
         input: {
           files: resolve(process.cwd(), 'index.html'),
           chat: resolve(process.cwd(), 'chat.html'),
-          userManager: resolve(process.cwd(), 'userManager.html'),
         },
         output: {
           manualChunks(id: string) {

@@ -83,6 +83,12 @@ class SupervisorClient:
             params={"lines": int(lines)},
         )
 
+    async def ssl_status(self):
+        return await self._request("GET", "/api/supervisor/ssl/status")
+
+    async def ssl_check(self):
+        return await self._request("POST", "/api/supervisor/ssl/check")
+
     async def action(self, name, action):
         return await self._request(
             "POST",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   App as AntdApp,
@@ -17,17 +17,16 @@ import {
   Space,
   Spin,
   Switch,
-  Table,
   Tabs,
   Tag,
   Typography,
   Upload,
 } from 'antd'
-import type { TableColumnsType } from 'antd'
 import {
+  ArrowLeft,
   Globe,
   KeyRound,
-  LogOut,
+  Plus,
   Save,
   Search,
   Shield,
@@ -38,6 +37,7 @@ import { fetchProfile } from '../api/account'
 import { ensureApiBase } from '../api/http'
 import SiteSettingsPanel from '../components/settings/SiteSettingsPanel'
 import { useAuthStore } from '../stores/auth'
+import { useIsMobile } from '../hooks/useIsMobile'
 import {
   createAdminUser,
   deleteUser,
@@ -53,6 +53,7 @@ import {
   type AdminUserSummary,
   type WebdavConfig,
 } from './api'
+import './userManager.css'
 
 const ROLE_OPTIONS = [
   { value: 'User', label: 'User' },
@@ -77,19 +78,30 @@ function avatarUrl(username: string, version = 0): string {
   return `${ensureApiBase()}/api/get_avatar/${encodeURIComponent(username)}?v=${version}`
 }
 
-export default function UserManagerApp() {
+/**
+ * 用户管理面板：既用于「服务器设置」抽屉，也可以单独嵌入。
+ * 移动端采用列表 → 详情两级导航，桌面端保持左右两栏。
+ */
+export default function UserManagerPanel({
+  active = true,
+  backRef,
+}: {
+  active?: boolean
+  backRef?: MutableRefObject<(() => boolean) | null>
+}) {
   const { message } = AntdApp.useApp()
   const queryClient = useQueryClient()
+  const isMobile = useIsMobile()
   const username = useAuthStore((state) => state.username)
-  const logout = useAuthStore((state) => state.logout)
   const [selected, setSelected] = useState<string | null>(null)
+  const [mobileDetail, setMobileDetail] = useState(false)
   const [search, setSearch] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
 
   const profileQuery = useQuery({
     queryKey: ['profile', username],
     queryFn: () => fetchProfile(username as string),
-    enabled: Boolean(username),
+    enabled: active && Boolean(username),
   })
   const roles = rolesOf(profileQuery.data)
   const isSuperAdmin = roles.includes('SuperAdmin')
@@ -97,10 +109,10 @@ export default function UserManagerApp() {
   const usersQuery = useQuery({
     queryKey: ['adminUsers'],
     queryFn: getAdminUsers,
-    enabled: isSuperAdmin,
+    enabled: active && isSuperAdmin,
   })
 
-  const users = usersQuery.data?.users ?? []
+  const users = useMemo(() => usersQuery.data?.users ?? [], [usersQuery.data])
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
     if (!term) return users
@@ -112,11 +124,57 @@ export default function UserManagerApp() {
   }, [users, search])
 
   useEffect(() => {
-    if (!selected && users.length) setSelected(users[0].username)
-    if (selected && users.length && !users.some((user) => user.username === selected)) {
-      setSelected(users[0].username)
+    if (!users.length) {
+      setSelected(null)
+      setMobileDetail(false)
+      return
     }
-  }, [users, selected])
+    if (selected && !users.some((user) => user.username === selected)) {
+      setSelected(null)
+      setMobileDetail(false)
+      return
+    }
+    // 桌面端默认选中第一个用户；移动端保持列表页，等用户主动点开。
+    if (!isMobile && !selected) setSelected(users[0].username)
+  }, [users, selected, isMobile])
+
+  useEffect(() => {
+    if (!backRef) return
+    backRef.current = () => {
+      if (isMobile && mobileDetail) {
+        setMobileDetail(false)
+        return true
+      }
+      return false
+    }
+    return () => {
+      backRef.current = null
+    }
+  }, [backRef, isMobile, mobileDetail])
+
+  // 移动端详情页按 ESC 时先退回列表，不直接关掉整个服务器设置抽屉。
+  useEffect(() => {
+    if (!isMobile || !mobileDetail) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      // 详情页里的确认框/新建用户弹窗优先处理 ESC。
+      if (document.querySelector('.ant-modal-wrap')) return
+      event.preventDefault()
+      event.stopPropagation()
+      setMobileDetail(false)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [isMobile, mobileDetail])
+
+  const openUser = (name: string) => {
+    setSelected(name)
+    if (isMobile) setMobileDetail(true)
+  }
+
+  const refreshUsers = () => {
+    void queryClient.invalidateQueries({ queryKey: ['adminUsers'] })
+  }
 
   if (profileQuery.isLoading) {
     return (
@@ -129,11 +187,7 @@ export default function UserManagerApp() {
   if (profileQuery.isError || !username) {
     return (
       <div className="um-center">
-        <Result
-          status="error"
-          title="无法读取当前用户资料"
-          extra={<Button onClick={() => (window.location.href = '/files/')}>返回文件管理器</Button>}
-        />
+        <Result status="error" title="无法读取当前用户资料" />
       </div>
     )
   }
@@ -145,151 +199,129 @@ export default function UserManagerApp() {
           status="403"
           title="仅 SuperAdmin 可访问"
           subTitle="用户管理用于配置账号与 WebDAV 目录映射。"
-          extra={
-            <Button type="primary" onClick={() => (window.location.href = '/files/')}>
-              返回文件管理器
-            </Button>
-          }
         />
       </div>
     )
   }
 
-  const refreshUsers = () => {
-    void queryClient.invalidateQueries({ queryKey: ['adminUsers'] })
-  }
+  const sidebar = (
+    <aside className={`um-sidebar${isMobile ? ' um-sidebar-mobile' : ''}`}>
+      <div className="um-sidebar-head">
+        <Button
+          type="primary"
+          block
+          icon={<UserPlus size={16} />}
+          onClick={() => setCreateOpen(true)}
+        >
+          新建用户
+        </Button>
+        <Input
+          allowClear
+          prefix={<Search size={14} />}
+          placeholder="搜索用户名 / 昵称"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </div>
+      <div className="um-user-list">
+        {usersQuery.isLoading ? (
+          <div className="um-center">
+            <Spin />
+          </div>
+        ) : filtered.length === 0 ? (
+          <Empty description="没有匹配的用户" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        ) : (
+          filtered.map((user) => (
+            <button
+              type="button"
+              key={user.username}
+              className={`um-user${selected === user.username ? ' active' : ''}`}
+              onClick={() => openUser(user.username)}
+            >
+              <Avatar
+                size={34}
+                src={avatarUrl(user.username)}
+                style={{ background: 'var(--dragon-primary)', flex: '0 0 auto' }}
+              >
+                {(user.nickname || user.username).slice(0, 1).toUpperCase()}
+              </Avatar>
+              <span className="um-user-main">
+                <span className="um-user-name">{user.nickname || user.username}</span>
+                <span className="um-user-meta">
+                  {user.username}
+                  {user.has_webdav ? ' · WebDAV' : ' · 未配置'}
+                </span>
+              </span>
+              <span className="um-user-roles">
+                {user.role.map((role) => (
+                  <Tag
+                    key={role}
+                    color={role === 'SuperAdmin' ? 'gold' : role === 'Admin' ? 'blue' : 'default'}
+                  >
+                    {role}
+                  </Tag>
+                ))}
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+      <div className="um-sidebar-foot">
+        <Button
+          type="text"
+          size="small"
+          icon={<Shield size={14} />}
+          onClick={(event) => {
+            event.stopPropagation()
+            refreshUsers()
+          }}
+        >
+          刷新列表
+        </Button>
+      </div>
+    </aside>
+  )
+
+  const detail = selected ? (
+    <UserDetail
+      key={selected}
+      username={selected}
+      currentUser={username}
+      isMobile={isMobile}
+      onBack={() => setMobileDetail(false)}
+      onDeleted={() => {
+        setSelected(null)
+        setMobileDetail(false)
+        refreshUsers()
+      }}
+    />
+  ) : (
+    <Empty description="左侧选择用户，或新建一个账号" />
+  )
 
   return (
-    <div className="um-root">
-      <header className="um-header">
-        <div className="um-brand">
-          <span className="dragon-brand-mark">D</span>
-          <div>
-            <Typography.Title level={4} style={{ margin: 0 }}>
-              用户管理
-            </Typography.Title>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              DragonServer · 账号与 WebDAV 目录
-            </Typography.Text>
-          </div>
+    <div className="um-panel-root">
+      {isMobile ? (
+        mobileDetail && selected ? (
+          <div className="um-mobile-detail">{detail}</div>
+        ) : (
+          <div className="um-mobile-list">{sidebar}</div>
+        )
+      ) : (
+        <div className="um-body">
+          {sidebar}
+          <main className="um-main">{detail}</main>
         </div>
-        <div className="um-header-right">
-          <Button type="link" onClick={() => (window.location.href = '/files/')}>
-            返回文件管理器
-          </Button>
-          <Tag color="gold">SuperAdmin</Tag>
-          <span className="um-current">{username}</span>
-          <Button
-            type="text"
-            icon={<LogOut size={16} />}
-            onClick={() => {
-              queryClient.clear()
-              logout()
-            }}
-          >
-            退出
-          </Button>
-        </div>
-      </header>
-
-      <div className="um-body">
-        <aside className="um-sidebar">
-          <div className="um-sidebar-head">
-            <Button
-              type="primary"
-              block
-              icon={<UserPlus size={16} />}
-              onClick={() => setCreateOpen(true)}
-            >
-              新建用户
-            </Button>
-            <Input
-              allowClear
-              prefix={<Search size={14} />}
-              placeholder="搜索用户名 / 昵称"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
-          <div className="um-user-list">
-            {usersQuery.isLoading ? (
-              <div className="um-center">
-                <Spin />
-              </div>
-            ) : filtered.length === 0 ? (
-              <Empty description="没有匹配的用户" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-            ) : (
-              filtered.map((user) => (
-                <button
-                  type="button"
-                  key={user.username}
-                  className={`um-user${selected === user.username ? ' active' : ''}`}
-                  onClick={() => setSelected(user.username)}
-                >
-                  <Avatar
-                    size={34}
-                    src={avatarUrl(user.username)}
-                    style={{ background: 'var(--dragon-primary)', flex: '0 0 auto' }}
-                  >
-                    {(user.nickname || user.username).slice(0, 1).toUpperCase()}
-                  </Avatar>
-                  <span className="um-user-main">
-                    <span className="um-user-name">{user.nickname || user.username}</span>
-                    <span className="um-user-meta">
-                      {user.username}
-                      {user.has_webdav ? ' · WebDAV' : ' · 未配置'}
-                    </span>
-                  </span>
-                  <span className="um-user-roles">
-                    {user.role.map((role) => (
-                      <Tag key={role} color={role === 'SuperAdmin' ? 'gold' : role === 'Admin' ? 'blue' : 'default'}>
-                        {role}
-                      </Tag>
-                    ))}
-                  </span>
-                </button>
-              ))
-            )}
-          </div>
-          <div className="um-sidebar-foot">
-            <Button
-              type="text"
-              size="small"
-              icon={<Shield size={14} />}
-              onClick={(event) => {
-                event.stopPropagation()
-                refreshUsers()
-              }}
-            >
-              刷新列表
-            </Button>
-          </div>
-        </aside>
-
-        <main className="um-main">
-          {selected ? (
-            <UserDetail
-              key={selected}
-              username={selected}
-              currentUser={username}
-              onDeleted={() => {
-                setSelected(null)
-                refreshUsers()
-              }}
-            />
-          ) : (
-            <Empty description="左侧选择用户，或新建一个账号" />
-          )}
-        </main>
-      </div>
+      )}
 
       <CreateUserModal
         open={createOpen}
+        isMobile={isMobile}
         onClose={() => setCreateOpen(false)}
         onCreated={(user) => {
           setCreateOpen(false)
           refreshUsers()
-          setSelected(user.username)
+          openUser(user.username)
           message.success(`已创建用户 ${user.username}`)
         }}
       />
@@ -299,10 +331,12 @@ export default function UserManagerApp() {
 
 function CreateUserModal({
   open,
+  isMobile,
   onClose,
   onCreated,
 }: {
   open: boolean
+  isMobile: boolean
   onClose: () => void
   onCreated: (user: AdminUserSummary) => void
 }) {
@@ -339,6 +373,7 @@ function CreateUserModal({
       okText="创建"
       confirmLoading={loading}
       destroyOnHidden
+      width={isMobile ? '92vw' : 520}
     >
       <Form
         form={form}
@@ -377,10 +412,14 @@ function CreateUserModal({
 function UserDetail({
   username,
   currentUser,
+  isMobile,
+  onBack,
   onDeleted,
 }: {
   username: string
   currentUser: string
+  isMobile: boolean
+  onBack: () => void
   onDeleted: () => void
 }) {
   const queryClient = useQueryClient()
@@ -412,6 +451,14 @@ function UserDetail({
   return (
     <div className="um-detail">
       <div className="um-detail-head">
+        {isMobile && (
+          <Button
+            type="text"
+            icon={<ArrowLeft size={18} />}
+            aria-label="返回用户列表"
+            onClick={onBack}
+          />
+        )}
         <Avatar size={56} src={avatarUrl(username)} style={{ background: 'var(--dragon-primary)' }}>
           {nickname.slice(0, 1).toUpperCase()}
         </Avatar>
@@ -422,7 +469,10 @@ function UserDetail({
           <Space size={6} wrap>
             <Typography.Text type="secondary">{username}</Typography.Text>
             {roles.map((role) => (
-              <Tag key={role} color={role === 'SuperAdmin' ? 'gold' : role === 'Admin' ? 'blue' : 'default'}>
+              <Tag
+                key={role}
+                color={role === 'SuperAdmin' ? 'gold' : role === 'Admin' ? 'blue' : 'default'}
+              >
                 {role}
               </Tag>
             ))}
@@ -450,7 +500,9 @@ function UserDetail({
           {
             key: 'webdav',
             label: 'WebDAV',
-            children: <WebdavPanel username={username} webdav={webdav} onSaved={refresh} />,
+            children: (
+              <WebdavPanel username={username} webdav={webdav} onSaved={refresh} />
+            ),
           },
           {
             key: 'site',
@@ -535,8 +587,12 @@ function ProfilePanel({
   return (
     <div className="um-panel">
       <div className="um-avatar-row">
-        <Avatar size={72} src={avatarUrl(username, avatarVersion)} style={{ background: 'var(--dragon-primary)' }}>
-          {(String(profile.nickname || username)).slice(0, 1).toUpperCase()}
+        <Avatar
+          size={72}
+          src={avatarUrl(username, avatarVersion)}
+          style={{ background: 'var(--dragon-primary)' }}
+        >
+          {String(profile.nickname || username).slice(0, 1).toUpperCase()}
         </Avatar>
         <Upload
           accept="image/*"
@@ -580,6 +636,11 @@ interface VirtualRow {
   limits: string[]
 }
 
+interface VirtualError {
+  name?: string
+  path?: string
+}
+
 function WebdavPanel({
   username,
   webdav,
@@ -596,7 +657,9 @@ function WebdavPanel({
   const [quotaUnit, setQuotaUnit] = useState('GB')
   const [rows, setRows] = useState<VirtualRow[]>([])
   const [warnings, setWarnings] = useState<string[]>([])
+  const [errors, setErrors] = useState<Record<string, VirtualError>>({})
   const [saving, setSaving] = useState(false)
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   useEffect(() => {
     const quota = parseQuota(webdav?.disk_quota)
@@ -614,10 +677,17 @@ function WebdavPanel({
       })),
     )
     setWarnings([])
+    setErrors({})
   }, [webdav, username])
 
   const updateRow = (key: string, patch: Partial<VirtualRow>) => {
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+    setErrors((current) => {
+      if (!current[key]) return current
+      const next = { ...current }
+      delete next[key]
+      return next
+    })
   }
 
   const addRow = () => {
@@ -635,21 +705,32 @@ function WebdavPanel({
 
   const save = async () => {
     const virtual_paths: WebdavConfig['virtual_paths'] = {}
+    const nextErrors: Record<string, VirtualError> = {}
     for (const row of rows) {
       const name = row.name.trim().replace(/^\/+|\/+$/g, '')
-      if (!name) {
-        message.error('虚拟目录名称不能为空')
-        return
-      }
-      if (!row.path.trim()) {
-        message.error(`虚拟目录 ${name} 的路径不能为空`)
-        return
+      const rowError: VirtualError = {}
+      if (!name) rowError.name = 'URL 名称不能为空'
+      if (!row.path.trim()) rowError.path = '主机路径不能为空'
+      if (rowError.name || rowError.path) {
+        nextErrors[row.key] = rowError
+        continue
       }
       virtual_paths[`${name}/`] = {
         path: row.path.trim(),
         readonly: row.readonly,
         limits: row.limits,
       }
+    }
+    if (Object.keys(nextErrors).length) {
+      setErrors(nextErrors)
+      message.error('请先修正标红的虚拟目录')
+      const first = rows.find((row) => nextErrors[row.key])
+      if (first) {
+        requestAnimationFrame(() => {
+          cardRefs.current[first.key]?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        })
+      }
+      return
     }
     try {
       setSaving(true)
@@ -659,6 +740,7 @@ function WebdavPanel({
         disk_quota: quotaString(Number(quotaAmount) || 1, quotaUnit),
         virtual_paths,
       })
+      setErrors({})
       setWarnings(result.warnings || [])
       message.success('WebDAV 配置已保存')
       onSaved()
@@ -668,60 +750,6 @@ function WebdavPanel({
       setSaving(false)
     }
   }
-
-  const columns: TableColumnsType<VirtualRow> = [
-    {
-      title: 'URL 名称',
-      dataIndex: 'name',
-      width: 170,
-      render: (_, row) => (
-        <Input value={row.name} onChange={(event) => updateRow(row.key, { name: event.target.value })} />
-      ),
-    },
-    {
-      title: '主机路径',
-      dataIndex: 'path',
-      render: (_, row) => (
-        <Input
-          value={row.path}
-          placeholder="D:\\data\\docs 或 account/user/docs"
-          onChange={(event) => updateRow(row.key, { path: event.target.value })}
-        />
-      ),
-    },
-    {
-      title: '只读',
-      dataIndex: 'readonly',
-      width: 70,
-      render: (_, row) => (
-        <Switch checked={row.readonly} onChange={(checked) => updateRow(row.key, { readonly: checked })} />
-      ),
-    },
-    {
-      title: '权限',
-      dataIndex: 'limits',
-      width: 300,
-      render: (_, row) => (
-        <Checkbox.Group
-          options={LIMIT_OPTIONS}
-          value={row.limits}
-          onChange={(values) => updateRow(row.key, { limits: values as string[] })}
-        />
-      ),
-    },
-    {
-      title: '',
-      width: 48,
-      render: (_, row) => (
-        <Button
-          danger
-          type="text"
-          icon={<Trash2 size={15} />}
-          onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}
-        />
-      ),
-    },
-  ]
 
   return (
     <div className="um-panel">
@@ -780,21 +808,84 @@ function WebdavPanel({
       <Divider titlePlacement="start" plain>
         虚拟目录
       </Divider>
-      <Table<VirtualRow>
-        rowKey="key"
-        size="small"
-        pagination={false}
-        columns={columns}
-        dataSource={rows}
-        scroll={{ x: 900 }}
-        locale={{ emptyText: '暂无虚拟目录' }}
-      />
-      <Space style={{ marginTop: 12 }}>
-        <Button onClick={addRow}>添加虚拟目录</Button>
-        <Button type="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>
-          保存 WebDAV 配置
-        </Button>
-      </Space>
+
+      <div className="um-vp-cards">
+        {rows.length === 0 && (
+          <Empty description="暂无虚拟目录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        )}
+        {rows.map((row, index) => {
+          const rowError = errors[row.key]
+          return (
+            <div
+              className={`um-vp-card${rowError ? ' um-vp-card-error' : ''}`}
+              key={row.key}
+              ref={(element) => {
+                cardRefs.current[row.key] = element
+              }}
+            >
+              <div className="um-vp-card-head">
+                <span className="um-vp-index">{index + 1}</span>
+                <div className="um-vp-fields">
+                  <label className="um-field um-vp-name">
+                    <span>URL 名称</span>
+                    <Input
+                      status={rowError?.name ? 'error' : undefined}
+                      value={row.name}
+                      placeholder="例如 docs/"
+                      onChange={(event) => updateRow(row.key, { name: event.target.value })}
+                    />
+                    {rowError?.name && <span className="um-vp-error">{rowError.name}</span>}
+                  </label>
+                  <label className="um-field um-vp-path">
+                    <span>主机路径</span>
+                    <Input
+                      status={rowError?.path ? 'error' : undefined}
+                      value={row.path}
+                      placeholder="D:\\data\\docs 或 account/user/docs"
+                      onChange={(event) => updateRow(row.key, { path: event.target.value })}
+                    />
+                    {rowError?.path && <span className="um-vp-error">{rowError.path}</span>}
+                  </label>
+                </div>
+                <Button
+                  danger
+                  type="text"
+                  aria-label="删除虚拟目录"
+                  icon={<Trash2 size={16} />}
+                  onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}
+                />
+              </div>
+              <div className="um-vp-meta">
+                <span className="um-vp-meta-label">只读</span>
+                <Switch
+                  checked={row.readonly}
+                  onChange={(checked) => updateRow(row.key, { readonly: checked })}
+                />
+                <span className="um-vp-meta-label">权限</span>
+                <Checkbox.Group
+                  options={LIMIT_OPTIONS}
+                  value={row.limits}
+                  onChange={(values) => updateRow(row.key, { limits: values as string[] })}
+                />
+              </div>
+            </div>
+          )
+        })}
+        <div className="um-vp-actions">
+          <Button block type="dashed" icon={<Plus size={16} />} onClick={addRow}>
+            添加虚拟目录
+          </Button>
+          <Button
+            block
+            type="primary"
+            icon={<Save size={15} />}
+            loading={saving}
+            onClick={() => void save()}
+          >
+            保存 WebDAV 配置
+          </Button>
+        </div>
+      </div>
     </div>
   )
 }

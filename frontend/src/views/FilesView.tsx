@@ -45,6 +45,7 @@ import {
   Smartphone,
   RefreshCw,
   Scissors,
+  ServerCog,
   Settings,
   Sun,
   Trash2,
@@ -85,6 +86,7 @@ import {
   requestStorageAccess,
 } from '../api/device'
 import { transferEntry } from '../api/transfer'
+import { fetchProfile } from '../api/account'
 import { useAuthStore } from '../stores/auth'
 import { useClipboardStore, type ClipboardMode } from '../stores/clipboard'
 import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
@@ -111,7 +113,10 @@ import { MobileMoreSheet } from '../components/layout/MobileMoreSheet'
 import { MobileViewNav } from '../components/layout/MobileViewNav'
 import ChatApp from '../chat/ChatApp'
 import PersonalSettingsDrawer from '../components/settings/PersonalSettingsDrawer'
+import type { ServerSettingsSection } from '../components/server/ServerSettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
+
+const ServerSettingsDrawer = lazy(() => import('../components/server/ServerSettingsDrawer'))
 
 const MediaLightbox = lazy(() =>
   import('../components/preview/MediaLightbox').then((module) => ({
@@ -206,6 +211,18 @@ export default function FilesView() {
   const logout = useAuthStore((state) => state.logout)
   const token = useAuthStore((state) => state.token)
   const loggedIn = Boolean(token)
+  const profileQuery = useQuery({
+    queryKey: ['profile', username],
+    queryFn: () => fetchProfile(username as string),
+    enabled: loggedIn && Boolean(username),
+    staleTime: 60_000,
+  })
+  const profileRoles = Array.isArray(profileQuery.data?.role)
+    ? profileQuery.data.role.map(String)
+    : profileQuery.data?.role
+      ? [String(profileQuery.data.role)]
+      : []
+  const isSuperAdmin = profileRoles.includes('SuperAdmin')
   const theme = useUiStore((state) => state.theme)
   const toggleTheme = useUiStore((state) => state.toggleTheme)
 
@@ -288,6 +305,10 @@ export default function FilesView() {
   const [embedBarVisible, setEmbedBarVisible] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState('profile')
+  const [serverSettingsOpen, setServerSettingsOpen] = useState(false)
+  const [serverSettingsSection, setServerSettingsSection] =
+    useState<ServerSettingsSection>('users')
+  const serverSettingsBackRef = useRef<(() => boolean) | null>(null)
   const [sitePrefill, setSitePrefill] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
@@ -1368,6 +1389,11 @@ export default function FilesView() {
         setFolderOpen(false)
         return 'handled'
       }
+      if (serverSettingsOpen) {
+        const handled = serverSettingsBackRef.current?.()
+        if (!handled) setServerSettingsOpen(false)
+        return 'handled'
+      }
       if (settingsOpen) {
         setSettingsOpen(false)
         return 'handled'
@@ -1416,6 +1442,7 @@ export default function FilesView() {
     extractEntry,
     compressTargets,
     folderOpen,
+    serverSettingsOpen,
     settingsOpen,
     treeOverlayOpen,
     searchOpen,
@@ -1701,6 +1728,10 @@ export default function FilesView() {
       case 'settings':
         openSettings()
         break
+      case 'server-settings':
+        setServerSettingsSection('users')
+        setServerSettingsOpen(true)
+        break
       case 'logout':
         useMusicStore.getState().stop()
         if (isAndroidDevice()) {
@@ -1852,6 +1883,15 @@ export default function FilesView() {
               icon: <Settings size={14} />,
               label: '个人设置',
             },
+            ...(isSuperAdmin
+              ? [
+                  {
+                    key: 'server-settings',
+                    icon: <ServerCog size={14} />,
+                    label: '服务器设置',
+                  },
+                ]
+              : []),
             {
               key: 'logout',
               icon: <LogOut size={14} />,
@@ -2567,6 +2607,16 @@ export default function FilesView() {
         currentPath={currentPath}
         sitePrefill={sitePrefill}
       />
+      {serverSettingsOpen && (
+        <Suspense fallback={null}>
+          <ServerSettingsDrawer
+            open={serverSettingsOpen}
+            onClose={() => setServerSettingsOpen(false)}
+            initialSection={serverSettingsSection}
+            backRef={serverSettingsBackRef}
+          />
+        </Suspense>
+      )}
       <UploadPanel />
     </div>
   )

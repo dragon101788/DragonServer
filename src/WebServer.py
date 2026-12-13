@@ -24,6 +24,7 @@ from src.account import account_router
 import src.webdav.WebdavService as WebdavService
 from src.webdav.archive_api import router as archive_router
 from src.user_manager import router as user_manager_router
+from src.server_settings import router as server_settings_router
 from src.site_api import router as site_router
 from src.site_hosting import SiteHostMiddleware
 import src.ffmpeg.Server as FFMPEGServer
@@ -97,6 +98,7 @@ templates = Jinja2Templates(Resource.path.templates)
 
 app.include_router(account_router)
 app.include_router(user_manager_router)
+app.include_router(server_settings_router)
 app.include_router(site_router)
 # 压缩/解压接口要在下面的 catch-all GET 和 WebDAV 路由之前注册。
 app.include_router(archive_router)
@@ -153,15 +155,6 @@ app.mount(
     StaticFiles(directory=_webapp_dir, html=True, check_dir=False),
     name="chat",
 )
-
-_user_manager_dir = os.path.join(_webapp_dir, "userManager")
-os.makedirs(_user_manager_dir, exist_ok=True)
-app.mount(
-    "/userManager",
-    StaticFiles(directory=_user_manager_dir, html=True, check_dir=False),
-    name="userManager",
-)
-
 
 @app.get("/api/version")
 async def get_version():

@@ -6,6 +6,143 @@
   color: var(--dragon-text);
 }
 
+/* 嵌入「服务器设置」抽屉时的容器：由抽屉内容区给出高度。 */
+.um-panel-root {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.um-panel-root .um-body {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.um-mobile-list,
+.um-mobile-detail {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.um-mobile-detail {
+  overflow-y: auto;
+  padding: 0 16px 24px;
+  background: var(--dragon-bg);
+}
+
+.um-mobile-list .um-sidebar {
+  height: 100%;
+  max-height: none;
+  border-right: 0;
+  border-bottom: 0;
+}
+
+.um-mobile-list .um-user-list {
+  flex: 1;
+}
+
+.um-mobile-list .um-user {
+  padding: 12px 10px;
+}
+
+.um-mobile-detail .um-detail {
+  padding-top: 8px;
+}
+
+.um-mobile-detail .um-detail-head {
+  align-items: flex-start;
+}
+
+.um-vp-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.um-vp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 12px;
+  background: var(--dragon-surface);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.um-vp-card-error {
+  border-color: #ff4d4f;
+  box-shadow: 0 0 0 1px rgba(255, 77, 79, 0.12);
+}
+
+.um-vp-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.um-vp-index {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-top: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--dragon-hover);
+  color: var(--dragon-muted);
+  font-size: 11px;
+}
+
+.um-vp-fields {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) minmax(0, 1fr);
+  gap: 10px 12px;
+}
+
+.um-vp-fields .um-field {
+  min-width: 0;
+}
+
+.um-vp-error {
+  font-size: 11px;
+  color: #ff4d4f;
+}
+
+.um-vp-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-left: 32px;
+  font-size: 12px;
+  color: var(--dragon-muted);
+}
+
+.um-vp-meta-label {
+  margin-left: 4px;
+}
+
+.um-vp-meta .ant-checkbox-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.um-vp-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .um-center {
   min-height: 40vh;
   display: flex;
@@ -182,9 +319,14 @@
 
 .um-webdav-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 110px 220px;
+  grid-template-columns: minmax(0, 1fr) 200px;
   gap: 14px;
   align-items: end;
+}
+
+/* 抽屉内容区不宽：主目录路径独占一行，只读与配额并排放在下一行。 */
+.um-webdav-grid > .um-field:first-child {
+  grid-column: 1 / -1;
 }
 
 .um-field {
@@ -197,6 +339,16 @@
 
 .um-field-small {
   align-items: flex-start;
+}
+
+@media (max-width: 991px) {
+  .um-vp-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .um-vp-meta {
+    padding-left: 0;
+  }
 }
 
 @media (max-width: 900px) {
