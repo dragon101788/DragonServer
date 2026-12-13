@@ -11,6 +11,7 @@
 
 import argparse
 import ctypes
+import json
 import os
 import socket
 import sys
@@ -54,6 +55,26 @@ def is_port_in_use(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
+def resolve_listen_host() -> str:
+    """监听地址：config/ui_settings.json 优先，其次环境变量，默认仅本机。
+
+    对外访问时可在 ui_settings.json 里配置 "launcher_host": "0.0.0.0"；
+    默认值保持不变，避免无意中把监管服务暴露出去。
+    """
+    try:
+        settings_path = os.path.join(
+            Resource.get_executable_path(), "config", "ui_settings.json"
+        )
+        with open(settings_path, "r", encoding="utf-8") as handle:
+            settings = json.load(handle)
+        host = str(settings.get("launcher_host") or "").strip()
+        if host:
+            return host
+    except (OSError, ValueError):
+        pass
+    return os.environ.get("LAUNCHER_HOST", "127.0.0.1")
+
+
 class LauncherService:
     """启动器后台服务：进程管理 + HTTP API，可选系统托盘。"""
 
@@ -74,7 +95,7 @@ class LauncherService:
             None,
             self.process_manager,
             port=self.port,
-            host=os.environ.get("LAUNCHER_HOST", "127.0.0.1"),
+            host=resolve_listen_host(),
             shutdown_callback=self.shutdown,
             agent_service=self.agent_service,
             task_scheduler=self.task_scheduler,
@@ -84,7 +105,10 @@ class LauncherService:
         self.server.start()
         self.supervisor_monitor.start()
         self.task_scheduler.start()
-        print(f"启动器服务已启动: http://127.0.0.1:{self.port}/（监听 {self.server.host}）")
+        print(
+            f"启动器服务已启动: http://127.0.0.1:{self.port}/"
+            f"（监听 {self.server.host}:{self.port}）"
+        )
         print(f"API 文档: http://127.0.0.1:{self.port}/docs")
 
         # 启动设置为开机自启的受管程序

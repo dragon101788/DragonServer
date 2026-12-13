@@ -293,10 +293,12 @@
       <span class="logo">D</span>
       <div>
         <h1>DragonServer 监管</h1>
-        <p>127.0.0.1:8804</p>
+        <p id="page-host">127.0.0.1:8804</p>
       </div>
     </div>
     <div class="header-actions">
+      <span id="session-user" class="chip hidden"><span class="dot"></span><span id="session-name"></span></span>
+      <button id="logout" class="btn small hidden" type="button">退出登录</button>
       <span id="email-chip" class="chip"><span class="dot"></span>邮件检查中…</span>
       <span id="cert-chip" class="chip"><span class="dot"></span>证书检查中…</span>
       <button id="test-email" class="btn small" type="button">测试邮件</button>
@@ -555,6 +557,46 @@ const live = { paused: false, source: null, loadTimer: null };
 
 const $ = (id) => document.getElementById(id);
 
+// 页面顶部的地址跟随实际访问地址，局域网访问时不再固定显示 127.0.0.1。
+const pageHost = $('page-host');
+if (pageHost) pageHost.textContent = location.host;
+
+// 从别的设备访问时，把服务的本机回环地址换成当前访问的主机名，方便直接打开。
+function localizeUrl(url) {
+  if (!url) return '';
+  try {
+    const parsed = new URL(url);
+    const loopback = ['127.0.0.1', 'localhost', '0.0.0.0', '::1'];
+    const pageHostName = location.hostname.replace(/^\[|\]$/g, '');
+    if (loopback.includes(parsed.hostname)
+        && !['127.0.0.1', 'localhost', '::1'].includes(pageHostName)) {
+      parsed.hostname = pageHostName;
+      return parsed.href;
+    }
+  } catch (_) { /* 非法 URL 原样展示 */ }
+  return url;
+}
+
+// 从局域网登录访问时展示当前账号，并提供退出登录；本机直连没有会话，不显示。
+void (async () => {
+  try {
+    const response = await fetch('/api/session', { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (!data || !data.username) return;
+    $('session-name').textContent = data.username;
+    $('session-user').classList.remove('hidden');
+    const logout = $('logout');
+    logout.classList.remove('hidden');
+    logout.addEventListener('click', async () => {
+      try {
+        await fetch('/api/logout', { method: 'POST' });
+      } catch (_) { /* ignore */ }
+      location.reload();
+    });
+  } catch (_) { /* 未登录或接口不可用 */ }
+})();
+
 function toast(text, error = false) {
   const node = $('toast');
   node.textContent = text;
@@ -791,7 +833,7 @@ function updateLogHeader() {
     service.name,
     service.kind,
     service.port ? '端口 ' + service.port : '',
-    service.url || '',
+    localizeUrl(service.url),
   ].filter(Boolean).join(' · ');
   dot.className = `status-dot ${statusClass(service)}`;
   const [text, tone] = statusText(service);
@@ -1196,7 +1238,8 @@ async function saveEdit() {
     env,
     startup_with_windows: $('f-startup').checked,
     health: { type, timeout: 30, ...(type === 'http' ? { path: $('f-health-path').value.trim() || '/' } : {}) },
-    url: $('f-url').value.trim() || (port ? `http://127.0.0.1:${port}` : ''),
+    url: $('f-url').value.trim()
+      || (port ? `http://${location.hostname || '127.0.0.1'}:${port}` : ''),
   };
   if (port) body.port = port;
   if (mode === 'command') {

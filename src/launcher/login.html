@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>登录 · DragonServer 监管</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4f6f9;
+    --surface: #ffffff;
+    --border: #e3e8ef;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --primary: #165dff;
+    --red: #dc2626;
+    --shadow: 0 18px 50px rgba(15, 23, 42, 0.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #0f1419;
+      --surface: #1a2027;
+      --border: #2a323d;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --primary: #4c8dff;
+      --red: #f87171;
+      --shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background:
+      radial-gradient(circle at 20% 10%, rgba(22, 93, 255, 0.12), transparent 42%),
+      radial-gradient(circle at 85% 85%, rgba(124, 58, 237, 0.12), transparent 46%),
+      var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+  }
+  .card {
+    width: 100%;
+    max-width: 360px;
+    padding: 26px 24px 20px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .logo {
+    width: 38px; height: 38px; border-radius: 11px; color: #fff;
+    background: linear-gradient(135deg, #165dff, #7c3aed);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 16px;
+    box-shadow: 0 6px 16px rgba(22, 93, 255, 0.28);
+  }
+  .brand h1 { margin: 0; font-size: 16px; }
+  .brand p { margin: 2px 0 0; color: var(--muted); font-size: 11.5px; }
+  label { display: block; margin-bottom: 12px; }
+  label span { display: block; margin-bottom: 6px; color: var(--muted); font-size: 12px; }
+  input {
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg);
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(22, 93, 255, 0.16); }
+  button {
+    width: 100%;
+    height: 42px;
+    margin-top: 4px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+  }
+  button:disabled { opacity: 0.6; cursor: default; }
+  .error {
+    min-height: 18px;
+    margin: 10px 0 0;
+    color: var(--red);
+    font-size: 12px;
+  }
+  .foot {
+    margin: 16px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+    text-align: center;
+    word-break: break-all;
+  }
+</style>
+</head>
+<body>
+<form class="card" id="login-form">
+  <div class="brand">
+    <span class="logo">D</span>
+    <div>
+      <h1>DragonServer 监管</h1>
+      <p>请使用 SuperAdmin 账号登录</p>
+    </div>
+  </div>
+  <label>
+    <span>用户名</span>
+    <input id="username" name="username" autocomplete="username" autofocus required />
+  </label>
+  <label>
+    <span>密码</span>
+    <input id="password" name="password" type="password" autocomplete="current-password" required />
+  </label>
+  <button id="submit" type="submit">登录</button>
+  <p class="error" id="error"></p>
+  <p class="foot" id="foot"></p>
+</form>
+<script>
+  const form = document.getElementById('login-form');
+  const errorNode = document.getElementById('error');
+  const submit = document.getElementById('submit');
+  document.getElementById('foot').textContent = location.host;
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    errorNode.textContent = '';
+    submit.disabled = true;
+    try {
+      const response = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('username').value.trim(),
+          password: document.getElementById('password').value,
+        }),
+      });
+      if (response.ok) {
+        location.replace('/');
+        return;
+      }
+      let detail = '登录失败';
+      try {
+        const data = await response.json();
+        if (data && data.detail) detail = data.detail;
+      } catch (_) { /* ignore */ }
+      errorNode.textContent = detail;
+    } catch (_) {
+      errorNode.textContent = '无法连接监管服务';
+    } finally {
+      submit.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
