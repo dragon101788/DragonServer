@@ -34,7 +34,7 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
-SCHEDULE_TYPES = ("manual", "startup", "interval", "daily", "weekly", "cron")
+SCHEDULE_TYPES = ("manual", "startup", "interval", "daily", "weekly", "cron", "once")
 KINDS = ("python", "command")
 MAX_CONCURRENT = 5
 
@@ -58,6 +58,7 @@ DEFAULT_TASK = {
         "weekday": 0,
         "interval_sec": 3600,
         "cron": "",
+        "at": "",
         "run_on_start": True,
         "startup_delay_sec": 120,
     },
@@ -121,6 +122,32 @@ def _as_bool(value, default=False) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in ("1", "true", "yes", "on")
     return bool(value)
+
+
+def _parse_datetime(value) -> tuple[dt.datetime, str]:
+    """解析本地执行时间，返回 (本地 naive datetime, 标准化 ISO 字符串)。"""
+    if isinstance(value, (int, float)):
+        moment = dt.datetime.fromtimestamp(float(value))
+        return moment, moment.isoformat(timespec="seconds")
+    text = str(value or "").strip()
+    if not text:
+        raise ValueError("一次性任务需要执行时间 schedule.at")
+    if re.fullmatch(r"\d+(\.\d+)?", text):
+        moment = dt.datetime.fromtimestamp(float(text))
+        return moment, moment.isoformat(timespec="seconds")
+    candidate = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+    parsed = None
+    for attempt in (candidate, candidate.replace(" ", "T", 1)):
+        try:
+            parsed = dt.datetime.fromisoformat(attempt)
+            break
+        except ValueError:
+            continue
+    if parsed is None:
+        raise ValueError(f"无法解析执行时间: {value}（示例 2026-12-15T08:00:00）")
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone().replace(tzinfo=None)
+    return parsed, parsed.isoformat(timespec="seconds")
 
 
 # ---------------------------------------------------------------- cron
@@ -227,6 +254,13 @@ def normalize_task(raw: dict, existing: Optional[dict] = None) -> dict:
     schedule["cron"] = str(schedule.get("cron") or "").strip()
     if schedule["type"] == "cron":
         parse_cron(schedule["cron"])  # 校验
+    if schedule["type"] == "once":
+        raw_at = schedule.get("at") or schedule.get("run_at") or schedule.get("datetime")
+        if not raw_at:
+            raise ValueError("一次性任务需要执行时间 schedule.at（例如 2026-12-15T08:00:00）")
+        _, schedule["at"] = _parse_datetime(raw_at)
+    else:
+        schedule["at"] = str(schedule.get("at") or "").strip()
 
     task["kind"] = str(task.get("kind") or "command").lower()
     if task["kind"] not in KINDS:
@@ -800,6 +834,16 @@ class TaskScheduler:
             if task_id in self._startup_ran:
                 return None
             return self._started_ts + int(sched["startup_delay_sec"])
+        if kind == "once":
+            state = self._state.get(task_id) or {}
+            if state.get("last_run_ts") or state.get("last_result"):
+                return None
+            try:
+                moment, _ = _parse_datetime(sched.get("at"))
+            except ValueError:
+                return None
+            # 到期后即触发；若 8804 当时未运行，重启后立即补跑一次。
+            return moment.timestamp()
 
         state = self._state.get(task_id) or {}
         last = state.get("last_run_ts")
@@ -866,11 +910,21 @@ class TaskScheduler:
             current = self._tasks.get(task_id)
             if result == "ok":
                 state["last_success"] = state["last_run"]
-            if current is not None:
-                self._next_runs[task_id] = self._compute_next_ts(current)
-            else:
+            once = current is not None and (current.get("schedule") or {}).get("type") == "once"
+            if once:
+                # 一次性任务执行完即删除配置（日志与历史保留）。
+                self._tasks.pop(task_id, None)
                 self._next_runs.pop(task_id, None)
-            self._save_state()
+                self._state.pop(task_id, None)
+                self._persist_tasks()
+                self._save_state()
+                _log(f"一次性任务已执行并自动删除: {task_id}")
+            else:
+                if current is not None:
+                    self._next_runs[task_id] = self._compute_next_ts(current)
+                else:
+                    self._next_runs.pop(task_id, None)
+                self._save_state()
         record = {
             "task": task_id,
             "started_at": int(runner.started_at),
@@ -914,6 +968,9 @@ class TaskScheduler:
             return f"每周{names[int(sched['weekday'])]} {int(sched['hour']):02d}:{int(sched['minute']):02d}"
         if kind == "cron":
             return f"cron: {sched['cron']}"
+        if kind == "once":
+            text = str(sched.get("at") or "")
+            return f"一次性 {text[:16].replace('T', ' ')}" if text else "一次性"
         return kind
 
 

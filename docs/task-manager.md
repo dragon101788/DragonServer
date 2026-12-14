@@ -68,6 +68,7 @@
 | `daily` | 每天固定时间 | `hour` / `minute` |
 | `weekly` | 每周固定时间 | `weekday`（0=周一）/ `hour` / `minute` |
 | `cron` | 5 段 cron：分 时 日 月 周 | `cron` |
+| `once` | 一次性任务：到指定时间执行一次，完成后自动删除配置 | `at`（本地时间 ISO，如 `2026-12-15T08:00:00`） |
 
 通用字段：
 
@@ -89,6 +90,7 @@
   - **禁用/启用**
   - **编辑** / **删除**
 - “添加”打开任务表单，支持 Python / 命令行，调度方式按类型显示对应字段。
+- 表单里的“一次性任务”复选框对应 `schedule.type=once`，选择一次性执行时间即可；到点执行一次后任务自动从列表删除（日志与历史保留）。若到点时 8804 未运行，重启后会立即补跑一次。
 - 任务日志实时推送（SSE），也可以从 `log/tasks/<id>.log` 查看历史。
 
 ## API
@@ -119,6 +121,24 @@
 `scheduler_state` 只保留内存中的下次运行时间；重启后根据任务定义和 `last_run_ts` 重新计算，所以关机/重启不会丢调度。
 
 直接改 `config/tasks.json` 不会热加载；通过状态页/API 修改即时生效，手工改文件后需要重启 8804。
+
+## AI / MCP 工具
+
+AI 运行时通过 `mcp__launcher__*` 暴露计划任务工具：`list_tasks`、`get_task`、`add_task`、`update_task`、`remove_task`、`run_task`、`stop_task`、`get_task_logs`。只读工具自动放行，增删改类工具需要用户审批。
+
+一次性任务示例（新增时传）：
+
+```json
+{
+  "name": "叫我起床",
+  "kind": "python",
+  "path": "scripts/send_mail.py",
+  "env": {"DRAGON_MAIL_SUBJECT": "起床啦", "DRAGON_MAIL_BODY": "早上好，该起床了！"},
+  "schedule": {"type": "once", "at": "2026-12-15T08:00:00"}
+}
+```
+
+`scripts/send_mail.py` 通过已配置的 SMTP 通道发送邮件，适合定时提醒类任务。
 
 ## 内置任务：SSL 续期
 

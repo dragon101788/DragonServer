@@ -390,10 +390,206 @@ def build_launcher_mcp(service, conversation_id, username):
         except Exception as e:
             return _text({"error": str(e)})
 
+    def _task_public(task):
+        if not isinstance(task, dict):
+            return task
+        item = dict(task)
+        env = item.get("env")
+        if isinstance(env, dict) and env:
+            item["env_keys"] = sorted(str(key) for key in env)
+        item.pop("env", None)
+        return item
+
+    _task_fields = {
+        "id": {"type": "string", "description": "可选任务 ID（小写字母/数字/-/_，留空自动生成）"},
+        "name": {"type": "string", "description": "任务名称"},
+        "kind": {"type": "string", "enum": ["python", "command"],
+                 "description": "执行方式：python 脚本或命令行，默认 command"},
+        "path": {"type": "string", "description": "python 任务脚本路径（相对项目根目录或绝对路径）"},
+        "args": {"type": "string", "description": "python 任务参数字符串"},
+        "command": {"type": "string", "description": "command 任务的命令行"},
+        "argv": {"type": "array", "items": {"type": "string"},
+                 "description": "command 任务的参数数组，与 command 二选一"},
+        "cwd": {"type": "string", "description": "工作目录，留空为项目根目录"},
+        "env": {"type": "object", "description": "额外环境变量"},
+        "timeout_sec": {"type": "integer", "description": "超时秒数，默认 1200"},
+        "enabled": {"type": "boolean", "description": "是否启用，默认 true"},
+        "schedule": {
+            "type": "object",
+            "description": "调度配置。一次性任务用 {\"type\":\"once\",\"at\":\"2026-12-15T08:00:00\"}"
+                           "（本地时间，执行完自动删除）。其他 type：manual/startup/interval/daily/weekly/cron",
+            "properties": {
+                "type": {"type": "string",
+                         "enum": ["manual", "startup", "interval", "daily", "weekly", "cron", "once"]},
+                "at": {"type": "string",
+                       "description": "一次性任务执行时间，本地时间 ISO 格式，如 2026-12-15T08:00:00"},
+                "hour": {"type": "integer"},
+                "minute": {"type": "integer"},
+                "weekday": {"type": "integer"},
+                "interval_sec": {"type": "integer"},
+                "cron": {"type": "string"},
+                "startup_delay_sec": {"type": "integer"},
+                "run_on_start": {"type": "boolean"},
+            },
+        },
+    }
+
+    def _task_payload(args, allow_id=True):
+        keys = ("name", "kind", "path", "args", "command", "argv", "cwd", "env",
+                "timeout_sec", "enabled", "schedule")
+        payload = {key: args[key] for key in keys if key in args and args[key] is not None}
+        if allow_id and args.get("id"):
+            payload["id"] = str(args["id"])
+        return payload
+
+    @tool("list_tasks", "列出 8804 的计划任务（含调度、下次运行时间与上次结果）",
+          {"type": "object", "properties": {}})
+    async def list_tasks(_args):
+        denied = _denied()
+        if denied is not None:
+            return denied
+        try:
+            tasks = await asyncio.to_thread(process_manager.list_tasks)
+            return _text({"tasks": [_task_public(item) for item in tasks]},
+                         cfg.max_tool_output)
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    @tool("get_task", "获取 8804 某个计划任务的详细信息",
+          {"type": "object", "properties": {"task_id": {"type": "string"}},
+           "required": ["task_id"]})
+    async def get_task(args):
+        denied = _denied()
+        if denied is not None:
+            return denied
+        try:
+            task = await asyncio.to_thread(
+                process_manager.get_task, str(args.get("task_id") or "")
+            )
+            if task is None:
+                return _text({"error": f"任务不存在: {args.get('task_id', '')}"})
+            return _text(_task_public(task), cfg.max_tool_output)
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    @tool(
+        "add_task",
+        "在 8804 新增计划任务（Python 脚本或命令行）。"
+        "一次性计划任务（如提醒/定时发邮件）用 schedule={\"type\":\"once\",\"at\":\"YYYY-MM-DDTHH:MM:SS\"}，"
+        "时间为本机本地时间，到点执行一次后自动删除。",
+        {"type": "object", "properties": _task_fields,
+         "required": ["name", "schedule"]},
+    )
+    async def add_task(args):
+        denied = _denied()
+        if denied is not None:
+            return denied
+        try:
+            payload = _task_payload(args)
+            if "schedule" not in payload:
+                raise ValueError("必须提供 schedule")
+            task = await asyncio.to_thread(process_manager.add_task, payload)
+            service.storage.audit(
+                "task_add", username, conversation_id, target=str(task.get("id") or ""),
+                detail={"schedule": payload.get("schedule")}, result="ok",
+            )
+            return _text(_task_public(task), cfg.max_tool_output)
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    @tool("update_task", "更新 8804 计划任务（只传需要修改的字段）",
+          {"type": "object",
+           "properties": {"task_id": {"type": "string"}, **_task_fields},
+           "required": ["task_id"]})
+    async def update_task(args):
+        denied = _denied()
+        if denied is not None:
+            return denied
+        try:
+            task_id = str(args.get("task_id") or "")
+            payload = _task_payload(args, allow_id=False)
+            if not payload:
+                raise ValueError("没有需要更新的字段")
+            task = await asyncio.to_thread(process_manager.update_task, task_id, payload)
+            service.storage.audit(
+                "task_update", username, conversation_id, target=task_id,
+                detail={"fields": sorted(payload)}, result="ok",
+            )
+            return _text(_task_public(task), cfg.max_tool_output)
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    @tool("remove_task", "删除 8804 计划任务（只移除配置，不删除日志）",
+          {"type": "object", "properties": {"task_id": {"type": "string"}},
+           "required": ["task_id"]})
+    async def remove_task(args):
+        denied = _denied()
+        if denied is not None:
+            return denied
+        try:
+            task_id = str(args.get("task_id") or "")
+            await asyncio.to_thread(process_manager.remove_task, task_id)
+            service.storage.audit(
+                "task_remove", username, conversation_id, target=task_id, result="ok",
+            )
+            return _text({"task_id": task_id, "removed": True})
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    @tool("run_task", "立即运行一次 8804 计划任务",
+          {"type": "object", "properties": {"task_id": {"type": "string"}},
+           "required": ["task_id"]})
+    async def run_task(args):
+        denied = _denied()
+        if denied is not None:
+            return denied
+        try:
+            task_id = str(args.get("task_id") or "")
+            started = await asyncio.to_thread(process_manager.run_task, task_id)
+            service.storage.audit(
+                "task_run", username, conversation_id, target=task_id,
+                result="started" if started else "busy",
+            )
+            return _text({"task_id": task_id, "started": bool(started)})
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    @tool("stop_task", "停止正在运行的 8804 计划任务",
+          {"type": "object", "properties": {"task_id": {"type": "string"}},
+           "required": ["task_id"]})
+    async def stop_task(args):
+        denied = _denied()
+        if denied is not None:
+            return denied
+        try:
+            task_id = str(args.get("task_id") or "")
+            stopped = await asyncio.to_thread(process_manager.stop_task, task_id)
+            return _text({"task_id": task_id, "stopped": bool(stopped)})
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    @tool("get_task_logs", "获取 8804 计划任务最近的日志",
+          {"type": "object",
+           "properties": {"task_id": {"type": "string"}, "lines": {"type": "integer"}},
+           "required": ["task_id"]})
+    async def get_task_logs(args):
+        denied = _denied()
+        if denied is not None:
+            return denied
+        try:
+            task_id = str(args.get("task_id") or "")
+            lines = int(args.get("lines", 100) or 100)
+            data = await asyncio.to_thread(process_manager.get_task_logs, task_id, lines)
+            return _text(data, cfg.max_tool_output)
+        except Exception as e:
+            return _text({"error": str(e)})
+
     tools = [
         list_services, get_service, get_service_logs, get_workspace_info,
         get_runtime_status, host_from_zip, host_from_git, detect_project,
         install_dependencies, create_service, start_service, stop_service,
         restart_service, add_service, remove_service,
+        list_tasks, get_task, add_task, update_task, remove_task,
+        run_task, stop_task, get_task_logs,
     ]
     return create_sdk_mcp_server(name="launcher", version="1.0.0", tools=tools)

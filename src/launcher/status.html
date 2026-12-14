@@ -500,7 +500,14 @@
         <label class="field full">工作目录
           <input id="t-cwd" placeholder="留空为项目根目录" autocomplete="off" />
         </label>
-        <label class="field">调度方式
+        <label class="inline full">
+          <input id="t-once" type="checkbox" />
+          一次性任务（到点执行一次后自动删除）
+        </label>
+        <label class="field hidden" id="t-once-field">一次性执行时间
+          <input id="t-once-at" type="datetime-local" />
+        </label>
+        <label class="field" id="t-schedule-field">调度方式
           <select id="t-schedule">
             <option value="manual">仅手动</option>
             <option value="startup">8804 启动时</option>
@@ -547,6 +554,7 @@
       </div>
       <div class="hint" style="margin-top:10px">
         Python 任务用项目内 .venv 解释器；命令行任务通过 cmd /c（Windows）或 sh -c（其他系统）执行。
+        一次性任务到点执行一次，完成后自动从任务列表删除（日志与历史保留）。
         日志在 log/tasks/&lt;id&gt;.log。
       </div>
       <div id="task-edit-error" class="modal-error hidden"></div>
@@ -1370,17 +1378,31 @@ function setTaskKind(kind) {
   $('t-command-field').classList.toggle('hidden', kind !== 'command');
 }
 
+function defaultOnceAt() {
+  const moment = new Date();
+  moment.setDate(moment.getDate() + 1);
+  moment.setHours(8, 0, 0, 0);
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${moment.getFullYear()}-${pad(moment.getMonth() + 1)}-${pad(moment.getDate())}T${pad(moment.getHours())}:${pad(moment.getMinutes())}`;
+}
+
 function setTaskSchedule() {
+  const once = $('t-once').checked;
   const type = $('t-schedule').value;
-  $('t-time-field').classList.toggle('hidden', !['daily', 'weekly'].includes(type));
-  $('t-weekday-field').classList.toggle('hidden', type !== 'weekly');
-  $('t-interval-field').classList.toggle('hidden', type !== 'interval');
-  $('t-cron-field').classList.toggle('hidden', type !== 'cron');
-  $('t-delay-field').classList.toggle('hidden', type !== 'startup');
+  $('t-schedule-field').classList.toggle('hidden', once);
+  $('t-once-field').classList.toggle('hidden', !once);
+  $('t-time-field').classList.toggle('hidden', once || !['daily', 'weekly'].includes(type));
+  $('t-weekday-field').classList.toggle('hidden', once || type !== 'weekly');
+  $('t-interval-field').classList.toggle('hidden', once || type !== 'interval');
+  $('t-cron-field').classList.toggle('hidden', once || type !== 'cron');
+  $('t-delay-field').classList.toggle('hidden', once || type !== 'startup');
   const runOnStart = $('t-run-on-start');
   const label = runOnStart.closest('label');
   if (label) {
-    label.classList.toggle('hidden', !['interval', 'daily', 'weekly', 'cron'].includes(type));
+    label.classList.toggle('hidden', once || !['interval', 'daily', 'weekly', 'cron'].includes(type));
+  }
+  if (once && !$('t-once-at').value) {
+    $('t-once-at').value = defaultOnceAt();
   }
 }
 
@@ -1403,7 +1425,10 @@ function openTaskEdit(id = null) {
     ? JSON.stringify(task.env, null, 2)
     : '';
   $('t-timeout').value = (task && task.timeout_sec) || 1200;
-  $('t-schedule').value = schedule.type || 'daily';
+  const once = schedule.type === 'once';
+  $('t-once').checked = once;
+  $('t-once-at').value = once ? String(schedule.at || '').slice(0, 16) : '';
+  $('t-schedule').value = once ? 'daily' : (schedule.type || 'daily');
   const hour = Number(schedule.hour ?? 3);
   const minute = Number(schedule.minute ?? 30);
   $('t-time').value = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
@@ -1457,16 +1482,30 @@ async function saveTask() {
     hour = Number(parts[0]);
     minute = Number(parts[1]);
   }
-  const schedule = {
-    type,
-    hour: Number.isFinite(hour) ? hour : 3,
-    minute: Number.isFinite(minute) ? minute : 30,
-    weekday: Number($('t-weekday').value || 0),
-    interval_sec: Number($('t-interval').value || 3600),
-    cron: $('t-cron').value.trim(),
-    run_on_start: $('t-run-on-start').checked,
-    startup_delay_sec: Number($('t-delay').value || 0),
-  };
+  let schedule;
+  if ($('t-once').checked) {
+    const atValue = $('t-once-at').value.trim();
+    if (!atValue) {
+      showTaskEditError('一次性任务需要选择执行时间');
+      return;
+    }
+    schedule = {
+      type: 'once',
+      at: atValue.length === 16 ? `${atValue}:00` : atValue,
+      run_on_start: true,
+    };
+  } else {
+    schedule = {
+      type,
+      hour: Number.isFinite(hour) ? hour : 3,
+      minute: Number.isFinite(minute) ? minute : 30,
+      weekday: Number($('t-weekday').value || 0),
+      interval_sec: Number($('t-interval').value || 3600),
+      cron: $('t-cron').value.trim(),
+      run_on_start: $('t-run-on-start').checked,
+      startup_delay_sec: Number($('t-delay').value || 0),
+    };
+  }
   const payload = {
     name,
     enabled: $('t-enabled').checked,
@@ -1566,6 +1605,7 @@ $('add-task').addEventListener('click', () => openTaskEdit(null));
 $('task-save').addEventListener('click', () => void saveTask());
 $('t-kind').addEventListener('change', (event) => setTaskKind(event.target.value));
 $('t-schedule').addEventListener('change', () => setTaskSchedule());
+$('t-once').addEventListener('change', () => setTaskSchedule());
 $('task-actions').addEventListener('click', (event) => {
   const button = event.target.closest('button[data-task-action]');
   if (!button || !state.selectedTask) return;

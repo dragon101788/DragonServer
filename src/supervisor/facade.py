@@ -7,6 +7,7 @@ AgentService 历史上直接持有 ProcessManager。AI 搬到 8800 后，进程�
 import os
 import threading
 import time
+from urllib.parse import quote
 
 import httpx
 
@@ -119,6 +120,56 @@ class SupervisorProcessFacade:
             "POST", f"/api/supervisor/services/{name}/action", json={"action": "restart"}
         )
         return bool((data or {}).get("ok"))
+
+    # ---------- scheduled tasks ----------
+    def list_tasks(self):
+        data = self._request("GET", "/api/supervisor/tasks")
+        return (data or {}).get("tasks") or []
+
+    def get_task(self, task_id):
+        try:
+            return self._request(
+                "GET", f"/api/supervisor/tasks/{quote(str(task_id), safe='')}"
+            )
+        except SupervisorError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    def add_task(self, payload):
+        return self._request("POST", "/api/supervisor/tasks", json=dict(payload))
+
+    def update_task(self, task_id, updates):
+        return self._request(
+            "PATCH",
+            f"/api/supervisor/tasks/{quote(str(task_id), safe='')}",
+            json=dict(updates),
+        )
+
+    def remove_task(self, task_id):
+        self._request(
+            "DELETE", f"/api/supervisor/tasks/{quote(str(task_id), safe='')}"
+        )
+        return True
+
+    def run_task(self, task_id):
+        data = self._request(
+            "POST", f"/api/supervisor/tasks/{quote(str(task_id), safe='')}/run"
+        )
+        return bool((data or {}).get("started"))
+
+    def stop_task(self, task_id):
+        data = self._request(
+            "POST", f"/api/supervisor/tasks/{quote(str(task_id), safe='')}/stop"
+        )
+        return bool((data or {}).get("stopped"))
+
+    def get_task_logs(self, task_id, lines=100):
+        return self._request(
+            "GET",
+            f"/api/supervisor/tasks/{quote(str(task_id), safe='')}/logs",
+            params={"lines": int(lines)},
+        )
 
     # ---------- config ----------
     def add_program(self, program):

@@ -18,6 +18,9 @@ AUTO_TOOLS = {
     "mcp__launcher__get_service_logs",
     "mcp__launcher__get_workspace_info",
     "mcp__launcher__get_runtime_status",
+    "mcp__launcher__list_tasks",
+    "mcp__launcher__get_task",
+    "mcp__launcher__get_task_logs",
 }
 
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
@@ -33,6 +36,11 @@ MUTATING_MCP = {
     "mcp__launcher__stop_service",
     "mcp__launcher__restart_service",
     "mcp__launcher__remove_service",
+    "mcp__launcher__add_task",
+    "mcp__launcher__update_task",
+    "mcp__launcher__remove_task",
+    "mcp__launcher__run_task",
+    "mcp__launcher__stop_task",
 }
 
 DANGEROUS_COMMAND_PATTERNS = [
