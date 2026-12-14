@@ -30,7 +30,7 @@ from src.supervisor_embed import router as supervisor_embed_router
 from src.client_release import router as client_release_router
 from src.site_api import router as site_router
 from src.vfs_api import router as vfs_router
-from src.site_hosting import SiteHostMiddleware
+from src.site_hosting import SiteHostMiddleware, main_root_location
 import src.ffmpeg.Server as FFMPEGServer
 
 
@@ -283,8 +283,13 @@ def responseFile(request: Request, file_path: str):
 async def AccessFiles(request: Request, path: str = ""):
     try:
         if not path:
-            # 旧个人首页已退役，主站根路径直接进入文件管理器。
-            return RedirectResponse(url="/files/", status_code=302)
+            # 主站根路径跳转目标可在「站点托管」中配置，默认进入文件管理器。
+            location = main_root_location(
+                request.headers.get("host", ""),
+                request.url.scheme,
+                request.url.query or "",
+            )
+            return RedirectResponse(url=location, status_code=302)
 
         try:
             return await WebdavService.do_GET(request, path);

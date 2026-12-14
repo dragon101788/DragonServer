@@ -163,6 +163,7 @@ export interface SiteHostingSettings {
   reserved_subdomains: string[]
   cache_asset_seconds: number
   max_slug_length: number
+  root_redirect: string
   config_exists: boolean
   config_writable: boolean
   changed?: boolean

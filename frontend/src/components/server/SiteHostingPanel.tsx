@@ -4,6 +4,7 @@ import {
   Alert,
   App as AntdApp,
   Button,
+  Divider,
   Form,
   Input,
   InputNumber,
@@ -36,6 +37,7 @@ export default function SiteHostingPanel({ active = true }: { active?: boolean }
   const [reservedSubdomains, setReservedSubdomains] = useState('')
   const [cacheSeconds, setCacheSeconds] = useState<number | null>(300)
   const [maxSlugLength, setMaxSlugLength] = useState<number | null>(63)
+  const [rootRedirect, setRootRedirect] = useState('/files/')
   const [saving, setSaving] = useState(false)
 
   const query = useQuery({
@@ -58,6 +60,7 @@ export default function SiteHostingPanel({ active = true }: { active?: boolean }
     setReservedSubdomains((data.reserved_subdomains || []).join('\n'))
     setCacheSeconds(data.cache_asset_seconds)
     setMaxSlugLength(data.max_slug_length)
+    setRootRedirect(data.root_redirect || '/files/')
   }, [data])
 
   const save = async () => {
@@ -75,6 +78,7 @@ export default function SiteHostingPanel({ active = true }: { active?: boolean }
         reserved_subdomains: splitList(reservedSubdomains),
         cache_asset_seconds: Number(cacheSeconds ?? 300),
         max_slug_length: Number(maxSlugLength ?? 63),
+        root_redirect: rootRedirect.trim() || '/files/',
       })
       message.success('站点托管设置已保存')
       await query.refetch()
@@ -240,6 +244,23 @@ export default function SiteHostingPanel({ active = true }: { active?: boolean }
             />
           </Form.Item>
         </Space>
+        <Divider titlePlacement="start" plain>
+          主站入口
+        </Divider>
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="访问主站根路径 / 时跳转到该地址（302 临时跳转）。可填写站内路径（如 /files/）或完整 http/https 地址（如 https://www.dragon101788.top:8900/）；留空恢复 /files/。"
+        />
+        <Form.Item label="主站根路径跳转目标">
+          <Input
+            value={rootRedirect}
+            autoComplete="off"
+            placeholder="/files/"
+            onChange={(event) => setRootRedirect(event.target.value)}
+          />
+        </Form.Item>
         <Space wrap>
           <Button type="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>
             保存站点托管设置

@@ -20,7 +20,7 @@ import secrets
 import stat
 import threading
 import time
-from urllib.parse import parse_qs, quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 
 from fastapi import HTTPException
 from starlette.datastructures import Headers
@@ -58,6 +58,8 @@ DEFAULT_CONFIG = {
     "password_iterations": 260000,
     "cache_asset_seconds": 300,
     "max_slug_length": 63,
+    # 主站根路径 GET / 的跳转目标：站内路径或完整 http/https 地址。
+    "root_redirect": "/files/",
 }
 
 config_obj = PythonConfig("config/site_hosting.py", default_config=DEFAULT_CONFIG)
@@ -156,6 +158,79 @@ def public_port() -> int:
         return int(_cfg("public_port") or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def root_redirect_target() -> str:
+    return str(_cfg("root_redirect") or "").strip() or "/files/"
+
+
+def _is_site_relative_target(target: str) -> bool:
+    return target.startswith("/") and not target.startswith("//") and not target.startswith("/\\")
+
+
+def validate_root_redirect(value) -> str:
+    """校验主站根路径跳转目标，返回归一化后的配置值。"""
+    target = str(value or "").strip()
+    if not target:
+        return "/files/"
+    if len(target) > 500 or any(ch in target for ch in "\r\n\x00\\"):
+        raise ValueError("主站根路径跳转目标格式不正确")
+    try:
+        parsed = urlsplit(target)
+    except ValueError:
+        raise ValueError("主站根路径跳转目标格式不正确") from None
+    if _is_site_relative_target(target):
+        if parsed.path in ("", "/"):
+            raise ValueError("主站根路径跳转目标不能是根路径本身，否则会循环跳转")
+        return target
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("主站根路径跳转目标必须是站内路径或 http/https 地址")
+    if parsed.path in ("", "/") and (parsed.hostname or "").lower().rstrip(".") in main_hosts():
+        raise ValueError("主站根路径跳转目标不能指回主站根路径，否则会循环跳转")
+    return target
+
+
+def _host_port(value: str, scheme: str) -> tuple[str, int]:
+    text = str(value or "").split(",")[0].strip().lower()
+    default_port = 443 if scheme == "https" else 80
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0:
+            return text, default_port
+        rest = text[end + 1:]
+        if rest.startswith(":") and rest[1:].isdigit():
+            return text[: end + 1], int(rest[1:])
+        return text[: end + 1], default_port
+    if ":" in text:
+        host, _, raw_port = text.rpartition(":")
+        if raw_port.isdigit():
+            return host.rstrip("."), int(raw_port)
+    return text.rstrip("."), default_port
+
+
+def main_root_location(host_header: str, scheme: str, query: str = "") -> str:
+    """计算 GET / 的跳转地址；目标为当前根路径或非法时回退 /files/，避免循环。"""
+    target = root_redirect_target()
+    try:
+        parsed = urlsplit(target)
+    except ValueError:
+        return "/files/"
+    location = target
+    if _is_site_relative_target(target):
+        if parsed.path in ("", "/"):
+            return "/files/"
+    else:
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return "/files/"
+        target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if parsed.path in ("", "/") and _host_port(host_header, scheme) == (
+            (parsed.hostname or "").lower().rstrip("."),
+            target_port,
+        ):
+            return "/files/"
+    if query and not parsed.query:
+        location = urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", query, parsed.fragment))
+    return location
 
 
 def is_test_host(host: str) -> bool:

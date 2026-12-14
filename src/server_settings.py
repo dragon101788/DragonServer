@@ -415,7 +415,7 @@ async def test_email_settings(request: Request):
 _SITE_HOSTING_KEYS = (
     "enabled", "domain", "test_domains", "public_scheme", "public_port",
     "force_https", "default_source", "allow_root", "reserved_subdomains",
-    "cache_asset_seconds", "max_slug_length",
+    "cache_asset_seconds", "max_slug_length", "root_redirect",
 )
 
 
@@ -534,6 +534,13 @@ async def update_site_hosting_settings(request: Request):
         )
     if "max_slug_length" in body and body.get("max_slug_length") not in (None, ""):
         updates["max_slug_length"] = _site_int(body.get("max_slug_length"), "子域长度上限", 1, 63)
+    if "root_redirect" in body:
+        import src.site_hosting as site_hosting
+
+        try:
+            updates["root_redirect"] = site_hosting.validate_root_redirect(body.get("root_redirect"))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
     if not updates:
         raise HTTPException(status_code=400, detail="没有需要保存的修改")
 
