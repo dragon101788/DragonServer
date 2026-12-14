@@ -2830,6 +2830,7 @@ export default function FilesView() {
                 hideHeader
                 active={viewMode === 'chat'}
                 contextPath={deviceMode ? null : currentPath}
+                onOpenDirectory={goTo}
               />
             </div>
           )}

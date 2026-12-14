@@ -5,8 +5,9 @@ import {
   Tooltip,
 } from 'antd'
 import {
-  Bell, Bot, ClipboardList, Clock, Cpu, Folder, ListCollapse, LogOut, Menu, MessageSquarePlus, Moon,
-  ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
+  Bell, Bot, ClipboardList, Clock, Copy, Cpu, ExternalLink, Folder, ListCollapse, LogOut, Menu,
+  MessageSquarePlus, Moon, ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi,
+  WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -101,6 +102,23 @@ function setHashId(
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message
   return String(error ?? '未知错误')
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    const ok = document.execCommand('copy')
+    textarea.remove()
+    return ok
+  }
 }
 
 const LAST_CONVERSATION_KEY = 'dragon.chat.lastConversation'
@@ -201,11 +219,14 @@ export default function ChatApp({
   hideHeader = false,
   contextPath: contextPathProp,
   active = true,
+  onOpenDirectory,
 }: {
   hideHeader?: boolean
   contextPath?: string | null
   /** 嵌在主视图里时，切到其他视图会隐藏但保持挂载；重新显示时用它判断是否需要切换目录会话。 */
   active?: boolean
+  /** 将当前浏览目录切换到指定 WebDAV 目录（保持当前视图）；未提供时跳转到主界面聊天视图。 */
+  onOpenDirectory?: (path: string) => void
 } = {}) {
   const manageHash = contextPathProp === undefined
   const { t } = useTranslation()
@@ -279,7 +300,7 @@ export default function ChatApp({
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<
-    'runtime' | 'permission' | 'display' | 'prompt' | 'notify'
+    'runtime' | 'permission' | 'display' | 'directory' | 'prompt' | 'notify'
   >('runtime')
   const [settingsModel, setSettingsModel] = useState('')
   const [settingsEffort, setSettingsEffort] = useState('default')
@@ -1459,7 +1480,7 @@ export default function ChatApp({
   )
 
   const openSettings = useCallback((
-    section?: 'runtime' | 'permission' | 'display' | 'prompt' | 'notify',
+    section?: 'runtime' | 'permission' | 'display' | 'directory' | 'prompt' | 'notify',
   ) => {
     if (!currentConv) {
       message.info(t('先创建或选择一个对话'))
@@ -1485,6 +1506,27 @@ export default function ChatApp({
       }
     })()
   }, [currentConv, message, t])
+
+  const copyDirectory = useCallback(
+    async (text: string) => {
+      if (await copyText(text)) message.success(t('路径已复制'))
+      else message.error(t('复制失败'))
+    },
+    [message, t],
+  )
+
+  const openDirectoryInFiles = useCallback(
+    (path: string) => {
+      if (!path) return
+      setSettingsOpen(false)
+      if (onOpenDirectory) {
+        onOpenDirectory(path)
+        return
+      }
+      window.location.assign(`/chat/#${encodeHashPath(path)}`)
+    },
+    [onOpenDirectory],
+  )
 
   const savePrompt = useCallback(
     async (text: string, reset = false) => {
@@ -1936,6 +1978,12 @@ export default function ChatApp({
 
   const settingsNavItems = [
     {
+      key: 'directory' as const,
+      label: t('当前目录'),
+      description: t('当前对话的工作目录'),
+      icon: Folder,
+    },
+    {
       key: 'runtime' as const,
       label: t('默认模型与推理'),
       description: t('新建对话的模型、推理深度'),
@@ -2084,6 +2132,76 @@ export default function ChatApp({
   }, [tools])
 
   const settingsPanel = (() => {
+    if (settingsSection === 'directory') {
+      const conversationPath = currentConv?.context_path || contextPath || ''
+      const hostPath = agentInfo?.is_superadmin ? currentConv?.cwd || '' : ''
+      return (
+        <section className="dragon-settings-panel">
+          <header className="dragon-settings-panel-head">
+            <h3>{t('当前目录')}</h3>
+            <p>
+              {t(
+                '当前对话绑定的目录，AI 会把相对路径解析到这里；在文件管理器中切换目录时会自动切换到对应目录的对话。',
+              )}
+            </p>
+          </header>
+          <div className="dragon-settings-dir-card">
+            <span className="dragon-settings-dir-label">
+              {t('当前目录（WebDAV 虚拟路径）')}
+            </span>
+            <div className="dragon-settings-dir-row">
+              <code>{conversationPath || t('未指定')}</code>
+              {conversationPath && (
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<Copy size={14} />}
+                  aria-label={t('复制路径')}
+                  onClick={() => void copyDirectory(conversationPath)}
+                >
+                  {t('复制')}
+                </Button>
+              )}
+              {conversationPath && (
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<ExternalLink size={14} />}
+                  aria-label={t('跳转到此目录')}
+                  onClick={() => openDirectoryInFiles(conversationPath)}
+                >
+                  {t('跳转到此目录')}
+                </Button>
+              )}
+            </div>
+            <small>
+              {t('AI 发送消息时会收到「当前目录：…」提示，相对路径都以该目录为基准。')}
+            </small>
+          </div>
+          {agentInfo?.is_superadmin && (
+            <div className="dragon-settings-dir-card">
+              <span className="dragon-settings-dir-label">{t('服务器本机路径')}</span>
+              <div className="dragon-settings-dir-row">
+                <code>{hostPath || t('未指定')}</code>
+                {hostPath && (
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<Copy size={14} />}
+                    aria-label={t('复制路径')}
+                    onClick={() => void copyDirectory(hostPath)}
+                  >
+                    {t('复制')}
+                  </Button>
+                )}
+              </div>
+              <small>{t('AI 的命令与文件工具实际在该本机路径下执行。')}</small>
+            </div>
+          )}
+        </section>
+      )
+    }
+
     if (settingsSection === 'permission') {
       return (
         <section className="dragon-settings-panel">
@@ -2579,7 +2697,8 @@ export default function ChatApp({
                   {t('保存提示词')}
                 </Button>
               ) : settingsSection === 'notify' ||
-                settingsSection === 'display' ? null : (
+                settingsSection === 'display' ||
+                settingsSection === 'directory' ? null : (
                 <Button
                   type="primary"
                   loading={settingsSaving}

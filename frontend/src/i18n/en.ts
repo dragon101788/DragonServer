@@ -365,6 +365,20 @@ const en: Record<string, string> = {
   '文件与服务助手': 'Files and services assistant',
   '对话设置': 'Chat settings',
   '更多对话设置': 'More chat settings',
+  '当前目录': 'Current directory',
+  '当前对话的工作目录': 'Working directory of this conversation',
+  '当前对话绑定的目录，AI 会把相对路径解析到这里；在文件管理器中切换目录时会自动切换到对应目录的对话。':
+    'The directory bound to this conversation; the AI resolves relative paths against it. Switching folders in the file manager switches to the conversation for that folder.',
+  '当前目录（WebDAV 虚拟路径）': 'Current directory (WebDAV virtual path)',
+  '未指定': 'Not set',
+  '复制路径': 'Copy path',
+  '跳转到此目录': 'Go to this directory',
+  '路径已复制': 'Path copied',
+  'AI 发送消息时会收到「当前目录：…」提示，相对路径都以该目录为基准。':
+    'When you send a message, the AI receives a "Current directory: …" hint and resolves relative paths from it.',
+  '服务器本机路径': 'Server local path',
+  'AI 的命令与文件工具实际在该本机路径下执行。':
+    'The AI runs its commands and file tools in this local path.',
   '新对话': 'New chat',
   '新建对话': 'New conversation',
   '搜索对话': 'Search conversations',
