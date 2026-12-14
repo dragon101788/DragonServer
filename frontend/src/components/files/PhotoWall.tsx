@@ -6,7 +6,6 @@ import {
   useState,
   type Key,
   type MouseEvent,
-  type ReactNode,
   type TouchEvent,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -14,9 +13,13 @@ import { Checkbox, Popover, Slider } from 'antd'
 import { Folder, SlidersHorizontal } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { thumbUrl } from '../../api/webdav'
+import { isDevicePath } from '../../api/device'
+import { thumbCacheKey } from '../../cache/contentCache'
+import { useCachedBlobUrl } from '../../cache/useCachedBlobUrl'
 import { useFilesStore } from '../../stores/files'
 import { isTouchContextMenu } from '../../utils/touch'
 import { FileIcon } from '../common/FileIcon'
+import { CachedImage } from '../common/CachedImage'
 import { usePullToRefresh } from '../../hooks/usePullToRefresh'
 import { PullToRefreshIndicator } from './PullToRefreshIndicator'
 
@@ -141,7 +144,6 @@ interface PhotoWallProps {
   onOpen: (entry: Entry) => void
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
-  renderActions: (entry: Entry) => ReactNode
   /** 顶部下拉刷新；返回 Promise 时指示器会等到刷新结束再收起。 */
   onRefresh?: () => Promise<unknown> | void
 }
@@ -159,7 +161,6 @@ interface PhotoCardProps {
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   onMediaRatio: (entry: Entry, ratio: number, element: HTMLElement | null) => void
-  actions: ReactNode
   /** 与下拉刷新共用：下拉松手后的短时间内忽略点击。 */
   suppressClickUntil: { current: number }
 }
@@ -179,7 +180,6 @@ function PhotoCard({
   onLongPress,
   onContextMenu,
   onMediaRatio,
-  actions,
   suppressClickUntil,
 }: PhotoCardProps) {
   const [failed, setFailed] = useState(false)
@@ -256,13 +256,20 @@ function PhotoCard({
       }}
     >
       {canThumbnail ? (
-        <img
+        <CachedImage
           src={thumbUrl(
             entry.path,
             thumbSize,
             entry.modified || String(entry.size),
             folder,
           )}
+          cacheKey={thumbCacheKey(
+            entry.path,
+            thumbSize,
+            entry.modified || String(entry.size),
+            folder,
+          )}
+          cacheable={!isDevicePath(entry.path)}
           alt=""
           loading="lazy"
           decoding="async"
@@ -296,7 +303,6 @@ function PhotoCard({
           />
         </span>
       )}
-      {actions}
     </div>
   )
 }
@@ -310,7 +316,6 @@ export function PhotoWall({
   onOpen,
   onLongPress,
   onContextMenu,
-  renderActions,
   onRefresh,
 }: PhotoWallProps) {
   const parentRef = useRef<HTMLDivElement>(null)
@@ -413,14 +418,16 @@ export function PhotoWall({
 
   const cover =
     entries.find((entry) => isMedia(entry) || entry.type === 'directory') ?? null
-  const coverSrc = cover
-    ? thumbUrl(
-        cover.path,
-        128,
-        cover.modified || String(cover.size),
-        cover.type === 'directory',
-      )
-    : ''
+  const coverVersion = cover ? cover.modified || String(cover.size) : ''
+  const coverFolder = cover?.type === 'directory'
+  const rawCoverSrc = cover ? thumbUrl(cover.path, 128, coverVersion, coverFolder) : ''
+  const cachedCoverSrc = useCachedBlobUrl(
+    rawCoverSrc,
+    cover ? thumbCacheKey(cover.path, 128, coverVersion, coverFolder) : '',
+    { enabled: Boolean(cover) && !isDevicePath(cover?.path) },
+  )
+  const coverSrc =
+    cachedCoverSrc === undefined ? '' : (cachedCoverSrc ?? rawCoverSrc)
 
   useEffect(() => {
     virtualizer.measure()
@@ -541,7 +548,6 @@ export function PhotoWall({
                   onLongPress={onLongPress}
                   onContextMenu={onContextMenu}
                   onMediaRatio={handleMediaRatio}
-                  actions={renderActions(entry)}
                   suppressClickUntil={suppressClickUntil}
                 />
               </div>

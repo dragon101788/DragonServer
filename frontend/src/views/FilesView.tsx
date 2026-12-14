@@ -2570,9 +2570,6 @@ export default function FilesView() {
           onLongPress={selectEntryFromLongPress}
           onContextMenu={openContextMenu}
           onRefresh={pullToRefresh}
-          renderActions={(entry) => (
-            <FileActions className="dragon-photo-action" entry={entry} {...fileMenuHandlers} />
-          )}
         />
       )
     }
