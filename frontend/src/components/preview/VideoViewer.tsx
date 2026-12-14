@@ -1,7 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Artplayer from 'artplayer'
 import { App as AntdApp } from 'antd'
-import { X } from 'lucide-react'
+import {
+  FastForward,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  Proportions,
+  Rewind,
+  RotateCw,
+  Settings,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Trash2,
+  X,
+} from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { remove, thumbUrl, webdavUrl } from '../../api/webdav'
 import { previewKind } from '../../utils/preview'
@@ -127,6 +142,12 @@ export function VideoViewer({
   const { modal, message } = AntdApp.useApp()
   const [pipActive, setPipActive] = useState(false)
   const [rotated, setRotated] = useState(false)
+  // 移动端点按屏幕后，和「锁屏」按钮同层出现的大号透明快捷按钮。
+  const [quickActionsVisible, setQuickActionsVisible] = useState(false)
+  const [shuffleOn, setShuffleOn] = useState(loadShuffle)
+  const [playbackRate, setPlaybackRate] = useState(1)
+  const [aspectRatio, setAspectRatio] = useState('default')
+  const [playing, setPlaying] = useState(false)
   // 原生 App：横屏使用系统横屏，背光使用 WindowManager；浏览器里没有这两个桥。
   const nativeOrientation =
     typeof window !== 'undefined' &&
@@ -163,6 +184,8 @@ export function VideoViewer({
   const previousVideo = currentIndex > 0 ? videoEntries[currentIndex - 1] : null
   const nextVideo =
     currentIndex < videoEntries.length - 1 ? videoEntries[currentIndex + 1] : null
+  const canPrevious = hasSiblings && (shuffleOn || Boolean(previousVideo))
+  const canNext = hasSiblings && (shuffleOn || Boolean(nextVideo))
 
   const subtitleTracks = useMemo<SubtitleTrack[]>(() => {
     const stem = stemOf(entry.name)
@@ -267,6 +290,57 @@ export function VideoViewer({
     if (state.nextVideo) state.onSelect(state.nextVideo)
   }, [pickRandom])
 
+  const toggleShuffle = useCallback(() => {
+    shuffleRef.current = !shuffleRef.current
+    saveShuffle(shuffleRef.current)
+    setShuffleOn(shuffleRef.current)
+    syncShuffleState()
+    syncNavAvailability()
+  }, [syncNavAvailability, syncShuffleState])
+
+  const toggleRotate = useCallback(() => {
+    const next = !rotatedRef.current
+    rotatedRef.current = next
+    setRotated(next)
+    window.DragonAndroid?.setOrientation?.(next ? 'landscape' : 'portrait')
+  }, [])
+
+  const seekBy = useCallback((delta: number) => {
+    const art = artRef.current
+    if (!art) return
+    const duration = Number.isFinite(art.duration) ? art.duration : art.video.duration || 0
+    art.seek = Math.max(0, Math.min(duration || Infinity, art.currentTime + delta))
+    art.notice.show = `${delta > 0 ? '快进' : '快退'} ${Math.abs(delta)} 秒`
+  }, [])
+
+  const changeSpeed = useCallback((delta: number) => {
+    const art = artRef.current
+    if (!art) return
+    const current = Number(art.playbackRate) || 1
+    const next = Math.min(3, Math.max(0.25, Math.round((current + delta) * 100) / 100))
+    art.playbackRate = next
+    art.notice.show = `倍速 ${next}×`
+  }, [])
+
+  // 移动端隐藏了底部传统控制条，播放/暂停和设置入口改由浮动按钮提供。
+  const togglePlay = useCallback(() => {
+    artRef.current?.toggle()
+  }, [])
+
+  const toggleSettings = useCallback(() => {
+    artRef.current?.setting.toggle()
+  }, [])
+
+  const cycleAspectRatio = useCallback(() => {
+    const art = artRef.current
+    if (!art) return
+    const ratios = ['default', '16:9', '4:3'] as const
+    const current = ratios.find((item) => item === art.aspectRatio) ?? 'default'
+    const next = ratios[(ratios.indexOf(current) + 1) % ratios.length]
+    art.aspectRatio = next
+    art.notice.show = `画面比例 ${next === 'default' ? '自适应' : next}`
+  }, [])
+
   const handleDelete = useCallback(() => {
     const state = stateRef.current
     const fallback = state.nextVideo ?? state.previousVideo
@@ -357,6 +431,24 @@ export function VideoViewer({
     })
     artRef.current = art
     art.video.loop = endActionRef.current === 'loop'
+    setPlaybackRate(art.playbackRate)
+    art.on('video:ratechange', () => setPlaybackRate(art.playbackRate))
+    setAspectRatio(art.aspectRatio)
+    art.on('aspectRatio', (value) => setAspectRatio(value))
+    setPlaying(art.playing)
+    art.on('play', () => setPlaying(true))
+    art.on('pause', () => setPlaying(false))
+
+    // 快捷按钮跟随 ArtPlayer 控件层（点按屏幕）显示；锁屏/设置面板打开时不用。
+    art.on('control', (state) => {
+      setQuickActionsVisible(state && !art.isLock && !art.setting.show)
+    })
+    art.on('setting', (state) => {
+      setQuickActionsVisible(!state && art.controls.show && !art.isLock)
+    })
+    art.on('lock', (locked) => {
+      setQuickActionsVisible(!locked && art.controls.show && !art.setting.show)
+    })
 
     art.setting.add({
       name: 'dragon-end-action',
@@ -457,12 +549,7 @@ export function VideoViewer({
         shuffleControlRef.current = element
         syncShuffleState()
       },
-      click: () => {
-        shuffleRef.current = !shuffleRef.current
-        saveShuffle(shuffleRef.current)
-        syncShuffleState()
-        syncNavAvailability()
-      },
+      click: toggleShuffle,
     })
 
     if (IS_MOBILE_DEVICE && nativeOrientation) {
@@ -476,12 +563,7 @@ export function VideoViewer({
           rotateControlRef.current = element
           element.style.color = rotatedRef.current ? '#4c9aff' : ''
         },
-        click: () => {
-          const next = !rotatedRef.current
-          rotatedRef.current = next
-          setRotated(next)
-          window.DragonAndroid?.setOrientation?.(next ? 'landscape' : 'portrait')
-        },
+        click: toggleRotate,
       })
     }
 
@@ -812,6 +894,130 @@ export function VideoViewer({
         )}
       </div>
       <div ref={gestureHintRef} className="dragon-video-gesture-hint" aria-hidden="true" />
+      {IS_MOBILE_DEVICE && (
+        <div
+          className={`dragon-video-quick-actions${quickActionsVisible ? ' visible' : ''}`}
+          aria-hidden={!quickActionsVisible}
+        >
+          {/* 上一曲/下一曲各自独立居中，始终左右对称。 */}
+          <button
+            type="button"
+            className="dragon-video-quick-btn side left"
+            aria-label="上一个视频"
+            disabled={!canPrevious}
+            onClick={goPrevious}
+          >
+            <SkipBack size={28} strokeWidth={2} />
+          </button>
+          <button
+            type="button"
+            className="dragon-video-quick-btn side right"
+            aria-label="下一个视频"
+            disabled={!canNext}
+            onClick={goNext}
+          >
+            <SkipForward size={28} strokeWidth={2} />
+          </button>
+          <button
+            type="button"
+            className="dragon-video-quick-btn secondary settings"
+            aria-label="播放设置"
+            onClick={toggleSettings}
+          >
+            <Settings size={22} strokeWidth={2} />
+          </button>
+          <div className="dragon-video-quick-tools">
+            <button
+              type="button"
+              className="dragon-video-quick-btn"
+              aria-label={playing ? '暂停' : '播放'}
+              onClick={togglePlay}
+            >
+              {playing ? (
+                <Pause size={26} strokeWidth={2} />
+              ) : (
+                <Play size={26} strokeWidth={2} />
+              )}
+            </button>
+            {hasSiblings && (
+              <button
+                type="button"
+                className={`dragon-video-quick-btn secondary${shuffleOn ? ' active' : ''}`}
+                aria-label="随机播放"
+                aria-pressed={shuffleOn}
+                onClick={toggleShuffle}
+              >
+                <Shuffle size={22} strokeWidth={2} />
+              </button>
+            )}
+            {nativeOrientation && (
+              <button
+                type="button"
+                className={`dragon-video-quick-btn secondary${rotated ? ' active' : ''}`}
+                aria-label="横屏/竖屏播放"
+                aria-pressed={rotated}
+                onClick={toggleRotate}
+              >
+                <RotateCw size={22} strokeWidth={2} />
+              </button>
+            )}
+            <button
+              type="button"
+              className={`dragon-video-quick-btn secondary${aspectRatio !== 'default' ? ' active' : ''}`}
+              aria-label="切换画面比例"
+              title={`画面比例：${aspectRatio === 'default' ? '自适应' : aspectRatio}`}
+              onClick={cycleAspectRatio}
+            >
+              <Proportions size={22} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              className="dragon-video-quick-btn tiny danger"
+              aria-label="删除视频"
+              onClick={handleDelete}
+            >
+              <Trash2 size={18} strokeWidth={2} />
+            </button>
+          </div>
+          <div className="dragon-video-quick-row">
+            <button
+              type="button"
+              className="dragon-video-quick-btn secondary"
+              aria-label="快退 10 秒"
+              onClick={() => seekBy(-10)}
+            >
+              <Rewind size={22} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              className="dragon-video-quick-btn secondary"
+              aria-label="减速"
+              onClick={() => changeSpeed(-0.25)}
+            >
+              <Minus size={22} strokeWidth={2} />
+            </button>
+            <span className="dragon-video-quick-rate" title="当前倍速">
+              {Number(playbackRate.toFixed(2))}×
+            </span>
+            <button
+              type="button"
+              className="dragon-video-quick-btn secondary"
+              aria-label="加速"
+              onClick={() => changeSpeed(0.25)}
+            >
+              <Plus size={22} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              className="dragon-video-quick-btn secondary"
+              aria-label="快进 10 秒"
+              onClick={() => seekBy(10)}
+            >
+              <FastForward size={22} strokeWidth={2} />
+            </button>
+          </div>
+        </div>
+      )}
       <div className="dragon-video-player" ref={containerRef} />
     </div>
   )
