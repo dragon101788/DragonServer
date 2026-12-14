@@ -11,6 +11,7 @@ import { Alert, Drawer, Menu, Segmented, Spin, Tag } from 'antd'
 import {
   Bot,
   CloudCog,
+  Database,
   Globe,
   HardDrive,
   Languages,
@@ -32,6 +33,7 @@ import {
   StoragePanel,
 } from './PersonalSettingsPanels'
 import SiteSettingsPanel from './SiteSettingsPanel'
+import CacheSettingsPanel from './CacheSettingsPanel'
 import ServerConnectionPanel from '../server/ServerConnectionPanel'
 import '../server/serverSettings.css'
 
@@ -45,6 +47,7 @@ const AiDefaultsPanel = lazy(() => import('../server/AiDefaultsPanel'))
 export type SettingsSection =
   | 'profile'
   | 'storage'
+  | 'cache'
   | 'interface'
   | 'site'
   | 'security'
@@ -115,6 +118,7 @@ export default function SettingsDrawer({
   const sections = [
     { key: 'profile', icon: <User size={15} />, label: t('个人资料') },
     { key: 'storage', icon: <HardDrive size={15} />, label: t('存储与目录') },
+    { key: 'cache', icon: <Database size={15} />, label: t('本地缓存') },
     { key: 'interface', icon: <Languages size={15} />, label: t('界面') },
     { key: 'site', icon: <Globe size={15} />, label: t('网站') },
     { key: 'security', icon: <Shield size={15} />, label: t('安全') },
@@ -191,6 +195,13 @@ export default function SettingsDrawer({
       return (
         <div className="ss-panel">
           <StoragePanel username={username} active={open} />
+        </div>
+      )
+    }
+    if (currentSection === 'cache') {
+      return (
+        <div className="ss-panel">
+          <CacheSettingsPanel active={open} />
         </div>
       )
     }

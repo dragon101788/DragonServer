@@ -3,6 +3,7 @@ import { login as loginRequest, loadSession, logout as logoutRequest } from '../
 import { syncNativeAuth, type TokenPayload } from '../api/token'
 import { queryClient } from '../queryClient'
 import { clearDirCache, setActiveCacheScope } from '../cache/dirCache'
+import { clearContentCache } from '../cache/blobCache'
 import { useClipboardStore } from './clipboard'
 import { useUploadStore } from './uploads'
 
@@ -12,6 +13,7 @@ function clearUserScopedCache() {
   void queryClient.cancelQueries()
   queryClient.clear()
   void clearDirCache()
+  void clearContentCache()
   useUploadStore.getState().reset()
   useClipboardStore.getState().clear()
   try {

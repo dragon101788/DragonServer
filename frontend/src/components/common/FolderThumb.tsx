@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Folder } from 'lucide-react'
-import { CLOUD_SOURCE_PATH, isDeviceRoot } from '../../api/device'
+import { CLOUD_SOURCE_PATH, isDevicePath, isDeviceRoot } from '../../api/device'
 import { thumbUrl } from '../../api/webdav'
+import { thumbCacheKey } from '../../cache/contentCache'
 import type { Entry } from '../../api/types'
 import { FileIcon } from './FileIcon'
+import { CachedImage } from './CachedImage'
 
 interface FolderThumbProps {
   entry: Entry
@@ -29,12 +31,10 @@ export function FolderThumb({
   outlined = false,
 }: FolderThumbProps) {
   const [failed, setFailed] = useState(false)
-  const src = thumbUrl(
-    entry.path,
-    size && size <= 64 ? 128 : 512,
-    entry.modified || String(entry.size),
-    true,
-  )
+  const thumbSize = size && size <= 64 ? 128 : 512
+  const version = entry.modified || String(entry.size)
+  const src = thumbUrl(entry.path, thumbSize, version, true)
+  const cacheKey = thumbCacheKey(entry.path, thumbSize, version, true)
 
   // 目录内容变化（版本号变化）后重新尝试，而不是一直停留在失败态。
   useEffect(() => {
@@ -59,8 +59,10 @@ export function FolderThumb({
 
   const content = (
     <>
-      <img
+      <CachedImage
         src={src}
+        cacheKey={cacheKey}
+        cacheable={!isDevicePath(entry.path)}
         alt=""
         loading="lazy"
         decoding="async"

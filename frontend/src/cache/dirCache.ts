@@ -5,9 +5,11 @@ import {
   DIR_LISTINGS_STORE,
   idbClear,
   idbDeleteMany,
+  idbEntries,
   idbGet,
   idbSet,
 } from './idb'
+import { getCachePreferences } from './settings'
 
 /**
  * 目录清单持久化缓存（IndexedDB）。
@@ -55,7 +57,7 @@ export async function getCachedListing(
   scope: string,
   path: string,
 ): Promise<DirectoryListing | null> {
-  if (!scope || isDevicePath(path)) return null
+  if (!scope || isDevicePath(path) || !getCachePreferences().enabled) return null
   try {
     const record = await idbGet<CachedListingRecord>(DIR_LISTINGS_STORE, cacheKey(scope, path))
     if (!record || record.v !== CACHE_VERSION || !Array.isArray(record.entries)) return null
@@ -75,6 +77,7 @@ export async function putCachedListing(
   listing: DirectoryListing,
 ): Promise<void> {
   if (!scope || isDevicePath(path) || listing.serverOffline) return
+  if (!getCachePreferences().enabled) return
   const record: CachedListingRecord = {
     v: CACHE_VERSION,
     entries: listing.entries,
@@ -95,4 +98,18 @@ export async function dropCachedListings(scope: string, paths: string[]): Promis
 
 export async function clearDirCache(): Promise<void> {
   await idbClear(DIR_LISTINGS_STORE)
+}
+
+/** 统计目录缓存条目数与内容体积（序列化后的近似字节数）。 */
+export async function getDirCacheStats(): Promise<{ entries: number; bytes: number }> {
+  const records = await idbEntries<CachedListingRecord>(DIR_LISTINGS_STORE)
+  let bytes = 0
+  for (const { value } of records) {
+    try {
+      bytes += new TextEncoder().encode(JSON.stringify(value)).length
+    } catch {
+      /* 跳过无法序列化的脏数据 */
+    }
+  }
+  return { entries: records.length, bytes }
 }

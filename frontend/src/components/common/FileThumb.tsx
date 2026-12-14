@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { isDeviceRoot } from '../../api/device'
+import { isDevicePath, isDeviceRoot } from '../../api/device'
 import { thumbUrl } from '../../api/webdav'
+import { thumbCacheKey } from '../../cache/contentCache'
 import type { Entry } from '../../api/types'
 import { FileIcon } from './FileIcon'
+import { CachedImage } from './CachedImage'
 
 interface FileThumbProps {
   entry: Entry
@@ -24,15 +26,14 @@ export function FileThumb({ entry, size = 256, iconSize, className }: FileThumbP
     return <FileIcon entry={entry} size={iconSize ?? (size >= 128 ? 34 : 18)} />
   }
 
+  const version = entry.modified || String(entry.size)
+  const folder = entry.type === 'directory'
   return (
-    <img
+    <CachedImage
       className={className ?? 'dragon-thumb'}
-      src={thumbUrl(
-        entry.path,
-        size,
-        entry.modified || String(entry.size),
-        entry.type === 'directory',
-      )}
+      src={thumbUrl(entry.path, size, version, folder)}
+      cacheKey={thumbCacheKey(entry.path, size, version, folder)}
+      cacheable={!isDevicePath(entry.path)}
       alt=""
       loading="lazy"
       decoding="async"

@@ -692,6 +692,23 @@ const en: Record<string, string> = {
   '当前有后台任务运行中，结束后再回退':
     'A background task is running; wait for it to finish before rewinding.',
   '离线，显示上次缓存的内容': 'Offline; showing cached contents',
+  '本地缓存': 'Local cache',
+  '启用本地缓存': 'Enable local cache',
+  '缓存目录列表和缩略图，减少网络请求；关闭后会清空已有缓存。':
+    'Cache folder listings and thumbnails to cut down network requests. Turning this off clears existing cached data.',
+  '容量上限': 'Size limit',
+  '超出上限时会自动淘汰最久未使用的缓存内容。':
+    'When the limit is exceeded, the least recently used cached content is evicted automatically.',
+  '缓存占用': 'Cache usage',
+  '缩略图缓存 {{size}}（{{count}} 项）': 'Thumbnail cache: {{size}} ({{count}} items)',
+  '目录缓存 {{count}} 个目录（约 {{size}}）': 'Directory cache: {{count}} folders (~{{size}})',
+  '本地缓存已关闭': 'Local cache is off',
+  '清空本地缓存': 'Clear local cache',
+  '清空后已缓存的目录和缩略图会被删除，再次打开需要重新下载。':
+    'Cached folders and thumbnails will be deleted; they will need to be downloaded again next time.',
+  '清空': 'Clear',
+  '缓存已清空': 'Cache cleared',
+  '本地缓存已关闭并清空': 'Local cache disabled and cleared',
 }
 
 export default en
