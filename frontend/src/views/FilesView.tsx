@@ -62,7 +62,6 @@ import {
   encodePath,
   getQuota,
   joinPath,
-  listDirectory,
   mkdir,
   move,
   normalizePath,
@@ -94,6 +93,8 @@ import { useMusicStore } from '../music/store'
 import { resolveFileOpenMode, useUiStore } from '../stores/ui'
 import { useUploadStore } from '../stores/uploads'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { useDirectoryListing } from '../hooks/useDirectoryListing'
+import { invalidateAllDirs, invalidateDirs } from '../cache/dirInvalidation'
 import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
 import { isSameOrInside, uniquePath } from '../utils/paths'
@@ -266,7 +267,7 @@ export default function FilesView() {
   // 从系统设置授权「所有文件访问权限」返回后，重新拉取目录。
   useEffect(() => {
     const onStorageChanged = () => {
-      void queryClient.invalidateQueries({ queryKey: ['dir'] })
+      invalidateAllDirs()
     }
     window.__dragonStorageChanged = onStorageChanged
     return () => {
@@ -389,10 +390,7 @@ export default function FilesView() {
     navigate('/_login', { replace: true })
   }, [currentPath, loggedIn, navigate])
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['dir', currentPath],
-    queryFn: ({ signal }) => listDirectory(currentPath, signal),
-  })
+  const { data, isLoading, isError, error, refetch, offline } = useDirectoryListing(currentPath)
   const quotaQuery = useQuery({
     queryKey: ['quota'],
     queryFn: getQuota,
@@ -734,7 +732,7 @@ export default function FilesView() {
   }
 
   const refresh = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ['dir', currentPath] })
+    invalidateDirs([currentPath])
     void queryClient.invalidateQueries({ queryKey: ['quota'] })
   }, [currentPath, queryClient])
 
@@ -869,7 +867,7 @@ export default function FilesView() {
     } finally {
       transferAbortRef.current = null
       setTransfer(null)
-      void queryClient.invalidateQueries({ queryKey: ['dir'] })
+      invalidateAllDirs()
     }
     return { success, failed, aborted }
   }
@@ -1002,9 +1000,7 @@ export default function FilesView() {
     }
 
     refresh()
-    for (const dir of sourceDirs) {
-      void queryClient.invalidateQueries({ queryKey: ['dir', dir] })
-    }
+    if (sourceDirs.size) invalidateAllDirs()
     if (clip.mode === 'cut') {
       if (remaining.length) setClipboard('cut', remaining, clip.sourcePath)
       else clearClipboard()
@@ -1582,13 +1578,8 @@ export default function FilesView() {
         keys.filter((key) => !valid.some((entry) => entry.path === key)),
       )
     }
-    const dirs = new Set<string>([targetPath])
-    for (const entry of valid) dirs.add(dirname(entry.path))
-    for (const dir of dirs) {
-      void queryClient.invalidateQueries({ queryKey: ['dir', dir] })
-    }
-    // 目录树只展示文件夹：文件夹移动后展开节点的子项也要刷新。
-    void queryClient.invalidateQueries({ queryKey: ['tree'] })
+    // 可能移动/复制了目录，子路径的缓存和目录树节点一并失效。
+    invalidateAllDirs()
     refresh()
   }
 
@@ -2814,6 +2805,14 @@ export default function FilesView() {
       <div className="dragon-main">
         {showTree && treeSidebar}
         <div className="dragon-file-area" onContextMenu={openBlankMenu}>
+          {offline && !(data?.serverOffline && currentPath === '/') && (
+            <div className="dragon-offline-banner">
+              <span>{t('离线，显示上次缓存的内容')}</span>
+              <Button size="small" type="text" onClick={contentRefetch}>
+                {t('重试')}
+              </Button>
+            </div>
+          )}
           {data?.serverOffline && currentPath === '/' && (
             <div className="dragon-offline-banner">
               <span>{t('云盘暂时不可用，可浏览本机存储')}</span>

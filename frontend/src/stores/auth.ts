@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { login as loginRequest, loadSession, logout as logoutRequest } from '../api/account'
 import { syncNativeAuth, type TokenPayload } from '../api/token'
 import { queryClient } from '../queryClient'
+import { clearDirCache, setActiveCacheScope } from '../cache/dirCache'
 import { useClipboardStore } from './clipboard'
 import { useUploadStore } from './uploads'
 
@@ -10,6 +11,7 @@ import { useUploadStore } from './uploads'
 function clearUserScopedCache() {
   void queryClient.cancelQueries()
   queryClient.clear()
+  void clearDirCache()
   useUploadStore.getState().reset()
   useClipboardStore.getState().clear()
   try {
@@ -45,6 +47,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const session = loadSession()
       if (session?.token) syncNativeAuth(session.token)
+      setActiveCacheScope(session?.payload.username ?? null)
       set({
         token: session?.token ?? null,
         username: session?.payload.username ?? null,
@@ -62,6 +65,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     const result = await loginRequest(username, password)
     // 上一个账号的响应可能还在飞，先取消并清空，再写入新身份。
     clearUserScopedCache()
+    setActiveCacheScope(result.payload.username)
     set({
       token: result.token,
       username: result.payload.username,
@@ -73,6 +77,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   logout: () => {
     logoutRequest()
     clearUserScopedCache()
+    setActiveCacheScope(null)
     set({ token: null, username: null, payload: null })
   },
 }))

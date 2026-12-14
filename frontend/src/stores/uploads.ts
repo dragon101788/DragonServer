@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { dirname, joinPath, putFile } from '../api/webdav'
 import { queryClient } from '../queryClient'
+import { invalidateDirs } from '../cache/dirInvalidation'
 import { uniquePath } from '../utils/paths'
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'error' | 'canceled'
@@ -115,8 +116,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
                 : item,
             ),
           }))
-          void queryClient.invalidateQueries({ queryKey: ['dir', task.destination] })
-          void queryClient.invalidateQueries({ queryKey: ['dir', dirname(task.path)] })
+          invalidateDirs([task.destination, dirname(task.path)])
           void queryClient.invalidateQueries({ queryKey: ['quota'] })
         })
         .catch((error: unknown) => {

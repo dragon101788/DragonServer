@@ -1,0 +1,92 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { listDirectory } from '../api/webdav'
+import type { DirectoryListing } from '../api/types'
+import { cacheScope, getCachedListing, putCachedListing } from '../cache/dirCache'
+import { useAuthStore } from '../stores/auth'
+
+interface CachedEntry {
+  scope: string
+  path: string
+  listing: DirectoryListing
+}
+
+export interface UseDirectoryListingOptions {
+  /** 默认 ['dir', path]；目录树节点传 ['tree', path]。 */
+  queryKey?: readonly unknown[]
+  enabled?: boolean
+}
+
+/**
+ * 目录查询：先展示 IndexedDB 里的缓存，再后台 PROPFIND 校验并替换。
+ * 每次挂载/切换目录都会重新校验（staleTime: 0），保证能看到其它设备或 AI 的改动。
+ * 校验失败但有缓存时继续展示缓存并标记 offline，而不是整页报错。
+ */
+export function useDirectoryListing(
+  path: string,
+  { queryKey, enabled = true }: UseDirectoryListingOptions = {},
+) {
+  const username = useAuthStore((state) => state.username)
+  const scope = useMemo(() => cacheScope(username), [username])
+  const [cached, setCached] = useState<CachedEntry | null>(null)
+
+  useEffect(() => {
+    if (!enabled) return
+    let alive = true
+    void getCachedListing(scope, path).then((listing) => {
+      if (!alive || !listing) return
+      setCached({ scope, path, listing })
+    })
+    return () => {
+      alive = false
+    }
+  }, [scope, path, enabled])
+
+  const query = useQuery({
+    queryKey: queryKey ?? ['dir', path],
+    queryFn: async ({ signal }) => {
+      const listing = await listDirectory(path, signal)
+      if (!listing.serverOffline) void putCachedListing(scope, path, listing)
+      return listing
+    },
+    enabled,
+    staleTime: 0,
+  })
+
+  const usableCached =
+    cached && cached.scope === scope && cached.path === path ? cached.listing : null
+  const fresh = query.data ?? null
+  const freshIsOfflinePlaceholder = Boolean(fresh?.serverOffline)
+
+  let data: DirectoryListing | null = null
+  let fromCache = false
+  let offline = false
+
+  if (fresh && !freshIsOfflinePlaceholder) {
+    data = fresh
+    // 之前成功过但最近一次后台校验失败：继续展示旧数据并提示离线。
+    if (query.isError) {
+      fromCache = true
+      offline = true
+    }
+  } else if (usableCached) {
+    data = usableCached
+    fromCache = true
+    offline = Boolean(query.isError) || freshIsOfflinePlaceholder
+  } else if (fresh) {
+    // 安卓根目录离线兜底：没有缓存时仍返回「本机存储」入口。
+    data = fresh
+    offline = true
+  }
+
+  return {
+    data,
+    isLoading: data === null && query.isLoading,
+    isError: data === null && query.isError,
+    error: query.error,
+    isFetching: query.isFetching,
+    fromCache,
+    offline,
+    refetch: query.refetch,
+  }
+}

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
 import { isDevicePath } from '../../api/device'
-import { dirname, listDirectory } from '../../api/webdav'
+import { dirname } from '../../api/webdav'
 import type { Entry } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
+import { useDirectoryListing } from '../../hooks/useDirectoryListing'
 import { can } from '../../utils/permissions'
 import { isSameOrInside } from '../../utils/paths'
 import {
@@ -181,12 +181,9 @@ function TreeNode({
     if (files.length) onDropFiles?.(files, entry, event.ctrlKey || event.metaKey)
   }
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError } = useDirectoryListing(entry.path, {
     queryKey: ['tree', entry.path],
-    queryFn: ({ signal }) => listDirectory(entry.path, signal),
     enabled: isOpen,
-    staleTime: 60_000,
-    retry: 0,
   })
   const children = useMemo(
     () =>

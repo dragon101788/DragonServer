@@ -19,6 +19,8 @@ import { Save, X } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { isApiError } from '../../api/http'
 import { readTextFile, writeTextFile } from '../../api/text'
+import { dirname } from '../../api/webdav'
+import { invalidateDirs } from '../../cache/dirInvalidation'
 
 const ENCODING_OPTIONS = [
   { label: 'UTF-8', value: 'utf-8' },
@@ -138,7 +140,7 @@ export function TextEditor({ entry, onClose, onSaved }: TextEditorProps) {
         message.success('已保存')
         void queryClient.invalidateQueries({ queryKey: ['preview-bytes', entry.path] })
         void queryClient.invalidateQueries({ queryKey: ['preview-text', entry.path] })
-        void queryClient.invalidateQueries({ queryKey: ['dir'] })
+        invalidateDirs([dirname(entry.path)])
         void queryClient.invalidateQueries({ queryKey: ['quota'] })
         onSaved?.()
       } catch (error) {

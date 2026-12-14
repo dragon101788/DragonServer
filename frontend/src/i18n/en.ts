@@ -691,6 +691,7 @@ const en: Record<string, string> = {
     'This conversation has a running background task; wait for it to finish before deleting.',
   '当前有后台任务运行中，结束后再回退':
     'A background task is running; wait for it to finish before rewinding.',
+  '离线，显示上次缓存的内容': 'Offline; showing cached contents',
 }
 
 export default en
