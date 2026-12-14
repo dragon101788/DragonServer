@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   pasteFiles: (target, token, apiBase) =>
     ipcRenderer.invoke('dragon-client:paste-files', target, token, apiBase),
   openSettings: () => ipcRenderer.send('dragon-client:open-settings'),
+  getServerUrl: () => ipcRenderer.sendSync('dragon-client:get-server-url'),
+  getDefaultServerUrl: () => ipcRenderer.sendSync('dragon-client:get-default-server-url'),
+  saveServerUrl: (url) => ipcRenderer.invoke('dragon-client:save-server-url', url),
   // 自绘标题栏窗口按钮（仅主窗口无边框时使用）。
   minimizeWindow: () => ipcRenderer.send('dragon-client:window:minimize'),
   toggleMaximizeWindow: () => ipcRenderer.send('dragon-client:window:toggle-maximize'),

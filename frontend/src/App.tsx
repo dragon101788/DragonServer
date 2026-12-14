@@ -33,7 +33,6 @@ export default function App() {
 
   return (
     <DragonProviders>
-      <DesktopWindowControls />
       <UiUpdateNotifier />
       <MusicHost />
       {!ready || !routeReady ? (
@@ -45,6 +44,9 @@ export default function App() {
       ) : (
         <LoginView />
       )}
+      {/* 必须放在页面内容之后：Chromium 的 -webkit-app-region 按 DOM 顺序处理，
+          窗口按钮的 no-drag 才能覆盖路径栏/登录背景的 drag，真实鼠标点击才不会被当成标题栏拖拽。 */}
+      <DesktopWindowControls />
     </DragonProviders>
   )
 }

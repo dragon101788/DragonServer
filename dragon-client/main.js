@@ -636,6 +636,27 @@ ipcMain.on('dragon-client:get-public-url', (event) => {
   event.returnValue = frameAllowed(event) && serverOrigin ? `${serverOrigin}/files/` : '';
 });
 
+ipcMain.on('dragon-client:get-server-url', (event) => {
+  event.returnValue = frameAllowed(event) ? serverUrl : '';
+});
+
+ipcMain.on('dragon-client:get-default-server-url', (event) => {
+  event.returnValue = frameAllowed(event) ? settingsStore.DEFAULT_URL : '';
+});
+
+ipcMain.handle('dragon-client:save-server-url', (event, rawUrl) => {
+  if (!frameAllowed(event)) return { ok: false, error: 'forbidden' };
+  try {
+    const normalized = settingsStore.save(app.getPath('userData'), rawUrl);
+    appSettings.serverUrl = normalized;
+    // 先返回结果给页面提示，再重新加载主界面，让新服务器地址生效。
+    setTimeout(() => applyServerUrl(normalized), 250);
+    return { ok: true, serverUrl: normalized };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
 ipcMain.on('dragon-client:get-ui-version', (event) => {
   event.returnValue = frameAllowed(event) && uiUpdater ? uiUpdater.infoJson() : '{}';
 });

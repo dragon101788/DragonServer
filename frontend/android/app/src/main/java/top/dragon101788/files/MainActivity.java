@@ -179,6 +179,43 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> startActivity(new Intent(MainActivity.this, SettingsActivity.class)));
         }
 
+        @JavascriptInterface
+        public String getServerUrl() {
+            return ServerSettings.getUrl(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String getDefaultServerUrl() {
+            return ServerSettings.DEFAULT_URL;
+        }
+
+        @JavascriptInterface
+        public String saveServerUrl(String rawUrl) {
+            try {
+                String normalized = ServerSettings.normalize(rawUrl);
+                ServerSettings.setUrl(MainActivity.this, normalized);
+                loadedUrl = normalized;
+                runOnUiThread(() -> {
+                    if (getBridge() != null && getBridge().getWebView() != null) {
+                        getBridge().getWebView().reload();
+                    }
+                });
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("serverUrl", normalized)
+                        .toString();
+            } catch (Exception error) {
+                try {
+                    return new JSONObject()
+                            .put("ok", false)
+                            .put("error", error.getMessage() == null ? "保存失败" : error.getMessage())
+                            .toString();
+                } catch (Exception ignored) {
+                    return "{\"ok\":false,\"error\":\"保存失败\"}";
+                }
+            }
+        }
+
         /** 视频手势：调整当前窗口背光亮度（0.01~1），不改系统全局设置。 */
         @JavascriptInterface
         public void setBrightness(float value) {
