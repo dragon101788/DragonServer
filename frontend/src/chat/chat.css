@@ -596,7 +596,7 @@
   outline-offset: 2px;
 }
 
-.dragon-chat-current-request > span {
+.dragon-chat-current-request > span:first-child {
   flex: none;
   padding-top: 1px;
   font-size: 11.5px;
@@ -605,12 +605,14 @@
 }
 
 .dragon-chat-current-request-text {
+  flex: 1 1 auto;
   margin: 0;
   min-width: 0;
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--dragon-text);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
