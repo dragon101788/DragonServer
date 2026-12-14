@@ -23,6 +23,10 @@ page.on('console', (msg) => {
   if (msg.type() === 'error') errors.push(`console: ${msg.text()}`)
 })
 page.on('dialog', (dialog) => dialog.accept())
+// 本机直连时 /api/session 返回 401 属于原有行为，这里用空会话响应避免无意义的控制台报错。
+await page.route('**/api/session', (route) =>
+  route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }),
+)
 
 const checks = []
 function check(name, ok, detail = '') {
@@ -59,6 +63,35 @@ try {
   )
   const certText = await page.locator('#cert-chip').innerText()
   check('证书状态显示', /证书/.test(certText), certText)
+
+  const oldSettingsButtons = await page.locator('#aliyun-open, #email-open, #test-email').count()
+  check('顶部旧设置按钮已移除', oldSettingsButtons === 0)
+  await page.locator('#settings-open').click()
+  await page.waitForSelector('#settings-drawer:not(.hidden)', { timeout: 5000 })
+  await page.waitForSelector('#e-host', { timeout: 5000 })
+  const emailPanelVisible = await page.locator('#ss-section-email').isVisible()
+  const testMailVisible = await page.locator('#email-config-test').isVisible()
+  check('设置抽屉·邮件设置', emailPanelVisible && testMailVisible)
+  await page.locator('.ss-nav [data-settings-section="aliyun"]').click()
+  await page.waitForFunction(
+    () => !document.querySelector('#ss-section-aliyun')?.classList.contains('hidden'),
+    null,
+    { timeout: 5000 },
+  )
+  await page.waitForSelector('#a-access-key', { timeout: 5000 })
+  await page.waitForFunction(
+    () => !(document.querySelector('#aliyun-summary')?.textContent || '').includes('读取中'),
+    null,
+    { timeout: 10000 },
+  )
+  check('设置抽屉·阿里云设置', await page.locator('#ss-section-aliyun').isVisible())
+  await page.locator('#settings-drawer .ss-head [data-close-settings]').click()
+  await page.waitForFunction(
+    () => document.querySelector('#settings-drawer')?.classList.contains('hidden'),
+    null,
+    { timeout: 5000 },
+  )
+  check('设置抽屉关闭', true)
 
   await page.waitForSelector('#live-conn.online', { timeout: 15000 })
   check('实时流连接', true)

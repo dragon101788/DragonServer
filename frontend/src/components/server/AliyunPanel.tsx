@@ -7,9 +7,11 @@ import {
   Divider,
   Form,
   Input,
+  InputNumber,
   Select,
   Space,
   Spin,
+  Switch,
   Tag,
   Typography,
 } from 'antd'
@@ -20,6 +22,7 @@ import {
   getDnsRecords,
   saveAliyun,
   testAliyun,
+  type AliyunDdnsRecord,
   type AliyunTestResult,
 } from '../../api/server'
 
@@ -53,6 +56,18 @@ export default function AliyunPanel({ active = true }: { active?: boolean }) {
   const [testing, setTesting] = useState(false)
   const [checking, setChecking] = useState(false)
   const [testResult, setTestResult] = useState<AliyunTestResult | null>(null)
+  const [acmeEmail, setAcmeEmail] = useState('')
+  const [renewDays, setRenewDays] = useState<number | null>(30)
+  const [keyType, setKeyType] = useState('RSA2048')
+  const [notifySuccess, setNotifySuccess] = useState(true)
+  const [notifyFailure, setNotifyFailure] = useState(true)
+  const [ddnsEnabled, setDdnsEnabled] = useState(true)
+  const [ddnsRecords, setDdnsRecords] = useState<AliyunDdnsRecord[]>([])
+  const [ipProviders, setIpProviders] = useState('')
+  const [httpTimeout, setHttpTimeout] = useState<number | null>(8)
+  const [ddnsNotifyChange, setDdnsNotifyChange] = useState(true)
+  const [ddnsNotifyFailure, setDdnsNotifyFailure] = useState(true)
+  const [ddnsFailureInterval, setDdnsFailureInterval] = useState<number | null>(21600)
 
   const statusQuery = useQuery({
     queryKey: ['serverAliyun'],
@@ -69,6 +84,24 @@ export default function AliyunPanel({ active = true }: { active?: boolean }) {
     setAccessKeyId(data.access_key_id || '')
     setRegionId(data.region_id || 'cn-hangzhou')
     setSecretKey('')
+    const renewal = data.renewal
+    if (renewal) {
+      setAcmeEmail(renewal.acme_email || '')
+      setRenewDays(renewal.renew_days ?? 30)
+      setKeyType(renewal.key_type || 'RSA2048')
+      setNotifySuccess(Boolean(renewal.notify_on_success))
+      setNotifyFailure(Boolean(renewal.notify_on_failure))
+    }
+    const ddns = data.ddns
+    if (ddns) {
+      setDdnsEnabled(Boolean(ddns.enabled))
+      setDdnsRecords(ddns.records || [])
+      setIpProviders((ddns.ip_providers || []).join('\n'))
+      setHttpTimeout(ddns.http_timeout_sec ?? 8)
+      setDdnsNotifyChange(Boolean(ddns.notify_on_change))
+      setDdnsNotifyFailure(Boolean(ddns.notify_on_failure))
+      setDdnsFailureInterval(ddns.failure_notify_interval_sec ?? 21600)
+    }
   }, [data])
 
   const dnsQuery = useQuery({
@@ -90,6 +123,28 @@ export default function AliyunPanel({ active = true }: { active?: boolean }) {
         access_key_id: accessKeyId.trim(),
         region_id: regionId,
         ...(secretKey.trim() ? { secret_key: secretKey.trim() } : {}),
+        acme_email: acmeEmail.trim(),
+        renew_days: Number(renewDays ?? 30),
+        key_type: keyType,
+        notify_on_success: notifySuccess,
+        notify_on_failure: notifyFailure,
+        ddns: {
+          enabled: ddnsEnabled,
+          records: ddnsRecords.map((item) => ({
+            rr: (item.rr || '@').trim() || '@',
+            type: item.type || 'A',
+            ttl: Number(item.ttl || 600),
+            line: (item.line || 'default').trim() || 'default',
+          })),
+          ip_providers: ipProviders
+            .split(/[\n,;]+/)
+            .map((item) => item.trim())
+            .filter(Boolean),
+          http_timeout_sec: Number(httpTimeout ?? 8),
+          notify_on_change: ddnsNotifyChange,
+          notify_on_failure: ddnsNotifyFailure,
+          failure_notify_interval_sec: Number(ddnsFailureInterval ?? 21600),
+        },
       })
       setSecretKey('')
       setTestResult(null)
@@ -286,11 +341,165 @@ export default function AliyunPanel({ active = true }: { active?: boolean }) {
         />
       )}
 
+      <Divider titlePlacement="start" plain>
+        证书续期策略
+      </Divider>
+
+      <Form layout="vertical" requiredMark={false} className="ss-form">
+        <Space wrap size={16} style={{ width: '100%' }}>
+          <Form.Item label="ACME 通知邮箱">
+            <Input
+              value={acmeEmail}
+              style={{ width: 240 }}
+              autoComplete="off"
+              placeholder="me@example.com"
+              onChange={(event) => setAcmeEmail(event.target.value)}
+            />
+          </Form.Item>
+          <Form.Item label="提前续期天数">
+            <InputNumber min={1} max={365} value={renewDays} onChange={setRenewDays} />
+          </Form.Item>
+          <Form.Item label="密钥类型">
+            <Select
+              value={keyType}
+              style={{ width: 150 }}
+              options={[
+                { value: 'RSA2048', label: 'RSA2048' },
+                { value: 'RSA3072', label: 'RSA3072' },
+                { value: 'RSA4096', label: 'RSA4096' },
+                { value: 'EC256', label: 'EC256' },
+                { value: 'EC384', label: 'EC384' },
+              ]}
+              onChange={setKeyType}
+            />
+          </Form.Item>
+        </Space>
+        <Space wrap size={20} style={{ marginBottom: 8 }}>
+          <Form.Item label="续期成功发邮件" style={{ marginBottom: 8 }}>
+            <Switch checked={notifySuccess} onChange={setNotifySuccess} />
+          </Form.Item>
+          <Form.Item label="续期失败发邮件" style={{ marginBottom: 8 }}>
+            <Switch checked={notifyFailure} onChange={setNotifyFailure} />
+          </Form.Item>
+        </Space>
+      </Form>
+
+      <Divider titlePlacement="start" plain>
+        DDNS 动态解析
+      </Divider>
+
+      <Form layout="vertical" requiredMark={false} className="ss-form">
+        <Space wrap size={20}>
+          <Form.Item label="启用 DDNS" style={{ marginBottom: 8 }}>
+            <Switch checked={ddnsEnabled} onChange={setDdnsEnabled} />
+          </Form.Item>
+          <Form.Item label="IP 变化时发邮件" style={{ marginBottom: 8 }}>
+            <Switch checked={ddnsNotifyChange} onChange={setDdnsNotifyChange} />
+          </Form.Item>
+          <Form.Item label="DDNS 失败发邮件" style={{ marginBottom: 8 }}>
+            <Switch checked={ddnsNotifyFailure} onChange={setDdnsNotifyFailure} />
+          </Form.Item>
+        </Space>
+        <Form.Item label="解析记录">
+          <Space direction="vertical" size={8} style={{ width: '100%' }}>
+            {ddnsRecords.map((record, index) => (
+              <Space key={index} wrap size={8}>
+                <Input
+                  style={{ width: 140 }}
+                  value={record.rr}
+                  placeholder="@"
+                  onChange={(event) => {
+                    const next = [...ddnsRecords]
+                    next[index] = { ...record, rr: event.target.value }
+                    setDdnsRecords(next)
+                  }}
+                />
+                <Select
+                  style={{ width: 100 }}
+                  value={record.type || 'A'}
+                  options={[
+                    { value: 'A', label: 'A' },
+                    { value: 'AAAA', label: 'AAAA' },
+                    { value: 'CNAME', label: 'CNAME' },
+                    { value: 'TXT', label: 'TXT' },
+                  ]}
+                  onChange={(value) => {
+                    const next = [...ddnsRecords]
+                    next[index] = { ...record, type: value }
+                    setDdnsRecords(next)
+                  }}
+                />
+                <InputNumber
+                  min={60}
+                  max={86400}
+                  value={record.ttl}
+                  onChange={(value) => {
+                    const next = [...ddnsRecords]
+                    next[index] = { ...record, ttl: Number(value || 600) }
+                    setDdnsRecords(next)
+                  }}
+                />
+                <Input
+                  style={{ width: 120 }}
+                  value={record.line}
+                  placeholder="default"
+                  onChange={(event) => {
+                    const next = [...ddnsRecords]
+                    next[index] = { ...record, line: event.target.value }
+                    setDdnsRecords(next)
+                  }}
+                />
+                <Button
+                  danger
+                  type="text"
+                  disabled={ddnsRecords.length <= 1}
+                  onClick={() => setDdnsRecords(ddnsRecords.filter((_, i) => i !== index))}
+                >
+                  删除
+                </Button>
+              </Space>
+            ))}
+            <Button
+              size="small"
+              onClick={() =>
+                setDdnsRecords([
+                  ...ddnsRecords,
+                  { rr: '@', type: 'A', ttl: 600, line: 'default' },
+                ])
+              }
+            >
+              添加记录
+            </Button>
+          </Space>
+        </Form.Item>
+        <Form.Item label="公网 IP 查询地址（每行一个，按顺序重试）">
+          <Input.TextArea
+            rows={3}
+            value={ipProviders}
+            placeholder={'https://ip.3322.net\nhttps://myip.ipip.net'}
+            onChange={(event) => setIpProviders(event.target.value)}
+          />
+        </Form.Item>
+        <Space wrap size={16} style={{ width: '100%' }}>
+          <Form.Item label="查询超时（秒）">
+            <InputNumber min={1} max={60} value={httpTimeout} onChange={setHttpTimeout} />
+          </Form.Item>
+          <Form.Item label="失败提醒间隔（秒）">
+            <InputNumber
+              min={60}
+              max={604800}
+              value={ddnsFailureInterval}
+              onChange={setDdnsFailureInterval}
+            />
+          </Form.Item>
+        </Space>
+      </Form>
+
       <Alert
         type="info"
         showIcon
         style={{ marginTop: 12 }}
-        message="Secret 只保存在服务器本机 config/aliyun.py，页面和接口都不会回显。"
+        message="AccessKey Secret 只保存在服务器本机 config/aliyun.py，页面和接口都不会回显；证书续期与 DDNS 计划任务共用这里的配置。"
       />
 
       <Divider titlePlacement="start" plain>

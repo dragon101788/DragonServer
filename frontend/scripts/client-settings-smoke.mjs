@@ -25,14 +25,20 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-async function openSettings(app, page) {
+async function waitHeader(page) {
+  await page.waitForSelector('header', { timeout: 20_000 })
+  await page.waitForTimeout(500)
+}
+
+async function openConnectionSettings(page) {
+  await waitHeader(page)
   await page.getByRole('button', { name: '更多', exact: true }).click()
-  const [settingsPage] = await Promise.all([
-    app.waitForEvent('window', { timeout: 15_000 }),
-    page.locator('.ant-dropdown:visible').getByText('客户端设置', { exact: true }).click(),
-  ])
-  await settingsPage.waitForSelector('#server-url', { timeout: 15_000 })
-  return settingsPage
+  const menu = page.locator('.ant-dropdown:visible')
+  await menu.getByText('设置', { exact: true }).waitFor({ timeout: 10_000 })
+  await menu.getByText('设置', { exact: true }).click()
+  await page.waitForSelector('.ss-body', { timeout: 15_000 })
+  await page.locator('.ss-nav').getByText('服务器连接设置', { exact: true }).click()
+  await page.waitForSelector('#conn-host', { timeout: 10_000 })
 }
 
 let app
@@ -52,7 +58,7 @@ try {
   await page.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
     waitUntil: 'domcontentloaded',
   })
-  await page.waitForTimeout(1200)
+  await waitHeader(page)
 
   check(
     '主窗口菜单栏隐藏',
@@ -66,25 +72,23 @@ try {
   await page.waitForTimeout(300)
   const moreMenuText = await page.locator('.ant-dropdown:visible').innerText()
   check(
-    '更多菜单包含客户端设置',
-    moreMenuText.includes('客户端设置'),
-    moreMenuText.replace(/\s+/g, ' ').slice(0, 80),
+    '更多菜单不再包含客户端设置',
+    !moreMenuText.includes('客户端设置') && moreMenuText.includes('设置'),
+    moreMenuText.replace(/\s+/g, ' ').slice(0, 100),
   )
-  const [settingsPage] = await Promise.all([
-    app.waitForEvent('window', { timeout: 15_000 }),
-    page.locator('.ant-dropdown:visible').getByText('客户端设置', { exact: true }).click(),
-  ])
-  await settingsPage.waitForSelector('#server-url', { timeout: 15_000 })
-  check(
-    '打开设置显示当前地址',
-    (await settingsPage.inputValue('#server-url')) === `${base}/`,
-    await settingsPage.inputValue('#server-url'),
-  )
+  await page.keyboard.press('Escape')
 
-  await settingsPage.fill('#server-url', savedUrl.replace(/\/$/, ''))
-  await settingsPage.click('#save')
-  await page.waitForURL(`${base}/files/`, { timeout: 20_000 })
-  check('保存后主窗口仍可用', page.url().startsWith(`${base}/files/`), page.url())
+  await openConnectionSettings(page)
+  check(
+    '打开连接设置显示当前地址',
+    (await page.inputValue('#conn-host')) === '127.0.0.1',
+    await page.inputValue('#conn-host'),
+  )
+  const portValue = await page.inputValue('#conn-port')
+  check('打开连接设置显示当前端口', portValue === '8800', portValue)
+
+  await page.locator('.ss-drawer').getByRole('button', { name: '保存并重连' }).click()
+  await page.waitForTimeout(1500)
 
   const settingsFile = join(userData, 'settings.json')
   check('设置文件已写入', existsSync(settingsFile))
@@ -93,21 +97,18 @@ try {
     check('保存地址已规范化', data.serverUrl === savedUrl, data.serverUrl)
   }
 
-  await page.waitForTimeout(800)
-  const settingsPage2 = await openSettings(app, page)
-  check(
-    '重新打开显示保存地址',
-    (await settingsPage2.inputValue('#server-url')) === savedUrl,
-    await settingsPage2.inputValue('#server-url'),
-  )
-
-  await settingsPage2.fill('#server-url', 'ftp://example.com')
-  await settingsPage2.click('#save')
-  await settingsPage2.waitForTimeout(300)
-  const errorText = await settingsPage2.textContent('#error')
-  check('非法地址显示错误', Boolean(errorText && errorText.includes('http')), errorText || '')
-  check('非法地址不关闭设置窗口', (await settingsPage2.locator('#server-url').count()) === 1)
-  await settingsPage2.click('#cancel')
+  await page.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await openConnectionSettings(page)
+  await page.fill('#conn-host', 'bad host')
+  await page.waitForTimeout(300)
+  const errorVisible = await page.getByText('不要包含路径、空格或参数').count()
+  const saveDisabled = await page
+    .locator('.ss-drawer')
+    .getByRole('button', { name: '保存并重连' })
+    .isDisabled()
+  check('非法地址显示错误并禁用保存', errorVisible > 0 && saveDisabled)
 } finally {
   if (app) await app.close().catch(() => {})
   try {

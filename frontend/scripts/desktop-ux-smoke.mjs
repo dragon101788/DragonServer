@@ -93,10 +93,10 @@ async function gotoGrid(webDir) {
 }
 
 async function openInterfaceTab() {
-  await page.locator('.dragon-tree button[aria-label="个人设置"]').click()
+  await page.locator('.dragon-tree button[aria-label="设置"]').click()
   const drawer = page.locator('.ant-drawer-section')
   await drawer.waitFor({ timeout: 15_000 })
-  await drawer.locator('.ant-tabs-tab', { hasText: '界面' }).click()
+  await drawer.locator('.ss-nav').getByText('界面', { exact: true }).click()
   await drawer.locator('.ant-select').first().waitFor({ timeout: 10_000 })
   return drawer
 }

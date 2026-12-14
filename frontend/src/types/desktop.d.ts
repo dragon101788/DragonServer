@@ -97,6 +97,9 @@ export interface DragonDesktopBridge {
     apiBase: string,
   ) => Promise<DragonDesktopPasteResult>
   openSettings?: () => void
+  getServerUrl?: () => string
+  getDefaultServerUrl?: () => string
+  saveServerUrl?: (url: string) => Promise<{ ok: boolean; serverUrl?: string; error?: string }>
   /** 主窗口自绘标题栏按钮（无边框窗口）。 */
   minimizeWindow?: () => void
   toggleMaximizeWindow?: () => void
@@ -152,6 +155,10 @@ export interface DragonDesktopBridge {
 
 export interface AndroidBridge {
   openSettings: () => void
+  getServerUrl?: () => string
+  getDefaultServerUrl?: () => string
+  /** 同步调用，返回 JSON 字符串 {"ok":true,"serverUrl":"..."} 或 {"ok":false,"error":"..."} */
+  saveServerUrl?: (url: string) => string
   /** 视频手势：窗口背光亮度，0.01~1。 */
   setBrightness?: (value: number) => void
   resetBrightness?: () => void

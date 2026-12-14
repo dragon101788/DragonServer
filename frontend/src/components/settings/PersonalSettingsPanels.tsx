@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   Alert,
   App as AntdApp,
   Avatar,
   Button,
   Divider,
-  Drawer,
   Form,
   Input,
   InputNumber,
@@ -14,23 +13,18 @@ import {
   Select,
   Space,
   Spin,
-  Tabs,
   Tag,
   Typography,
   Upload,
 } from 'antd'
-import { Globe, KeyRound, Languages, Save, Shield } from 'lucide-react'
-import { fetchProfile } from '../../api/account'
-import { saveAgentPreferences } from '../../chat/api'
+import { KeyRound, Save, Shield } from 'lucide-react'
 import { ensureApiBase } from '../../api/http'
+import { saveAgentPreferences } from '../../chat/api'
 import { getStoredToken } from '../../api/token'
 import { getQuota } from '../../api/webdav'
 import { useTranslation } from 'react-i18next'
-import { useAuthStore } from '../../stores/auth'
 import { useUiStore, type FileOpenMode } from '../../stores/ui'
-import { useIsMobile } from '../../hooks/useIsMobile'
 import { formatBytes } from '../../utils/format'
-import SiteSettingsPanel from './SiteSettingsPanel'
 import {
   changeMyPassword,
   getMyWebdav,
@@ -48,7 +42,6 @@ const LIMIT_LABELS: Record<string, string> = {
 
 function avatarUrl(username: string, version = 0): string {
   const params = new URLSearchParams({ v: String(version) })
-  // 打包客户端里页面是 https://localhost，跨站 <img> 需要显式 token。
   if (ensureApiBase()) {
     const token = getStoredToken()
     if (token) params.set('token', token)
@@ -56,191 +49,7 @@ function avatarUrl(username: string, version = 0): string {
   return `${ensureApiBase()}/api/get_avatar/${encodeURIComponent(username)}?${params}`
 }
 
-export default function PersonalSettingsDrawer({
-  open,
-  onClose,
-  initialTab = 'profile',
-  currentPath,
-  sitePrefill,
-}: {
-  open: boolean
-  onClose: () => void
-  initialTab?: string
-  currentPath?: string
-  sitePrefill?: string | null
-}) {
-  const { t } = useTranslation()
-  const isMobile = useIsMobile()
-  const username = useAuthStore((state) => state.username)
-  const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState(initialTab)
-
-  useEffect(() => {
-    if (open) setActiveTab(initialTab)
-  }, [open, initialTab])
-  const profileQuery = useQuery({
-    queryKey: ['profile', username],
-    queryFn: () => fetchProfile(username as string),
-    enabled: Boolean(username) && open,
-  })
-  const webdavQuery = useQuery({
-    queryKey: ['myWebdav', username],
-    queryFn: getMyWebdav,
-    enabled: Boolean(username) && open,
-  })
-  const quotaQuery = useQuery({
-    queryKey: ['quota', username],
-    queryFn: getQuota,
-    enabled: Boolean(username) && open,
-  })
-
-  const profile = profileQuery.data
-  const webdav = webdavQuery.data?.webdav
-  const quota = quotaQuery.data
-  const percent = quota && quota.total > 0 ? Math.min(100, Math.round((quota.used / quota.total) * 100)) : 0
-
-  return (
-    <Drawer
-      title={t('个人设置')}
-      open={open}
-      onClose={onClose}
-      width={isMobile ? '100%' : 560}
-    >
-      {!username ? (
-        <Alert type="warning" showIcon message={t('请先登录')} />
-      ) : profileQuery.isLoading ? (
-        <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-          <Spin />
-        </div>
-      ) : (
-        <Tabs
-          activeKey={activeTab}
-          onChange={setActiveTab}
-          items={[
-            {
-              key: 'profile',
-              label: t('个人资料'),
-              children: (
-                <ProfilePanel
-                  username={username}
-                  profile={profile || {}}
-                  onSaved={() => {
-                    void queryClient.invalidateQueries({ queryKey: ['profile', username] })
-                  }}
-                />
-              ),
-            },
-            {
-              key: 'storage',
-              label: t('存储与目录'),
-              children: (
-                <div>
-                  <Typography.Title level={5}>{t('存储配额')}</Typography.Title>
-                  {quota ? (
-                    <>
-                      <Progress percent={percent} showInfo={false} />
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {formatBytes(quota.used)} / {formatBytes(quota.total)}
-                      </Typography.Text>
-                    </>
-                  ) : (
-                    <Typography.Text type="secondary">{t('暂时无法读取配额')}</Typography.Text>
-                  )}
-
-                  <Divider />
-                  <Typography.Title level={5}>{t('我的 WebDAV 目录')}</Typography.Title>
-                  {webdavQuery.isLoading ? (
-                    <Spin />
-                  ) : !webdav ? (
-                    <Alert
-                      type="info"
-                      showIcon
-                      message={t('管理员还没有为你配置 WebDAV 目录。')}
-                    />
-                  ) : (
-                    <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                      <div>
-                        <Typography.Text type="secondary">{t('主目录权限：')}</Typography.Text>
-                        {webdav.readonly ? <Tag color="orange">{t('只读')}</Tag> : <Tag color="green">{t('可读写')}</Tag>}
-                        <Typography.Text type="secondary" style={{ marginLeft: 12 }}>
-                          {t('配额：')}{webdav.disk_quota}
-                        </Typography.Text>
-                      </div>
-                      {Object.keys(webdav.virtual_paths).length === 0 ? (
-                        <Typography.Text type="secondary">{t('没有虚拟目录。')}</Typography.Text>
-                      ) : (
-                        Object.entries(webdav.virtual_paths).map(([name, item]) => (
-                          <div
-                            key={name}
-                            className="dragon-settings-vp"
-                            style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}
-                          >
-                            <Typography.Text strong>{name}</Typography.Text>
-                            <Space size={4} wrap style={{ marginLeft: 8 }}>
-                              {item.readonly && <Tag color="orange">{t('只读')}</Tag>}
-                              {item.limits.length === 0 ? (
-                                <Tag>{t('无操作权限')}</Tag>
-                              ) : (
-                                item.limits.map((limit) => (
-                                  <Tag key={limit} color="blue">
-                                    {t(LIMIT_LABELS[limit] || limit)}
-                                  </Tag>
-                                ))
-                              )}
-                            </Space>
-                          </div>
-                        ))
-                      )}
-                      <Alert
-                        type="info"
-                        showIcon
-                        message={t('目录映射和权限由 SuperAdmin 配置；需要调整请联系管理员。')}
-                      />
-                    </Space>
-                  )}
-
-                </div>
-              ),
-            },
-            {
-              key: 'interface',
-              label: (
-                <span>
-                  <Languages size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
-                  {t('界面')}
-                </span>
-              ),
-              children: <InterfacePanel />,
-            },
-            {
-              key: 'site',
-              label: (
-                <span>
-                  <Globe size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
-                  {t('网站')}
-                </span>
-              ),
-              children: (
-                <SiteSettingsPanel
-                  username={username}
-                  currentPath={currentPath}
-                  prefillSource={sitePrefill}
-                />
-              ),
-            },
-            {
-              key: 'security',
-              label: t('安全'),
-              children: <SecurityPanel username={username} />,
-            },
-          ]}
-        />
-      )}
-    </Drawer>
-  )
-}
-
-function ProfilePanel({
+export function ProfilePanel({
   username,
   profile,
   onSaved,
@@ -311,7 +120,7 @@ function ProfilePanel({
           <Button>{t('更换头像')}</Button>
         </Upload>
       </div>
-      <Form form={form} layout="vertical" requiredMark={false}>
+      <Form form={form} layout="vertical" requiredMark={false} className="ss-form">
         <Form.Item
           name="nickname"
           label={t('昵称')}
@@ -330,7 +139,100 @@ function ProfilePanel({
   )
 }
 
-function SecurityPanel({ username }: { username: string }) {
+export function StoragePanel({
+  username,
+  active,
+}: {
+  username: string
+  active: boolean
+}) {
+  const { t } = useTranslation()
+  const webdavQuery = useQuery({
+    queryKey: ['myWebdav', username],
+    queryFn: getMyWebdav,
+    enabled: Boolean(username) && active,
+  })
+  const quotaQuery = useQuery({
+    queryKey: ['quota', username],
+    queryFn: getQuota,
+    enabled: Boolean(username) && active,
+  })
+  const webdav = webdavQuery.data?.webdav
+  const quota = quotaQuery.data
+  const percent =
+    quota && quota.total > 0 ? Math.min(100, Math.round((quota.used / quota.total) * 100)) : 0
+
+  return (
+    <>
+      <Typography.Title level={5}>{t('存储配额')}</Typography.Title>
+      {quota ? (
+        <>
+          <Progress percent={percent} showInfo={false} />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {formatBytes(quota.used)} / {formatBytes(quota.total)}
+          </Typography.Text>
+        </>
+      ) : (
+        <Typography.Text type="secondary">{t('暂时无法读取配额')}</Typography.Text>
+      )}
+
+      <Divider />
+      <Typography.Title level={5}>{t('我的 WebDAV 目录')}</Typography.Title>
+      {webdavQuery.isLoading ? (
+        <Spin />
+      ) : !webdav ? (
+        <Alert type="info" showIcon message={t('管理员还没有为你配置 WebDAV 目录。')} />
+      ) : (
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <div>
+            <Typography.Text type="secondary">{t('主目录权限：')}</Typography.Text>
+            {webdav.readonly ? (
+              <Tag color="orange">{t('只读')}</Tag>
+            ) : (
+              <Tag color="green">{t('可读写')}</Tag>
+            )}
+            <Typography.Text type="secondary" style={{ marginLeft: 12 }}>
+              {t('配额：')}
+              {webdav.disk_quota}
+            </Typography.Text>
+          </div>
+          {Object.keys(webdav.virtual_paths).length === 0 ? (
+            <Typography.Text type="secondary">{t('没有虚拟目录。')}</Typography.Text>
+          ) : (
+            Object.entries(webdav.virtual_paths).map(([name, item]) => (
+              <div
+                key={name}
+                className="dragon-settings-vp"
+                style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}
+              >
+                <Typography.Text strong>{name}</Typography.Text>
+                <Space size={4} wrap style={{ marginLeft: 8 }}>
+                  {item.readonly && <Tag color="orange">{t('只读')}</Tag>}
+                  {item.limits.length === 0 ? (
+                    <Tag>{t('无操作权限')}</Tag>
+                  ) : (
+                    item.limits.map((limit) => (
+                      <Tag key={limit} color="blue">
+                        {t(LIMIT_LABELS[limit] || limit)}
+                      </Tag>
+                    ))
+                  )}
+                </Space>
+              </div>
+            ))
+          )}
+          <Alert
+            type="info"
+            showIcon
+            message={t('目录映射和权限由 SuperAdmin 配置；需要调整请联系管理员。')}
+          />
+        </Space>
+      )}
+    </>
+  )
+}
+
+export function SecurityPanel({ username }: { username: string }) {
   const { t } = useTranslation()
   const { message, modal } = AntdApp.useApp()
   const [form] = Form.useForm()
@@ -439,7 +341,7 @@ function SecurityPanel({ username }: { username: string }) {
 }
 
 /** 界面语言与文件打开方式：保存在当前设备（localStorage）。 */
-function InterfacePanel() {
+export function InterfacePanel() {
   const { t } = useTranslation()
   const language = useUiStore((state) => state.language)
   const setLanguage = useUiStore((state) => state.setLanguage)
@@ -447,7 +349,6 @@ function InterfacePanel() {
   const setFileOpenMode = useUiStore((state) => state.setFileOpenMode)
   const changeLanguage = (value: 'zh' | 'en') => {
     setLanguage(value)
-    // 同步到账号，供系统提示词里的“回复用{{language}}”使用。
     void saveAgentPreferences({ language: value }).catch(() => {})
   }
   return (
