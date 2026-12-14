@@ -29,6 +29,7 @@ from src.server_settings import router as server_settings_router
 from src.supervisor_embed import router as supervisor_embed_router
 from src.client_release import router as client_release_router
 from src.site_api import router as site_router
+from src.vfs_api import router as vfs_router
 from src.site_hosting import SiteHostMiddleware
 import src.ffmpeg.Server as FFMPEGServer
 
@@ -105,6 +106,8 @@ app.include_router(server_settings_router)
 app.include_router(supervisor_embed_router)
 app.include_router(client_release_router)
 app.include_router(site_router)
+# 通用虚拟文件系统接口，放在 catch-all GET / WebDAV 路由之前。
+app.include_router(vfs_router)
 # 压缩/解压接口要在下面的 catch-all GET 和 WebDAV 路由之前注册。
 app.include_router(archive_router)
 # 文本编辑（按编码读写）同样要在静态资源 / WebDAV 之前注册。

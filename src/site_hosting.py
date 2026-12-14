@@ -34,6 +34,7 @@ from starlette.responses import (
 
 import src.account as account
 import src.webdav.WebdavService as WebdavService
+import src.vfs_service as vfs_service
 from src.config import PythonConfig
 from src.webdav.Thumb import ResponseThumb
 
@@ -75,6 +76,7 @@ DEFAULT_SITE = {
     "spa_fallback": False,
     "visibility": "public",
     "password_hash": "",
+    "vfs_roots": [],
     "updated_at": 0,
 }
 
@@ -245,6 +247,20 @@ def _read_site_raw(username: str) -> dict:
     return {}
 
 
+def _normalize_vfs_roots(value) -> list[str]:
+    """站点可访问的虚拟目录白名单（"/" 或 "/<虚拟目录名>"）。"""
+    if not isinstance(value, (list, tuple)):
+        return []
+    result: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        text = "/" + "/".join(part for part in item.replace("\\", "/").split("/") if part)
+        if text not in result:
+            result.append(text)
+    return result
+
+
 def _public_config(username: str, data: dict | None = None) -> dict:
     data = data if data is not None else _read_site_raw(username)
     slug = str(data.get("slug") or default_slug(username))
@@ -266,6 +282,7 @@ def _public_config(username: str, data: dict | None = None) -> dict:
         "spa_fallback": bool(data.get("spa_fallback", False)),
         "visibility": str(data.get("visibility") or "public"),
         "has_password": bool(data.get("password_hash")),
+        "vfs_roots": _normalize_vfs_roots(data.get("vfs_roots")),
         "updated_at": int(data.get("updated_at") or 0),
         **status,
     }
@@ -583,6 +600,9 @@ def update_site(username: str, payload: dict, admin: bool = False) -> dict:
             "spa_fallback": bool(payload.get("spa_fallback", current.get("spa_fallback", False))),
             "visibility": visibility,
             "password_hash": password_hash,
+            "vfs_roots": _normalize_vfs_roots(
+                payload.get("vfs_roots", current.get("vfs_roots"))
+            ),
         }
         saved = _save_site(username, data)
     return _public_config(username, saved)
@@ -722,6 +742,96 @@ def _file_response(path: str, scope) -> Response:
     )
 
 
+def _site_vfs_json(payload: dict, method: str, status_code: int = 200) -> Response:
+    headers = {"Cache-Control": "no-store"}
+    if method == "HEAD":
+        return Response(
+            status_code=status_code,
+            headers={**headers, "Content-Type": "application/json; charset=utf-8"},
+        )
+    return JSONResponse(payload, status_code=status_code, headers=headers)
+
+
+async def _serve_site_vfs(scope, receive, send, username: str, site: dict,
+                          request_path: str, query: dict) -> None:
+    """站点子域的只读 /api/vfs/*：以站点所有者身份、只读权限分发。"""
+    method = str(scope.get("method") or "GET").upper()
+    if method not in ("GET", "HEAD"):
+        await JSONResponse({"detail": "站点接口仅支持只读访问"}, status_code=405)(scope, receive, send)
+        return
+
+    def q(name: str, default: str = "") -> str:
+        values = query.get(name)
+        return str(values[0]) if values else default
+
+    def as_bool(value, default: bool = False) -> bool:
+        if value is None or value == "":
+            return default
+        return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+    def as_int(value, default: int) -> int:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    sub = request_path[len("/api/vfs"):].rstrip("/") or "/"
+    principal = vfs_service.Principal(
+        username=username,
+        roots=set(vfs_service.site_allowed_roots(username, site.get("vfs_roots"))),
+        permissions=set(vfs_service.READ_PERMISSIONS),
+        source="site",
+    )
+    try:
+        if sub == "/roots":
+            payload = await asyncio.to_thread(vfs_service.roots_payload, principal)
+            response = _site_vfs_json(payload, method)
+        elif sub == "/list":
+            payload = await asyncio.to_thread(
+                vfs_service.list_entries,
+                principal,
+                q("path", "/"),
+                as_bool(q("recursive", "0")),
+                as_int(q("offset", "0"), 0),
+                as_int(q("limit", "500"), 500),
+                as_bool(q("include_hidden", "0")),
+                as_int(q("max_depth", "16"), 16),
+            )
+            response = _site_vfs_json(payload, method)
+        elif sub == "/stat":
+            payload = await asyncio.to_thread(vfs_service.stat_entry, principal, q("path", "/"))
+            response = _site_vfs_json(payload, method)
+        elif sub == "/file":
+            response = await asyncio.to_thread(
+                vfs_service.file_response,
+                principal,
+                q("path", "/"),
+                method,
+                as_bool(q("download", "0")),
+            )
+        elif sub == "/thumb":
+            if_none = Headers(scope=scope).get("if-none-match")
+            response = await vfs_service.thumb_response(
+                principal,
+                q("path", "/"),
+                method,
+                as_int(q("size", "320"), 320),
+                if_none,
+            )
+        else:
+            response = JSONResponse({"detail": "Not Found"}, status_code=404)
+    except HTTPException as error:
+        detail = error.detail if isinstance(error.detail, str) else str(error.detail or "Error")
+        response = JSONResponse(
+            {"detail": detail},
+            status_code=error.status_code,
+            headers=dict(error.headers or {}),
+        )
+    except Exception:
+        response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+    await response(scope, receive, send)
+
+
 async def serve_site(scope, receive, send, username: str) -> None:
     method = str(scope.get("method") or "GET").upper()
     if method not in ("GET", "HEAD", "OPTIONS"):
@@ -746,6 +856,10 @@ async def serve_site(scope, receive, send, username: str) -> None:
 
     path = str(scope.get("path") or "/")
     query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+
+    if path == "/api/vfs" or path.startswith("/api/vfs/"):
+        await _serve_site_vfs(scope, receive, send, username, site, path, query)
+        return
 
     try:
         root = resolve_source(username, str(site.get("source") or "/"))
@@ -775,6 +889,10 @@ async def serve_site(scope, receive, send, username: str) -> None:
         except HTTPException:
             exists = False
         response = _json_response({"exists": exists}, method)
+        await response(scope, receive, send)
+        return
+    if path == "/api" or path.startswith("/api/"):
+        response = _site_vfs_json({"detail": "Not Found"}, method, 404)
         await response(scope, receive, send)
         return
 
