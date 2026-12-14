@@ -1,5 +1,7 @@
 import re
 import asyncio
+import email.utils
+import stat as stat_module
 from fastapi import APIRouter, FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response ,StreamingResponse
 from fastapi import Depends
@@ -56,6 +58,93 @@ def log_requst(log_level,request):
         return outstr
         
     print(element2str(request))
+
+_SKIP_DIRS = [
+    "$RECYCLE.BIN",
+    "System Volume Information",
+    "Recovery",
+    "$WINDOWS.~BT",
+    "$WINDOWS.~WS",
+    "$SysReset",
+]
+
+# 仅当请求显式携带该请求头时才启用 PROPFIND 条件校验（304），
+# 避免改变第三方 WebDAV 客户端对 PROPFIND 的传统预期。
+_CONDITIONAL_VALIDATE_HEADER = "X-Dragon-Cache-Validate"
+
+
+def resource_etag(resource_path):
+    """文件 ETag：与 PROPFIND getetag 共用同一算法，保证客户端看到的值一致。"""
+    st = os.stat(resource_path)
+    combined_info = f"{os.path.basename(resource_path)}{st.st_mtime}{st.st_size}".encode()
+    return f'"{hashlib.md5(combined_info).hexdigest()}"'
+
+
+def directory_version_etag(full_path, webpath, user_config):
+    """目录内容版本号：由直接子项的名称、类型、mtime_ns、大小摘要生成。"""
+    parts = []
+    try:
+        names = sorted(os.listdir(full_path))
+    except OSError:
+        names = []
+    for name in names:
+        if name in _SKIP_DIRS:
+            continue
+        sub_path = os.path.join(full_path, name)
+        try:
+            st = os.stat(sub_path)
+        except OSError:
+            continue
+        kind = "d" if stat_module.S_ISDIR(st.st_mode) else "f"
+        parts.append(f"{name}|{kind}|{st.st_mtime_ns}|{st.st_size}")
+    if not str(webpath or "").strip("/") and user_config:
+        virtuals = user_config.get("virtual_paths") or {}
+        for virtual_path, config in sorted(virtuals.items()):
+            target = config.get("path") if isinstance(config, dict) else None
+            if not target or not os.path.exists(target):
+                continue
+            try:
+                st = os.stat(target)
+            except OSError:
+                continue
+            parts.append(f"v:{virtual_path}|{st.st_mtime_ns}|{st.st_size}")
+    digest = hashlib.md5("\n".join(parts).encode("utf-8", "surrogatepass")).hexdigest()
+    return f'"{digest}"'
+
+
+def etag_matches(header_value, etag):
+    """按 If-None-Match / If-Match 语法比较 ETag 列表（支持 * 与弱校验标记）。"""
+    if not header_value or not etag:
+        return False
+    target = str(etag).strip()
+    if target.startswith("W/"):
+        target = target[2:].strip()
+    for raw in str(header_value).split(","):
+        token = raw.strip()
+        if not token:
+            continue
+        if token == "*":
+            return True
+        if token.startswith("W/"):
+            token = token[2:].strip()
+        if token == target:
+            return True
+    return False
+
+
+def if_range_allows(headers, etag, last_modified):
+    """If-Range：条件不满足时必须忽略 Range，返回完整内容，避免拼接新旧文件。"""
+    value = headers.get("If-Range")
+    if not value:
+        return True
+    value = value.strip()
+    if value.startswith("W/"):
+        return False
+    if value.startswith('"'):
+        return value == etag
+    # HTTP-date 形式：仅当与 Last-Modified 完全一致时允许断点续传。
+    return bool(last_modified) and value == last_modified
+
 
 def _within(base, candidate):
     base = os.path.normcase(os.path.abspath(base))
@@ -240,9 +329,22 @@ async def do_HEAD(request: Request, path: str):
         raise HTTPException(status_code=404, detail="Not Found")
 
     mimetype, _ = mimetypes.guess_type(full_path)
-    file_size = os.path.getsize(full_path)
+    st = os.stat(full_path)
+    file_size = st.st_size
+    etag = resource_etag(full_path)
+    last_modified = email.utils.formatdate(st.st_mtime, usegmt=True)
+    base_headers = {
+        'ETag': etag,
+        'Last-Modified': last_modified,
+        'Accept-Ranges': 'bytes',
+    }
+
+    if etag_matches(request.headers.get("If-None-Match"), etag):
+        return Response(status_code=304, headers=base_headers)
 
     range_header = request.headers.get('Range')
+    if range_header and not if_range_allows(request.headers, etag, last_modified):
+        range_header = None
     if range_header:
         start, end = range_header.replace('bytes=', '').split('-')
         start = int(start)
@@ -250,14 +352,15 @@ async def do_HEAD(request: Request, path: str):
         length = end - start + 1
 
         headers = {
+            **base_headers,
             'Content-Range': f'bytes {start}-{end}/{file_size}',
-            'Accept-Ranges': 'bytes',
             'Content-Length': str(length),
             'Content-Type': mimetype or "application/octet-stream"
         }
         return Response(headers=headers, status_code=206)
     else:
         headers = {
+            **base_headers,
             'Content-Length': str(file_size),
             'Content-Type': mimetype or "application/octet-stream"
         }
@@ -278,7 +381,8 @@ async def do_GET(request: Request, path: str):
         raise HTTPException(status_code=404, detail="Not Found")
 
     mimetype, _ = mimetypes.guess_type(full_path)
-    file_size = os.path.getsize(full_path)
+    file_stat = os.stat(full_path)
+    file_size = file_stat.st_size
 
     thumb = request.query_params.get("thumb",None)
     if thumb is not None:
@@ -291,7 +395,7 @@ async def do_GET(request: Request, path: str):
             if versioned
             else "private, max-age=86400"
         )
-        if request.headers.get("If-None-Match") == etag:
+        if etag_matches(request.headers.get("If-None-Match"), etag):
             return Response(
                 status_code=304,
                 headers={"ETag": etag, "Cache-Control": cache_control},
@@ -306,10 +410,22 @@ async def do_GET(request: Request, path: str):
         response.headers["Cache-Control"] = cache_control
         return response
 
+    etag = resource_etag(full_path)
+    last_modified = email.utils.formatdate(file_stat.st_mtime, usegmt=True)
+    base_headers = {
+        'ETag': etag,
+        'Last-Modified': last_modified,
+        'Accept-Ranges': 'bytes',
+    }
+    if etag_matches(request.headers.get("If-None-Match"), etag):
+        return Response(status_code=304, headers=base_headers)
+
     # 增加连接超时设置
     CHUNK_SIZE = 1024*1024*2  # 增加块大小以减少IO操作次数，提高大文件传输效率
-    
+
     range_header = request.headers.get('Range')
+    if range_header and not if_range_allows(request.headers, etag, last_modified):
+        range_header = None
     if range_header:
         log(4, f"do_GET {request.username} {path} range_header={range_header}")
         try:
@@ -346,8 +462,8 @@ async def do_GET(request: Request, path: str):
                     # 不抛出异常，避免在日志中显示不必要的错误
 
             headers = {
+                **base_headers,
                 'Content-Range': f'bytes {start}-{end}/{file_size}',
-                'Accept-Ranges': 'bytes',
                 'Content-Length': str(length),
                 'Content-Type': mimetype or "application/octet-stream",
                 'Connection': 'keep-alive'  # 保持连接活跃
@@ -360,7 +476,7 @@ async def do_GET(request: Request, path: str):
             # Range 解析失败等非预期错误，回退返回完整文件
             log(2, f"Error processing range header for {path}: {str(e)}")
             pass
-    
+
     # 无论是否有Range请求或处理Range请求失败，都能返回文件
     log(4, f"do_GET {request.username} {path} all")
     async def file_generator():
@@ -382,6 +498,7 @@ async def do_GET(request: Request, path: str):
             # 不抛出异常，避免在日志中显示不必要的错误
 
     headers = {
+        **base_headers,
         'Content-Length': str(file_size),
         'Content-Type': mimetype or "application/octet-stream",
         'Connection': 'keep-alive'  # 保持连接活跃
@@ -747,14 +864,8 @@ class PropfindResponse:
             # ETag 属性
             getetag = ET.SubElement(prop, "{DAV:}getetag")
             if os.path.isfile(resource_path):
-                # 获取文件名、修改时间和文件大小
-                file_name = os.path.basename(resource_path)
-                file_mtime = os.path.getmtime(resource_path)
-                file_size = os.path.getsize(resource_path)
-                # 组合信息并计算 MD5 哈希值
-                combined_info = f"{file_name}{file_mtime}{file_size}".encode()
-                etag = hashlib.md5(combined_info).hexdigest()
-                getetag.text = f'"{etag}"'
+                # 与 GET/HEAD 响应头共用同一算法，避免客户端看到不一致的 ETag。
+                getetag.text = resource_etag(resource_path)
             elif os.path.isdir(resource_path):
                 # 目录的 ETag 可以基于修改时间和子文件数量生成
                 dir_mtime = os.path.getmtime(resource_path)
@@ -818,7 +929,7 @@ async def do_PROPFIND(request: Request, path: str):
     response = PropfindResponse()
     
     # 定义需要跳过的系统目录列表
-    SKIP_DIRS = ["$RECYCLE.BIN", "System Volume Information" ,"Recovery" , "$WINDOWS.~BT", "$WINDOWS.~WS", "$SysReset"]
+    SKIP_DIRS = _SKIP_DIRS
 
     async def traverse_directory(path, full_path, current_depth):
         if depth == "0" or current_depth > 0 and depth == "1":
@@ -832,7 +943,7 @@ async def do_PROPFIND(request: Request, path: str):
                 sub_webpath = os.path.join(path, name)
                 sub_full_path = get_full_path(request, sub_webpath)
                 node = await PropfindResponse.build_resource_info(sub_webpath, sub_full_path, request)
-                response.add_resource_info(node) 
+                response.add_resource_info(node)
                 if depth == "infinity" and os.path.isdir(sub_path):
                     await traverse_directory(sub_webpath, sub_path, current_depth + 1)
         if path == "" and "virtual_paths" in user_config:
@@ -845,7 +956,7 @@ async def do_PROPFIND(request: Request, path: str):
     async def search_directory(path, full_path, current_depth):
         if depth == "0" or current_depth > 0 and depth == "1":
             return
-        
+
         try:
             if os.path.isdir(full_path):
                 for name in os.listdir(full_path):
@@ -854,11 +965,11 @@ async def do_PROPFIND(request: Request, path: str):
                     if name in SKIP_DIRS:
                         continue
                     sub_webpath = os.path.join(path, name)
-                    
+
                     if fnmatch(name, Search):
                         node = await PropfindResponse.build_resource_info(sub_webpath, sub_path, request)
                         print(f"add {sub_webpath}({sub_path})")
-                        response.add_resource_info(node) 
+                        response.add_resource_info(node)
 
                     if depth == "infinity" and os.path.isdir(sub_path):
                         await search_directory(sub_webpath, sub_path, current_depth + 1)
@@ -870,18 +981,32 @@ async def do_PROPFIND(request: Request, path: str):
             for virtual_path, config in user_config["virtual_paths"].items():
                 if os.path.exists(config["path"]):
                     await search_directory(virtual_path, config["path"], 0)
-                    
+
 
     full_path = get_full_path(request, path)
     if not os.path.exists(full_path):
         raise HTTPException(status_code=404, detail=f"{path} Not Found")
-    
+
+    # 前端显式开启目录 ETag 校验：仅在带标记头且为普通目录列举时计算版本摘要。
+    # 其它 WebDAV 客户端不发送该头，行为与原来完全一致。
+    conditional_etag = None
+    conditional_requested = (
+        request.headers.get(_CONDITIONAL_VALIDATE_HEADER) == "1"
+        and Search is None
+        and depth == "1"
+        and os.path.isdir(full_path)
+    )
+    if conditional_requested:
+        conditional_etag = directory_version_etag(full_path, path, user_config)
+        if etag_matches(request.headers.get("If-None-Match"), conditional_etag):
+            return Response(status_code=304, headers={"ETag": conditional_etag})
+
     if Search == None:
         log(6,f"{request.username}浏览目录:{full_path}({depth}) ");
 
         node = await PropfindResponse.build_resource_info(path, full_path, request)
 
-        response.add_resource_info(node) 
+        response.add_resource_info(node)
 
         # 当 Depth 不为 0 且当前路径是目录时，遍历子目录
         if depth != "0" and os.path.isdir(full_path):
@@ -889,9 +1014,14 @@ async def do_PROPFIND(request: Request, path: str):
     else:
         log(6,f"{request.username}搜索目录:{full_path}({depth}) Search:{Search}");
         await search_directory(path, full_path, 0)
-   
-            
-    return Response(content=response.to_string(), media_type="application/xml", status_code=207)
+
+    response_headers = {"ETag": conditional_etag} if conditional_etag else None
+    return Response(
+        content=response.to_string(),
+        media_type="application/xml",
+        status_code=207,
+        headers=response_headers,
+    )
 
 # 处理 MKCOL 请求
 @router.api_route("/{path:path}", methods=["MKCOL"], include_in_schema=False)

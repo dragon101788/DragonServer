@@ -6,7 +6,8 @@ import 'highlight.js/styles/github-dark.css'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import type { Entry } from '../../api/types'
-import { dirname, fetchFileBytes, webdavUrl } from '../../api/webdav'
+import { dirname, webdavUrl } from '../../api/webdav'
+import { fetchPreviewBytes } from '../../cache/fileCache'
 import { decodeBuffer, languageOf, type PreviewKind } from '../../utils/preview'
 
 const MAX_BYTES = 2 * 1024 * 1024
@@ -226,8 +227,8 @@ function JsonNode({ name, value, depth }: { name: string | null; value: unknown;
 
 export function TextPreview({ entry, kind }: TextPreviewProps) {
   const query = useQuery({
-    queryKey: ['preview-bytes', entry.path],
-    queryFn: () => fetchFileBytes(entry.path, MAX_BYTES),
+    queryKey: ['preview-bytes', entry.path, entry.modified, entry.size],
+    queryFn: () => fetchPreviewBytes(entry, 'text', MAX_BYTES),
     retry: false,
     staleTime: 60_000,
   })

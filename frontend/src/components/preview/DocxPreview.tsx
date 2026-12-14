@@ -3,15 +3,15 @@ import { Alert, Spin } from 'antd'
 import DOMPurify from 'dompurify'
 import mammoth from 'mammoth/mammoth.browser.min.js'
 import type { Entry } from '../../api/types'
-import { fetchFileBytes } from '../../api/webdav'
+import { fetchPreviewBytes } from '../../cache/fileCache'
 
 const MAX_DOCX_BYTES = 40 * 1024 * 1024
 
 export function DocxPreview({ entry }: { entry: Entry }) {
   const query = useQuery({
-    queryKey: ['preview-docx', entry.path],
+    queryKey: ['preview-docx', entry.path, entry.modified, entry.size],
     queryFn: async () => {
-      const buffer = await fetchFileBytes(entry.path, MAX_DOCX_BYTES)
+      const buffer = await fetchPreviewBytes(entry, 'docx', MAX_DOCX_BYTES)
       const result = await mammoth.convertToHtml({ arrayBuffer: buffer })
       return {
         html: DOMPurify.sanitize(result.value),

@@ -11,6 +11,7 @@
     "smoke": "node scripts/smoke.mjs",
     "dir-cache-smoke": "node scripts/dir-cache-smoke.mjs",
     "thumb-cache-smoke": "node scripts/thumb-cache-smoke.mjs",
+    "cache-v3-smoke": "node scripts/cache-v3-smoke.mjs",
     "virtual-smoke": "node scripts/virtual-smoke.mjs",
     "layout-smoke": "node scripts/layout-interact.mjs",
     "drag-drop-smoke": "node scripts/drag-drop-smoke.mjs",

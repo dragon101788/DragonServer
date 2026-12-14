@@ -1,5 +1,6 @@
 import { parseBlob, selectCover } from 'music-metadata'
 import { dirname, thumbUrl, webdavUrl } from '../api/webdav'
+import { canCachePreview, getCachedEntryBlob } from '../cache/fileCache'
 import type { MusicTrack, TrackInfo } from './types'
 
 const MAX_META_BYTES = 4 * 1024 * 1024
@@ -101,7 +102,18 @@ export async function loadTrackInfo(track: MusicTrack): Promise<LoadedTrackInfo>
     coverUrl: coverCache.get(track.path) || folderCoverUrl(track.path),
   }
 
-  const blob = await fetchHead(webdavUrl(track.path))
+  const cacheEntry = {
+    path: track.path,
+    size: track.size ?? 0,
+    modified: track.modified,
+    type: 'file' as const,
+  }
+  let blob: Blob | null = null
+  if (canCachePreview(cacheEntry, 'audio')) {
+    const cached = await getCachedEntryBlob(cacheEntry, 'audio')
+    if (cached) blob = cached.slice(0, MAX_META_BYTES)
+  }
+  if (!blob) blob = await fetchHead(webdavUrl(track.path))
   if (!blob) return { info, embeddedLyrics: null, duration: 0 }
 
   let parsed

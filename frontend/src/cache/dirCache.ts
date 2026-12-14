@@ -26,6 +26,8 @@ interface CachedListingRecord {
   entries: DirectoryListing['entries']
   self: DirectoryListing['self']
   quota: DirectoryListing['quota']
+  /** 服务端返回的目录版本号（ETag），下次后台校验带 If-None-Match。 */
+  etag?: string
   cachedAt: number
 }
 
@@ -57,7 +59,9 @@ export async function getCachedListing(
   scope: string,
   path: string,
 ): Promise<DirectoryListing | null> {
-  if (!scope || isDevicePath(path) || !getCachePreferences().enabled) return null
+  if (!scope || isDevicePath(path)) return null
+  const preferences = getCachePreferences()
+  if (!preferences.enabled || !preferences.cacheListings) return null
   try {
     const record = await idbGet<CachedListingRecord>(DIR_LISTINGS_STORE, cacheKey(scope, path))
     if (!record || record.v !== CACHE_VERSION || !Array.isArray(record.entries)) return null
@@ -65,6 +69,7 @@ export async function getCachedListing(
       entries: record.entries,
       self: record.self ?? null,
       quota: record.quota ?? null,
+      etag: typeof record.etag === 'string' && record.etag ? record.etag : undefined,
     }
   } catch {
     return null
@@ -77,12 +82,14 @@ export async function putCachedListing(
   listing: DirectoryListing,
 ): Promise<void> {
   if (!scope || isDevicePath(path) || listing.serverOffline) return
-  if (!getCachePreferences().enabled) return
+  const preferences = getCachePreferences()
+  if (!preferences.enabled || !preferences.cacheListings) return
   const record: CachedListingRecord = {
     v: CACHE_VERSION,
     entries: listing.entries,
     self: listing.self,
     quota: listing.quota,
+    ...(listing.etag ? { etag: listing.etag } : {}),
     cachedAt: Date.now(),
   }
   await idbSet(DIR_LISTINGS_STORE, cacheKey(scope, path), record)

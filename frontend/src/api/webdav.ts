@@ -214,55 +214,96 @@ function parsePropfind(doc: Document): { entries: Entry[]; quota: Quota | null }
   return { entries, quota }
 }
 
+interface PropfindResult {
+  doc: Document | null
+  etag: string | null
+  notModified: boolean
+}
+
 async function propfind(
   path: string,
   depth: '0' | '1' | 'infinity',
   signal?: AbortSignal,
   body: string = LIST_PROPFIND_BODY,
   timeoutMs?: number,
-): Promise<Document> {
+  ifNoneMatch?: string,
+  enableConditional = false,
+): Promise<PropfindResult> {
+  const headers: Record<string, string> = {
+    Depth: depth,
+    'Content-Type': 'application/xml; charset=utf-8',
+  }
+  if (enableConditional) {
+    // 自定义标记头：服务端仅对我们前端启用目录 ETag/304，不影响第三方 WebDAV 客户端。
+    headers['X-Dragon-Cache-Validate'] = '1'
+    if (ifNoneMatch) headers['If-None-Match'] = ifNoneMatch
+  }
   const response = await apiFetch(
     `/WEBDAV${webdavPath(path)}`,
     {
       method: 'PROPFIND',
-      headers: {
-        Depth: depth,
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
+      headers,
       body,
       signal,
     },
     { timeoutMs: timeoutMs ?? (depth === 'infinity' ? 120_000 : 30_000) },
   )
 
+  const etag = response.headers.get('etag')
+  if (response.status === 304) {
+    return { doc: null, etag: etag ?? ifNoneMatch ?? null, notModified: true }
+  }
+
   const text = await response.text()
   const doc = new DOMParser().parseFromString(text, 'application/xml')
   if (doc.getElementsByTagName('parsererror').length > 0) {
     throw new Error('目录响应解析失败')
   }
-  return doc
+  return { doc, etag, notModified: false }
+}
+
+export interface ListDirectoryOptions {
+  /** 缓存里的目录版本号；命中服务端 304 时复用 cachedListing，不重新解析响应。 */
+  ifNoneMatch?: string
+  cachedListing?: DirectoryListing
 }
 
 export async function listDirectory(
   path: string,
   signal?: AbortSignal,
+  options: ListDirectoryOptions = {},
 ): Promise<DirectoryListing> {
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceList(normalized, signal)
 
   // 云盘根目录顶部提供「本机存储」入口；桌面端/浏览器没有原生桥，不会出现。
   const deviceEntry = normalized === '/' ? deviceRootEntry() : null
+  const conditional =
+    options.ifNoneMatch && options.cachedListing ? options.ifNoneMatch : undefined
 
   try {
     // 安卓客户端离线时不要让根目录等待 30s；超时后直接回退到「本机存储」入口。
-    const doc = await propfind(normalized, '1', signal, LIST_PROPFIND_BODY, deviceEntry ? 5_000 : undefined)
-    const { entries, quota } = parsePropfind(doc)
+    const result = await propfind(
+      normalized,
+      '1',
+      signal,
+      LIST_PROPFIND_BODY,
+      deviceEntry ? 5_000 : undefined,
+      conditional,
+      true,
+    )
+    if (result.notModified && options.cachedListing) {
+      return { ...options.cachedListing, etag: result.etag ?? conditional }
+    }
+    if (!result.doc) throw new Error('目录响应解析失败')
+    const { entries, quota } = parsePropfind(result.doc)
     const self = entries.find((entry) => entry.path === normalized) ?? null
     const children = entries.filter((entry) => entry.path !== normalized)
     return {
       entries: deviceEntry ? [deviceEntry, ...children] : children,
       self,
       quota,
+      etag: result.etag ?? undefined,
     }
   } catch (error) {
     // 安卓客户端离线/服务器不可达时，根目录仍然保留本机入口。
@@ -282,14 +323,16 @@ export async function getEntry(path: string): Promise<Entry | null> {
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceStat(normalized)
 
-  const doc = await propfind(normalized, '0')
-  const { entries } = parsePropfind(doc)
+  const result = await propfind(normalized, '0')
+  if (!result.doc) return null
+  const { entries } = parsePropfind(result.doc)
   return entries.find((entry) => entry.path === normalized) ?? entries[0] ?? null
 }
 
 export async function getQuota(): Promise<Quota | null> {
-  const doc = await propfind('/', '0', undefined, QUOTA_PROPFIND_BODY)
-  return parsePropfind(doc).quota
+  const result = await propfind('/', '0', undefined, QUOTA_PROPFIND_BODY)
+  if (!result.doc) return null
+  return parsePropfind(result.doc).quota
 }
 
 export async function searchFiles(

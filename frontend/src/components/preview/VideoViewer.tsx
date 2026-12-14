@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { remove, thumbUrl, webdavUrl } from '../../api/webdav'
+import { resolveMediaSource } from '../../cache/fileCache'
 import { previewKind } from '../../utils/preview'
 
 interface VideoViewerProps {
@@ -164,6 +165,10 @@ export function VideoViewer({
   const rotateControlRef = useRef<HTMLElement | null>(null)
   const artRef = useRef<Artplayer | null>(null)
   const loadedPathRef = useRef(entry.path)
+  const [initialSource, setInitialSource] = useState<string | null>(null)
+  const initialRevokeRef = useRef<(() => void) | null>(null)
+  const switchTokenRef = useRef(0)
+  const switchRevokeRef = useRef<(() => void) | null>(null)
   const shuffleRef = useRef(loadShuffle())
   const endActionRef = useRef<EndAction>(loadEndAction())
   const previousControlRef = useRef<HTMLElement | null>(null)
@@ -380,9 +385,42 @@ export function VideoViewer({
     })
   }, [message, modal])
 
+  // 首次播放前先检查本地缓存（命中则用 blob URL 离线播放，未命中后台预热）。
+  useEffect(() => {
+    let cancelled = false
+    const initialEntry = stateRef.current.entry
+    void resolveMediaSource(
+      {
+        path: initialEntry.path,
+        size: initialEntry.size,
+        modified: initialEntry.modified,
+        type: 'file',
+      },
+      'video',
+      webdavUrl(initialEntry.path),
+    ).then((source) => {
+      if (cancelled) {
+        source.revoke()
+        return
+      }
+      initialRevokeRef.current = source.revoke
+      setInitialSource(source.url)
+    })
+    return () => {
+      cancelled = true
+      switchTokenRef.current += 1
+      initialRevokeRef.current?.()
+      initialRevokeRef.current = null
+      switchRevokeRef.current?.()
+      switchRevokeRef.current = null
+    }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // 创建 ArtPlayer 只做一次；切换视频通过 switchUrl 复用 video 元素，
   // 这样画中画窗口不会因为切换视频而关闭。
   useEffect(() => {
+    if (!initialSource) return
     const container = containerRef.current
     if (!container) return
 
@@ -391,7 +429,7 @@ export function VideoViewer({
 
     const art = new Artplayer({
       container,
-      url: webdavUrl(initial.entry.path),
+      url: initialSource,
       poster: thumbUrl(
         initial.entry.path,
         512,
@@ -783,9 +821,9 @@ export function VideoViewer({
       art.destroy(false)
       artRef.current = null
     }
-    // 只初始化一次；动态数据通过 stateRef 读取
+    // 首次来源就绪后初始化一次；动态数据通过 stateRef 读取
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [initialSource])
 
   // 当前目录切换视频时复用同一个 video 元素，画中画可继续跟随。
   useEffect(() => {
@@ -800,10 +838,28 @@ export function VideoViewer({
       art.video.style.transform = ''
       // 复用 video 元素时保持当前的结束行为（原生循环属性）。
       art.video.loop = endActionRef.current === 'loop'
-      void art
-        .switchUrl(webdavUrl(entry.path))
-        .then(() => art.play().catch(() => {}))
-        .catch(() => {})
+      const token = ++switchTokenRef.current
+      void resolveMediaSource(
+        {
+          path: entry.path,
+          size: entry.size,
+          modified: entry.modified,
+          type: 'file',
+        },
+        'video',
+        webdavUrl(entry.path),
+      ).then((source) => {
+        if (token !== switchTokenRef.current) {
+          source.revoke()
+          return
+        }
+        switchRevokeRef.current?.()
+        switchRevokeRef.current = source.revoke
+        void art
+          .switchUrl(source.url)
+          .then(() => art.play().catch(() => {}))
+          .catch(() => {})
+      })
 
       const firstSubtitle = subtitleTracks[0]
       if (firstSubtitle) {

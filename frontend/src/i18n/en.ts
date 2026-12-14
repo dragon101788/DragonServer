@@ -694,18 +694,46 @@ const en: Record<string, string> = {
   '离线，显示上次缓存的内容': 'Offline; showing cached contents',
   '本地缓存': 'Local cache',
   '启用本地缓存': 'Enable local cache',
-  '缓存目录列表和缩略图，减少网络请求；关闭后会清空已有缓存。':
-    'Cache folder listings and thumbnails to cut down network requests. Turning this off clears existing cached data.',
+  '缓存目录列表、缩略图以及文本、图片、音乐、小视频、压缩包等内容，减少网络请求；关闭后会清空已有缓存。':
+    'Cache folder listings, thumbnails and small files such as text, images, music, short videos and archives to cut down network requests. Turning this off clears existing cached data.',
+  '缓存内容': 'Cached content',
+  '目录列表': 'Folder listings',
+  '缩略图': 'Thumbnails',
+  '小文件缓存类型（取消勾选会清空该类已缓存内容）：':
+    'Small file cache types (unchecking clears cached items of that type):',
+  '文本、代码与网页': 'Text, code & web pages',
+  'Word 文档': 'Word documents',
+  'Excel 表格': 'Excel spreadsheets',
+  'PDF 文档': 'PDF documents',
+  '音乐 / 音频': 'Music / audio',
+  '单个文件缓存上限': 'Per-file cache limit',
+  '超过该大小的图片、音乐、视频、压缩包等文件不会写入本地缓存；预览仍可正常使用。':
+    'Files larger than this (images, music, videos, archives, etc.) are not cached locally; previews still work.',
   '容量上限': 'Size limit',
   '超出上限时会自动淘汰最久未使用的缓存内容。':
     'When the limit is exceeded, the least recently used cached content is evicted automatically.',
   '缓存占用': 'Cache usage',
   '缩略图缓存 {{size}}（{{count}} 项）': 'Thumbnail cache: {{size}} ({{count}} items)',
+  '小文件缓存 {{size}}（{{count}} 项）': 'Small file cache: {{size}} ({{count}} items)',
   '目录缓存 {{count}} 个目录（约 {{size}}）': 'Directory cache: {{count}} folders (~{{size}})',
   '本地缓存已关闭': 'Local cache is off',
+  '清空缩略图缓存': 'Clear thumbnail cache',
+  '清空后已缓存的缩略图会被删除，再次浏览需要重新下载。':
+    'Cached thumbnails will be deleted and downloaded again on the next visit.',
+  '清空缩略图': 'Clear thumbnails',
+  '清空小文件缓存': 'Clear small file cache',
+  '清空后已缓存的预览内容会被删除，再次打开需要重新下载。':
+    'Cached previews will be deleted and downloaded again when opened next time.',
+  '清空小文件': 'Clear small files',
+  '清空目录缓存': 'Clear folder cache',
+  '清空后已缓存的目录列表会被删除，再次打开需要重新获取。':
+    'Cached folder listings will be deleted and fetched again on the next visit.',
+  '缩略图缓存已清空': 'Thumbnail cache cleared',
+  '小文件缓存已清空': 'Small file cache cleared',
+  '目录缓存已清空': 'Folder cache cleared',
   '清空本地缓存': 'Clear local cache',
-  '清空后已缓存的目录和缩略图会被删除，再次打开需要重新下载。':
-    'Cached folders and thumbnails will be deleted; they will need to be downloaded again next time.',
+  '清空后已缓存的目录、缩略图和小文件预览会被删除，再次打开需要重新下载。':
+    'Cached folders, thumbnails and small file previews will be deleted; they will need to be downloaded again next time.',
   '清空': 'Clear',
   '缓存已清空': 'Cache cleared',
   '本地缓存已关闭并清空': 'Local cache disabled and cleared',

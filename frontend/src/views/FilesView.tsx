@@ -117,6 +117,7 @@ import {
   subscribeOpenWithProgress,
   useOpenWithApps,
 } from '../utils/openWith'
+import { downloadEntry } from '../cache/fileCache'
 import { isLightboxMedia, isVideoPreview, previewKind } from '../utils/preview'
 import { isTouchContextMenu } from '../utils/touch'
 import { FileActions } from '../components/files/FileActions'
@@ -1402,7 +1403,7 @@ export default function FilesView() {
       installApkFromCloud(entry)
       return
     }
-    download(entry.path)
+    void downloadEntry(entry)
   }
 
   const handleOpenWith = async (entry: Entry, choice: OpenWithChoice) => {

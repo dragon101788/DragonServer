@@ -1,4 +1,5 @@
 import { dirname, thumbUrl, webdavUrl } from '../api/webdav'
+import { resolveMediaSource } from '../cache/fileCache'
 import type { MusicEngine } from './engine'
 import type { EngineSnapshot, MusicMode, MusicTrack, TrackInfo } from './types'
 
@@ -26,6 +27,8 @@ export class WebMusicEngine implements MusicEngine {
   private audioContext: AudioContext | null = null
   private analyser: AnalyserNode | null = null
   private crossOriginFailed = false
+  private sourceToken = 0
+  private sourceRevoke: (() => void) | null = null
 
   constructor() {
     this.audio = new Audio()
@@ -95,9 +98,44 @@ export class WebMusicEngine implements MusicEngine {
     }
   }
 
+  private releaseSource(): void {
+    this.sourceRevoke?.()
+    this.sourceRevoke = null
+  }
+
+  private async applyTrackSource(track: MusicTrack): Promise<void> {
+    const token = ++this.sourceToken
+    const source = await resolveMediaSource(
+      { path: track.path, size: track.size ?? 0, modified: track.modified, type: 'file' },
+      'audio',
+      webdavUrl(track.path),
+    )
+    if (token !== this.sourceToken) {
+      source.revoke()
+      return
+    }
+    this.releaseSource()
+    this.sourceRevoke = source.revoke
+    this.audio.src = source.url
+    this.audio.load()
+    this.emit()
+  }
+
   private handleLoadError(): void {
     const track = this.tracks[this.index]
     if (!track) return
+    // 本地缓存 Blob 无法播放时退回网络地址。
+    if (this.sourceRevoke && this.audio.src.startsWith('blob:')) {
+      this.releaseSource()
+      const resumeAt = this.pendingPosition || this.position
+      const shouldPlay = this.pendingPlay || this.playing
+      this.pendingPosition = resumeAt
+      this.pendingPlay = shouldPlay
+      this.audio.src = webdavUrl(track.path)
+      this.audio.load()
+      this.emit()
+      return
+    }
     if (!this.crossOriginFailed && this.audio.crossOrigin !== null) {
       // 打包客户端里云盘媒体是跨站的；CORS 不匹配时退回普通请求，保证能播放。
       this.crossOriginFailed = true
@@ -156,7 +194,6 @@ export class WebMusicEngine implements MusicEngine {
       this.stop()
       return
     }
-    const url = webdavUrl(track.path)
     const sameSource = this.loadedPath === track.path && this.audio.readyState >= 1
     this.index = target
     this.loadedPath = track.path
@@ -177,8 +214,7 @@ export class WebMusicEngine implements MusicEngine {
     this.pendingPlay = play
     this.duration = 0
     this.position = position
-    this.audio.src = url
-    this.audio.load()
+    void this.applyTrackSource(track)
     this.emit()
   }
 
@@ -195,8 +231,7 @@ export class WebMusicEngine implements MusicEngine {
     this.position = position
     this.duration = 0
     this.updateMediaSession()
-    this.audio.src = webdavUrl(track.path)
-    this.audio.load()
+    void this.applyTrackSource(track)
     this.emit()
   }
 
@@ -303,6 +338,8 @@ export class WebMusicEngine implements MusicEngine {
   }
 
   stop(): void {
+    this.sourceToken += 1
+    this.releaseSource()
     try {
       this.audio.pause()
       this.audio.removeAttribute('src')

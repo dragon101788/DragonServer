@@ -26,7 +26,8 @@ const inflight = new Map<string, Promise<Blob | null>>()
  */
 export function loadThumbBlob(src: string, cacheKey: string): Promise<Blob | null> {
   if (!src || !cacheKey) return Promise.resolve(null)
-  if (!getCachePreferences().enabled) return Promise.resolve(null)
+  const preferences = getCachePreferences()
+  if (!preferences.enabled || !preferences.cacheThumbnails) return Promise.resolve(null)
   const existing = inflight.get(cacheKey)
   if (existing) return existing
   const task = (async (): Promise<Blob | null> => {
@@ -39,7 +40,7 @@ export function loadThumbBlob(src: string, cacheKey: string): Promise<Blob | nul
     const headerType = (response.headers.get('content-type') || '').toLowerCase()
     const type = (blob.type || headerType).toLowerCase()
     if (!type.startsWith('image/')) return null
-    await writeContentBlob(cacheKey, blob, 'thumb')
+    await writeContentBlob(cacheKey, blob, 'thumb', undefined)
     return blob
   })()
     .catch(() => null)

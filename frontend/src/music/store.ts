@@ -18,6 +18,8 @@ function entryToTrack(entry: Entry): MusicTrack {
   return {
     path: entry.path,
     name: entry.name,
+    size: entry.size,
+    modified: entry.modified,
     title: fallback.title,
     artist: fallback.artist,
     album: '',

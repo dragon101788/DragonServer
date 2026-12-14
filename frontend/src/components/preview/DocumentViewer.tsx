@@ -3,7 +3,8 @@ import { Alert, Button, Empty, Spin } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { Download, FileArchive, SquarePen, X } from 'lucide-react'
 import type { Entry } from '../../api/types'
-import { dirname, download, fetchText, webdavUrl } from '../../api/webdav'
+import { dirname, webdavUrl } from '../../api/webdav'
+import { downloadEntry, fetchPreviewText } from '../../cache/fileCache'
 import { can } from '../../utils/permissions'
 import { isTextEditable, previewKind, type PreviewKind } from '../../utils/preview'
 
@@ -38,8 +39,8 @@ export function DocumentViewer({ entry, onClose, onEdit, onExtract }: DocumentVi
   const [archivePassword, setArchivePassword] = useState('')
 
   const htmlQuery = useQuery({
-    queryKey: ['preview-text', entry.path],
-    queryFn: () => fetchText(entry.path),
+    queryKey: ['preview-text', entry.path, entry.modified, entry.size],
+    queryFn: () => fetchPreviewText(entry, 'text', 2 * 1024 * 1024),
     enabled: isHtml,
     retry: false,
     staleTime: 60_000,
@@ -205,7 +206,7 @@ export function DocumentViewer({ entry, onClose, onEdit, onExtract }: DocumentVi
           <Button
             type="text"
             icon={<Download size={17} />}
-            onClick={() => download(entry.path)}
+            onClick={() => void downloadEntry(entry)}
           >
             下载
           </Button>

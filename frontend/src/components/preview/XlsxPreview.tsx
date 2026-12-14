@@ -4,7 +4,7 @@ import { Alert, Spin } from 'antd'
 import readXlsxFile from 'read-excel-file/browser'
 import type { CellValue, Sheet, SheetData } from 'read-excel-file/browser'
 import type { Entry } from '../../api/types'
-import { fetchFileBytes } from '../../api/webdav'
+import { fetchPreviewBytes } from '../../cache/fileCache'
 
 const MAX_XLSX_BYTES = 30 * 1024 * 1024
 const MAX_ROWS = 1000
@@ -50,9 +50,9 @@ export function XlsxPreview({ entry }: { entry: Entry }) {
   const [active, setActive] = useState(0)
 
   const query = useQuery({
-    queryKey: ['preview-xlsx', entry.path],
+    queryKey: ['preview-xlsx', entry.path, entry.modified, entry.size],
     queryFn: async () => {
-      const buffer = await fetchFileBytes(entry.path, MAX_XLSX_BYTES)
+      const buffer = await fetchPreviewBytes(entry, 'xlsx', MAX_XLSX_BYTES)
       return (await readXlsxFile(buffer, { worker: false })) as Sheet[]
     },
     retry: false,

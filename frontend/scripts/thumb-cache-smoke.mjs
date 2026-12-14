@@ -315,6 +315,14 @@ async function openCacheSettings(target) {
   return panel
 }
 
+async function confirmClear(target, panel, buttonName) {
+  await panel.getByRole('button', { name: buttonName, exact: true }).click()
+  const pop = target.locator('.ant-popconfirm:visible')
+  await pop.waitFor({ state: 'visible', timeout: 5000 })
+  await pop.getByRole('button', { name: /清\s*空/ }).click()
+  await pop.waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
+}
+
 async function closeSettings(target) {
   const drawer = target.locator('.ss-drawer')
   await drawer.locator('.ant-drawer-close').click()
@@ -577,15 +585,19 @@ try {
     assert(text.includes(`缩略图缓存`), '缺少缩略图缓存占用文案')
     assert(text.includes(`（${cachedCountBeforeClear} 项）`), `占用条目数与缓存不一致：${text}`)
     assert(text.includes('目录缓存'), '缺少目录缓存占用文案')
-    assert(await panel.getByRole('button', { name: '清空本地缓存' }).isVisible(), '缺少清空按钮')
+    assert(await panel.getByRole('button', { name: '清空缩略图', exact: true }).isVisible(), '缺少清空缩略图按钮')
+    assert(await panel.getByRole('button', { name: '清空小文件', exact: true }).isVisible(), '缺少清空小文件按钮')
+    assert(await panel.getByRole('button', { name: '清空目录缓存', exact: true }).isVisible(), '缺少清空目录缓存按钮')
+    assert(
+      (await panel.getByRole('button', { name: '清空本地缓存' }).count()) === 0,
+      '不应再提供清空全部缓存按钮',
+    )
     return `缩略图 ${cachedCountBeforeClear} 项 / 目录 ${snap.dirKeys.length} 个`
   })
 
-  await step('清空本地缓存：确认后缩略图与目录缓存全部删除，面板归零', async () => {
-    await panel.getByRole('button', { name: '清空本地缓存' }).click()
-    const pop = page.locator('.ant-popconfirm')
-    await pop.waitFor({ state: 'visible', timeout: 5000 })
-    await pop.getByRole('button', { name: /清\s*空/ }).click()
+  await step('分项清空：缩略图与目录缓存分别删除，面板归零', async () => {
+    await confirmClear(page, panel, '清空缩略图')
+    await confirmClear(page, panel, '清空目录缓存')
     await waitUntil(
       async () => {
         const snap = await contentSnapshot(page)
@@ -607,10 +619,14 @@ try {
     const prefs = await readPrefs(page)
     assert((prefs?.enabled ?? true) === true, '清空缓存不应关闭缓存开关')
     assert(
-      (await panel.getByRole('button', { name: '清空本地缓存' }).isDisabled()),
-      '空缓存时清空按钮应禁用',
+      (await panel.getByRole('button', { name: '清空缩略图', exact: true }).isDisabled()),
+      '空缓存时清空缩略图按钮应禁用',
     )
-    return '全部清空'
+    assert(
+      (await panel.getByRole('button', { name: '清空目录缓存', exact: true }).isDisabled()),
+      '空目录缓存时清空目录按钮应禁用',
+    )
+    return '缩略图与目录已分别清空'
   })
 
   await step('关闭本地缓存：清空已有缓存、写入关闭状态，目录缓存也停止写入', async () => {
@@ -788,10 +804,7 @@ try {
     const prefs = await readPrefs(page)
     assert(prefs.limitMb === 64, `localStorage limitMb 应为 64，实际 ${prefs.limitMb}`)
     // 清空测试种子数据，避免影响后续用例
-    await panel.getByRole('button', { name: '清空本地缓存' }).click()
-    const pop = page.locator('.ant-popconfirm')
-    await pop.waitFor({ state: 'visible', timeout: 5000 })
-    await pop.getByRole('button', { name: /清\s*空/ }).click()
+    await confirmClear(page, panel, '清空缩略图')
     await waitUntil(
       async () => (await contentSnapshot(page)).cacheKeys.length === 0,
       8000,

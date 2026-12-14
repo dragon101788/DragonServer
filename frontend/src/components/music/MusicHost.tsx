@@ -18,6 +18,7 @@ import './music.css'
 
 export function MusicHost() {
   const token = useAuthStore((state) => state.token)
+  const ready = useAuthStore((state) => state.ready)
   const tracks = useMusicStore((state) => state.tracks)
   const index = useMusicStore((state) => state.index)
   const open = useMusicStore((state) => state.open)
@@ -48,8 +49,9 @@ export function MusicHost() {
   }, [])
 
   // 当前曲目的标签、封面、歌词；切歌后丢弃过期结果。
+  // 等登录态恢复完成（缓存作用域就绪）后再加载，命中本地音频缓存时无需访问网络。
   useEffect(() => {
-    if (!track) return
+    if (!ready || !track) return
     const path = track.path
     let cancelled = false
     const state = useMusicStore.getState()
@@ -98,7 +100,7 @@ export function MusicHost() {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [track?.path, onlineLyrics])
+  }, [track?.path, onlineLyrics, ready])
 
   // 停止播放后关闭还在的小窗口。
   useEffect(() => {

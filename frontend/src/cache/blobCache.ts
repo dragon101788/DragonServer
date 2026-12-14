@@ -18,6 +18,8 @@ interface ContentMetaRecord {
   v: number
   size: number
   category: string
+  /** 小文件缓存分组（text/docx/xlsx/pdf），缩略图为空。 */
+  group?: string
   cachedAt: number
   lastAccessed: number
 }
@@ -25,6 +27,15 @@ interface ContentMetaRecord {
 export interface ContentCacheUsage {
   bytes: number
   entries: number
+  thumbBytes: number
+  thumbEntries: number
+  fileBytes: number
+  fileEntries: number
+}
+
+export interface ContentCacheClearFilter {
+  category?: string
+  group?: string
 }
 
 // 元数据内存索引，首次使时从 IndexedDB 全量加载；所有写操作串行执行避免竞争。
@@ -237,6 +248,7 @@ export async function writeContentBlob(
   key: string,
   blob: Blob,
   category = 'thumb',
+  group?: string,
 ): Promise<void> {
   if (!key || !(blob instanceof Blob) || blob.size === 0) return
   if (!getCachePreferences().enabled) return
@@ -255,6 +267,7 @@ export async function writeContentBlob(
       v: RECORD_VERSION,
       size: blob.size,
       category,
+      ...(group ? { group } : {}),
       cachedAt: Date.now(),
       lastAccessed: nextTick(),
     }
@@ -284,35 +297,76 @@ export async function enforceContentCacheLimit(): Promise<void> {
 export async function getContentCacheUsage(): Promise<ContentCacheUsage> {
   return enqueue(async () => {
     const db = await openCacheDb()
-    if (!db) return { bytes: 0, entries: 0 }
+    const empty: ContentCacheUsage = {
+      bytes: 0,
+      entries: 0,
+      thumbBytes: 0,
+      thumbEntries: 0,
+      fileBytes: 0,
+      fileEntries: 0,
+    }
+    if (!db) return empty
     const map = await scanMeta(db)
     metaIndex = map
     totalBytes = sumMeta(map)
-    return { bytes: totalBytes, entries: map.size }
+    const usage: ContentCacheUsage = { ...empty, bytes: totalBytes, entries: map.size }
+    for (const meta of map.values()) {
+      if (meta.category === 'thumb') {
+        usage.thumbBytes += meta.size
+        usage.thumbEntries += 1
+      } else {
+        usage.fileBytes += meta.size
+        usage.fileEntries += 1
+      }
+    }
+    return usage
   })
 }
 
-/** 清空全部 Blob 缓存（退出登录、关闭缓存、手动清空）。 */
-export async function clearContentCache(): Promise<void> {
+function matchesClearFilter(meta: ContentMetaRecord, filter: ContentCacheClearFilter): boolean {
+  if (filter.category !== undefined && meta.category !== filter.category) return false
+  if (filter.group !== undefined && meta.group !== filter.group) return false
+  return true
+}
+
+/** 清空 Blob 缓存；不传 filter 时清空全部（退出登录、关闭缓存、手动清空）。 */
+export async function clearContentCache(filter?: ContentCacheClearFilter): Promise<void> {
   await enqueue(async () => {
-    metaIndex = new Map()
-    totalBytes = 0
     const db = await openCacheDb()
+    if (!filter) {
+      metaIndex = new Map()
+      totalBytes = 0
+      if (!db) return
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(
+            [CONTENT_BLOBS_STORE, CONTENT_META_STORE],
+            'readwrite',
+          )
+          tx.objectStore(CONTENT_BLOBS_STORE).clear()
+          tx.objectStore(CONTENT_META_STORE).clear()
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => resolve()
+          tx.onabort = () => resolve()
+        } catch {
+          resolve()
+        }
+      })
+      return
+    }
     if (!db) return
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(
-          [CONTENT_BLOBS_STORE, CONTENT_META_STORE],
-          'readwrite',
-        )
-        tx.objectStore(CONTENT_BLOBS_STORE).clear()
-        tx.objectStore(CONTENT_META_STORE).clear()
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => resolve()
-        tx.onabort = () => resolve()
-      } catch {
-        resolve()
-      }
-    })
+    const index = await ensureIndex(db)
+    const victims: string[] = []
+    for (const [key, meta] of index.entries()) {
+      if (matchesClearFilter(meta, filter)) victims.push(key)
+    }
+    if (!victims.length) return
+    await deleteKeys(db, victims)
+    for (const key of victims) {
+      const meta = index.get(key)
+      if (!meta) continue
+      totalBytes -= meta.size
+      index.delete(key)
+    }
   })
 }

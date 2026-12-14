@@ -24,6 +24,8 @@ export interface DirectoryListing {
   entries: Entry[]
   self: Entry | null
   quota: Quota | null
+  /** 服务端返回的目录内容版本号（ETag），用于后台校验时命中 304。 */
+  etag?: string
   /** 云盘请求失败时，安卓端仍返回「本机存储」入口（离线可用）。 */
   serverOffline?: boolean
 }

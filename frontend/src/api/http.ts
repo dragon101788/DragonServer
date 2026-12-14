@@ -107,6 +107,8 @@ export async function apiFetch(
     })
 
     if (!response.ok) {
+      // 条件请求命中（ETag 未变化）返回 304，交由调用方复用本地缓存。
+      if (response.status === 304) return response
       const text = await response.text().catch(() => '')
       let detail: unknown = text
       try {

@@ -4,6 +4,9 @@ export interface MusicTrack {
   /** 虚拟路径（云盘或本机），用于重建带鉴权的播放地址。 */
   path: string
   name: string
+  /** 文件元数据（用于本地缓存版本号；老持久化数据可能缺失）。 */
+  size?: number
+  modified?: string
   title: string
   artist: string
   album: string

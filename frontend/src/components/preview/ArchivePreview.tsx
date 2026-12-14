@@ -27,7 +27,13 @@ import {
 } from '../../api/archive'
 import { isApiError } from '../../api/http'
 import type { Entry } from '../../api/types'
-import { download as downloadArchive } from '../../api/webdav'
+import {
+  loadCachedArchiveListing,
+  loadCachedArchiveMember,
+  saveCachedArchiveListing,
+  saveCachedArchiveMember,
+} from '../../cache/archiveCache'
+import { downloadEntry } from '../../cache/fileCache'
 import i18n from '../../i18n'
 import { formatBytes, formatDate } from '../../utils/format'
 import { decodeBuffer, previewKindForName, type PreviewKind } from '../../utils/preview'
@@ -86,13 +92,25 @@ export function ArchivePreview({ entry, password, onPasswordChange }: ArchivePre
     let cancelled = false
     setLoading(true)
     setError(null)
-    listArchive(entry.path, password || undefined, controller.signal)
-      .then((data) => {
+    const useCache = !password && reloadKey === 0
+    void (async () => {
+      try {
+        if (useCache) {
+          const cached = await loadCachedArchiveListing(entry)
+          if (cancelled) return
+          if (cached) {
+            setListing(cached)
+            setError(null)
+            setLoading(false)
+            return
+          }
+        }
+        const data = await listArchive(entry.path, password || undefined, controller.signal)
         if (cancelled) return
         setListing(data)
         setError(null)
-      })
-      .catch((loadError: unknown) => {
+        if (!password) void saveCachedArchiveListing(entry, data)
+      } catch (loadError: unknown) {
         if (cancelled) return
         setListing(null)
         if (isAbortError(loadError)) {
@@ -113,15 +131,15 @@ export function ArchivePreview({ entry, password, onPasswordChange }: ArchivePre
             : `${i18n.t('无法加载压缩包内容，请下载到本地查看')}${detail}`,
           needsPassword,
         })
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false)
-      })
+      }
+    })()
     return () => {
       cancelled = true
       controller.abort()
     }
-  }, [entry.path, password, reloadKey])
+  }, [entry, password, reloadKey])
 
   // 组件卸载时释放包内预览的 object URL 和中止请求。
   useEffect(() => {
@@ -187,26 +205,36 @@ export function ArchivePreview({ entry, password, onPasswordChange }: ArchivePre
     const controller = new AbortController()
     memberAbortRef.current = controller
     try {
-      const result = await readArchiveMember(
-        entry.path,
-        record.name,
-        nextPassword || undefined,
-        controller.signal,
-      )
-      if (controller.signal.aborted) return
+      const canUseCache = nextPassword.length === 0
+      let blob: Blob | null = null
+      if (canUseCache) {
+        blob = await loadCachedArchiveMember(entry, record.name)
+        if (controller.signal.aborted) return
+      }
+      if (!blob) {
+        const result = await readArchiveMember(
+          entry.path,
+          record.name,
+          nextPassword || undefined,
+          controller.signal,
+        )
+        if (controller.signal.aborted) return
+        blob = result.blob
+        if (canUseCache) void saveCachedArchiveMember(entry, record.name, blob)
+      }
       // 在成员弹窗里输对密码后，同步给整个预览，后续下载/解压直接复用。
       if (overridePassword && overridePassword !== password) {
         setPasswordInput(overridePassword)
         onPasswordChange(overridePassword)
       }
       if (MEDIA_KINDS.includes(kind)) {
-        const url = URL.createObjectURL(result.blob)
+        const url = URL.createObjectURL(blob)
         memberUrlRef.current = url
         setMember((current) => (current ? { ...current, loading: false, url } : current))
         return
       }
       if (TEXT_KINDS.includes(kind)) {
-        const decoded = decodeBuffer(await result.blob.arrayBuffer())
+        const decoded = decodeBuffer(await blob.arrayBuffer())
         setMember((current) =>
           current
             ? { ...current, loading: false, text: decoded.text, encoding: decoded.encoding }
@@ -246,8 +274,16 @@ export function ArchivePreview({ entry, password, onPasswordChange }: ArchivePre
     const key = 'dragon-archive-member'
     message.loading({ content: i18n.t('正在读取文件…'), key, duration: 0 })
     try {
-      const result = await readArchiveMember(entry.path, record.name, password || undefined)
-      downloadBlob(result.blob, baseName(record.name))
+      let blob: Blob | null = null
+      if (!password) {
+        blob = await loadCachedArchiveMember(entry, record.name)
+      }
+      if (!blob) {
+        const result = await readArchiveMember(entry.path, record.name, password || undefined)
+        blob = result.blob
+        if (!password) void saveCachedArchiveMember(entry, record.name, blob)
+      }
+      downloadBlob(blob, baseName(record.name))
       message.success({
         content: i18n.t('已开始下载「{{name}}」', { name: baseName(record.name) }),
         key,
@@ -392,7 +428,7 @@ export function ArchivePreview({ entry, password, onPasswordChange }: ArchivePre
             <Button
               type="primary"
               icon={<Download size={15} />}
-              onClick={() => downloadArchive(entry.path)}
+              onClick={() => void downloadEntry(entry)}
             >
               {i18n.t('下载压缩包')}
             </Button>

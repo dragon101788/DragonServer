@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { listDirectory } from '../api/webdav'
 import type { DirectoryListing } from '../api/types'
@@ -19,6 +19,8 @@ export interface UseDirectoryListingOptions {
 
 /**
  * 目录查询：先展示 IndexedDB 里的缓存，再后台 PROPFIND 校验并替换。
+ * 缓存里有目录版本号（ETag）时会带 If-None-Match，服务端未变化直接回 304，
+ * 命中后复用缓存数据，不重新传输/解析 XML。
  * 每次挂载/切换目录都会重新校验（staleTime: 0），保证能看到其它设备或 AI 的改动。
  * 校验失败但有缓存时继续展示缓存并标记 offline，而不是整页报错。
  */
@@ -29,14 +31,25 @@ export function useDirectoryListing(
   const username = useAuthStore((state) => state.username)
   const scope = useMemo(() => cacheScope(username), [username])
   const [cached, setCached] = useState<CachedEntry | null>(null)
+  const [cacheChecked, setCacheChecked] = useState(false)
+  const cachedRef = useRef<CachedEntry | null>(null)
 
   useEffect(() => {
     if (!enabled) return
     let alive = true
-    void getCachedListing(scope, path).then((listing) => {
-      if (!alive || !listing) return
-      setCached({ scope, path, listing })
-    })
+    cachedRef.current = null
+    setCached(null)
+    setCacheChecked(false)
+    void getCachedListing(scope, path)
+      .then((listing) => {
+        if (!alive) return
+        const entry = listing ? { scope, path, listing } : null
+        cachedRef.current = entry
+        setCached(entry)
+      })
+      .finally(() => {
+        if (alive) setCacheChecked(true)
+      })
     return () => {
       alive = false
     }
@@ -45,11 +58,18 @@ export function useDirectoryListing(
   const query = useQuery({
     queryKey: queryKey ?? ['dir', path],
     queryFn: async ({ signal }) => {
-      const listing = await listDirectory(path, signal)
+      const current = cachedRef.current
+      const usable =
+        current && current.scope === scope && current.path === path ? current.listing : null
+      const listing = await listDirectory(
+        path,
+        signal,
+        usable?.etag ? { ifNoneMatch: usable.etag, cachedListing: usable } : undefined,
+      )
       if (!listing.serverOffline) void putCachedListing(scope, path, listing)
       return listing
     },
-    enabled,
+    enabled: enabled && cacheChecked,
     staleTime: 0,
   })
 

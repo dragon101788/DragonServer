@@ -86,6 +86,8 @@ app.add_middleware(
         "REPORT",
     ],
     allow_headers=["*"],
+    # 打包客户端（https://localhost）跨域读取 WebDAV 响应头时需要显式暴露 ETag。
+    expose_headers=["ETag"],
 )
 # 带 Origin 的写请求必须是主站同源/白名单来源，阻断用户子域的 CSRF。
 app.add_middleware(OriginGuardMiddleware)

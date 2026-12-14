@@ -5,11 +5,13 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-d
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { Entry } from '../../api/types'
 import { webdavUrl } from '../../api/webdav'
+import { canCachePreview, fetchPreviewBytes } from '../../cache/fileCache'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
 const CMAP_URL = `${import.meta.env.BASE_URL}pdfjs/cmaps/`
 const STANDARD_FONTS_URL = `${import.meta.env.BASE_URL}pdfjs/standard_fonts/`
+const MAX_PDF_CACHE_BYTES = 20 * 1024 * 1024
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 3
 
@@ -35,30 +37,51 @@ export function PdfPreview({ entry }: PdfPreviewProps) {
     setZoom(1)
     setLoading(true)
     setError(null)
-    const task = getDocument({
-      url: webdavUrl(entry.path),
-      cMapUrl: CMAP_URL,
-      cMapPacked: true,
-      standardFontDataUrl: STANDARD_FONTS_URL,
-    })
-    task.promise
-      .then((loaded) => {
+    let task: ReturnType<typeof getDocument> | null = null
+    const load = async () => {
+      try {
+        // 小 PDF 走本地缓存（离线也能打开），大文件保持原来的流式加载。
+        const cacheable =
+          canCachePreview(entry, 'pdf') &&
+          entry.size > 0 &&
+          entry.size <= MAX_PDF_CACHE_BYTES
+        if (cacheable) {
+          const buffer = await fetchPreviewBytes(entry, 'pdf', MAX_PDF_CACHE_BYTES)
+          if (cancelled) return
+          // pdf.js 可能把 ArrayBuffer 转交给 worker，这里复制一份避免影响共享缓冲。
+          const data = new Uint8Array(buffer).slice()
+          task = getDocument({
+            data,
+            cMapUrl: CMAP_URL,
+            cMapPacked: true,
+            standardFontDataUrl: STANDARD_FONTS_URL,
+          })
+        } else {
+          task = getDocument({
+            url: webdavUrl(entry.path),
+            cMapUrl: CMAP_URL,
+            cMapPacked: true,
+            standardFontDataUrl: STANDARD_FONTS_URL,
+          })
+        }
+        const loaded = await task.promise
         if (cancelled) return
         setDocument(loaded)
         setLoading(false)
-      })
-      .catch((loadError: unknown) => {
+      } catch (loadError: unknown) {
         if (cancelled) return
         const message =
           loadError instanceof Error ? loadError.message : String(loadError)
         setError(message)
         setLoading(false)
-      })
+      }
+    }
+    void load()
     return () => {
       cancelled = true
-      void task.destroy()
+      if (task) void task.destroy()
     }
-  }, [entry.path])
+  }, [entry.path, entry.modified, entry.size])
 
   // 跟随容器宽度，缩放默认铺满宽度。
   useEffect(() => {
