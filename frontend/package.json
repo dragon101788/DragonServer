@@ -13,6 +13,8 @@
     "layout-smoke": "node scripts/layout-interact.mjs",
     "chat-smoke": "node scripts/chat-smoke.mjs",
     "chat-origin-smoke": "node scripts/chat-origin-smoke.mjs",
+    "chat-rewind-smoke": "node scripts/chat-rewind-smoke.mjs",
+    "chat-cancel-smoke": "node scripts/chat-cancel-smoke.mjs",
     "supervisor-smoke": "node scripts/supervisor-smoke.mjs",
     "server-settings-smoke": "node scripts/server-settings-smoke.mjs",
     "user-switch-smoke": "node scripts/user-switch-smoke.mjs",

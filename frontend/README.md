@@ -46,10 +46,14 @@ npm run smoke
 npm run virtual-smoke
 npm run layout-smoke
 npm run chat-smoke
+npm run chat-rewind-smoke
+npm run chat-cancel-smoke
 npm run server-settings-smoke
 ```
 
 `chat-smoke` 会用本机 Chrome 登录 `dragon`，新建对话、发送一条真实消息、验证流式回复和嵌入模式，最后自动删除测试对话。需要本机 8800 的 AI 运行时可用。
+
+`chat-rewind-smoke` 用真实模型写文件并验证多轮回退、首轮回退、停止后回退、fork 续聊和各类非法目标。`chat-cancel-smoke` 覆盖发送后立刻停止、流式途中停止、刷新后停止、等待审批时停止、停止后继续对话，以及运行中/停止后/空会话的删除边界。
 
 `server-settings-smoke` 用本机 Chrome 验证 SuperAdmin 的「服务器设置」抽屉：用户列表/WebDAV/安全、阿里云与证书、移动端列表→详情→返回，以及普通用户 403。
 

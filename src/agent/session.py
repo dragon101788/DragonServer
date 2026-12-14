@@ -73,6 +73,7 @@ class AgentSession:
         self.work_cwd = None
         self.last_user_uuid = None
         self._turn_prompt_text = ""
+        self._checkpoint_allowed = False
 
     # ---------- client ----------
     def _options(self):
@@ -272,8 +273,26 @@ class AgentSession:
                 result = message
         return self._result_to_dict(result)
 
+    def _save_checkpoint(self):
+        """用户消息 UUID 与 CLI 会话都确定时立即写检查点。
+
+        正常回合在结束时才写；但用户中途停止时不会再走完整个收尾流程，
+        提前落库才能保证“停止后还能回退这一轮”。
+        """
+        if (not self._checkpoint_allowed or not self.turn_id
+                or not self.cli_session_id or not self.last_user_uuid):
+            return
+        try:
+            self.storage.save_turn_checkpoint(
+                self.conversation_id, self.turn_id, self.cli_session_id,
+                self.work_cwd, self.last_user_uuid,
+            )
+        except Exception:
+            pass
+
     async def run_turn(self, prompt, turn_id, attachments=None):
         self.turn_id = turn_id
+        self._checkpoint_allowed = True
         self.cancelled = False
         self._turn_had_output = False
         self._turn_prompt_text = (prompt or "").strip()
@@ -291,6 +310,7 @@ class AgentSession:
                 message, fallback_text, has_images = self._build_user_message(prompt, attachments)
                 # 附件路径由我们生成用户消息 UUID，检查点可以直接使用。
                 self.last_user_uuid = message.get("uuid")
+                self._save_checkpoint()
                 try:
                     await self.client.query(self._stream_message(message))
                     result = await self._consume_response(turn_id)
@@ -317,6 +337,7 @@ class AgentSession:
 
     async def run_command(self, command, turn_id, timeout_sec=180):
         self.turn_id = turn_id
+        self._checkpoint_allowed = False
         self.cancelled = False
         self._turn_had_output = False
         self.last_used = time.time()
@@ -412,7 +433,8 @@ class AgentSession:
         """把文件恢复到指定用户消息之前的状态。"""
         if not session_id or not user_uuid:
             raise ValueError("缺少检查点信息")
-        if self.client is not None and self.cli_session_id == session_id:
+        if (self.client is not None and not self._client_stale
+                and self.cli_session_id == session_id):
             await self.client.rewind_files(user_uuid)
             return
         options = self._options()
@@ -534,7 +556,8 @@ class AgentSession:
         self.cancelled = True
         if self.client is not None:
             try:
-                await self.client.interrupt()
+                # 控制请求默认会等 60 秒；停止按钮不能把 WS 接收循环卡这么久。
+                await asyncio.wait_for(self.client.interrupt(), timeout=10)
             except Exception:
                 pass
 
@@ -576,6 +599,7 @@ class AgentSession:
                     updates["resume_at"] = None
                     updates["resume_drops_turn"] = None
                 self.storage.update_conversation(self.conversation_id, **updates)
+                self._save_checkpoint()
             model = data.get("model")
             self.broker.publish(self.conversation_id, events.EV_STATUS, {
                 "status": "running", "model": model,
@@ -696,6 +720,7 @@ class AgentSession:
             expected = (self._turn_prompt_text or "").strip()
             if text and (not expected or expected in text or text in expected):
                 self.last_user_uuid = message.uuid
+                self._save_checkpoint()
         if not isinstance(content, list):
             return
         for block in content:

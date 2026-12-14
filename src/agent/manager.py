@@ -53,6 +53,7 @@ class AgentService:
         self.semaphore = None
         self.sessions = {}
         self.active_turns = {}
+        self._cancel_watchers = set()
         self._reaper = None
         self.task_manager = None
         self._callbacks_registered = False
@@ -675,6 +676,10 @@ class AgentService:
             try:
                 result = await session.run_turn(text, turn_id, attachments)
                 status = result.get("status") or "completed"
+                if status == "error" and getattr(session, "cancelled", False):
+                    # 用户主动停止时 CLI 返回 error_during_execution，按“已取消”处理，
+                    # 不弹错误提示、不记录 last_error。
+                    status = "canceled"
                 if status == "error":
                     self._publish_result_error(conversation_id, result)
                     session.storage.update_conversation(
@@ -684,11 +689,15 @@ class AgentService:
             except asyncio.CancelledError:
                 status = "canceled"
             except Exception as e:
-                status = "error"
-                session.storage.update_conversation(conversation_id, last_error=str(e)[:500])
-                self.broker.publish(conversation_id, events.EV_ERROR, {
-                    "code": "AGENT_ERROR", "message": str(e), "retryable": True,
-                })
+                if getattr(session, "cancelled", False):
+                    # 中断过程中抛出的传输层错误同样视为用户停止。
+                    status = "canceled"
+                else:
+                    status = "error"
+                    session.storage.update_conversation(conversation_id, last_error=str(e)[:500])
+                    self.broker.publish(conversation_id, events.EV_ERROR, {
+                        "code": "AGENT_ERROR", "message": str(e), "retryable": True,
+                    })
             finally:
                 # 记录这一轮的用户消息 UUID / 会话，用于回退文件和对话。
                 if session.cli_session_id:
@@ -797,18 +806,20 @@ class AgentService:
         session = self._get_session(conv)
         checkpoint_session = checkpoint.get("cli_session_id")
         checkpoint_cwd = checkpoint.get("cwd") or None
+        # 先确认会话记录可回退，再恢复文件：否则记录缺失时会出现
+        # “文件已回滚、对话却保留”的不一致状态。
+        found, keep_uuid = await session.find_keep_entry(
+            checkpoint_session, checkpoint.get("user_uuid"), checkpoint_cwd
+        )
+        if not found:
+            raise RuntimeError("找不到这一轮的会话记录，无法回退会话")
+
         try:
             await session.rewind_files(
                 checkpoint_session, checkpoint.get("user_uuid"), checkpoint_cwd
             )
         except Exception as error:
             raise RuntimeError(f"回退文件失败：{error}") from error
-
-        found, keep_uuid = await session.find_keep_entry(
-            checkpoint_session, checkpoint.get("user_uuid"), checkpoint_cwd
-        )
-        if not found:
-            raise RuntimeError("找不到这一轮的会话记录，无法回退会话")
 
         try:
             self.approvals.deny_all(conversation_id)
@@ -896,14 +907,51 @@ class AgentService:
         if conv is None:
             raise ValueError("会话不存在")
         session = self.sessions.get(conversation_id)
-        if session is not None:
-            await session.cancel()
         task = self.active_turns.get(conversation_id)
         if task and not task.done():
-            task.cancel()
+            if session is not None:
+                await session.cancel()
+            # 先让中断结果自然收尾，而不是立刻 task.cancel()：
+            # 1) _run_turn 的 finally 需要消费完消息，才能拿到 cli_session_id 和
+            #    用户消息 UUID 写入回退检查点，否则停止后的这一轮无法回退；
+            # 2) 被中断的 ResultMessage 若没被本轮消费，会泄漏到下一轮，让下一轮
+            #    刚发出就带着 error_during_execution 结束。
+            watcher = asyncio.create_task(
+                self._watch_cancel(task, session, conversation_id)
+            )
+            self._cancel_watchers.add(watcher)
+            watcher.add_done_callback(self._cancel_watchers.discard)
         if self.approvals:
             self.approvals.deny_all(conversation_id)
         return True
+
+    async def _watch_cancel(self, task, session, conversation_id, timeout=20):
+        """等待中断自然结束；中断被忽略时补发，超时才强杀。
+
+        SDK client 还在连接时第一次 interrupt 会被丢弃；等连接完成后补发一次，
+        避免“发送后马上点停止”却停不下来。
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        retry_at = loop.time() + 2.0
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            wait = max(0.1, min(retry_at, deadline) - loop.time())
+            done, _ = await asyncio.wait({task}, timeout=wait)
+            if task in done:
+                return
+            if loop.time() < retry_at:
+                continue
+            # 只有同一轮仍是活动回合时才补发中断，避免误伤之后的对话。
+            if (session is not None
+                    and self.active_turns.get(conversation_id) is task):
+                await session.cancel()
+            retry_at = loop.time() + 5.0
+        task.cancel()
+        if session is not None:
+            session.mark_stale()
 
     async def publish_context_usage(self, conversation_id):
         session = self.sessions.get(conversation_id)
@@ -986,6 +1034,10 @@ class AgentService:
         async with self.semaphore:
             try:
                 await session.run_command("/compact", turn_id)
+                if getattr(session, "cancelled", False):
+                    # 用户停止时 CLI 正常返回，但不应提示“已压缩”。
+                    status = "canceled"
+                    notice_text = "上下文压缩已取消"
             except asyncio.CancelledError:
                 status = "canceled"
                 notice_text = "上下文压缩已取消"

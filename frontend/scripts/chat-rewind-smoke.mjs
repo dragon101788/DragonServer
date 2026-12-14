@@ -288,8 +288,40 @@ try {
   const afterReset = await history()
   check('重置后新会话可正常对话', afterReset.messages.some((item) => item.role === 'assistant'))
 
+  // ---------- 停止回合后再回退：被停止的回合也必须写检查点 ----------
+  const stopPrompt =
+    '请写一篇不少于 1500 字的技术随笔，主题是“为什么本地优先”，不要调用任何工具。'
+  await composer().fill(stopPrompt)
+  await page.waitForTimeout(150)
+  await composer().press('Enter')
+  // 等真正开始输出后再停止，确保不是“发送后立刻停止”的空回合。
+  await page.waitForSelector('.dragon-cursor, .dragon-thinking', { timeout: 120000 })
+  await page.locator('.dragon-chat-composer .ant-btn-dangerous').click()
+  await page.waitForFunction(
+    () => !document.querySelector('.dragon-chat-composer .ant-btn-dangerous'),
+    null,
+    { timeout: 60000 },
+  )
+  const afterCancel = await history()
+  const stoppedTurn = [...afterCancel.messages]
+    .reverse()
+    .find((item) => item.role === 'user')?.turn_id
+  check('停止的回合留在会话里', Boolean(stoppedTurn), String(stoppedTurn))
+  await page.locator('[aria-label="回退上一轮"]').first().click()
+  await confirmRewind()
+  const afterStop = await history()
+  check(
+    '停止回合后回退成功',
+    afterStop.messages.filter((item) => item.role === 'user').length === 1 &&
+      afterStop.messages.every((item) => item.turn_id !== stoppedTurn),
+    `messages=${afterStop.messages.length} users=${
+      afterStop.messages.filter((item) => item.role === 'user').length
+    }`,
+  )
+  check('停止的原文回到输入框', (await composer().inputValue()) === stopPrompt)
+
   // ---------- 非法目标 ----------
-  const assistantMessage = afterReset.messages.find((item) => item.role === 'assistant')
+  const assistantMessage = afterStop.messages.find((item) => item.role === 'assistant')
   const badTarget = await api(
     `/api/agent/conversations/${encodeURIComponent(conversationId)}/rewind`,
     { method: 'POST', body: { message_id: assistantMessage.id } },
