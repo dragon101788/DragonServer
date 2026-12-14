@@ -8,7 +8,7 @@ import type { Entry } from '../../api/types'
 import { dirname, joinPath, listDirectory, normalizePath } from '../../api/webdav'
 
 interface DestinationModalProps {
-  entry: Entry
+  entries: Entry[]
   mode: 'move' | 'copy'
   onCancel: () => void
   onConfirm: (destinationDir: string) => Promise<void>
@@ -18,7 +18,7 @@ interface DestinationModalProps {
 }
 
 export function DestinationModal({
-  entry,
+  entries,
   mode,
   onCancel,
   onConfirm,
@@ -27,7 +27,8 @@ export function DestinationModal({
 }: DestinationModalProps) {
   const { t } = useTranslation()
   const root = rootPath ?? '/'
-  const [path, setPath] = useState(() => dirname(entry.path))
+  const primary = entries[0]
+  const [path, setPath] = useState(() => dirname(primary?.path ?? '/'))
   const [busy, setBusy] = useState(false)
 
   const { data, isLoading } = useQuery({
@@ -40,11 +41,15 @@ export function DestinationModal({
     [data?.entries],
   )
 
-  const isInsideSelf =
-    entry.type === 'directory' &&
-    (path === entry.path || path.startsWith(`${normalizePath(entry.path)}/`))
-  const isSameTarget = joinPath(path, entry.name) === normalizePath(entry.path)
-  const cannotConfirm = isInsideSelf || isSameTarget
+  const isInsideSelf = entries.some(
+    (entry) =>
+      entry.type === 'directory'
+      && (path === entry.path || path.startsWith(`${normalizePath(entry.path)}/`)),
+  )
+  const isSameTarget =
+    entries.length > 0
+    && entries.every((entry) => joinPath(path, entry.name) === normalizePath(entry.path))
+  const cannotConfirm = entries.length === 0 || isInsideSelf || isSameTarget
 
   const breadcrumbItems = useMemo(() => {
     const relative = root === '/' ? path.slice(1) : path.slice(root.length + 1)
@@ -90,9 +95,13 @@ export function DestinationModal({
   return (
     <Modal
       open
-      title={mode === 'move'
-        ? t('移动「{{name}}」', { name: entry.name })
-        : t('复制「{{name}}」', { name: entry.name })}
+      title={entries.length > 1
+        ? mode === 'move'
+          ? t('移动选中的 {{count}} 项', { count: entries.length })
+          : t('复制选中的 {{count}} 项', { count: entries.length })
+        : mode === 'move'
+          ? t('移动「{{name}}」', { name: primary?.name ?? '' })
+          : t('复制「{{name}}」', { name: primary?.name ?? '' })}
       okText={mode === 'move' ? t('移动到这里') : t('复制到这里')}
       cancelText={t('取消')}
       confirmLoading={busy}

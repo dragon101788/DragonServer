@@ -36,6 +36,7 @@ export function FileThumb({ entry, size = 256, iconSize, className }: FileThumbP
       alt=""
       loading="lazy"
       decoding="async"
+      draggable={false}
       onError={() => setFailedPath(entry.path)}
     />
   )

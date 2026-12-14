@@ -93,13 +93,22 @@ import { useAuthStore } from '../stores/auth'
 import { useClipboardStore, type ClipboardMode } from '../stores/clipboard'
 import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
 import { useMusicStore } from '../music/store'
-import { useUiStore } from '../stores/ui'
+import { resolveFileOpenMode, useUiStore } from '../stores/ui'
 import { useUploadStore } from '../stores/uploads'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
 import { isSameOrInside, uniquePath } from '../utils/paths'
-import { copyToSystemClipboard, importFromSystemClipboard, isDesktop } from '../utils/desktop'
+import {
+  copyToSystemClipboard,
+  importFromSystemClipboard,
+  isDesktop,
+  isDesktopDragOutAvailable,
+  resolveDragOutPaths,
+  startDragOut,
+  startDragOutSession,
+  subscribeDragOutProgress,
+} from '../utils/desktop'
 import {
   extensionOf,
   forgetOpenWith,
@@ -113,6 +122,7 @@ import { isLightboxMedia, isVideoPreview, previewKind } from '../utils/preview'
 import { isTouchContextMenu } from '../utils/touch'
 import { FileActions } from '../components/files/FileActions'
 import { buildFileMenu, type OpenWithChoice } from '../components/files/fileMenu'
+import { buildSelectionMenu } from '../components/files/selectionMenu'
 import { PhotoWall } from '../components/files/PhotoWall'
 import { VirtualFileGrid } from '../components/files/VirtualFileGrid'
 import { DesktopFileList } from '../components/files/DesktopFileList'
@@ -242,6 +252,7 @@ export default function FilesView() {
   const isSuperAdmin = profileRoles.includes('SuperAdmin')
   const theme = useUiStore((state) => state.theme)
   const toggleTheme = useUiStore((state) => state.toggleTheme)
+  const fileOpenMode = useUiStore((state) => state.fileOpenMode)
 
   const [routeMode, setRouteMode] = useState<ViewMode | null>(() => pathView())
   const requestedView = routeMode ?? parseView(searchParams.get('view')) ?? storedView
@@ -300,18 +311,29 @@ export default function FilesView() {
   const [shareEntry, setShareEntry] = useState<Entry | null>(null)
   const [apkTask, setApkTask] = useState<{ name: string; percent: number } | null>(null)
   const [activeEntry, setActiveEntry] = useState<Entry | null>(null)
-  const [contextMenu, setContextMenu] = useState<{ entry: Entry; x: number; y: number } | null>(
-    null,
-  )
+  const [contextMenu, setContextMenu] = useState<{
+    entry: Entry
+    entries: Entry[]
+    x: number
+    y: number
+  } | null>(null)
   const [blankMenu, setBlankMenu] = useState<{ x: number; y: number } | null>(null)
   const [openWithTask, setOpenWithTask] = useState<{ name: string; percent: number } | null>(null)
+  const [dragOutTask, setDragOutTask] = useState<{ name: string; percent: number } | null>(null)
+  const nativeDragRef = useRef(false)
+  const dragOutSessionRef = useRef(0)
+  const selectionAnchorRef = useRef<string | null>(null)
+  const [gridColumns, setGridColumns] = useState(1)
   const contextOpenWith = useOpenWithApps(
-    contextMenu ? extensionOf(contextMenu.entry.name) : null,
-    Boolean(contextMenu) && isDesktopOpenWithAvailable(),
+    contextMenu && contextMenu.entries.length === 1
+      ? extensionOf(contextMenu.entry.name)
+      : null,
+    Boolean(contextMenu) && contextMenu?.entries.length === 1 && isDesktopOpenWithAvailable(),
   )
-  const [destination, setDestination] = useState<{ entry: Entry; mode: 'move' | 'copy' } | null>(
-    null,
-  )
+  const [destination, setDestination] = useState<{
+    entries: Entry[]
+    mode: 'move' | 'copy'
+  } | null>(null)
   const [searchInput, setSearchInput] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [activeSearch, setActiveSearch] = useState<{ term: string; path: string } | null>(null)
@@ -357,6 +379,21 @@ export default function FilesView() {
       subscribeOpenWithProgress(({ percent }) => {
         const value = Math.max(0, Math.min(99, Number(percent) || 0))
         setOpenWithTask((current) => (current ? { ...current, percent: value } : current))
+      }),
+    [],
+  )
+
+  useEffect(
+    () =>
+      subscribeDragOutProgress((info) => {
+        if (info.ready) {
+          setDragOutTask(null)
+          return
+        }
+        const value = Math.max(0, Math.min(99, Number(info.percent) || 0))
+        setDragOutTask((current) =>
+          current ? { ...current, percent: value, name: info.name || current.name } : current,
+        )
       }),
     [],
   )
@@ -508,6 +545,7 @@ export default function FilesView() {
       }
       if (!ensureDeviceAccess(path)) return
       setSelectedRowKeys([])
+      selectionAnchorRef.current = null
       setActiveSearch(null)
       setSearchInput('')
       setSearchOpen(false)
@@ -671,6 +709,7 @@ export default function FilesView() {
       return
     }
     setActiveEntry(entry)
+    selectionAnchorRef.current = entry.path
     const isApk = entry.type === 'file' && /\.apk$/i.test(entry.name)
     if (entry.type === 'directory') {
       goTo(entry.path)
@@ -729,6 +768,41 @@ export default function FilesView() {
       : activeEntry && entries.some((entry) => entry.path === activeEntry.path)
         ? [activeEntry]
         : []
+
+  const doubleClickOpen = !isMobile && resolveFileOpenMode(fileOpenMode) === 'double'
+
+  /** 网格/列表的单击选中：只保留当前项，并把它记为范围选择的锚点。 */
+  const selectSingleEntry = (entry: Entry) => {
+    selectionAnchorRef.current = entry.path
+    setActiveEntry(entry)
+    setSelectedRowKeys([entry.path])
+  }
+
+  /** 网格 Ctrl/⌘ 点选：不进入旧的 selectMode/复选框模式。 */
+  const toggleGridSelection = (entry: Entry) => {
+    selectionAnchorRef.current = entry.path
+    setActiveEntry(entry)
+    setSelectedRowKeys((keys) =>
+      keys.includes(entry.path)
+        ? keys.filter((key) => key !== entry.path)
+        : [...keys, entry.path],
+    )
+  }
+
+  /** Shift+点击：从锚点到当前项的连续区间；锚点本身保持不变。 */
+  const selectRangeTo = (entry: Entry) => {
+    const toIndex = entries.findIndex((item) => item.path === entry.path)
+    if (toIndex < 0) return
+    const anchorPath = selectionAnchorRef.current
+    const fromIndex = anchorPath
+      ? entries.findIndex((item) => item.path === anchorPath)
+      : -1
+    const start = fromIndex < 0 ? toIndex : Math.min(fromIndex, toIndex)
+    const end = fromIndex < 0 ? toIndex : Math.max(fromIndex, toIndex)
+    setSelectedRowKeys(entries.slice(start, end + 1).map((item) => item.path))
+    setActiveEntry(entry)
+    if (fromIndex < 0) selectionAnchorRef.current = entry.path
+  }
 
   const copyEntries = (items: Entry[], mode: ClipboardMode) => {
     if (!items.length) {
@@ -1031,14 +1105,18 @@ export default function FilesView() {
       }`
       : ''
 
-  const queueFiles = async (files: File[]) => {
+  const queueFiles = async (
+    files: File[],
+    targetPath = currentPath,
+    allowed = canUpload,
+  ) => {
     if (!files.length) return
-    if (!canUpload) {
+    if (!allowed) {
       message.warning(i18n.t('当前目录不允许上传'))
       return
     }
     try {
-      await addFiles(files, currentPath)
+      await addFiles(files, targetPath)
       message.success(i18n.t('已加入上传队列（{{count}} 个文件）', { count: files.length }))
     } catch (error) {
       message.error(error instanceof Error ? error.message : i18n.t('加入上传队列失败'))
@@ -1054,14 +1132,25 @@ export default function FilesView() {
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault()
     setDragActive(false)
-    void queueFiles(Array.from(event.dataTransfer.files))
+    const files = Array.from(event.dataTransfer.files)
+    if (files.length) {
+      void handleDroppedFiles(files, null, event.ctrlKey || event.metaKey)
+    }
   }
 
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (event.dataTransfer.types.includes('Files')) {
-      event.preventDefault()
-      setDragActive(true)
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    // 悬停在文件夹卡片上时由卡片自己显示「移动/复制到这里」，
+    // 正在执行客户端原生拖出时也不显示上传遮罩。
+    const overFolder =
+      event.target instanceof Element
+      && event.target.closest('.dragon-file-card.drop-target')
+    if (overFolder || nativeDragRef.current) {
+      setDragActive(false)
+      return
     }
+    setDragActive(true)
   }
 
   const openUpload = () => {
@@ -1270,57 +1359,59 @@ export default function FilesView() {
     }
   }
 
-  const confirmDelete = (entry: Entry) => {
+  const deleteEntries = (items: Entry[]) => {
+    const targets = items.filter((entry) => can('delete', entry))
+    if (!targets.length) {
+      message.warning(i18n.t('没有可删除的项目'))
+      return
+    }
+    const single = targets.length === 1 ? targets[0] : null
     modal.confirm({
-      title: i18n.t('删除「{{name}}」？', { name: entry.name }),
-      content: entry.type === 'directory'
-        ? i18n.t('文件夹及其内容将被删除，且不可恢复。')
-        : i18n.t('文件将被删除，且不可恢复。'),
-      okText: i18n.t('删除'),
-      cancelText: i18n.t('取消'),
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          await remove(entry.path)
-          message.success(i18n.t('已删除'))
-          setSelectedRowKeys((keys) => keys.filter((key) => key !== entry.path))
-          refresh()
-        } catch (error) {
-          message.error(error instanceof Error ? error.message : i18n.t('删除失败'))
-        }
-      },
-    })
-  }
-
-  const confirmBatchDelete = () => {
-    if (!selectedEntries.length) return
-    modal.confirm({
-      title: i18n.t('删除选中的 {{count}} 项？', { count: selectedEntries.length }),
-      content: i18n.t('选中的文件和文件夹将被删除，且不可恢复。'),
+      title: single
+        ? i18n.t('删除「{{name}}」？', { name: single.name })
+        : i18n.t('删除选中的 {{count}} 项？', { count: targets.length }),
+      content: single
+        ? single.type === 'directory'
+          ? i18n.t('文件夹及其内容将被删除，且不可恢复。')
+          : i18n.t('文件将被删除，且不可恢复。')
+        : i18n.t('选中的文件和文件夹将被删除，且不可恢复。'),
       okText: i18n.t('删除'),
       cancelText: i18n.t('取消'),
       okButtonProps: { danger: true },
       onOk: async () => {
         let failed = 0
-        for (const entry of selectedEntries) {
-          if (!can('delete', entry)) continue
+        let lastError = ''
+        const removedPaths = new Set<string>()
+        for (const entry of targets) {
           try {
             await remove(entry.path)
-          } catch {
+            removedPaths.add(entry.path)
+          } catch (error) {
             failed += 1
+            lastError = error instanceof Error ? error.message : String(error)
           }
         }
-        setSelectedRowKeys([])
-        setSelectMode(false)
+        const remaining = selectedRowKeys.filter((key) => !removedPaths.has(String(key)))
+        setSelectedRowKeys(remaining)
+        if (!remaining.length) setSelectMode(false)
         refresh()
         if (failed) {
-          message.warning(i18n.t('部分项目删除失败（{{count}} 个）', { count: failed }))
-        } else {
+          if (targets.length === 1 && lastError) {
+            message.error(i18n.t('删除失败：{{message}}', { message: lastError }))
+          } else {
+            message.warning(i18n.t('部分项目删除失败（{{count}} 个）', { count: failed }))
+          }
+        } else if (targets.length > 1) {
           message.success(i18n.t('已删除选中项'))
+        } else {
+          message.success(i18n.t('已删除'))
         }
       },
     })
   }
+
+  const confirmDelete = (entry: Entry) => deleteEntries([entry])
+  const confirmBatchDelete = () => deleteEntries(selectedEntries)
 
   const handleDownload = (entry: Entry) => {
     // 云盘 APK 走「下载到 Download + 安装器」，和单击行为保持一致。
@@ -1377,48 +1468,122 @@ export default function FilesView() {
     }
   }
 
-  const openMove = (entry: Entry) => setDestination({ entry, mode: 'move' })
-  const openCopy = (entry: Entry) => setDestination({ entry, mode: 'copy' })
+  const openMove = (entry: Entry) => setDestination({ entries: [entry], mode: 'move' })
+  const openCopy = (entry: Entry) => setDestination({ entries: [entry], mode: 'copy' })
+  const openMoveMany = (items: Entry[]) => {
+    if (items.length) setDestination({ entries: items, mode: 'move' })
+  }
+  const openCopyMany = (items: Entry[]) => {
+    if (items.length) setDestination({ entries: items, mode: 'copy' })
+  }
 
-  const handleDestination = async (destinationDir: string) => {
-    if (!destination) return
-    const { entry, mode } = destination
-    const target = joinPath(destinationDir, entry.name)
-    const cross = isDevicePath(entry.path) !== isDevicePath(destinationDir)
+  // 网格拖拽、目录树、右键「移动到…」共用：同名自动加序号，跨端走传输流程。
+  const transferEntriesTo = async (
+    items: Entry[],
+    targetPath: string,
+    mode: 'move' | 'copy',
+    targetEntry?: Entry,
+  ) => {
+    if (!items.length) return
+    // 目录树里的“我的文件”是合成节点，没有 limits；是否可写交给服务端判断。
+    if (targetEntry && targetEntry.path !== '/' && !can('upload', targetEntry)) {
+      message.warning(i18n.t('目标文件夹不允许写入'))
+      return
+    }
+    const action = mode === 'move' ? i18n.t('移动') : i18n.t('复制')
+    const allowed = items.filter((entry) =>
+      mode === 'move' ? can('delete', entry) : can('download', entry),
+    )
+    let skipped = items.length - allowed.length
+    let noop = 0
+    const valid: Entry[] = []
+    for (const entry of allowed) {
+      if (entry.type === 'directory' && isSameOrInside(targetPath, entry.path)) {
+        skipped += 1
+        continue
+      }
+      if (normalizePath(dirname(entry.path)) === normalizePath(targetPath)) {
+        noop += 1
+        continue
+      }
+      valid.push(entry)
+    }
+    if (!valid.length) {
+      if (skipped) message.warning(i18n.t('没有可{{action}}的项目', { action }))
+      else if (noop) message.info(i18n.t('已在该文件夹中'))
+      return
+    }
+
+    const cross = isDevicePath(targetPath) !== isDevicePath(valid[0].path)
     try {
       if (cross) {
-        const uniqueTarget = await uniquePath(target, entry.type === 'directory')
-        setDestination(null)
-        const action = mode === 'move' ? i18n.t('移动') : i18n.t('复制')
-        const targetLabel = isDevicePath(destinationDir) ? i18n.t('手机') : i18n.t('云盘')
+        const rows: { entry: Entry; target: string; mode: 'cut' | 'copy' }[] = []
+        for (const entry of valid) {
+          const target = await uniquePath(
+            joinPath(targetPath, entry.name),
+            entry.type === 'directory',
+          )
+          rows.push({ entry, target, mode: mode === 'move' ? 'cut' : 'copy' })
+        }
+        const targetLabel = isDevicePath(targetPath) ? i18n.t('手机') : i18n.t('云盘')
         const result = await runTransfers(
           i18n.t('正在{{action}}到{{target}}', { action, target: targetLabel }),
-          [{ entry, target: uniqueTarget, mode: mode === 'move' ? 'cut' : 'copy' }],
+          rows,
         )
         if (result.aborted) {
           message.warning(i18n.t('已取消传输'))
         } else if (result.failed) {
           message.error(i18n.t('{{action}}失败', { action }))
-        } else {
-          message.success(i18n.t('已{{action}}', { action }))
-          setSelectedRowKeys((keys) => keys.filter((key) => key !== entry.path))
+        } else if (result.success) {
+          message.success(
+            result.success === 1
+              ? i18n.t('已{{action}}', { action })
+              : i18n.t('已{{action}} {{count}} 项', { action, count: result.success }),
+          )
         }
-        void queryClient.invalidateQueries({ queryKey: ['dir', destinationDir] })
-        void queryClient.invalidateQueries({ queryKey: ['dir', dirname(entry.path)] })
-        refresh()
-        return
-      }
-      if (mode === 'move') {
-        await move(entry.path, target)
       } else {
-        await copy(entry.path, target)
+        const key = 'dragon-drop-transfer'
+        message.loading({
+          content: i18n.t('正在{{action}} {{count}} 项…', { action, count: valid.length }),
+          key,
+          duration: 0,
+        })
+        let success = 0
+        let failed = 0
+        for (const entry of valid) {
+          try {
+            const target = await uniquePath(
+              joinPath(targetPath, entry.name),
+              entry.type === 'directory',
+            )
+            if (mode === 'move') await move(entry.path, target, false, 600_000)
+            else await copy(entry.path, target, false, 600_000)
+            success += 1
+          } catch {
+            failed += 1
+          }
+        }
+        if (failed && !success) {
+          message.error({ content: i18n.t('{{action}}失败', { action }), key })
+        } else if (failed) {
+          message.warning({
+            content: i18n.t('已{{action}} {{count}} 项，{{failed}} 项失败', {
+              action,
+              count: success,
+              failed,
+            }),
+            key,
+          })
+        } else {
+          message.success({
+            content:
+              success === 1
+                ? i18n.t('已{{action}}', { action })
+                : i18n.t('已{{action}} {{count}} 项', { action, count: success }),
+            key,
+          })
+        }
       }
-      message.success(mode === 'move' ? i18n.t('已移动') : i18n.t('已复制'))
-      setDestination(null)
-      setSelectedRowKeys((keys) => keys.filter((key) => key !== entry.path))
-      void queryClient.invalidateQueries({ queryKey: ['dir', destinationDir] })
-      void queryClient.invalidateQueries({ queryKey: ['dir', dirname(entry.path)] })
-      refresh()
     } catch (error) {
       message.error(
         error instanceof Error
@@ -1427,18 +1592,169 @@ export default function FilesView() {
             ? i18n.t('移动失败')
             : i18n.t('复制失败'),
       )
+      return
     }
+
+    if (mode === 'move') {
+      setSelectedRowKeys((keys) =>
+        keys.filter((key) => !valid.some((entry) => entry.path === key)),
+      )
+    }
+    const dirs = new Set<string>([targetPath])
+    for (const entry of valid) dirs.add(dirname(entry.path))
+    for (const dir of dirs) {
+      void queryClient.invalidateQueries({ queryKey: ['dir', dir] })
+    }
+    // 目录树只展示文件夹：文件夹移动后展开节点的子项也要刷新。
+    void queryClient.invalidateQueries({ queryKey: ['tree'] })
+    refresh()
+  }
+
+  const handleDestination = async (destinationDir: string) => {
+    if (!destination) return
+    const { entries: items, mode } = destination
+    await transferEntriesTo(items, destinationDir, mode)
+    setDestination(null)
+  }
+
+  const handleDroppedFiles = async (
+    files: File[],
+    folder: Entry | null,
+    copy: boolean,
+  ) => {
+    if (!files.length) return
+    // 桌面客户端拖出的文件在窗口内松手时，dataTransfer 里是本地缓存文件；
+    // 先反查它属于哪个云盘条目，走站内移动/复制，而不是再上传一份。
+    const draggedPaths = await resolveDragOutPaths(files)
+    if (draggedPaths.length) {
+      const sources = draggedPaths
+        .map((path) => entries.find((entry) => entry.path === path))
+        .filter((entry): entry is Entry => Boolean(entry))
+      if (!sources.length) {
+        message.warning(i18n.t('拖拽来源已失效，请重新拖动'))
+        return
+      }
+      if (!folder) {
+        message.info(i18n.t('已在该文件夹中'))
+        return
+      }
+      await transferEntriesTo(sources, folder.path, copy ? 'copy' : 'move', folder)
+      return
+    }
+    if (nativeDragRef.current) {
+      message.warning(i18n.t('拖拽来源已失效，请重新拖动'))
+      return
+    }
+    // 目录树根节点是合成的「我的文件」，没有 limits，交给服务端判断。
+    if (folder && folder.path !== '/' && !can('upload', folder)) {
+      message.warning(i18n.t('目标文件夹不允许写入'))
+      return
+    }
+    const allowed = folder
+      ? folder.path === '/' || can('upload', folder)
+      : canUpload
+    await queueFiles(files, folder?.path ?? currentPath, allowed)
+  }
+
+  // 桌面客户端：把文件交给主进程下载，再发起系统拖拽；浏览器环境返回 false
+  // 走 HTML5 拖拽。是否还按着鼠标由主进程用 GetAsyncKeyState 判断——渲染进程
+  // 在 dragstart 里 preventDefault 后可能收到合成的 mouseup，不能作为依据。
+  const beginDragOut = (items: Entry[]): boolean => {
+    if (!isDesktopDragOutAvailable() || !items.length) return false
+    if (items.some((entry) => entry.type !== 'file' || isDevicePath(entry.path))) return false
+    const session = dragOutSessionRef.current + 1
+    dragOutSessionRef.current = session
+    nativeDragRef.current = true
+    setDragOutTask({
+      name:
+        items.length > 1
+          ? i18n.t('{{count}} 个文件', { count: items.length })
+          : items[0].name,
+      percent: 0,
+    })
+    void startDragOut(items).then(async (prepared) => {
+      try {
+        if (dragOutSessionRef.current !== session) return
+        if (!prepared.ok) {
+          if (!prepared.canceled) message.error(prepared.error || i18n.t('拖出文件失败'))
+          return
+        }
+        const result = await startDragOutSession()
+        if (dragOutSessionRef.current !== session) return
+        if (result.released || (result.ok && result.dragged === false)) {
+          message.info(i18n.t('文件已准备好，可重新拖出'))
+        } else if (!result.ok) {
+          message.error(result.error || i18n.t('拖出文件失败'))
+        }
+      } finally {
+        if (dragOutSessionRef.current === session) {
+          nativeDragRef.current = false
+          setDragOutTask(null)
+        }
+      }
+    })
+    return true
+  }
+
+  const handleGridDragStart = (
+    items: Entry[],
+    event: DragEvent<HTMLDivElement>,
+  ): 'native' | void => {
+    if (!beginDragOut(items)) return
+    event.preventDefault()
+    return 'native'
   }
 
   const openContextMenu = (entry: Entry, event: PointEvent) => {
     event.preventDefault?.()
     setBlankMenu(null)
     setActiveEntry(entry)
-    // 右键只打开该项的操作菜单，不进入选中态；多选走 header「多选」按钮、Ctrl+点击或「更多 → 多选」。
-    setContextMenu({ entry, ...clampMenu(event.clientX, event.clientY, 210, 460) })
+    // 列表/移动端保持原行为：右键只打开该项的操作菜单，不改变选区。
+    setContextMenu({ entry, entries: [entry], ...clampMenu(event.clientX, event.clientY, 210, 460) })
+  }
+
+  // 网格右键：选中项右键保留整个选区，未选中项右键改为只选它；Ctrl/⌘ 右键追加。
+  const openGridContextMenu = (
+    entry: Entry,
+    event: ReactMouseEvent<HTMLDivElement>,
+  ) => {
+    event.preventDefault()
+    setBlankMenu(null)
+    setActiveEntry(entry)
+    const ctrl = event.ctrlKey || event.metaKey
+    const isSelected = selectedRowKeys.includes(entry.path)
+    let menuEntries: Entry[]
+    if (isSelected) {
+      menuEntries = selectedEntries.length ? selectedEntries : [entry]
+      if (menuEntries.length <= 1) selectionAnchorRef.current = entry.path
+    } else if (ctrl) {
+      menuEntries = [...selectedEntries, entry]
+      setSelectedRowKeys(menuEntries.map((item) => item.path))
+      selectionAnchorRef.current = entry.path
+    } else {
+      menuEntries = [entry]
+      setSelectedRowKeys([entry.path])
+      selectionAnchorRef.current = entry.path
+    }
+    setContextMenu({
+      entry,
+      entries: menuEntries,
+      ...clampMenu(event.clientX, event.clientY, 210, 460),
+    })
+  }
+
+  const openSelectionMenu = (items: Entry[], x: number, y: number) => {
+    if (!items.length) return
+    setContextMenu({
+      entry: items[0],
+      entries: items,
+      ...clampMenu(x, y, 210, 460),
+    })
   }
 
   const toggleEntrySelection = (entry: Entry) => {
+    selectionAnchorRef.current = entry.path
+    setActiveEntry(entry)
     setSelectMode(true)
     setSelectedRowKeys((keys) =>
       keys.includes(entry.path)
@@ -1450,6 +1766,7 @@ export default function FilesView() {
   const toggleSelectMode = () => {
     if (selectMode) {
       setSelectedRowKeys([])
+      selectionAnchorRef.current = null
       setSelectMode(false)
       return
     }
@@ -1460,6 +1777,7 @@ export default function FilesView() {
   const selectEntryFromLongPress = (entry: Entry) => {
     setBlankMenu(null)
     setActiveEntry(entry)
+    selectionAnchorRef.current = entry.path
     setSelectMode(true)
     setSelectedRowKeys((keys) => (keys.includes(entry.path) ? keys : [entry.path]))
   }
@@ -1510,6 +1828,15 @@ export default function FilesView() {
     onDeploy: deploySite,
     onExtract: openExtract,
     onCompress: openCompress,
+  }
+
+  const selectionMenuHandlers = {
+    onCopy: (items: Entry[]) => copyEntries(items, 'copy'),
+    onCut: (items: Entry[]) => copyEntries(items, 'cut'),
+    onMove: openMoveMany,
+    onCopyTo: openCopyMany,
+    onCompress: openCompress,
+    onDelete: deleteEntries,
   }
 
   useEffect(() => {
@@ -1661,6 +1988,8 @@ export default function FilesView() {
     currentPath,
     searchActive,
     searchOpen,
+    viewMode,
+    gridColumns,
     modalOpen: Boolean(
       folderOpen ||
         renameEntry ||
@@ -1679,6 +2008,9 @@ export default function FilesView() {
     paste: pasteClipboard,
     goTo,
     changeView,
+    selectEntry: selectSingleEntry,
+    selectRange: selectRangeTo,
+    refresh,
     closeSearch: () => {
       setSearchOpen(false)
       setSearchInput('')
@@ -1694,6 +2026,8 @@ export default function FilesView() {
       currentPath,
       searchActive,
       searchOpen,
+      viewMode,
+      gridColumns,
       modalOpen: Boolean(
         folderOpen || renameEntry || detailEntry || previewTarget || shareEntry || destination,
       ),
@@ -1705,6 +2039,9 @@ export default function FilesView() {
       paste: pasteClipboard,
       goTo,
       changeView,
+      selectEntry: selectSingleEntry,
+      selectRange: selectRangeTo,
+      refresh,
       closeSearch: () => {
         setSearchOpen(false)
         setSearchInput('')
@@ -1724,6 +2061,19 @@ export default function FilesView() {
       }
       if (tag === 'BUTTON') return !element.classList.contains('dragon-file-name')
       return tag === 'A'
+    }
+
+    // 只有真正的文本编辑控件才阻止方向键导航；焦点在按钮/卡片上时仍可用方向键选文件。
+    const isEditableTarget = (target: EventTarget | null) => {
+      const element = target as HTMLElement | null
+      if (!element) return false
+      const tag = element.tagName
+      if (tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable) return true
+      if (tag === 'INPUT') {
+        const type = ((element as HTMLInputElement).type || 'text').toLowerCase()
+        return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color'].includes(type)
+      }
+      return false
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1781,6 +2131,71 @@ export default function FilesView() {
       if (event.altKey && (event.key === '1' || event.key === '2' || event.key === '3')) {
         event.preventDefault()
         context.changeView(event.key === '1' ? 'list' : event.key === '2' ? 'grid' : 'photos')
+        return
+      }
+
+      if (event.key === 'F5') {
+        event.preventDefault()
+        context.refresh()
+        return
+      }
+
+      if (event.altKey && event.key === 'ArrowUp') {
+        if (isEditableTarget(event.target)) return
+        event.preventDefault()
+        if (context.currentPath !== '/' && context.currentPath !== DEVICE_ROOT) {
+          context.goTo(dirname(context.currentPath))
+        }
+        return
+      }
+
+      if (
+        !event.ctrlKey
+        && !event.metaKey
+        && !event.altKey
+        && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)
+      ) {
+        if (isEditableTarget(event.target)) return
+        if (context.viewMode !== 'grid' && context.viewMode !== 'list') return
+        if (!context.entries.length) return
+        event.preventDefault()
+        const currentIndex = context.activeEntry
+          ? context.entries.findIndex((entry) => entry.path === context.activeEntry?.path)
+          : -1
+        const columns = context.viewMode === 'grid' ? Math.max(1, context.gridColumns) : 1
+        const lastIndex = context.entries.length - 1
+        let nextIndex = currentIndex
+        switch (event.key) {
+          case 'ArrowDown':
+            nextIndex = currentIndex < 0 ? 0 : currentIndex + columns
+            break
+          case 'ArrowUp':
+            nextIndex = currentIndex < 0 ? lastIndex : currentIndex - columns
+            break
+          case 'ArrowRight':
+            nextIndex = currentIndex < 0 ? 0 : currentIndex + 1
+            break
+          case 'ArrowLeft':
+            nextIndex = currentIndex < 0 ? lastIndex : currentIndex - 1
+            break
+          case 'Home':
+            nextIndex = currentIndex < 0 ? 0 : currentIndex - (currentIndex % columns)
+            break
+          case 'End':
+            nextIndex =
+              currentIndex < 0
+                ? lastIndex
+                : Math.min(
+                    currentIndex - (currentIndex % columns) + columns - 1,
+                    lastIndex,
+                  )
+            break
+        }
+        nextIndex = Math.max(0, Math.min(nextIndex, lastIndex))
+        const nextEntry = context.entries[nextIndex]
+        if (!nextEntry) return
+        if (event.shiftKey) context.selectRange(nextEntry)
+        else context.selectEntry(nextEntry)
         return
       }
 
@@ -2262,13 +2677,34 @@ export default function FilesView() {
         <VirtualFileGrid
           entries={entries}
           activePath={activeEntry?.path}
-          selectMode={selectMode}
           selectedKeys={selectedRowKeys}
-          onToggleSelect={toggleEntrySelection}
+          onToggleSelect={toggleGridSelection}
+          onSelectKeys={setSelectedRowKeys}
+          onClearSelection={() => {
+            setSelectedRowKeys([])
+            setSelectMode(false)
+            selectionAnchorRef.current = null
+          }}
+          onActivate={selectSingleEntry}
+          onRangeSelect={selectRangeTo}
+          openOnDoubleClick={doubleClickOpen}
           onOpen={openEntry}
-          onContextMenu={openContextMenu}
+          onContextMenu={openGridContextMenu}
+          onColumnsChange={setGridColumns}
+          onDragStartItems={handleGridDragStart}
+          onDropEntries={(items, folder, mode) => {
+            void transferEntriesTo(items, folder.path, mode, folder)
+          }}
+          onDropFiles={(files, folder, copy) => {
+            void handleDroppedFiles(files, folder, copy)
+          }}
           renderActions={(entry) => (
-            <FileActions className="dragon-card-action" entry={entry} {...fileMenuHandlers} />
+            <FileActions
+              className="dragon-card-action"
+              entry={entry}
+              {...fileMenuHandlers}
+              selection={{ entries: selectedEntries, handlers: selectionMenuHandlers }}
+            />
           )}
         />
       )
@@ -2281,7 +2717,10 @@ export default function FilesView() {
         selectMode={selectMode}
         selectedKeys={selectedRowKeys}
         onSelectKeys={setSelectedRowKeys}
-        onActivate={setActiveEntry}
+        onToggleSelect={toggleEntrySelection}
+        onActivate={selectSingleEntry}
+        onRangeSelect={selectRangeTo}
+        openOnDoubleClick={doubleClickOpen}
         onOpen={openEntry}
         onContextMenu={openContextMenu}
         renderActions={(entry) => (
@@ -2304,7 +2743,18 @@ export default function FilesView() {
         <span className="dragon-brand-mark">D</span>
         <span className="dragon-tree-brand">{t('Dragon 云盘')}</span>
       </div>
-      <DirectoryTree currentPath={currentPath} onNavigate={goTo} />
+      <DirectoryTree
+        currentPath={currentPath}
+        onNavigate={goTo}
+        onDropEntries={(items, destination, mode) => {
+          void transferEntriesTo(items, destination.path, mode, destination)
+        }}
+        onDropFiles={(files, destination, copy) => {
+          void handleDroppedFiles(files, destination, copy)
+        }}
+        onTreeDragOver={() => setDragActive(false)}
+        isNativeDrag={() => nativeDragRef.current}
+      />
       <div className="dragon-tree-foot">
         <div className="dragon-tree-quota">
           <div className="dragon-tree-quota-line">
@@ -2379,6 +2829,7 @@ export default function FilesView() {
       onViewMode={changeView}
       selectMode={selectMode}
       onToggleSelectMode={toggleSelectMode}
+      showSelectToggle={viewMode !== 'grid'}
       moreMenu={moreMenu}
       onMoreClick={() => setMobileMoreOpen(true)}
       treeAvailable={viewMode === 'grid' && !isMobile && embed && !deviceMode}
@@ -2483,16 +2934,13 @@ export default function FilesView() {
               {t('压缩')}
             </Button>
           )}
-          {selectedEntries.length === 1 && (
+          {selectedEntries.length > 0 && (
             <Button
               size="small"
               icon={<MoreHorizontal size={14} />}
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect()
-                openContextMenu(selectedEntries[0], {
-                  clientX: rect.left,
-                  clientY: rect.top,
-                })
+                openSelectionMenu(selectedEntries, rect.left, rect.top)
               }}
             >
               {t('更多')}
@@ -2681,36 +3129,37 @@ export default function FilesView() {
         )}
       </Drawer>
 
-      {contextMenu && (
-        <>
-          <div
-            className="dragon-context-backdrop"
-            onMouseDown={() => setContextMenu(null)}
-            onContextMenu={(event) => event.preventDefault()}
-          />
-          <div
-            className="dragon-context-menu"
-            style={{ left: contextMenu.x, top: contextMenu.y }}
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <Menu
-              autoFocus
-              selectable={false}
-              items={
-                buildFileMenu(contextMenu.entry, fileMenuHandlers, {
-                  openWith: contextOpenWith,
-                }).items
-              }
-              onClick={(info) => {
-                buildFileMenu(contextMenu.entry, fileMenuHandlers, {
-                  openWith: contextOpenWith,
-                }).onClick(info)
-                setContextMenu(null)
-              }}
+      {contextMenu && (() => {
+        const menu = contextMenu.entries.length > 1
+          ? buildSelectionMenu(contextMenu.entries, selectionMenuHandlers)
+          : buildFileMenu(contextMenu.entry, fileMenuHandlers, {
+            openWith: contextOpenWith,
+          })
+        return (
+          <>
+            <div
+              className="dragon-context-backdrop"
+              onMouseDown={() => setContextMenu(null)}
+              onContextMenu={(event) => event.preventDefault()}
             />
-          </div>
-        </>
-      )}
+            <div
+              className="dragon-context-menu"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              <Menu
+                autoFocus
+                selectable={false}
+                items={menu.items}
+                onClick={(info) => {
+                  menu.onClick(info)
+                  setContextMenu(null)
+                }}
+              />
+            </div>
+          </>
+        )
+      })()}
 
       {blankMenu && (
         <>
@@ -2792,7 +3241,7 @@ export default function FilesView() {
 
         {destination && (
           <DestinationModal
-            entry={destination.entry}
+            entries={destination.entries}
             mode={destination.mode}
             rootPath={!loggedIn ? DEVICE_ROOT : undefined}
             onCancel={() => setDestination(null)}
@@ -2866,6 +3315,37 @@ export default function FilesView() {
                 size="small"
                 onClick={() => {
                   void window.dragonDesktop?.cancelOpenWith?.()
+                }}
+              >
+                {t('取消')}
+              </Button>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(dragOutTask)}
+        title={t('正在准备拖出…')}
+        footer={null}
+        closable={false}
+        maskClosable={false}
+        keyboard={false}
+      >
+        <div className="dragon-transfer-body">
+          <div className="dragon-transfer-name" title={dragOutTask?.name}>
+            {dragOutTask?.name}
+          </div>
+          <Progress percent={dragOutTask?.percent ?? 0} status="active" />
+          <div className="dragon-transfer-name">
+            {t('保持按住鼠标，准备好后即可拖到资源管理器或桌面')}
+          </div>
+          {typeof window.dragonDesktop?.cancelDragOut === 'function' && (
+            <div className="dragon-transfer-actions">
+              <Button
+                size="small"
+                onClick={() => {
+                  void window.dragonDesktop?.cancelDragOut?.()
                 }}
               >
                 {t('取消')}

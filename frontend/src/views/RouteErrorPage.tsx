@@ -17,7 +17,7 @@ export default function RouteErrorPage() {
       : String(error ?? t('未知错误'))
 
   return (
-    <div style={{ padding: '48px 16px' }}>
+    <div className="dragon-route-error" style={{ padding: '48px 16px' }}>
       <Result
         status="error"
         title={t('界面遇到异常')}

@@ -81,18 +81,11 @@ await page.getByRole('button', { name: '网格' }).click()
 await page.waitForSelector('.dragon-file-card')
 check('视图切换写入 URL', page.url().includes('view=grid'), page.url().split('#')[1])
 
-// 网格多选：点击 header「多选」按钮，勾选两项
-await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).click()
-await page.waitForSelector('.dragon-card-check')
-await page.locator('.dragon-file-card .ant-checkbox-input').nth(0).check({ force: true })
-await page.locator('.dragon-file-card .ant-checkbox-input').nth(1).check({ force: true })
-await page.waitForFunction(
-  () => document.querySelector('.dragon-selection-bar')?.textContent?.includes('2 项'),
-  null,
-  { timeout: 10_000 },
+// 网格多选：不再有旧的多选/复选框模式，统一用 Ctrl/⌘ 点选、框选和右键。
+check(
+  '网格不显示旧的多选按钮',
+  (await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).count()) === 0,
 )
-check('网格多选', (await page.locator('.dragon-selection-bar').count()) === 1)
-await page.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*消/ }).click()
 
 // Ctrl+点击卡片直接加选
 await page.locator('.dragon-file-card').nth(0).click({ modifiers: ['Control'] })

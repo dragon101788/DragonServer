@@ -1,15 +1,31 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
 import { isDevicePath } from '../../api/device'
-import { listDirectory } from '../../api/webdav'
+import { dirname, listDirectory } from '../../api/webdav'
 import type { Entry } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
+import { can } from '../../utils/permissions'
+import { isSameOrInside } from '../../utils/paths'
+import {
+  DRAG_ENTRIES_MIME,
+  getCurrentDragEntries,
+  resolveDragEntries,
+  setCurrentDragEntries,
+} from '../../utils/dragDrop'
 
 interface DirectoryTreeProps {
   currentPath: string
   onNavigate: (path: string) => void
+  /** 把网格里拖动的条目放到目录树中的目标文件夹。 */
+  onDropEntries?: (items: Entry[], destination: Entry, mode: 'move' | 'copy') => void
+  /** 从系统（或客户端拖出后拖回）放到目录树：上传或站内移动。 */
+  onDropFiles?: (files: File[], destination: Entry, copy: boolean) => void
+  /** 拖到目录树时收起全局上传遮罩。 */
+  onTreeDragOver?: () => void
+  /** 当前拖拽是否来自桌面客户端的原生拖出（用于提示移动/复制）。 */
+  isNativeDrag?: () => boolean
 }
 
 // 展开状态按用户隔离，避免切换账号后看到上一个用户的目录展开项。
@@ -62,6 +78,10 @@ interface TreeNodeProps {
   expanded: Set<string>
   onToggle: (path: string) => void
   onNavigate: (path: string) => void
+  onDropEntries?: DirectoryTreeProps['onDropEntries']
+  onDropFiles?: DirectoryTreeProps['onDropFiles']
+  onTreeDragOver?: DirectoryTreeProps['onTreeDragOver']
+  isNativeDrag?: DirectoryTreeProps['isNativeDrag']
 }
 
 function TreeNode({
@@ -71,10 +91,96 @@ function TreeNode({
   expanded,
   onToggle,
   onNavigate,
+  onDropEntries,
+  onDropFiles,
+  onTreeDragOver,
+  isNativeDrag,
 }: TreeNodeProps) {
   const { t } = useTranslation()
   const isOpen = expanded.has(entry.path)
   const active = currentPath === entry.path
+  const rowRef = useRef<HTMLDivElement | null>(null)
+
+  const clearHighlight = () => {
+    rowRef.current?.classList.remove('drop-target')
+    rowRef.current?.removeAttribute('data-drop-hint')
+  }
+
+  const showHighlight = (hint: string) => {
+    rowRef.current?.classList.add('drop-target')
+    rowRef.current?.setAttribute('data-drop-hint', hint)
+  }
+
+  const allowsWrites = entry.path === '/' || can('upload', entry)
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    const types = Array.from(event.dataTransfer.types)
+    const internal = types.includes(DRAG_ENTRIES_MIME)
+    const external = types.includes('Files')
+    if (!internal && !external) return
+
+    if (internal) {
+      const items = getCurrentDragEntries()
+      if (!items?.length) return
+      const blocked = items.some(
+        (item) =>
+          item.path === entry.path
+          || (item.type === 'directory' && isSameOrInside(entry.path, item.path))
+          || dirname(item.path) === entry.path,
+      )
+      if (blocked) {
+        clearHighlight()
+        event.dataTransfer.dropEffect = 'none'
+        return
+      }
+    }
+    if (!allowsWrites) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    const copy = event.ctrlKey || event.metaKey
+    const native = !internal && Boolean(isNativeDrag?.())
+    event.dataTransfer.dropEffect = internal || native ? (copy ? 'copy' : 'move') : 'copy'
+    showHighlight(
+      internal || native
+        ? copy
+          ? t('复制到这里')
+          : t('移动到这里')
+        : t('上传到这里'),
+    )
+    onTreeDragOver?.()
+  }
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    const related = event.relatedTarget
+    if (related instanceof Node && event.currentTarget.contains(related)) return
+    clearHighlight()
+  }
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    const types = Array.from(event.dataTransfer.types)
+    const internal = types.includes(DRAG_ENTRIES_MIME)
+    event.preventDefault()
+    event.stopPropagation()
+    clearHighlight()
+
+    if (internal) {
+      const items = resolveDragEntries(
+        event.dataTransfer.getData(DRAG_ENTRIES_MIME),
+        getCurrentDragEntries() ?? [],
+      )
+      setCurrentDragEntries(null)
+      if (items.length) {
+        onDropEntries?.(items, entry, event.ctrlKey || event.metaKey ? 'copy' : 'move')
+      }
+      return
+    }
+
+    const files = Array.from(event.dataTransfer.files)
+    setCurrentDragEntries(null)
+    if (files.length) onDropFiles?.(files, entry, event.ctrlKey || event.metaKey)
+  }
+
   const { data, isLoading, isError } = useQuery({
     queryKey: ['tree', entry.path],
     queryFn: ({ signal }) => listDirectory(entry.path, signal),
@@ -93,9 +199,13 @@ function TreeNode({
   return (
     <div className="dragon-tree-node">
       <div
+        ref={rowRef}
         className={`dragon-tree-row${active ? ' active' : ''}`}
         style={{ paddingLeft: 6 + depth * 14 }}
         onClick={() => onNavigate(entry.path)}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
         role="treeitem"
         aria-expanded={isOpen}
         aria-selected={active}
@@ -137,6 +247,10 @@ function TreeNode({
               expanded={expanded}
               onToggle={onToggle}
               onNavigate={onNavigate}
+              onDropEntries={onDropEntries}
+              onDropFiles={onDropFiles}
+              onTreeDragOver={onTreeDragOver}
+              isNativeDrag={isNativeDrag}
             />
           ))}
         </div>
@@ -145,10 +259,35 @@ function TreeNode({
   )
 }
 
-export function DirectoryTree({ currentPath, onNavigate }: DirectoryTreeProps) {
+export function DirectoryTree({
+  currentPath,
+  onNavigate,
+  onDropEntries,
+  onDropFiles,
+  onTreeDragOver,
+  isNativeDrag,
+}: DirectoryTreeProps) {
   const { t } = useTranslation()
   const username = useAuthStore((state) => state.username)
   const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded(username))
+
+  // 拖拽结束/取消/窗口失焦时统一清理高亮，避免残留。
+  useEffect(() => {
+    const clear = () => {
+      document.querySelectorAll('.dragon-tree-row.drop-target').forEach((row) => {
+        row.classList.remove('drop-target')
+        row.removeAttribute('data-drop-hint')
+      })
+    }
+    window.addEventListener('dragend', clear)
+    window.addEventListener('drop', clear)
+    window.addEventListener('blur', clear)
+    return () => {
+      window.removeEventListener('dragend', clear)
+      window.removeEventListener('drop', clear)
+      window.removeEventListener('blur', clear)
+    }
+  }, [])
 
   useEffect(() => {
     // 路由跳转后自动展开当前路径的祖先节点。
@@ -192,6 +331,10 @@ export function DirectoryTree({ currentPath, onNavigate }: DirectoryTreeProps) {
         expanded={expanded}
         onToggle={onToggle}
         onNavigate={onNavigate}
+        onDropEntries={onDropEntries}
+        onDropFiles={onDropFiles}
+        onTreeDragOver={onTreeDragOver}
+        isNativeDrag={isNativeDrag}
       />
     </div>
   )

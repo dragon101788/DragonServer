@@ -4,6 +4,8 @@ export interface DragonDesktopEntry {
   path: string
   name: string
   type: 'file' | 'directory'
+  size?: number
+  modified?: string
 }
 
 export interface DragonDesktopCopyResult {
@@ -53,6 +55,35 @@ export interface DragonOpenWithResult {
   canceled?: boolean
 }
 
+export interface DragonDragOutProgress {
+  percent: number
+  name?: string
+  /** 文件已准备好，即将发起系统拖拽；前端可以收起进度框。 */
+  ready?: boolean
+}
+
+export interface DragonDragOutResult {
+  ok: boolean
+  /** 是否确实发起了拖拽；false 表示文件已准备好但用户提前松手，可再次拖动。 */
+  dragged?: boolean
+  /** 发起前检测到鼠标已经松开（主进程不会调用 startDrag）。 */
+  released?: boolean
+  canceled?: boolean
+  error?: string
+}
+
+export interface DragonDragOutResolveResult {
+  /** 拖回窗口的本地文件对应的云盘条目。 */
+  entries: DragonDesktopEntry[]
+  /** 最近是否有一个拖出会话（用于区分外部文件拖入）。 */
+  active: boolean
+}
+
+export interface DragonWindowState {
+  maximized: boolean
+  fullScreen?: boolean
+}
+
 export interface DragonDesktopBridge {
   isDesktop: true
   copyFiles: (
@@ -66,6 +97,13 @@ export interface DragonDesktopBridge {
     apiBase: string,
   ) => Promise<DragonDesktopPasteResult>
   openSettings?: () => void
+  /** 主窗口自绘标题栏按钮（无边框窗口）。 */
+  minimizeWindow?: () => void
+  toggleMaximizeWindow?: () => void
+  closeWindow?: () => void
+  isWindowMaximized?: () => boolean
+  onWindowState?: (callback: (state: DragonWindowState) => void) => void
+  offWindowState?: () => void
   /** 云盘 API 根地址（协议 + 主机 + 端口）。 */
   getApiBaseUrl?: () => string
   /** 配置的云盘站点地址。 */
@@ -94,6 +132,22 @@ export interface DragonDesktopBridge {
   forgetOpenWith?: (extension: string) => Promise<{ ok: boolean; error?: string }>
   onOpenWithProgress?: (callback: (info: { percent: number }) => void) => void
   offOpenWithProgress?: () => void
+  /** 把云盘文件下载到本地缓存并发起原生拖拽（拖到资源管理器/桌面）。 */
+  dragOut?: (
+    entries: DragonDesktopEntry[],
+    token: string,
+    apiBase: string,
+  ) => Promise<DragonDragOutResult>
+  /** 取消正在准备（下载）的拖出文件。 */
+  cancelDragOut?: () => Promise<{ ok: boolean }>
+  /** 文件准备完成后，在鼠标仍按住时发起 Windows 原生拖拽。 */
+  startDragOut?: () => Promise<DragonDragOutResult>
+  /** 按本地缓存路径反查拖出会话中的云盘条目。 */
+  resolveDragOut?: (paths: string[]) => Promise<DragonDragOutResolveResult>
+  /** 从拖入的 File 对象读取本地绝对路径（Electron webUtils）。 */
+  pathsForFiles?: (files: File[] | FileList) => string[]
+  onDragOutProgress?: (callback: (info: DragonDragOutProgress) => void) => void
+  offDragOutProgress?: () => void
 }
 
 export interface AndroidBridge {

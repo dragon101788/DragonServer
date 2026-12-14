@@ -211,6 +211,83 @@ textarea {
   flex: 1;
 }
 
+/* ============================================================
+   桌面客户端自绘标题栏（无边框主窗口）
+   ============================================================ */
+.dragon-window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 90;
+  display: flex;
+  height: 36px;
+  -webkit-app-region: no-drag;
+  user-select: none;
+}
+
+.dragon-window-btn {
+  width: 40px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--dragon-muted);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.dragon-window-btn:hover {
+  background: var(--dragon-hover);
+  color: var(--dragon-text);
+}
+
+.dragon-window-btn.close:hover {
+  background: #e81123;
+  color: #fff;
+}
+
+.dragon-window-btn:focus-visible {
+  outline: 2px solid var(--dragon-primary);
+  outline-offset: -2px;
+}
+
+html.dragon-frameless-client .dragon-pathbar {
+  -webkit-app-region: drag;
+  padding-right: 126px;
+}
+
+html.dragon-frameless-client .dragon-pathbar button,
+html.dragon-frameless-client .dragon-pathbar input,
+html.dragon-frameless-client .dragon-pathbar textarea,
+html.dragon-frameless-client .dragon-pathbar a,
+html.dragon-frameless-client .dragon-pathbar .ant-input-affix-wrapper,
+html.dragon-frameless-client .dragon-pathbar .ant-dropdown-trigger {
+  -webkit-app-region: no-drag;
+}
+
+html.dragon-frameless-client .dragon-login,
+html.dragon-frameless-client .app-boot {
+  -webkit-app-region: drag;
+}
+
+html.dragon-frameless-client .dragon-login .ant-card,
+html.dragon-frameless-client .dragon-login .ant-card * {
+  -webkit-app-region: no-drag;
+}
+
+html.dragon-frameless-client .dragon-route-error {
+  -webkit-app-region: drag;
+}
+
+html.dragon-frameless-client .dragon-route-error button,
+html.dragon-frameless-client .dragon-route-error a,
+html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
+  -webkit-app-region: no-drag;
+}
+
 .dragon-icon-btn {
   width: 30px;
   height: 30px;
@@ -408,6 +485,7 @@ textarea {
 }
 
 .dragon-tree-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -418,6 +496,11 @@ textarea {
   font-size: 12.5px;
   cursor: pointer;
   user-select: none;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .dragon-tree-row:hover {
@@ -427,6 +510,44 @@ textarea {
 .dragon-tree-row.active {
   background: rgba(22, 93, 255, 0.32);
   color: #fff;
+}
+
+.dragon-tree-row.drop-target {
+  background: rgba(22, 93, 255, 0.58);
+  color: #fff;
+  transform: translateX(2px);
+  box-shadow:
+    0 0 0 1px rgba(147, 197, 253, 0.95),
+    0 6px 16px rgba(15, 23, 42, 0.28);
+}
+
+.dragon-tree-row.drop-target::after {
+  content: attr(data-drop-hint);
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fff;
+  color: #165dff;
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateY(-50%);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
+  animation: dragon-tree-drop-pulse 1s ease-in-out infinite;
+}
+
+@keyframes dragon-tree-drop-pulse {
+  0%,
+  100% {
+    transform: translateY(-50%) scale(1);
+  }
+
+  50% {
+    transform: translateY(-50%) scale(1.05);
+  }
 }
 
 .dragon-tree-chevron {
@@ -890,6 +1011,7 @@ html[data-theme='dark'] .dragon-folder-fallback {
 }
 
 .dragon-file-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -908,7 +1030,10 @@ html[data-theme='dark'] .dragon-folder-fallback {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: box-shadow 0.15s ease;
+  transition:
+    box-shadow 0.15s ease,
+    transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 0.16s ease;
 }
 
 .dragon-card-visual .dragon-thumb {
@@ -968,6 +1093,102 @@ html[data-theme='dark'] .dragon-folder-fallback {
 
 .dragon-file-card.active .dragon-card-visual {
   box-shadow: 0 0 0 2px var(--dragon-primary);
+}
+
+/* ---------- 网格拖拽 ---------- */
+.dragon-file-card.drag-source {
+  opacity: 0.45;
+  filter: saturate(0.6);
+}
+
+.dragon-file-card.drag-source .dragon-card-visual {
+  transform: scale(0.95);
+}
+
+.dragon-file-card.drop-target .dragon-card-visual {
+  transform: scale(1.045);
+  background: rgba(22, 93, 255, 0.12);
+  box-shadow:
+    0 0 0 2px var(--dragon-primary),
+    0 14px 30px rgba(22, 93, 255, 0.32);
+}
+
+.dragon-file-card.drop-target .dragon-card-name {
+  color: var(--dragon-primary);
+  font-weight: 600;
+}
+
+.dragon-file-card.drop-target::after {
+  content: attr(data-drop-hint);
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  z-index: 5;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--dragon-primary);
+  color: #fff;
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, 0);
+  box-shadow: 0 4px 14px rgba(22, 93, 255, 0.4);
+  animation: dragon-drop-pulse 1s ease-in-out infinite;
+}
+
+@keyframes dragon-drop-pulse {
+  0%,
+  100% {
+    transform: translate(-50%, 0) scale(1);
+  }
+
+  50% {
+    transform: translate(-50%, 0) scale(1.06);
+  }
+}
+
+.dragon-marquee-box {
+  position: fixed;
+  z-index: 88;
+  border: 1px solid rgba(22, 93, 255, 0.9);
+  border-radius: 3px;
+  background: rgba(22, 93, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(147, 197, 253, 0.35);
+  pointer-events: none;
+}
+
+body.dragon-marquee-active,
+body.dragon-marquee-active * {
+  cursor: default !important;
+  user-select: none !important;
+}
+
+.dragon-drag-ghost {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  z-index: 9999;
+  max-width: 260px;
+  padding: 7px 14px;
+  border-radius: 9px;
+  background: var(--dragon-primary);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 10px 26px rgba(22, 93, 255, 0.4);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dragon-file-card.drop-target .dragon-card-visual,
+  .dragon-file-card.drop-target::after,
+  .dragon-tree-row.drop-target::after {
+    animation: none;
+    transition: none;
+  }
 }
 
 .dragon-card-action {

@@ -38,6 +38,8 @@ interface PathBarProps {
   onViewMode: (mode: ViewMode) => void
   selectMode: boolean
   onToggleSelectMode: () => void
+  /** 网格视图用框选/Ctrl/右键多选，不再显示旧的多选按钮。 */
+  showSelectToggle?: boolean
 
   moreMenu: MenuProps
   /** 移动端点击「更多」时交给底部面板，避免二级菜单在窄屏上溢出。 */
@@ -66,6 +68,7 @@ export function PathBar({
   onViewMode,
   selectMode,
   onToggleSelectMode,
+  showSelectToggle = true,
   moreMenu,
   onMoreClick,
   treeAvailable,
@@ -287,7 +290,7 @@ export function PathBar({
         </div>
       )}
 
-      {!isMobile && (
+      {!isMobile && showSelectToggle && (
         <button
           type="button"
           className={`dragon-icon-btn${selectMode ? ' active' : ''}`}

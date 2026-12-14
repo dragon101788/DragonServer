@@ -36,6 +36,17 @@ npm start
 `DragonClient-<版本号>-win-x64.zip` 复制到 `D:\DragonServer\release\`。
 构建目录 `dist/`、依赖 `node_modules/` 和运行时目录 `DragonClient/` 都不入库。
 
+## 托盘与标题栏
+
+- 主窗口使用无边框窗口：系统标题栏已去掉，右上角改为页面内的最小化 / 最大化↔还原 / 关闭按钮，与 36px 路径栏同一行。登录页和连接错误页也带这套按钮和拖拽区。
+- 拖动路径栏空白处（或登录页背景）可以移动窗口；服务器设置小弹窗仍保留系统原生标题栏。
+- 点关闭按钮不会退出，而是隐藏到系统托盘；下载、播放、文件推送等后台任务继续运行。
+- 托盘图标左键单击或双击恢复窗口；右键菜单提供「打开 DragonClient」「服务器设置…」「退出 DragonClient」。
+- 首次隐藏时会弹一次气泡提示；之后想彻底退出请用托盘菜单或「文件 → 退出 DragonClient」。
+- 窗口位置、大小、最大化状态保存在 `%APPDATA%\DragonClient\window-state.json`，重启后恢复；坐标越界（显示器被移除等）会自动夹回可见工作区。
+- 再次双击 `DragonClient.exe` 不会启动第二个实例，只把已有窗口唤到前台。
+- 自绘标题栏不提供 Windows 11 悬浮最大化按钮的 Snap Layouts；可使用最大化按钮或系统快捷键。
+
 ## 系统剪贴板
 
 - `Ctrl+C`：主进程把选中的 WebDAV 文件/文件夹下载到
@@ -59,12 +70,29 @@ npm start
   再交给系统应用；「正在准备文件」阶段可以点「取消」，会中止下载并清理临时文件。
 - 客户端预览不了的扩展名，双击默认交给系统默认应用打开（不再停在“暂不支持预览”）。
 
+## 拖拽
+
+- 网格视图里把文件/文件夹拖到另一个文件夹，或拖到左侧目录树的任意目录：
+  默认移动；按住 `Ctrl` 拖拽复制。目标会放大/高亮并显示「移动到这里 /
+  复制到这里」，同名文件自动加序号。
+- 网格多选统一使用框选、`Ctrl/⌘` 点选、`Shift` 范围点击和右键，不再显示旧的「多选」按钮与复选框。右键选中项弹出批量菜单（复制、剪切、移动到…、复制到…、压缩、删除），作用于整个选区；右键未选中项改为只选它。
+- 个人设置 →「界面」→「文件打开方式」可切换单击/双击打开；默认自动（桌面客户端双击、网页单击），网格和列表都生效。
+- 从系统拖入文件时，拖到文件夹卡片会直接上传到该文件夹；拖到空白处上传到当前目录。
+- 桌面客户端里把云盘文件拖出到资源管理器/桌面：主进程先把文件下载到
+  `%APPDATA%\DragonClient\drag-cache\`，再发起 Windows 原生拖拽。
+  - 首次拖出需要等待下载，进度框可取消；下载完成后直接拖走。
+  - 如果文件还没准备好就松手，会提示「文件已准备好，可重新拖出」，再次拖动即可秒拖。
+  - 把拖出的文件再拖回应用内的文件夹，会按原云盘条目执行站内移动/复制，不会重复上传。
+- 文件夹暂不支持拖出到系统（会走应用内拖拽）。
+
 ## 测试
 
 ```bat
 node scripts/clipboard-bridge-smoke.mjs
 node scripts/settings-smoke.mjs
 npm run open-with-cancel-smoke
+npm run drag-out-smoke
+npm run window-state-smoke
 ```
 
 需要本机 8800 已启动，并使用测试账号 `guest/guest`。设置界面和系统剪贴板的
@@ -74,4 +102,13 @@ Electron 端到端测试在 `../frontend/scripts/`：
 cd ..\frontend
 node scripts/client-settings-smoke.mjs
 node scripts/client-e2e-smoke.mjs
+node scripts/client-drag-bridge-smoke.mjs
+node scripts/client-window-chrome-smoke.mjs
 ```
+
+`client-drag-bridge-smoke` 通过 CDP 启动打包后的客户端，检查 preload 是否暴露
+`dragOut / startDragOut / resolveDragOut / pathsForFiles`。真实拖出需要鼠标拖到
+资源管理器，无法在无头环境模拟。
+
+`client-window-chrome-smoke` 启动打包后的客户端，验证自绘窗口按钮、最大化/还原、
+关闭到托盘，以及最大化状态跨重启恢复；拖动窗口/四边缩放需要手动验收。

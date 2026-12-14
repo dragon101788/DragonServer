@@ -1,6 +1,6 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // 只暴露“复制/粘贴系统文件”两个动作；下载、上传、路径校验都在主进程完成。
 contextBridge.exposeInMainWorld('dragonDesktop', {
@@ -10,6 +10,21 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   pasteFiles: (target, token, apiBase) =>
     ipcRenderer.invoke('dragon-client:paste-files', target, token, apiBase),
   openSettings: () => ipcRenderer.send('dragon-client:open-settings'),
+  // 自绘标题栏窗口按钮（仅主窗口无边框时使用）。
+  minimizeWindow: () => ipcRenderer.send('dragon-client:window:minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.send('dragon-client:window:toggle-maximize'),
+  closeWindow: () => ipcRenderer.send('dragon-client:window:close'),
+  isWindowMaximized: () => ipcRenderer.sendSync('dragon-client:window:is-maximized') === true,
+  onWindowState: (callback) => {
+    ipcRenderer.on('dragon-client:window-state', (_event, state) => {
+      try {
+        callback(state);
+      } catch {
+        /* 渲染进程异常不影响窗口控制 */
+      }
+    });
+  },
+  offWindowState: () => ipcRenderer.removeAllListeners('dragon-client:window-state'),
   getApiBaseUrl: () => ipcRenderer.sendSync('dragon-client:get-api-base'),
   getPublicUrl: () => ipcRenderer.sendSync('dragon-client:get-public-url'),
   getUiVersion: () => ipcRenderer.sendSync('dragon-client:get-ui-version'),
@@ -43,6 +58,34 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
     });
   },
   offOpenWithProgress: () => ipcRenderer.removeAllListeners('dragon-client:open-with-progress'),
+  // 拖出文件到系统；拖回窗口时用 pathsForFiles + resolveDragOut 反查云盘条目。
+  dragOut: (entries, token, apiBase) =>
+    ipcRenderer.invoke('dragon-client:drag-out', { entries, token, apiBase }),
+  startDragOut: () => ipcRenderer.invoke('dragon-client:drag-out:start'),
+  cancelDragOut: () => ipcRenderer.invoke('dragon-client:drag-out:cancel'),
+  resolveDragOut: (paths) => ipcRenderer.invoke('dragon-client:drag-out:resolve', paths),
+  pathsForFiles: (files) => {
+    const list = Array.from(files || []);
+    return list
+      .map((file) => {
+        try {
+          return webUtils.getPathForFile(file);
+        } catch {
+          return '';
+        }
+      })
+      .filter(Boolean);
+  },
+  onDragOutProgress: (callback) => {
+    ipcRenderer.on('dragon-client:drag-out-progress', (_event, info) => {
+      try {
+        callback(info);
+      } catch {
+        /* 渲染进程异常不影响拖拽 */
+      }
+    });
+  },
+  offDragOutProgress: () => ipcRenderer.removeAllListeners('dragon-client:drag-out-progress'),
 });
 
 contextBridge.exposeInMainWorld('dragonClientError', {

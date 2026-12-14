@@ -1,8 +1,16 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { detectLanguage, LANGUAGE_STORAGE_KEY, type Language } from '../i18n'
+import { isDesktop } from '../utils/desktop'
 
 export type ThemeMode = 'light' | 'dark'
+export type FileOpenMode = 'auto' | 'single' | 'double'
+
+/** 自动模式下：桌面客户端双击打开，网页单击打开。 */
+export function resolveFileOpenMode(mode: FileOpenMode): 'single' | 'double' {
+  if (mode === 'auto') return isDesktop() ? 'double' : 'single'
+  return mode
+}
 
 function systemTheme(): ThemeMode {
   if (
@@ -23,9 +31,11 @@ export function applyTheme(theme: ThemeMode): void {
 interface UiState {
   theme: ThemeMode
   language: Language
+  fileOpenMode: FileOpenMode
   setTheme: (theme: ThemeMode) => void
   toggleTheme: () => void
   setLanguage: (language: Language) => void
+  setFileOpenMode: (mode: FileOpenMode) => void
 }
 
 export const useUiStore = create<UiState>()(
@@ -33,6 +43,7 @@ export const useUiStore = create<UiState>()(
     (set, get) => ({
       theme: systemTheme(),
       language: detectLanguage(),
+      fileOpenMode: 'auto',
       setTheme: (theme) => {
         applyTheme(theme)
         set({ theme })
@@ -50,6 +61,7 @@ export const useUiStore = create<UiState>()(
         }
         set({ language })
       },
+      setFileOpenMode: (fileOpenMode) => set({ fileOpenMode }),
     }),
     {
       name: 'dragon.theme',

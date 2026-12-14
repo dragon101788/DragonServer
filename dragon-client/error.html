@@ -24,6 +24,7 @@
         padding: 24px;
         background: #f5f6f8;
         color: #1f2329;
+        -webkit-app-region: drag;
       }
       .card {
         width: min(640px, 100%);
@@ -32,6 +33,7 @@
         border-radius: 14px;
         background: #fff;
         box-shadow: 0 12px 40px rgba(31, 35, 41, 0.08);
+        -webkit-app-region: no-drag;
       }
       h1 {
         margin: 0 0 10px;
@@ -86,6 +88,40 @@
         background: #245bdb;
         color: #fff;
       }
+      .window-controls {
+        position: fixed;
+        top: 0;
+        right: 0;
+        z-index: 10;
+        display: flex;
+        height: 36px;
+        -webkit-app-region: no-drag;
+      }
+      .window-controls[hidden] {
+        display: none;
+      }
+      .window-controls .win-btn {
+        width: 40px;
+        height: 36px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        color: #646a73;
+        font-size: 15px;
+        line-height: 1;
+      }
+      .window-controls .win-btn:hover {
+        background: rgba(148, 163, 184, 0.18);
+        color: #1f2329;
+      }
+      .window-controls .win-btn.close:hover {
+        background: #e81123;
+        color: #fff;
+      }
       @media (prefers-color-scheme: dark) {
         body {
           background: #1f2023;
@@ -117,6 +153,11 @@
     </style>
   </head>
   <body>
+    <div class="window-controls" id="window-controls" hidden>
+      <button class="win-btn" id="win-min" type="button" aria-label="最小化" title="最小化">─</button>
+      <button class="win-btn" id="win-max" type="button" aria-label="最大化" title="最大化">□</button>
+      <button class="win-btn close" id="win-close" type="button" aria-label="关闭" title="关闭">✕</button>
+    </div>
     <div class="card">
       <h1>无法连接服务器</h1>
       <p class="desc">DragonClient 无法打开：</p>

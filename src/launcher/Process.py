@@ -61,6 +61,10 @@ class ProcessManager:
         self.process_status_cache = {}
         self.monitor_thread = None
         self.monitor_interval = 5
+        # 健康探测：单次失败不判定不健康，连续失败达到阈值或持续超时确认窗口才告警
+        self.health_probe_timeout = 5.0
+        self.health_fail_threshold = 3
+        self.health_confirm_sec = 15.0
         self.running = False
         self.child_processes: Dict[str, subprocess.Popen] = {}
         self.service_state: Dict[str, Dict[str, Any]] = {}
@@ -542,9 +546,32 @@ class ProcessManager:
             ok = self._health_probe(port, health_type, program, health)
             if ok:
                 state["_grace_done"] = True
+                self._reset_health_failures(state)
                 return True
             return None
-        return self._health_probe(port, health_type, program, health)
+        ok = self._health_probe(port, health_type, program, health)
+        if ok:
+            self._reset_health_failures(state)
+            return True
+        if ok is None:
+            return None
+        # 防抖：需要连续失败达到阈值，或失败持续超过确认窗口，才判定为不健康
+        now = time.time()
+        fails = int(state.get("health_fail_count") or 0) + 1
+        state["health_fail_count"] = fails
+        first_fail = state.get("health_first_fail_at") or now
+        state["health_first_fail_at"] = first_fail
+        threshold = int(health.get("fail_threshold") or self.health_fail_threshold)
+        confirm_sec = float(health.get("confirm_sec") or self.health_confirm_sec)
+        if fails < threshold and (now - float(first_fail)) < confirm_sec:
+            previous = state.get("healthy")
+            return previous if previous is not None else None
+        return False
+
+    @staticmethod
+    def _reset_health_failures(state):
+        state["health_fail_count"] = 0
+        state["health_first_fail_at"] = None
 
     def _health_probe(self, port, health_type, program, health):
         try:
@@ -560,7 +587,7 @@ class ProcessManager:
                 path = health.get("path") or "/"
                 url = base.rstrip("/") + (path if path.startswith("/") else "/" + path)
                 context = ssl._create_unverified_context()
-                with urllib.request.urlopen(url, timeout=3, context=context) as response:
+                with urllib.request.urlopen(url, timeout=self.health_probe_timeout, context=context) as response:
                     status = int(response.status)
                 if "expect_status" in health:
                     return status == int(health["expect_status"])

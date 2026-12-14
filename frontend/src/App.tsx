@@ -5,6 +5,7 @@ import { useAuthStore } from './stores/auth'
 import DragonProviders from './shared/DragonProviders'
 import UiUpdateNotifier from './shared/UiUpdateNotifier'
 import LoginView from './views/LoginView'
+import DesktopWindowControls from './components/layout/DesktopWindowControls'
 import { MusicHost } from './components/music/MusicHost'
 import { AppRouter } from './router'
 
@@ -32,6 +33,7 @@ export default function App() {
 
   return (
     <DragonProviders>
+      <DesktopWindowControls />
       <UiUpdateNotifier />
       <MusicHost />
       {!ready || !routeReady ? (

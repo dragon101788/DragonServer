@@ -27,7 +27,7 @@ import { getStoredToken } from '../../api/token'
 import { getQuota } from '../../api/webdav'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../../stores/auth'
-import { useUiStore } from '../../stores/ui'
+import { useUiStore, type FileOpenMode } from '../../stores/ui'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { formatBytes } from '../../utils/format'
 import SiteSettingsPanel from './SiteSettingsPanel'
@@ -207,7 +207,7 @@ export default function PersonalSettingsDrawer({
               label: (
                 <span>
                   <Languages size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
-                  {t('语言')}
+                  {t('界面')}
                 </span>
               ),
               children: <InterfacePanel />,
@@ -438,11 +438,13 @@ function SecurityPanel({ username }: { username: string }) {
   )
 }
 
-/** 界面语言：保存在当前设备（localStorage），未设置时按浏览器语言选择。 */
+/** 界面语言与文件打开方式：保存在当前设备（localStorage）。 */
 function InterfacePanel() {
   const { t } = useTranslation()
   const language = useUiStore((state) => state.language)
   const setLanguage = useUiStore((state) => state.setLanguage)
+  const fileOpenMode = useUiStore((state) => state.fileOpenMode)
+  const setFileOpenMode = useUiStore((state) => state.setFileOpenMode)
   const changeLanguage = (value: 'zh' | 'en') => {
     setLanguage(value)
     // 同步到账号，供系统提示词里的“回复用{{language}}”使用。
@@ -463,6 +465,25 @@ function InterfacePanel() {
         />
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           {t('选择界面语言，设置会保存在当前设备。')}
+        </Typography.Text>
+      </Space>
+
+      <Divider />
+
+      <Typography.Title level={5}>{t('文件打开方式')}</Typography.Title>
+      <Space direction="vertical" size={10} style={{ width: '100%', maxWidth: 320 }}>
+        <Select<FileOpenMode>
+          value={fileOpenMode}
+          onChange={setFileOpenMode}
+          options={[
+            { value: 'auto', label: t('自动（桌面客户端双击，网页单击）') },
+            { value: 'single', label: t('单击打开') },
+            { value: 'double', label: t('双击打开') },
+          ]}
+          style={{ width: '100%' }}
+        />
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {t('仅影响桌面端网格和列表；手机端始终轻点打开。设置保存在当前设备。')}
         </Typography.Text>
       </Space>
     </div>

@@ -4,13 +4,17 @@ const {
   app,
   BrowserWindow,
   Menu,
+  Tray,
+  nativeImage,
   clipboard,
   ClipboardItem,
   ipcMain,
   protocol,
+  screen,
   session,
   shell,
 } = require('electron');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -19,6 +23,8 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 const client = require('./clipboard');
 const settingsStore = require('./settings');
 const { createOpenWith } = require('./open-with');
+const { createDragOut } = require('./drag-out');
+const windowState = require('./window-state');
 const { UiUpdater } = require('./ui-updater');
 
 const APP_SCHEME = 'dragon';
@@ -54,6 +60,26 @@ if (process.env.DRAGON_CLIENT_USER_DATA) {
   }
 }
 
+// Windows：物理左键是否仍按住。渲染进程在 dragstart 里 preventDefault 后，
+// Chromium 可能补发一个合成的 mouseup，不能拿它判断用户是否已经松手；
+// 若在松手后调用 startDrag，主进程会卡在一个等不到 drop 的原生拖拽循环里。
+function leftMouseButtonDown() {
+  if (process.platform !== 'win32') return Promise.resolve(true);
+  const script = [
+    '$sig = \'[DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);\'',
+    'Add-Type -MemberDefinition $sig -Name Key -Namespace Win',
+    "if (([Win.Key]::GetAsyncKeyState(1) -band 0x8000) -ne 0) { '1' } else { '0' }",
+  ].join('\n');
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      { windowsHide: true, timeout: 5000 },
+      (error, stdout) => resolve(!error && String(stdout || '').trim() === '1'),
+    );
+  });
+}
+
 function originOf(value) {
   try {
     return new URL(value).origin;
@@ -74,6 +100,7 @@ function originKey(value) {
 }
 
 const appSettings = settingsStore.load(app.getPath('userData'));
+const windowStatePath = path.join(app.getPath('userData'), 'window-state.json');
 let serverUrl = process.env.DRAGON_CLIENT_URL || appSettings.serverUrl;
 let serverOrigin = originOf(serverUrl);
 if (!serverOrigin && appSettings.serverUrl) {
@@ -89,8 +116,16 @@ const openWith = createOpenWith({
   shell,
 });
 
+const dragOut = createDragOut({
+  userData: app.getPath('userData'),
+  getServerOrigin: () => serverOrigin,
+});
+
 let mainWindow = null;
 let settingsWindow = null;
+let tray = null;
+let trayHintShown = false;
+let isQuitting = false;
 let lastSystemPaths = new Set();
 let lastTempRoot = '';
 let copyBusy = false;
@@ -346,6 +381,98 @@ ipcMain.handle('dragon-client:open-with:forget', (event, payload) => {
   }
 });
 
+ipcMain.handle('dragon-client:drag-out', async (event, payload) => {
+  if (!frameAllowed(event)) return { ok: false, error: '当前页面不允许拖出文件' };
+  if (!originMatchesServer(payload?.apiBase)) return { ok: false, error: '服务器地址不允许' };
+  try {
+    const token = client.validateToken(payload?.token);
+    const result = await dragOut.prepare({
+      token,
+      entries: payload?.entries,
+      onProgress: (info) => {
+        try {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('dragon-client:drag-out-progress', info);
+          }
+        } catch {
+          /* 窗口已关闭 */
+        }
+      },
+    });
+    if (!result.files.length) return { ok: false, error: '没有可拖出的文件' };
+    return { ok: true, count: result.files.length };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, canceled: message.includes('已取消'), error: message };
+  }
+});
+
+ipcMain.handle('dragon-client:drag-out:start', async (event) => {
+  if (!frameAllowed(event)) return { ok: false, error: '当前页面不允许拖出文件' };
+  try {
+    const files = dragOut.preparedFiles();
+    if (!files?.length) return { ok: false, error: '文件已过期，请重新拖动' };
+    if (event.sender.isDestroyed()) return { ok: false, error: '窗口已关闭' };
+    if (!(await leftMouseButtonDown())) {
+      dragOut.disarm();
+      return { ok: false, released: true, error: '已松开鼠标' };
+    }
+
+    let icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.ico'));
+    if (!icon.isEmpty()) icon = icon.resize({ width: 32, height: 32 });
+    const started = Date.now();
+    event.sender.startDrag({ files, icon });
+    // startDrag 会一直阻塞到 drop 结束；返回后不再接受“拖回窗口”的反查，
+    // 避免稍后从资源管理器拖同一个缓存文件进来被误判成站内移动。
+    dragOut.disarmSoon();
+    // 极快返回通常说明拖拽没有真正开始。
+    return { ok: true, dragged: Date.now() - started > 300 };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+ipcMain.handle('dragon-client:drag-out:cancel', (event) => {
+  if (!frameAllowed(event)) return { ok: false };
+  try {
+    return { ok: dragOut.cancel() };
+  } catch {
+    return { ok: false };
+  }
+});
+
+ipcMain.handle('dragon-client:drag-out:resolve', (event, paths) => {
+  if (!frameAllowed(event)) return { entries: [], active: false };
+  try {
+    return dragOut.resolve(paths);
+  } catch {
+    return { entries: [], active: false };
+  }
+});
+
+// 自绘标题栏的窗口按钮：只接受主窗口（dragon://ui 与 file://error.html）的请求。
+ipcMain.on('dragon-client:window:minimize', (event) => {
+  const win = mainWindowForEvent(event);
+  if (win) win.minimize();
+});
+
+ipcMain.on('dragon-client:window:toggle-maximize', (event) => {
+  const win = mainWindowForEvent(event);
+  if (!win) return;
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+});
+
+ipcMain.on('dragon-client:window:close', (event) => {
+  const win = mainWindowForEvent(event);
+  if (win) win.close();
+});
+
+ipcMain.on('dragon-client:window:is-maximized', (event) => {
+  const win = mainWindowForEvent(event);
+  event.returnValue = Boolean(win && win.isMaximized());
+});
+
 function applyServerUrl(nextUrl) {
   const origin = originOf(nextUrl);
   if (!origin) return;
@@ -361,6 +488,59 @@ function loadApp() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   showingErrorPage = false;
   mainWindow.loadURL(APP_URL).catch(() => {});
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function notifyTrayHint() {
+  if (trayHintShown || !tray) return;
+  trayHintShown = true;
+  try {
+    tray.displayBalloon({
+      iconType: 'info',
+      title: 'DragonClient',
+      content: '客户端已最小化到托盘，双击托盘图标可重新打开。',
+    });
+  } catch {
+    /* 系统不支持气泡提示时忽略 */
+  }
+}
+
+function createTray() {
+  if (tray) return;
+  try {
+    let icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.ico'));
+    if (icon.isEmpty()) icon = nativeImage.createEmpty();
+    tray = new Tray(icon);
+    tray.setToolTip('DragonClient');
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: '打开 DragonClient', click: () => showMainWindow() },
+        {
+          label: '服务器设置…',
+          click: () => {
+            showMainWindow();
+            openSettingsWindow();
+          },
+        },
+        { type: 'separator' },
+        { label: '退出 DragonClient', click: () => app.quit() },
+      ]),
+    );
+    tray.on('click', () => showMainWindow());
+    tray.on('double-click', () => showMainWindow());
+  } catch {
+    /* 托盘不可用时按原来的关闭即退出行为 */
+    tray = null;
+  }
 }
 
 function openSettingsWindow() {
@@ -499,22 +679,109 @@ async function checkUiUpdate(manual) {
   }
 }
 
+function displayWorkAreas() {
+  const primary = screen.getPrimaryDisplay();
+  const all = screen.getAllDisplays();
+  return [primary, ...all.filter((display) => display.id !== primary.id)];
+}
+
+function readWindowState() {
+  return windowState.load(
+    windowStatePath,
+    displayWorkAreas(),
+    { width: 900, height: 600 },
+  );
+}
+
+function saveMainWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    windowState.save(windowStatePath, {
+      ...mainWindow.getNormalBounds(),
+      maximized: mainWindow.isMaximized(),
+    });
+  } catch {
+    /* 保存失败不影响关闭/退出 */
+  }
+}
+
+function sendWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send('dragon-client:window-state', {
+      maximized: mainWindow.isMaximized(),
+      fullScreen: mainWindow.isFullScreen(),
+    });
+  } catch {
+    /* 页面尚未加载完成 */
+  }
+}
+
+function mainWindowForEvent(event) {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  return event.sender === mainWindow.webContents ? mainWindow : null;
+}
+
 function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 860,
+  const saved = readWindowState();
+  const options = {
+    width: saved.bounds.width,
+    height: saved.bounds.height,
     minWidth: 900,
     minHeight: 600,
     title: 'DragonClient',
     autoHideMenuBar: true,
     backgroundColor: '#f2f3f5',
+    frame: false,
+    thickFrame: true,
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
+  };
+  if (typeof saved.bounds.x === 'number' && typeof saved.bounds.y === 'number') {
+    options.x = saved.bounds.x;
+    options.y = saved.bounds.y;
+  }
+
+  mainWindow = new BrowserWindow(options);
+
+  let shown = false;
+  const reveal = () => {
+    if (shown || !mainWindow || mainWindow.isDestroyed()) return;
+    shown = true;
+    if (saved.maximized) mainWindow.maximize();
+    mainWindow.show();
+    sendWindowState();
+  };
+  mainWindow.once('ready-to-show', reveal);
+  const revealTimer = setTimeout(reveal, 3000);
+
+  let saveTimer = null;
+  const scheduleSave = () => {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      saveMainWindowState();
+    }, 250);
+  };
+
+  mainWindow.on('resize', scheduleSave);
+  mainWindow.on('move', scheduleSave);
+  mainWindow.on('maximize', () => {
+    scheduleSave();
+    sendWindowState();
   });
+  mainWindow.on('unmaximize', () => {
+    scheduleSave();
+    sendWindowState();
+  });
+  mainWindow.on('enter-full-screen', sendWindowState);
+  mainWindow.on('leave-full-screen', sendWindowState);
+  mainWindow.webContents.on('did-finish-load', sendWindowState);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     try {
@@ -555,7 +822,22 @@ function createWindow() {
     },
   );
 
+  // 关闭按钮最小化到托盘：后台继续下载、播放和推送；托盘菜单“退出”才真正退出。
+  mainWindow.on('close', (event) => {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    saveMainWindowState();
+    if (isQuitting || !tray) return;
+    event.preventDefault();
+    mainWindow.hide();
+    notifyTrayHint();
+  });
+
   mainWindow.on('closed', () => {
+    clearTimeout(revealTimer);
+    if (saveTimer) clearTimeout(saveTimer);
     mainWindow = null;
   });
 
@@ -600,10 +882,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+    showMainWindow();
   });
 
   app.whenReady().then(async () => {
@@ -637,14 +916,25 @@ if (!gotLock) {
     void client.cleanupOldClipboardRoots();
     buildMenu();
     createWindow();
+    createTray();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      else showMainWindow();
     });
   });
 
+  app.on('before-quit', () => {
+    isQuitting = true;
+  });
+
   app.on('will-quit', () => {
+    if (tray) {
+      tray.destroy();
+      tray = null;
+    }
     openWith.close();
+    dragOut.close();
   });
 
   app.on('window-all-closed', () => {

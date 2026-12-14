@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   type Key,
   type MouseEvent,
@@ -21,7 +22,12 @@ interface DesktopFileListProps {
   selectMode: boolean
   selectedKeys: Key[]
   onSelectKeys: (keys: Key[]) => void
+  /** Ctrl/⌘ 点选或勾选复选框：切换该项选中状态。 */
+  onToggleSelect?: (entry: Entry) => void
   onActivate: (entry: Entry) => void
+  onRangeSelect?: (entry: Entry) => void
+  /** 双击打开模式；false 时保持网页习惯的单击打开。 */
+  openOnDoubleClick?: boolean
   onOpen: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   renderActions: (entry: Entry) => ReactNode
@@ -66,7 +72,10 @@ export function DesktopFileList({
   selectMode,
   selectedKeys,
   onSelectKeys,
+  onToggleSelect,
   onActivate,
+  onRangeSelect,
+  openOnDoubleClick = false,
   onOpen,
   onContextMenu,
   renderActions,
@@ -91,12 +100,23 @@ export function DesktopFileList({
   })
 
   const toggleEntry = (entry: Entry, checked: boolean) => {
+    if (onToggleSelect) {
+      onToggleSelect(entry)
+      return
+    }
     if (checked) {
       onSelectKeys([...new Set([...selectedKeys.map(String), entry.path])])
     } else {
       onSelectKeys(selectedKeys.map(String).filter((key) => key !== entry.path))
     }
   }
+
+  // 键盘/右键选择导致 activePath 变化时，把目标行滚入视口。
+  useEffect(() => {
+    if (!activePath) return
+    const index = entries.findIndex((entry) => entry.path === activePath)
+    if (index >= 0) virtualizer.scrollToIndex(index, { align: 'auto' })
+  }, [activePath, entries, virtualizer])
 
   return (
     <div className={`dragon-list${searchActive ? ' searching' : ''}`}>
@@ -168,21 +188,30 @@ export function DesktopFileList({
                 className={`dragon-list-row${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}`}
                 style={{ transform: `translateY(${item.start}px)` }}
                 onClick={(event) => {
+                  if (event.shiftKey) {
+                    event.preventDefault()
+                    onRangeSelect?.(entry)
+                    return
+                  }
                   if (selectMode || event.ctrlKey || event.metaKey) {
                     toggleEntry(entry, !isSelected)
                     return
                   }
-                  onActivate(entry)
+                  if (openOnDoubleClick) onActivate(entry)
+                  else onOpen(entry)
                 }}
                 onDoubleClick={() => {
-                  if (!selectMode) onOpen(entry)
+                  if (!selectMode && openOnDoubleClick) onOpen(entry)
                 }}
                 onContextMenu={(event) => {
                   event.preventDefault()
                   onContextMenu(entry, event)
                 }}
               >
-                <span className="dragon-list-check">
+                <span
+                  className="dragon-list-check"
+                  onDoubleClick={(event) => event.stopPropagation()}
+                >
                   {selectMode && (
                     <Checkbox
                       aria-label={t('选择 {{name}}', { name: entry.name })}
@@ -199,15 +228,6 @@ export function DesktopFileList({
                   <button
                     type="button"
                     className="dragon-file-name"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      if (selectMode || event.ctrlKey || event.metaKey) {
-                        toggleEntry(entry, !isSelected)
-                        return
-                      }
-                      onOpen(entry)
-                    }}
-                    onDoubleClick={(event) => event.stopPropagation()}
                   >
                     <span className="dragon-list-thumb">
                       {entry.type === 'directory' ? (
@@ -231,7 +251,11 @@ export function DesktopFileList({
                 <span className="dragon-list-col-type" title={searchActive ? entry.path : undefined}>
                   {searchActive ? dirname(entry.path) : typeLabel(entry)}
                 </span>
-                <span className="dragon-list-col-actions" onClick={(event) => event.stopPropagation()}>
+                <span
+                  className="dragon-list-col-actions"
+                  onClick={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                >
                   {renderActions(entry)}
                 </span>
               </div>
