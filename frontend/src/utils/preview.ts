@@ -13,6 +13,7 @@ export type PreviewKind =
   | 'json'
   | 'text'
   | 'html'
+  | 'archive'
   | 'none'
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif', 'ico'])
@@ -23,6 +24,7 @@ const XLSX_EXTENSIONS = new Set(['xlsx', 'xlsm'])
 const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown'])
 const CSV_EXTENSIONS = new Set(['csv', 'tsv'])
 const JSON_EXTENSIONS = new Set(['json', 'jsonc', 'jsonl', 'ndjson', 'geojson', 'ipynb'])
+const ARCHIVE_EXTENSIONS = new Set(['zip', '7z'])
 const TEXT_EXTENSIONS = new Set([
   'txt', 'log', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'vue', 'svelte',
   'css', 'scss', 'less', 'xml', 'yml', 'yaml', 'ini', 'conf', 'toml', 'properties',
@@ -36,10 +38,9 @@ function extensionOf(name: string): string {
   return index > 0 ? name.slice(index + 1).toLowerCase() : ''
 }
 
-export function previewKind(entry: Entry): PreviewKind {
-  if (entry.type === 'directory') return 'none'
-  const type = entry.contentType.toLowerCase()
-  const extension = extensionOf(entry.name)
+/** 只按文件名判断，供压缩包内条目（没有 WebDAV Entry）复用。 */
+export function previewKindForName(name: string): PreviewKind {
+  const extension = extensionOf(name)
 
   // 扩展名优先：.ts 的 MIME 常被识别成 video/mp2t，按 MIME 判断会误判为视频。
   if (extension === 'html' || extension === 'htm') return 'html'
@@ -52,7 +53,21 @@ export function previewKind(entry: Entry): PreviewKind {
   if (IMAGE_EXTENSIONS.has(extension)) return 'image'
   if (VIDEO_EXTENSIONS.has(extension)) return 'video'
   if (AUDIO_EXTENSIONS.has(extension)) return 'audio'
+  if (ARCHIVE_EXTENSIONS.has(extension)) return 'archive'
   if (TEXT_EXTENSIONS.has(extension)) return 'text'
+  return 'none'
+}
+
+export function previewKind(entry: Entry): PreviewKind {
+  if (entry.type === 'directory') return 'none'
+  const type = entry.contentType.toLowerCase()
+
+  const byName = previewKindForName(entry.name)
+  if (byName === 'archive') {
+    // 压缩包浏览只支持云盘路径，手机本机存储交给系统应用。
+    return isDevicePath(entry.path) ? 'none' : 'archive'
+  }
+  if (byName !== 'none') return byName
 
   // 没有扩展名或扩展名不认识时，退回服务器给的 MIME。
   if (type.includes('html')) return 'html'
@@ -97,6 +112,39 @@ export function isTextEditable(entry: Entry): boolean {
     return true
   }
   return extensionOf(entry.name) === 'svg'
+}
+
+export interface DecodedText {
+  text: string
+  encoding: string
+}
+
+/**
+ * 文本解码：优先 UTF-8，失败后退回 GB18030（中文环境常见）。
+ * 普通文件预览和压缩包内的文本条目共用。
+ */
+export function decodeBuffer(buffer: ArrayBuffer, forced: string | null = null): DecodedText {
+  if (forced) {
+    return { text: new TextDecoder(forced).decode(buffer), encoding: forced }
+  }
+  const bytes = new Uint8Array(buffer)
+  if (bytes.length >= 2) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+      return { text: new TextDecoder('utf-16le').decode(buffer), encoding: 'utf-16le' }
+    }
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return { text: new TextDecoder('utf-16be').decode(buffer), encoding: 'utf-16be' }
+    }
+  }
+  try {
+    return {
+      text: new TextDecoder('utf-8', { fatal: true }).decode(buffer),
+      encoding: 'utf-8',
+    }
+  } catch {
+    // 中文环境里 GBK/GB18030 很常见，UTF-8 解码失败时优先按它处理。
+    return { text: new TextDecoder('gb18030').decode(buffer), encoding: 'gb18030' }
+  }
 }
 
 /** 预览器内部使用：根据扩展名猜高亮语言。 */

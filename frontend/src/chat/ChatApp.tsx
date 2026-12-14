@@ -166,6 +166,7 @@ function historySignature(history: History): string {
   const messages = history.messages || []
   const tools = history.tool_calls || []
   const approvals = history.pending_approvals || []
+  const resolved = history.approvals || []
   const last = messages[messages.length - 1]
   return [
     conversation?.id || '',
@@ -174,6 +175,7 @@ function historySignature(history: History): string {
     last?.id ?? 0,
     tools.length,
     approvals.length,
+    resolved.length,
   ].join(':')
 }
 
@@ -235,6 +237,9 @@ export default function ChatApp({
   const streamingRef = useRef<Record<string, StreamingBlock>>({})
   const [tools, setTools] = useState<ToolCall[]>([])
   const [approvals, setApprovals] = useState<Approval[]>([])
+  // 已处理的提问/计划审批：保留在时间线里只读展示，不再随 pending 一起消失。
+  const [resolvedApprovals, setResolvedApprovals] = useState<Approval[]>([])
+  const approvalsRef = useRef<Approval[]>([])
   const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null)
   const [turnUsage, setTurnUsage] = useState<TurnUsage | null>(null)
   const [agentInfo, setAgentInfo] = useState<AgentInfo | null>(null)
@@ -359,6 +364,12 @@ export default function ChatApp({
     messagesRef.current = messages
   }, [messages])
 
+  /** pending 审批同时写入 ref，保证紧接着到达的 resolved 事件一定能找到对应卡片。 */
+  const setPendingApprovals = useCallback((next: Approval[]) => {
+    approvalsRef.current = next
+    setApprovals(next)
+  }, [])
+
   // 当前会话的状态变化写回缓存，切走再切回无需重新拉取。
   useEffect(() => {
     const id = currentIdRef.current
@@ -370,6 +381,7 @@ export default function ChatApp({
       messages,
       tool_calls: tools,
       pending_approvals: approvals,
+      approvals: resolvedApprovals,
       context_usage: contextUsage ?? undefined,
       last_usage: turnUsage ?? undefined,
     }
@@ -377,7 +389,7 @@ export default function ChatApp({
     entry.signature = historySignature(history)
     entry.at = Date.now()
     entry.dirty = false
-  }, [currentConv, messages, tools, approvals, contextUsage, turnUsage])
+  }, [currentConv, messages, tools, approvals, resolvedApprovals, contextUsage, turnUsage])
 
   // 切换账号时清掉上一位用户的历史缓存。
   useEffect(() => {
@@ -488,6 +500,7 @@ export default function ChatApp({
       const nextMessages = history.messages || []
       const nextTools = history.tool_calls || []
       const nextApprovals = history.pending_approvals || []
+      const nextResolved = history.approvals || []
       const signature = historySignature(history)
       const cached = historyCacheRef.current.get(conversation.id)
       // 快照和当前渲染完全一致时只同步会话元数据，避免后台刷新造成整屏重绘。
@@ -507,7 +520,8 @@ export default function ChatApp({
         streamingRef.current = {}
         setStreaming({})
         setTools(nextTools)
-        setApprovals(nextApprovals)
+        setPendingApprovals(nextApprovals)
+        setResolvedApprovals(nextResolved)
         setContextUsage((history.context_usage as ContextUsage | undefined) ?? null)
         setTurnUsage((history.last_usage as TurnUsage | undefined) ?? null)
       }
@@ -528,6 +542,7 @@ export default function ChatApp({
           messages: nextMessages,
           tool_calls: nextTools,
           pending_approvals: nextApprovals,
+          approvals: nextResolved,
           context_usage: history.context_usage,
           last_usage: history.last_usage,
         },
@@ -537,7 +552,7 @@ export default function ChatApp({
       })
       trimHistoryCache(historyCacheRef.current)
     },
-    [clearHistoryFallback, setConversationActivity],
+    [clearHistoryFallback, setConversationActivity, setPendingApprovals],
   )
 
   /** 新建会话时先放一份空历史，避免首次切入再要一次全量快照。 */
@@ -547,6 +562,7 @@ export default function ChatApp({
       messages: [],
       tool_calls: [],
       pending_approvals: [],
+      approvals: [],
     }
     historyCacheRef.current.set(conversation.id, {
       history,
@@ -589,14 +605,15 @@ export default function ChatApp({
     streamingRef.current = {}
     setStreaming({})
     setTools([])
-    setApprovals([])
+    setPendingApprovals([])
+    setResolvedApprovals([])
     setContextUsage(null)
     setTurnUsage(null)
     setError(null)
     setHistoryLoading(false)
     clearHistoryFallback()
     syncHash(null, contextPath)
-  }, [clearHistoryFallback, contextPath, subscribeConversation, syncHash, username])
+  }, [clearHistoryFallback, contextPath, setPendingApprovals, subscribeConversation, syncHash, username])
 
   const finalizeStreaming = useCallback((messageId: number) => {
     const entry = streamingRef.current[String(messageId)]
@@ -855,23 +872,50 @@ export default function ChatApp({
             playTurnSound()
           }
           if (!belongs) return
-          setApprovals((previous) =>
-            previous.some((item) => (item.id || item.approval_id) === approval.approval_id)
-              ? previous
-              : [...previous, approval],
-          )
+          if (
+            !approvalsRef.current.some(
+              (item) => (item.id || item.approval_id) === approval.approval_id,
+            )
+          ) {
+            setPendingApprovals([...approvalsRef.current, approval])
+          }
           break
         }
-        case 'agent_approval_resolved':
+        case 'agent_approval_resolved': {
           if (conversationId) {
             setConversationActivity(conversationId, { waiting: false })
           }
-          setApprovals((previous) =>
-            previous.filter(
-              (item) => (item.id || item.approval_id) !== body.approval_id,
-            ),
+          const approvalKey = String(body.approval_id || '')
+          const target = approvalsRef.current.find(
+            (item) => (item.id || item.approval_id) === approvalKey,
           )
+          if (belongs && target && approvalKey) {
+            // 已处理的提问/计划继续留在时间线里，只读展示用户的选择。
+            const resolved: Approval = {
+              ...target,
+              status: String(body.status || 'allowed'),
+              decision: body.decision ? String(body.decision) : target.decision,
+              answers: (body.answers as QuestionAnswers | undefined) ?? target.answers,
+              decided_by: body.decided_by ? String(body.decided_by) : target.decided_by,
+              note: body.note ? String(body.note) : target.note,
+              decided_at: Date.now(),
+            }
+            setResolvedApprovals((previous) => {
+              const index = previous.findIndex(
+                (item) => (item.id || item.approval_id) === approvalKey,
+              )
+              if (index < 0) return [...previous, resolved]
+              const next = [...previous]
+              next[index] = { ...next[index], ...resolved }
+              return next
+            })
+          }
+          const nextPending = approvalsRef.current.filter(
+            (item) => (item.id || item.approval_id) !== body.approval_id,
+          )
+          setPendingApprovals(nextPending)
           break
+        }
         case 'agent_turn_complete': {
           // 手动停止的回合不响；后台会话完成也提醒，切走时也能知道跑完了。
           const stoppedByUser = conversationId
@@ -938,7 +982,7 @@ export default function ChatApp({
     [
       applyHistory, finalizeStreaming, mergeActivity, message,
       reconcileCurrentHistory, resetConversationState, seedStreamingFromMessage,
-      setConversationActivity, subscribeConversation, upsertConversation,
+      setConversationActivity, setPendingApprovals, subscribeConversation, upsertConversation,
     ],
   )
 
@@ -976,7 +1020,8 @@ export default function ChatApp({
       currentIdRef.current = conversation.id
       setCurrentId(conversation.id)
       setCurrentConv(conversation)
-      setApprovals([])
+      setPendingApprovals([])
+      setResolvedApprovals([])
       setContextUsage(null)
       setTurnUsage(null)
       setError(null)
@@ -1037,7 +1082,7 @@ export default function ChatApp({
     },
     [
       applyHistory, clearHistoryFallback, contextPath, contextPathProp,
-      fetchHistoryViaRest, isMobile, setConversationActivity,
+      fetchHistoryViaRest, isMobile, setConversationActivity, setPendingApprovals,
       subscribeConversation, syncHash, username,
     ],
   )
@@ -1329,9 +1374,8 @@ export default function ChatApp({
         message.error(t('连接已断开，无法提交审批'))
         return
       }
-      setApprovals((previous) =>
-        previous.filter((item) => (item.id || item.approval_id) !== approvalId),
-      )
+      // 不要在这里抢先移除卡片：等 agent_approval_resolved 回来后再转成只读卡片，
+      // 否则后续事件找不到原始问题/计划，卡片会直接消失。
     },
     [message, t],
   )
@@ -1446,7 +1490,8 @@ export default function ChatApp({
             streamingRef.current = {}
             setStreaming({})
             setTools(result.tool_calls || [])
-            setApprovals([])
+            setPendingApprovals([])
+            setResolvedApprovals(result.approvals || [])
             setCurrentConv(result.conversation)
             upsertConversation(result.conversation)
             setBusy(false)
@@ -1459,7 +1504,7 @@ export default function ChatApp({
         },
       })
     },
-    [busy, currentConv, message, modal, t, upsertConversation],
+    [busy, currentConv, message, modal, setPendingApprovals, t, upsertConversation],
   )
 
   const compactConversation = useCallback(async () => {
@@ -2348,6 +2393,7 @@ export default function ChatApp({
           streaming={streaming}
           tools={tools}
           approvals={approvals}
+          resolvedApprovals={resolvedApprovals}
           onDecide={decideApproval}
           onSuggestion={(text) => setDraft(text)}
           onRewind={rewindConversation}

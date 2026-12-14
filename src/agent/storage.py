@@ -93,7 +93,9 @@ CREATE TABLE IF NOT EXISTS approvals(
     created_at INTEGER NOT NULL,
     decided_at INTEGER,
     decided_by TEXT,
-    note TEXT
+    note TEXT,
+    decision TEXT,
+    answers_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_approval_conv ON approvals(conversation_id, status);
 
@@ -240,6 +242,16 @@ class AgentStorage:
         self._conn.execute(
             "UPDATE conversations SET permission_mode=NULL WHERE permission_mode=''"
         )
+        # 已处理的审批要能回显用户的选择：问题答案和 decision 单独落库，
+        # 刷新页面后仍能在时间线里看到只读卡片。
+        approval_columns = {row["name"] for row in self._conn.execute(
+            "PRAGMA table_info(approvals)"
+        )}
+        for name, ddl in (("decision", "TEXT"), ("answers_json", "TEXT")):
+            if name not in approval_columns:
+                self._conn.execute(
+                    f"ALTER TABLE approvals ADD COLUMN {name} {ddl}"
+                )
         self._conn.commit()
 
     def _common_columns(self, table):
@@ -643,13 +655,26 @@ class AgentStorage:
         item["input"] = _loads(item.pop("input_json"), {})
         return item
 
-    def resolve_approval(self, approval_id, status, decided_by=None, note=None):
+    def resolve_approval(self, approval_id, status, decided_by=None, note=None,
+                         decision=None, answers=None):
         with self._lock:
             self._conn.execute(
-                "UPDATE approvals SET status=?, decided_at=?, decided_by=?, note=? WHERE id=?",
-                (status, now_ms(), decided_by, note, approval_id),
+                "UPDATE approvals SET status=?, decided_at=?, decided_by=?, note=?, "
+                "decision=?, answers_json=? WHERE id=?",
+                (
+                    status, now_ms(), decided_by, note, decision,
+                    _dumps(answers) if answers is not None else None,
+                    approval_id,
+                ),
             )
             self._conn.commit()
+
+    @staticmethod
+    def _approval_row(row):
+        item = dict(row)
+        item["input"] = _loads(item.pop("input_json"), {})
+        item["answers"] = _loads(item.pop("answers_json", None), {})
+        return item
 
     def get_pending_approvals(self, conversation_id):
         with self._lock:
@@ -657,12 +682,17 @@ class AgentStorage:
                 "SELECT * FROM approvals WHERE conversation_id=? AND status='pending' ORDER BY created_at",
                 (conversation_id,),
             ).fetchall()
-        result = []
-        for row in rows:
-            item = dict(row)
-            item["input"] = _loads(item.pop("input_json"), {})
-            result.append(item)
-        return result
+        return [self._approval_row(row) for row in rows]
+
+    def get_approvals(self, conversation_id):
+        """已处理的审批（含问题答案/计划决定），供历史时间线只读回显。"""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM approvals WHERE conversation_id=? AND status<>'pending' "
+                "ORDER BY created_at, id",
+                (conversation_id,),
+            ).fetchall()
+        return [self._approval_row(row) for row in rows]
 
     def add_rule(self, conversation_id, tool_name, matcher, decision="allow"):
         with self._lock:

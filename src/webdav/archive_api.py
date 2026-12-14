@@ -5,14 +5,18 @@
 """
 
 import asyncio
+import datetime
+import mimetypes
 import os
 import re
 import shutil
+import tempfile
+import urllib.parse
 import zipfile
 from typing import Literal
 
 import py7zr
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 import src.account as account
@@ -28,6 +32,22 @@ ARCHIVE_FORMATS = {
 # 防御压缩炸弹时使用的宽松上限：单个压缩包解压后不超过 20 GiB。
 # 真正的写盘限制仍由配额和磁盘剩余空间检查负责。
 MAX_EXTRACT_BYTES = 20 * 1024 * 1024 * 1024
+
+# 浏览压缩包时最多返回的条目数；统计值仍按全部条目计算。
+MAX_LIST_ENTRIES = 5000
+# 单个包内文件的内存读取上限（预览/单独下载都走这里）。
+MAX_MEMBER_BYTES = 128 * 1024 * 1024
+
+
+class ListRequest(BaseModel):
+    path: str = Field(..., description="压缩包的 WebDAV 路径")
+    password: str | None = None
+
+
+class MemberRequest(BaseModel):
+    path: str = Field(..., description="压缩包的 WebDAV 路径")
+    member: str = Field(..., min_length=1, description="压缩包内的文件路径")
+    password: str | None = None
 
 
 class ExtractRequest(BaseModel):
@@ -105,6 +125,240 @@ def _safe_member(name: str) -> str | None:
 
 def _inside(base: str, candidate: str) -> bool:
     return WebdavService._within(base, candidate)
+
+
+def _member_name(raw: str) -> str | None:
+    """压缩包条目名 -> 规范化的相对路径；非法条目返回 None（浏览时跳过）。"""
+    try:
+        return _safe_member(raw)
+    except HTTPException:
+        return None
+
+
+def _require_read(request: Request, webpath: str) -> None:
+    if not WebdavService.path_has_limit(request, webpath, "download"):
+        raise HTTPException(status_code=403, detail="没有下载权限，无法查看压缩包")
+
+
+def _zip_entry_info(info: zipfile.ZipInfo) -> dict:
+    name = _member_name(info.filename)
+    if not name:
+        return {}
+    is_dir = info.is_dir()
+    modified = ""
+    try:
+        modified = datetime.datetime(*info.date_time).isoformat()
+    except (TypeError, ValueError):
+        pass
+    return {
+        "name": name,
+        "size": 0 if is_dir else int(info.file_size or 0),
+        "compressed": 0 if is_dir else int(info.compress_size or 0),
+        "modified": modified,
+        "is_dir": is_dir,
+        "encrypted": bool(info.flag_bits & 0x1),
+    }
+
+
+def _zip_manifest(host_path: str) -> dict:
+    entries: list[dict] = []
+    file_count = 0
+    dir_count = 0
+    total_bytes = 0
+    encrypted = False
+    skipped = 0
+    with zipfile.ZipFile(host_path) as zf:
+        for info in zf.infolist():
+            item = _zip_entry_info(info)
+            if not item:
+                skipped += 1
+                continue
+            if item["is_dir"]:
+                dir_count += 1
+            else:
+                file_count += 1
+                total_bytes += item["size"]
+            encrypted = encrypted or item["encrypted"]
+            if len(entries) < MAX_LIST_ENTRIES:
+                entries.append(item)
+    return {
+        "format": "zip",
+        "entries": entries,
+        "file_count": file_count,
+        "dir_count": dir_count,
+        "total_bytes": total_bytes,
+        "encrypted": encrypted,
+        "truncated": file_count + dir_count > len(entries),
+        "skipped": skipped,
+    }
+
+
+def _seven_path(info) -> str | None:
+    return _member_name(getattr(info, "filename", "") or "")
+
+
+def _seven_header_encrypted(host_path: str) -> bool:
+    """文件头是否加密：不带密码打不开、但带密码能打开时用它区分“密码错误”和“包损坏”。"""
+    try:
+        with py7zr.SevenZipFile(host_path, mode="r") as zf:
+            zf.list()
+        return False
+    except py7zr.exceptions.PasswordRequired:
+        return True
+    except Exception:
+        return False
+
+
+def _seven_manifest(host_path: str, password: str | None) -> dict:
+    entries: list[dict] = []
+    file_count = 0
+    dir_count = 0
+    total_bytes = 0
+    encrypted = False
+    skipped = 0
+    try:
+        with py7zr.SevenZipFile(
+            host_path,
+            mode="r",
+            password=password or None,
+            max_extract_size=MAX_EXTRACT_BYTES,
+        ) as zf:
+            encrypted = bool(getattr(zf, "needs_password", lambda: False)())
+            for info in zf.list():
+                name = _seven_path(info)
+                if not name:
+                    skipped += 1
+                    continue
+                is_dir = bool(getattr(info, "is_directory", False))
+                size = 0 if is_dir else int(getattr(info, "uncompressed", 0) or 0)
+                compressed = getattr(info, "compressed", None)
+                created = getattr(info, "creationtime", None)
+                item = {
+                    "name": name,
+                    "size": size,
+                    "compressed": None if compressed is None else int(compressed),
+                    "modified": created.isoformat() if hasattr(created, "isoformat") else "",
+                    "is_dir": is_dir,
+                    "encrypted": encrypted,
+                }
+                if is_dir:
+                    dir_count += 1
+                else:
+                    file_count += 1
+                    total_bytes += size
+                if len(entries) < MAX_LIST_ENTRIES:
+                    entries.append(item)
+    except py7zr.exceptions.PasswordRequired:
+        raise HTTPException(status_code=401, detail="压缩包已加密，请输入密码")
+    except py7zr.exceptions.Bad7zFile:
+        raise HTTPException(status_code=400, detail="不是有效的 7z 压缩包")
+    except py7zr.exceptions.CrcError:
+        raise HTTPException(status_code=400, detail="压缩包校验失败，文件可能已损坏")
+    except py7zr.exceptions.UnsupportedCompressionMethodError:
+        raise HTTPException(status_code=400, detail="压缩包使用了不支持的压缩算法")
+    except HTTPException:
+        raise
+    except Exception as error:
+        message = str(error)
+        if "password" in message.lower() or "encrypted" in message.lower():
+            raise HTTPException(status_code=401, detail="压缩包已加密，请输入密码")
+        if password and _seven_header_encrypted(host_path):
+            raise HTTPException(status_code=401, detail="压缩包已加密，密码错误或未提供密码")
+        raise HTTPException(status_code=400, detail=f"读取压缩包失败：{message}")
+    return {
+        "format": "7z",
+        "entries": entries,
+        "file_count": file_count,
+        "dir_count": dir_count,
+        "total_bytes": total_bytes,
+        "encrypted": encrypted,
+        "truncated": file_count + dir_count > len(entries),
+        "skipped": skipped,
+    }
+
+
+def _read_zip_member(host_path: str, member: str, password: str | None) -> bytes:
+    with zipfile.ZipFile(host_path) as zf:
+        target = None
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            if _member_name(info.filename) == member:
+                target = info
+                break
+        if target is None:
+            raise HTTPException(status_code=404, detail="压缩包内没有该文件")
+        if target.file_size > MAX_MEMBER_BYTES:
+            raise HTTPException(status_code=413, detail="文件过大，请先解压后再使用")
+        if password:
+            zf.setpassword(password.encode("utf-8"))
+        try:
+            with zf.open(target) as source:
+                data = source.read(MAX_MEMBER_BYTES + 1)
+        except RuntimeError as error:
+            message = str(error)
+            if "password" in message.lower() or "encrypted" in message.lower():
+                raise HTTPException(status_code=401, detail="压缩包已加密，请输入密码")
+            raise HTTPException(status_code=400, detail=f"读取文件失败：{message}")
+    if len(data) > MAX_MEMBER_BYTES:
+        raise HTTPException(status_code=413, detail="文件过大，请先解压后再使用")
+    return data
+
+
+def _read_7z_member(host_path: str, member: str, password: str | None) -> bytes:
+    try:
+        with tempfile.TemporaryDirectory(prefix="dragon-7z-") as temp_dir:
+            with py7zr.SevenZipFile(
+                host_path,
+                mode="r",
+                password=password or None,
+                max_extract_size=MAX_EXTRACT_BYTES,
+            ) as zf:
+                target = None
+                for info in zf.list():
+                    if getattr(info, "is_directory", False):
+                        continue
+                    if _seven_path(info) == member:
+                        target = info
+                        break
+                if target is None:
+                    raise HTTPException(status_code=404, detail="压缩包内没有该文件")
+                if getattr(target, "is_symlink", False):
+                    raise HTTPException(status_code=400, detail="不支持读取压缩包内的符号链接")
+                size = int(getattr(target, "uncompressed", 0) or 0)
+                if size > MAX_MEMBER_BYTES:
+                    raise HTTPException(status_code=413, detail="文件过大，请先解压后再使用")
+                raw_name = getattr(target, "filename", "") or member
+                zf.extract(path=temp_dir, targets=[raw_name])
+            out_path = os.path.abspath(
+                os.path.join(temp_dir, *member.split("/"))
+            )
+            if not _inside(temp_dir, out_path) or not os.path.isfile(out_path):
+                raise HTTPException(status_code=404, detail="压缩包内没有该文件")
+            if os.path.islink(out_path):
+                raise HTTPException(status_code=400, detail="不支持读取压缩包内的符号链接")
+            with open(out_path, "rb") as source:
+                data = source.read(MAX_MEMBER_BYTES + 1)
+    except HTTPException:
+        raise
+    except py7zr.exceptions.PasswordRequired:
+        raise HTTPException(status_code=401, detail="压缩包已加密，请输入密码")
+    except py7zr.exceptions.Bad7zFile:
+        raise HTTPException(status_code=400, detail="不是有效的 7z 压缩包")
+    except py7zr.exceptions.CrcError:
+        raise HTTPException(status_code=400, detail="压缩包校验失败，文件可能已损坏")
+    except Exception as error:
+        message = str(error)
+        if "password" in message.lower() or "encrypted" in message.lower():
+            raise HTTPException(status_code=401, detail="压缩包已加密，请输入密码")
+        if password and _seven_header_encrypted(host_path):
+            raise HTTPException(status_code=401, detail="压缩包已加密，密码错误或未提供密码")
+        if "max_extract_size" in message.lower():
+            raise HTTPException(status_code=413, detail="文件过大，请先解压后再使用")
+        raise HTTPException(status_code=400, detail=f"读取文件失败：{message}")
+    if len(data) > MAX_MEMBER_BYTES:
+        raise HTTPException(status_code=413, detail="文件过大，请先解压后再使用")
+    return data
 
 
 def _estimate_extract_size(archive_path: str, archive_format: str) -> int:
@@ -350,6 +604,80 @@ async def extract_archive(request: Request, payload: ExtractRequest):
         "bytes": size,
         "format": archive_format,
     }
+
+
+@router.post("/list")
+async def list_archive(request: Request, payload: ListRequest):
+    """只读压缩包清单，供文件管理器在线浏览；不解压任何内容。"""
+    await account.verfiy_by_request(request)
+
+    source_web = _web_abs(payload.path)
+    source_host = WebdavService.get_full_path(request, source_web)
+    if not os.path.isfile(source_host):
+        raise HTTPException(status_code=404, detail="压缩包不存在")
+    archive_format = _archive_format(source_host)
+    if archive_format is None:
+        raise HTTPException(status_code=400, detail="只支持 zip 和 7z 压缩包")
+    _require_read(request, source_web)
+
+    if archive_format == "zip":
+        try:
+            manifest = await asyncio.to_thread(_zip_manifest, source_host)
+        except zipfile.BadZipFile:
+            raise HTTPException(status_code=400, detail="不是有效的 zip 压缩包")
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=f"读取压缩包失败：{error}")
+    else:
+        manifest = await asyncio.to_thread(
+            _seven_manifest, source_host, payload.password
+        )
+    return manifest
+
+
+@router.post("/member")
+async def read_archive_member(request: Request, payload: MemberRequest):
+    """读取压缩包内单个文件，用于在线预览或单独下载。"""
+    await account.verfiy_by_request(request)
+
+    member = _safe_member(payload.member)
+    if not member:
+        raise HTTPException(status_code=400, detail="文件路径无效")
+
+    source_web = _web_abs(payload.path)
+    source_host = WebdavService.get_full_path(request, source_web)
+    if not os.path.isfile(source_host):
+        raise HTTPException(status_code=404, detail="压缩包不存在")
+    archive_format = _archive_format(source_host)
+    if archive_format is None:
+        raise HTTPException(status_code=400, detail="只支持 zip 和 7z 压缩包")
+    _require_read(request, source_web)
+
+    if archive_format == "zip":
+        try:
+            data = await asyncio.to_thread(
+                _read_zip_member, source_host, member, payload.password
+            )
+        except zipfile.BadZipFile:
+            raise HTTPException(status_code=400, detail="不是有效的 zip 压缩包")
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=f"读取文件失败：{error}")
+    else:
+        data = await asyncio.to_thread(
+            _read_7z_member, source_host, member, payload.password
+        )
+
+    content_type = mimetypes.guess_type(member)[0] or "application/octet-stream"
+    filename = urllib.parse.quote(os.path.basename(member))
+    headers = {
+        "Content-Length": str(len(data)),
+        "Content-Disposition": f"inline; filename*=UTF-8''{filename}",
+        "Cache-Control": "private, max-age=60",
+    }
+    return Response(content=data, media_type=content_type, headers=headers)
 
 
 @router.post("/compress")

@@ -189,10 +189,12 @@ class ApprovalBroker:
                 future, timeout=self.config.approval_timeout_sec
             )
         except asyncio.TimeoutError:
-            storage.resolve_approval(approval_id, "expired", note="timeout")
+            storage.resolve_approval(
+                approval_id, "expired", note="timeout", decision="timeout"
+            )
             self.pending.pop(approval_id, None)
             self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
-                "approval_id": approval_id, "status": "expired",
+                "approval_id": approval_id, "status": "expired", "decision": "timeout",
             })
             if is_question:
                 # 超时不是拒绝：告诉模型问题没有收到回答，让它自行决定下一步。
@@ -208,7 +210,9 @@ class ApprovalBroker:
         if is_plan:
             if decision in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS,
                             DECISION_ALLOW_PROJECT):
-                storage.resolve_approval(approval_id, "allowed", username, note)
+                storage.resolve_approval(
+                    approval_id, "allowed", username, note, decision=decision
+                )
                 self.service.clear_plan_mode(conversation_id)
                 storage.audit(
                     action="plan_approved", username=username,
@@ -225,7 +229,9 @@ class ApprovalBroker:
                 if plan_text:
                     return PermissionResultAllow(updated_input=stored_input)
                 return PermissionResultAllow()
-            storage.resolve_approval(approval_id, "denied", username, note)
+            storage.resolve_approval(
+                approval_id, "denied", username, note, decision=decision
+            )
             storage.audit(
                 action="plan_rejected", username=username,
                 conversation_id=conversation_id, target=tool_name,
@@ -235,7 +241,7 @@ class ApprovalBroker:
             )
             self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
                 "approval_id": approval_id, "status": "denied",
-                "decided_by": username, "note": note,
+                "decided_by": username, "note": note, "decision": decision,
             })
             return PermissionResultDeny(
                 message=note or "用户未批准该计划，请继续完善计划后再提交"
@@ -243,7 +249,9 @@ class ApprovalBroker:
 
         if is_question:
             if decision == DECISION_SKIP:
-                storage.resolve_approval(approval_id, "skipped", username, note)
+                storage.resolve_approval(
+                    approval_id, "skipped", username, note, decision=decision
+                )
                 storage.audit(
                     action="question_skipped", username=username,
                     conversation_id=conversation_id, target=tool_name,
@@ -260,7 +268,10 @@ class ApprovalBroker:
                 )
             if decision in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS,
                             DECISION_ALLOW_PROJECT):
-                storage.resolve_approval(approval_id, "allowed", username, note)
+                storage.resolve_approval(
+                    approval_id, "allowed", username, note,
+                    decision=decision, answers=answers,
+                )
                 storage.audit(
                     action="question_answered", username=username,
                     conversation_id=conversation_id, target=tool_name,
@@ -271,13 +282,16 @@ class ApprovalBroker:
                 self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
                     "approval_id": approval_id, "status": "allowed",
                     "decided_by": username, "note": note, "decision": decision,
+                    "answers": answers or {},
                 })
                 return PermissionResultAllow(
                     updated_input=self._question_updated_input(
                         input_data, questions, answers, annotations
                     )
                 )
-            storage.resolve_approval(approval_id, "denied", username, note)
+            storage.resolve_approval(
+                approval_id, "denied", username, note, decision=decision
+            )
             storage.audit(
                 action="question_denied", username=username,
                 conversation_id=conversation_id, target=tool_name,
@@ -287,7 +301,7 @@ class ApprovalBroker:
             )
             self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
                 "approval_id": approval_id, "status": "denied",
-                "decided_by": username, "note": note,
+                "decided_by": username, "note": note, "decision": decision,
             })
             return PermissionResultDeny(message=note or "用户拒绝了该操作")
 
@@ -304,7 +318,9 @@ class ApprovalBroker:
                 decision = DECISION_ALLOW_ONCE
 
         if decision in (DECISION_ALLOW_ONCE, DECISION_ALLOW_ALWAYS, DECISION_ALLOW_PROJECT):
-            storage.resolve_approval(approval_id, "allowed", username, note)
+            storage.resolve_approval(
+                approval_id, "allowed", username, note, decision=decision
+            )
             storage.audit(
                 action="tool_allowed", username=username, conversation_id=conversation_id,
                 target=tool_name, risk_level=assessment.level,
@@ -316,7 +332,9 @@ class ApprovalBroker:
             })
             return PermissionResultAllow()
 
-        storage.resolve_approval(approval_id, "denied", username, note)
+        storage.resolve_approval(
+            approval_id, "denied", username, note, decision=decision
+        )
         storage.audit(
             action="tool_denied", username=username, conversation_id=conversation_id,
             target=tool_name, risk_level=assessment.level,
@@ -324,7 +342,7 @@ class ApprovalBroker:
         )
         self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
             "approval_id": approval_id, "status": "denied",
-            "decided_by": username, "note": note,
+            "decided_by": username, "note": note, "decision": decision,
         })
         return PermissionResultDeny(message=note or "用户拒绝了该操作")
 
@@ -386,11 +404,13 @@ class ApprovalBroker:
         for approval in storage.get_pending_approvals(conversation_id):
             approval_id = approval["id"]
             future = self.pending.get(approval_id)
-            storage.resolve_approval(approval_id, "denied", note="conversation canceled")
+            storage.resolve_approval(
+                approval_id, "denied", note="conversation canceled", decision="deny"
+            )
             if future and not future.done():
                 future.set_result((DECISION_DENY, "system", "会话已取消", None, None))
             self.pending.pop(approval_id, None)
             self.broker.publish(conversation_id, events.EV_APPROVAL_RESOLVED, {
                 "approval_id": approval_id, "status": "denied", "decided_by": "system",
-                "note": "会话已取消",
+                "note": "会话已取消", "decision": "deny",
             })

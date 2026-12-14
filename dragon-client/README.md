@@ -56,13 +56,15 @@ npm start
 - 视频/音频交给外部播放器时，主进程在 `127.0.0.1` 起一个带随机 secret 的流式
   代理，播放器拿到本地 URL，支持 Range/拖动进度，不会把服务器 token 暴露给播放器。
 - 其它文件先下载到 `%APPDATA%\DragonClient\open-cache\`（启动时清理 7 天前的文件）
-  再交给系统应用。
+  再交给系统应用；「正在准备文件」阶段可以点「取消」，会中止下载并清理临时文件。
+- 客户端预览不了的扩展名，双击默认交给系统默认应用打开（不再停在“暂不支持预览”）。
 
 ## 测试
 
 ```bat
 node scripts/clipboard-bridge-smoke.mjs
 node scripts/settings-smoke.mjs
+npm run open-with-cancel-smoke
 ```
 
 需要本机 8800 已启动，并使用测试账号 `guest/guest`。设置界面和系统剪贴板的

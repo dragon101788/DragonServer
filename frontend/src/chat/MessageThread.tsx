@@ -130,6 +130,7 @@ export default function MessageThread({
   streaming,
   tools,
   approvals,
+  resolvedApprovals,
   onDecide,
   onSuggestion,
   onRewind,
@@ -147,6 +148,8 @@ export default function MessageThread({
   streaming: Record<string, StreamingBlock>
   tools: ToolCall[]
   approvals: Approval[]
+  /** 已处理的提问/计划，只读回显在时间线里。 */
+  resolvedApprovals: Approval[]
   onDecide: (
     approvalId: string,
     decision: string,
@@ -259,14 +262,23 @@ export default function MessageThread({
     })
   })
 
+  // 普通工具的审批已经有工具卡记录，只回显提问/计划这类“没有工具卡”的已处理卡片。
+  const visibleResolved = resolvedApprovals.filter(
+    (approval) =>
+      HIDDEN_TOOL_CARDS.has(approval.tool_name)
+      || approval.kind === 'question'
+      || approval.kind === 'plan',
+  )
+  const allApprovals = [...approvals, ...visibleResolved]
   const approvalsByTool = new Map<string, Approval[]>()
-  for (const approval of approvals) {
+  for (const approval of allApprovals) {
     const toolKey = String(approval.tool_use_id || approval.tool_call_id || '')
     if (!toolKey) continue
     const list = approvalsByTool.get(toolKey) || []
     list.push(approval)
     approvalsByTool.set(toolKey, list)
   }
+  const toolByUseId = new Map(tools.map((tool) => [tool.tool_use_id, tool]))
 
   const renderedApprovals = new Set<Approval>()
   tools.forEach((tool, index) => {
@@ -292,12 +304,13 @@ export default function MessageThread({
       })
     })
   })
-  approvals.forEach((approval, index) => {
+  allApprovals.forEach((approval, index) => {
     if (renderedApprovals.has(approval)) return
     timeline.push({
       kind: 'approval',
       key: `a-u-${approval.id || approval.approval_id || index}`,
-      at: Number.MAX_SAFE_INTEGER - 1,
+      // 没有对应工具记录时按审批创建时间放回时间线；旧数据没有时间戳则放在末尾。
+      at: Number(approval.created_at) || Number.MAX_SAFE_INTEGER - 1,
       order: index,
       approval,
     })
@@ -375,6 +388,11 @@ export default function MessageThread({
               return (
                 <ApprovalCard
                   approval={entry.approval}
+                  toolResult={
+                    toolByUseId.get(
+                      String(entry.approval.tool_use_id || entry.approval.tool_call_id || ''),
+                    )?.result?.content
+                  }
                   key={entry.key}
                   onDecide={onDecide}
                 />

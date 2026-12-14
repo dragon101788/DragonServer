@@ -4,6 +4,7 @@ import { AlertTriangle, ShieldAlert } from 'lucide-react'
 import { Button, Tag } from 'antd'
 import PlanCard from './PlanCard'
 import QuestionCard from './QuestionCard'
+import { isResolved, resolutionLabel } from './resolved'
 import type { Approval, QuestionAnswers } from './types'
 
 function pretty(value: unknown, limit = 1600): string {
@@ -18,6 +19,7 @@ function pretty(value: unknown, limit = 1600): string {
 export default function ApprovalCard({
   approval,
   onDecide,
+  toolResult,
 }: {
   approval: Approval
   onDecide: (
@@ -25,17 +27,53 @@ export default function ApprovalCard({
     decision: string,
     answers?: QuestionAnswers,
   ) => void
+  /** 旧审批记录没有保存结构化答案时，用工具结果原文兜底展示。 */
+  toolResult?: string
 }) {
   const { t } = useTranslation()
   const [deciding, setDeciding] = useState(false)
   const risk = approval.risk_level || 'medium'
+  const resolved = isResolved(approval)
 
   if (approval.tool_name === 'AskUserQuestion' || approval.kind === 'question') {
-    return <QuestionCard approval={approval} onDecide={onDecide} />
+    return (
+      <QuestionCard
+        approval={approval}
+        onDecide={onDecide}
+        toolResult={toolResult}
+      />
+    )
   }
 
   if (approval.tool_name === 'ExitPlanMode' || approval.kind === 'plan') {
     return <PlanCard approval={approval} onDecide={onDecide} />
+  }
+
+  if (resolved) {
+    const status = approval.status || ''
+    return (
+      <div className="dragon-approval resolved">
+        <div className="dragon-approval-head">
+          <ShieldAlert size={18} />
+          <div>
+            <strong>{t('已处理：')}{approval.tool_name}</strong>
+            {approval.summary && <p>{approval.summary}</p>}
+          </div>
+          <Tag color={status === 'allowed' ? 'green' : status === 'denied' ? 'red' : 'default'}>
+            {t(resolutionLabel(status))}
+          </Tag>
+        </div>
+        <details className="dragon-approval-resolved-body">
+          <summary>{t('查看操作详情')}</summary>
+          <pre className="dragon-approval-input">{pretty(approval.input)}</pre>
+        </details>
+        {approval.note && (
+          <div className="dragon-approval-reason">
+            <AlertTriangle size={13} /> {approval.note}
+          </div>
+        )}
+      </div>
+    )
   }
 
   const decide = (decision: string) => {

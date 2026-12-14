@@ -268,6 +268,7 @@ try {
   await page.waitForSelector('.dragon-approval', { timeout: 120_000 })
   check('等待审批卡片出现', true)
   await stopButton().click()
+  // 普通工具审批的卡片会收起（工具卡仍保留），提问/计划的卡片才需要只读回显。
   await page.waitForFunction(() => !document.querySelector('.dragon-approval'), null, {
     timeout: 30_000,
   })
@@ -275,7 +276,7 @@ try {
   check('审批中停止后卡片消失', true)
   check('审批中停止不弹错误', await noErrorVisible())
   const approvalHistory = await history()
-  check('审批中停止后没有待审批', (approvalHistory.data?.approvals || []).length === 0)
+  check('审批中停止后没有待审批', (approvalHistory.data?.pending_approvals || []).length === 0)
   await page.locator('[aria-label="回退上一轮"]').first().click()
   await confirmRewind()
   await page.waitForFunction(() => document.querySelectorAll('.dragon-msg.user').length === 0, null, {

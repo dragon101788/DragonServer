@@ -49,6 +49,8 @@ export interface DragonOpenWithResult {
   ok: boolean
   error?: string
   preferred?: string | null
+  /** 用户在「正在准备文件」阶段主动取消。 */
+  canceled?: boolean
 }
 
 export interface DragonDesktopBridge {
@@ -86,6 +88,8 @@ export interface DragonDesktopBridge {
   getOpenWithPrefs?: () => Record<string, string>
   /** 用系统默认应用 / 指定应用 / Windows 原生对话框打开。 */
   openWith?: (payload: DragonOpenWithPayload) => Promise<DragonOpenWithResult>
+  /** 取消正在准备（下载）的文件；返回是否确实中止了任务。 */
+  cancelOpenWith?: () => Promise<{ ok: boolean }>
   /** 忘记某个扩展名的打开方式。 */
   forgetOpenWith?: (extension: string) => Promise<{ ok: boolean; error?: string }>
   onOpenWithProgress?: (callback: (info: { percent: number }) => void) => void

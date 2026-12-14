@@ -10,6 +10,7 @@ import uuid
 
 from claude_agent_sdk import (
     AssistantMessage,
+    CLIConnectionError,
     ClaudeAgentOptions,
     ClaudeSDKClient,
     RateLimitEvent,
@@ -62,6 +63,8 @@ class AgentSession:
         self.plan_mode = bool(conversation.get("plan_mode"))
         self.plan_file_path = None
         self.client = None
+        # 客户端的建连/关闭/健康检查串行化，避免空闲回收与发送并发时复用到正在关闭的 client。
+        self._client_lock = asyncio.Lock()
         self.turn_id = None
         self.last_used = time.time()
         self.cancelled = False
@@ -179,16 +182,37 @@ class AgentSession:
             options.cli_path = self.config.cli_path
         return options
 
-    async def ensure_client(self):
-        if self.client is not None and self._client_stale:
-            await self.close()
-            self._client_stale = False
-        if self.client is not None:
-            return
+    def _transport_ready(self):
+        """传输层是否还能写：进程退出/close 之后 SDK 会把 _ready 置 false。"""
+        client = self.client
+        if client is None:
+            return False
+        transport = getattr(client, "_transport", None)
         try:
-            self.client = ClaudeSDKClient(self._options())
-            await self.client.connect()
+            return bool(transport and transport.is_ready())
         except Exception:
+            return False
+
+    async def _open_client(self):
+        """建立新 client；失败或被取消时必须清掉本地引用，不能留下半连接实例。"""
+        client = None
+        try:
+            client = ClaudeSDKClient(self._options())
+            await client.connect()
+            return client
+        except asyncio.CancelledError:
+            if client is not None:
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+            raise
+        except Exception:
+            if client is not None:
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
             if self.cli_session_id or self.resume_at or self.resume_drops_turn:
                 # resume 失败时退化为新会话，并清掉失效的 session id 和回退游标
                 self.cli_session_id = None
@@ -203,18 +227,93 @@ class AgentSession:
                     )
                 except Exception:
                     pass
-                self.client = ClaudeSDKClient(self._options())
-                await self.client.connect()
-            else:
-                raise
+                fallback = None
+                try:
+                    fallback = ClaudeSDKClient(self._options())
+                    await fallback.connect()
+                    return fallback
+                except BaseException:
+                    if fallback is not None:
+                        try:
+                            await fallback.disconnect()
+                        except Exception:
+                            pass
+                    raise
+            raise
 
-    async def close(self):
-        if self.client is not None:
+    async def ensure_client(self):
+        """返回可写的 client；关闭中的实例会被摘下并重建。
+
+        调用方必须使用返回值而不是 self.client：并发 close() 可能在返回后立刻
+        把 self.client 置空。
+        """
+        stale = None
+        async with self._client_lock:
+            if self.client is not None and (
+                self._client_stale or not self._transport_ready()
+            ):
+                stale = self.client
+                self.client = None
+                self._client_stale = False
+            if self.client is None:
+                try:
+                    self.client = await self._open_client()
+                except BaseException:
+                    # 建连失败/被取消时绝不能把半连接 client 留给下一轮。
+                    self.client = None
+                    self._client_stale = False
+                    raise
+            client = self.client
+        if stale is not None:
             try:
-                await self.client.disconnect()
+                await stale.disconnect()
             except Exception:
                 pass
+        return client
+
+    async def close(self):
+        """先摘下 client 再断开，保证并发的 ensure_client 不会拿到正在关闭的实例。"""
+        async with self._client_lock:
+            client = self.client
             self.client = None
+            self._client_stale = False
+        if client is not None:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
+
+    # 这些错误发生在真正写入 stdin 之前，重试不会产生重复消息。
+    # 注意不要包含 "Failed to write to process stdin"：那里可能已经写了一半。
+    _RETRYABLE_WRITE_ERRORS = (
+        "not ready for writing",
+        "Not connected",
+        "Cannot write to terminated process",
+        "Cannot write to process that exited",
+    )
+
+    @classmethod
+    def _is_retryable_write_error(cls, error):
+        text = str(error)
+        return any(marker in text for marker in cls._RETRYABLE_WRITE_ERRORS)
+
+    async def _query_with_retry(self, prompt_factory):
+        """写消息给 CLI；传输已失效时重建 client 并安全重试一次。
+
+        返回实际写入的 client，调用方用它读取回复，避免并发 close 把
+        self.client 置空后读取端拿到 None。
+        """
+        for attempt in range(2):
+            client = await self.ensure_client()
+            try:
+                await client.query(prompt_factory())
+                return client
+            except CLIConnectionError as error:
+                if attempt >= 1 or not self._is_retryable_write_error(error):
+                    self._client_stale = True
+                    raise
+                # 消息还没写出去，关闭后由 resume 重建，再试一次不会重复。
+                await self.close()
 
     async def refresh_from_conversation(self, conversation, defer=False):
         """应用对话设置；下一条消息通过 resume 重连，上下文不丢。"""
@@ -265,9 +364,12 @@ class AgentSession:
     async def _stream_message(message):
         yield message
 
-    async def _consume_response(self, turn_id):
+    async def _consume_response(self, turn_id, client=None):
+        client = client if client is not None else self.client
+        if client is None:
+            raise CLIConnectionError("Not connected")
         result = None
-        async for message in self.client.receive_response():
+        async for message in client.receive_response():
             await self._handle_message(message, turn_id)
             if isinstance(message, ResultMessage):
                 result = message
@@ -298,22 +400,24 @@ class AgentSession:
         self._turn_prompt_text = (prompt or "").strip()
         self.last_user_uuid = None
         self.last_used = time.time()
-        await self.ensure_client()
-        self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "thinking"})
 
         attachments = attachments or []
         try:
+            await self.ensure_client()
+            self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "thinking"})
             if not attachments:
-                await self.client.query(prompt)
-                result = await self._consume_response(turn_id)
+                client = await self._query_with_retry(lambda: prompt)
+                result = await self._consume_response(turn_id, client)
             else:
                 message, fallback_text, has_images = self._build_user_message(prompt, attachments)
                 # 附件路径由我们生成用户消息 UUID，检查点可以直接使用。
                 self.last_user_uuid = message.get("uuid")
                 self._save_checkpoint()
                 try:
-                    await self.client.query(self._stream_message(message))
-                    result = await self._consume_response(turn_id)
+                    client = await self._query_with_retry(
+                        lambda: self._stream_message(message)
+                    )
+                    result = await self._consume_response(turn_id, client)
                 except Exception:
                     if not has_images or self._turn_had_output:
                         raise
@@ -324,8 +428,12 @@ class AgentSession:
                     self.broker.publish(self.conversation_id, events.EV_STATUS, {
                         "status": "thinking",
                     })
-                    await self.client.query(fallback_text)
-                    result = await self._consume_response(turn_id)
+                    client = await self._query_with_retry(lambda: fallback_text)
+                    result = await self._consume_response(turn_id, client)
+        except asyncio.CancelledError:
+            # 快速停止时可能正卡在 connect/写 stdin；旧 client 未必完整，下一轮重建。
+            self._client_stale = True
+            raise
         except Exception:
             # 传输层出错（reader 失效、进程退出、消息过大）后旧 client 不可再用，
             # 标记为 stale，让下一轮通过 resume 重建，避免整个对话永久失效。
@@ -341,18 +449,25 @@ class AgentSession:
         self.cancelled = False
         self._turn_had_output = False
         self.last_used = time.time()
-        await self.ensure_client()
-        self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "thinking"})
-        await self.client.query(command)
+        client = None
         try:
+            await self.ensure_client()
+            self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "thinking"})
+            client = await self._query_with_retry(lambda: command)
             result = await asyncio.wait_for(
-                self._consume_response(turn_id), timeout=timeout_sec
+                self._consume_response(turn_id, client), timeout=timeout_sec
             )
         except asyncio.TimeoutError:
-            try:
-                await self.client.interrupt()
-            except Exception:
-                pass
+            if client is not None:
+                try:
+                    await client.interrupt()
+                except Exception:
+                    pass
+            # 中断后的 ResultMessage 没有在本轮消费，下一轮重建避免串轮。
+            self._client_stale = True
+            raise
+        except asyncio.CancelledError:
+            self._client_stale = True
             raise
         except Exception:
             self._client_stale = True

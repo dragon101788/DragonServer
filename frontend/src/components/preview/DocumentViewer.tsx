@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Empty, Spin } from 'antd'
 import { useQuery } from '@tanstack/react-query'
-import { Download, SquarePen, X } from 'lucide-react'
+import { Download, FileArchive, SquarePen, X } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { dirname, download, fetchText, webdavUrl } from '../../api/webdav'
 import { can } from '../../utils/permissions'
@@ -19,6 +19,9 @@ const DocxPreview = lazy(() =>
 const XlsxPreview = lazy(() =>
   import('./XlsxPreview').then((module) => ({ default: module.XlsxPreview })),
 )
+const ArchivePreview = lazy(() =>
+  import('./ArchivePreview').then((module) => ({ default: module.ArchivePreview })),
+)
 
 const TEXT_KINDS: PreviewKind[] = ['text', 'markdown', 'csv', 'json']
 
@@ -26,11 +29,13 @@ interface DocumentViewerProps {
   entry: Entry
   onClose: () => void
   onEdit?: (entry: Entry) => void
+  onExtract?: (entry: Entry, password?: string) => void
 }
 
-export function DocumentViewer({ entry, onClose, onEdit }: DocumentViewerProps) {
+export function DocumentViewer({ entry, onClose, onEdit, onExtract }: DocumentViewerProps) {
   const kind = previewKind(entry)
   const isHtml = kind === 'html'
+  const [archivePassword, setArchivePassword] = useState('')
 
   const htmlQuery = useQuery({
     queryKey: ['preview-text', entry.path],
@@ -119,6 +124,24 @@ export function DocumentViewer({ entry, onClose, onEdit }: DocumentViewerProps) 
   const renderBody = () => {
     if (kind === 'html') return renderHtml()
 
+    if (kind === 'archive') {
+      return (
+        <Suspense
+          fallback={
+            <div className="dragon-doc-loading">
+              <Spin size="large" />
+            </div>
+          }
+        >
+          <ArchivePreview
+            entry={entry}
+            password={archivePassword}
+            onPasswordChange={setArchivePassword}
+          />
+        </Suspense>
+      )
+    }
+
     if (kind === 'pdf' || kind === 'docx' || kind === 'xlsx' || TEXT_KINDS.includes(kind)) {
       return (
         <Suspense
@@ -169,6 +192,16 @@ export function DocumentViewer({ entry, onClose, onEdit }: DocumentViewerProps) 
               编辑
             </Button>
           )}
+          {kind === 'archive' && onExtract && (
+            <Button
+              type="text"
+              aria-label="解压"
+              icon={<FileArchive size={17} />}
+              onClick={() => onExtract(entry, archivePassword || undefined)}
+            >
+              解压
+            </Button>
+          )}
           <Button
             type="text"
             icon={<Download size={17} />}
@@ -184,7 +217,9 @@ export function DocumentViewer({ entry, onClose, onEdit }: DocumentViewerProps) 
           />
         </div>
       </div>
-      <div className="dragon-doc-body">{renderBody()}</div>
+      <div className={`dragon-doc-body${kind === 'archive' ? ' dragon-doc-body-flush' : ''}`}>
+        {renderBody()}
+      </div>
     </div>
   )
 }

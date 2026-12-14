@@ -112,6 +112,14 @@ export interface Approval {
   can_always_allow?: boolean
   status?: string
   expires_at?: number
+  /** 用户最终选择：allow_once / allow_always / allow_project / skip / deny / timeout。 */
+  decision?: string
+  /** 问题卡片里用户提交的答案（问题原文 -> 选项或自定义文本）。 */
+  answers?: QuestionAnswers
+  created_at?: number
+  decided_at?: number
+  decided_by?: string | null
+  note?: string | null
   /** question 表示 AskUserQuestion，plan 表示 ExitPlanMode 计划审批。 */
   kind?: 'approval' | 'question' | 'plan' | string
   questions?: Question[]
@@ -137,6 +145,8 @@ export interface History {
   messages: Message[]
   tool_calls: ToolCall[]
   pending_approvals: Approval[]
+  /** 已处理的审批，用于时间线只读回显。 */
+  approvals?: Approval[]
   context_usage?: unknown
   last_usage?: TurnUsage | null
 }
@@ -145,6 +155,7 @@ export interface RewindResult {
   conversation: Conversation
   messages: Message[]
   tool_calls: ToolCall[]
+  approvals?: Approval[]
   /** 被回退那一轮的用户原文，用来放回输入框重新编辑。 */
   text: string
   turn_id: string

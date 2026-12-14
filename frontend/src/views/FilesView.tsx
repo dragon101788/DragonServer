@@ -634,7 +634,17 @@ export default function FilesView() {
     if (!preferred) return
     const mode = preferred === '__default__' ? 'default' : 'app'
     const result = await runOpenWith(entry, mode, mode === 'app' ? preferred : undefined)
-    if (!result.ok) {
+    if (!result.ok && !result.canceled) {
+      message.error(
+        i18n.t('无法打开文件：{{error}}', { error: result.error || i18n.t('未知错误') }),
+      )
+    }
+  }
+
+  // 客户端无法预览的类型（exe、rar、psd…）双击直接交给系统默认应用。
+  const openSystemDefault = async (entry: Entry) => {
+    const result = await runOpenWith(entry, 'default')
+    if (!result.ok && !result.canceled) {
       message.error(
         i18n.t('无法打开文件：{{error}}', { error: result.error || i18n.t('未知错误') }),
       )
@@ -673,6 +683,13 @@ export default function FilesView() {
     } else if (isDesktopOpenWithAvailable() && preferredAppFor(entry.name)) {
       // 记住了「打开方式」的类型，双击直接交给系统应用。
       void openPreferredEntry(entry)
+    } else if (
+      previewKind(entry) === 'none'
+      && extensionOf(entry.name)
+      && isDesktopOpenWithAvailable()
+    ) {
+      // 客户端预览不了的类型，默认用系统应用打开（下载阶段可取消）。
+      void openSystemDefault(entry)
     } else if (previewKind(entry) === 'audio') {
       // 音频交给全局音乐播放器，播放列表取当前目录里的全部音频。
       useMusicStore.getState().playEntries(entries.length ? entries : [entry], entry.path)
@@ -1125,14 +1142,20 @@ export default function FilesView() {
     }
   }
 
-  const openExtract = (entry: Entry) => {
+  const openExtract = (entry: Entry, password = '') => {
     if (!canUpload) {
       message.warning(i18n.t('当前目录不允许写入'))
       return
     }
     setExtractEntry(entry)
     setExtractName(stripArchiveExtension(entry.name))
-    setExtractPassword('')
+    setExtractPassword(password)
+  }
+
+  // 压缩包预览里的「解压」：先关掉全屏预览，再打开现有解压对话框，避免层级冲突。
+  const handleExtractFromPreview = (entry: Entry, password?: string) => {
+    closePreview()
+    openExtract(entry, password ?? '')
   }
 
   const handleExtract = async () => {
@@ -1333,9 +1356,11 @@ export default function FilesView() {
       choice.mode === 'app' ? choice.appId : undefined,
     )
     if (!result.ok) {
-      message.error(
-        i18n.t('无法打开文件：{{error}}', { error: result.error || i18n.t('未知错误') }),
-      )
+      if (!result.canceled) {
+        message.error(
+          i18n.t('无法打开文件：{{error}}', { error: result.error || i18n.t('未知错误') }),
+        )
+      }
       return
     }
     if (choice.mode === 'app') {
@@ -2746,7 +2771,13 @@ export default function FilesView() {
         {previewTarget &&
           !isVideoPreview(previewTarget) &&
           !isLightboxMedia(previewTarget) && (
-            <DocumentViewer entry={previewTarget} onClose={closePreview} onEdit={openEditor} />
+            <DocumentViewer
+              key={previewTarget.path}
+              entry={previewTarget}
+              onClose={closePreview}
+              onEdit={openEditor}
+              onExtract={canUpload ? handleExtractFromPreview : undefined}
+            />
           )}
 
         {editEntry && (
@@ -2829,6 +2860,18 @@ export default function FilesView() {
             {openWithTask?.name}
           </div>
           <Progress percent={openWithTask?.percent ?? 0} status="active" />
+          {typeof window.dragonDesktop?.cancelOpenWith === 'function' && (
+            <div className="dragon-transfer-actions">
+              <Button
+                size="small"
+                onClick={() => {
+                  void window.dragonDesktop?.cancelOpenWith?.()
+                }}
+              >
+                {t('取消')}
+              </Button>
+            </div>
+          )}
         </div>
       </Modal>
 

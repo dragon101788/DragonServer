@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ClipboardList } from 'lucide-react'
-import { Button } from 'antd'
+import { Button, Tag } from 'antd'
 import Markdown from './Markdown'
+import { isResolved, resolutionLabel } from './resolved'
 import type { Approval, QuestionAnswers } from './types'
 
 function planText(approval: Approval): string {
@@ -28,6 +29,40 @@ export default function PlanCard({
   const [deciding, setDeciding] = useState(false)
   const id = approval.id || approval.approval_id || ''
   const text = useMemo(() => planText(approval), [approval])
+  const resolved = isResolved(approval)
+
+  if (resolved) {
+    const status = approval.status || ''
+    return (
+      <div className="dragon-approval dragon-plan resolved">
+        <div className="dragon-approval-head">
+          <ClipboardList size={18} />
+          <div>
+            <strong>{t('计划已处理')}</strong>
+            <p>{t('该计划已处理，内容保留在对话记录中，可随时展开查看。')}</p>
+          </div>
+          <Tag color={status === 'allowed' ? 'green' : status === 'denied' ? 'red' : 'default'}>
+            {t(resolutionLabel(status))}
+          </Tag>
+        </div>
+        <details className="dragon-plan-resolved">
+          <summary>{t('查看计划内容')}</summary>
+          {text ? (
+            <div className="dragon-plan-body">
+              <Markdown text={text} />
+            </div>
+          ) : (
+            <pre className="dragon-plan-raw">
+              {JSON.stringify(approval.input || {}, null, 2)}
+            </pre>
+          )}
+        </details>
+        {approval.note && (
+          <div className="dragon-approval-reason">{approval.note}</div>
+        )}
+      </div>
+    )
+  }
 
   const decide = (decision: string) => {
     if (!id) return

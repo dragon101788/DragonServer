@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
     ipcRenderer.invoke('dragon-client:open-with:list', { extension }),
   getOpenWithPrefs: () => ipcRenderer.sendSync('dragon-client:open-with:prefs'),
   openWith: (payload) => ipcRenderer.invoke('dragon-client:open-with', payload),
+  cancelOpenWith: () => ipcRenderer.invoke('dragon-client:open-with:cancel'),
   forgetOpenWith: (extension) =>
     ipcRenderer.invoke('dragon-client:open-with:forget', { extension }),
   onOpenWithProgress: (callback) => {

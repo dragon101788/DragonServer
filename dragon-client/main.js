@@ -326,6 +326,15 @@ ipcMain.handle('dragon-client:open-with', async (event, payload) => {
   }
 });
 
+ipcMain.handle('dragon-client:open-with:cancel', (event) => {
+  if (!frameAllowed(event)) return { ok: false };
+  try {
+    return { ok: openWith.cancel() };
+  } catch {
+    return { ok: false };
+  }
+});
+
 ipcMain.handle('dragon-client:open-with:forget', (event, payload) => {
   if (!frameAllowed(event)) return { ok: false, error: '当前页面不允许' };
   try {

@@ -48,12 +48,21 @@ npm run layout-smoke
 npm run chat-smoke
 npm run chat-rewind-smoke
 npm run chat-cancel-smoke
+npm run chat-resolved-cards-smoke
+npm run archive-smoke
+npm run client-openwith-smoke
 npm run server-settings-smoke
 ```
 
 `chat-smoke` 会用本机 Chrome 登录 `dragon`，新建对话、发送一条真实消息、验证流式回复和嵌入模式，最后自动删除测试对话。需要本机 8800 的 AI 运行时可用。
 
 `chat-rewind-smoke` 用真实模型写文件并验证多轮回退、首轮回退、停止后回退、fork 续聊和各类非法目标。`chat-cancel-smoke` 覆盖发送后立刻停止、流式途中停止、刷新后停止、等待审批时停止、停止后继续对话，以及运行中/停止后/空会话的删除边界。
+
+`chat-resolved-cards-smoke` 用 mock WebSocket/历史数据验证已经处理的提问和计划卡片不会消失：历史里只读回显用户答案和计划正文，实时回答后 pending 卡片原地转成只读卡片。
+
+`archive-smoke` 创建临时 zip/7z，验证单击压缩包后的内容列表、过滤、包内文本/图片预览、单文件下载、从预览解压、列表失败时的下载降级提示，以及加密 7z 的密码流程。
+
+`client-openwith-smoke` 用 stub 模拟桌面客户端桥，验证无法预览的扩展名默认走系统默认应用，以及「正在准备文件」进度框可以取消。
 
 `server-settings-smoke` 用本机 Chrome 验证 SuperAdmin 的「服务器设置」抽屉：用户列表/WebDAV/安全、阿里云与证书、移动端列表→详情→返回，以及普通用户 403。
 

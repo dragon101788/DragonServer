@@ -7,7 +7,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import type { Entry } from '../../api/types'
 import { dirname, fetchFileBytes, webdavUrl } from '../../api/webdav'
-import { languageOf, type PreviewKind } from '../../utils/preview'
+import { decodeBuffer, languageOf, type PreviewKind } from '../../utils/preview'
 
 const MAX_BYTES = 2 * 1024 * 1024
 const HIGHLIGHT_LIMIT = 512 * 1024
@@ -26,35 +26,6 @@ const ENCODING_OPTIONS = [
 interface TextPreviewProps {
   entry: Entry
   kind: PreviewKind
-}
-
-interface DecodedText {
-  text: string
-  encoding: string
-}
-
-function decodeBuffer(buffer: ArrayBuffer, forced: string | null): DecodedText {
-  if (forced) {
-    return { text: new TextDecoder(forced).decode(buffer), encoding: forced }
-  }
-  const bytes = new Uint8Array(buffer)
-  if (bytes.length >= 2) {
-    if (bytes[0] === 0xff && bytes[1] === 0xfe) {
-      return { text: new TextDecoder('utf-16le').decode(buffer), encoding: 'utf-16le' }
-    }
-    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
-      return { text: new TextDecoder('utf-16be').decode(buffer), encoding: 'utf-16be' }
-    }
-  }
-  try {
-    return {
-      text: new TextDecoder('utf-8', { fatal: true }).decode(buffer),
-      encoding: 'utf-8',
-    }
-  } catch {
-    // 中文环境里 GBK/GB18030 很常见，UTF-8 解码失败时优先按它处理。
-    return { text: new TextDecoder('gb18030').decode(buffer), encoding: 'gb18030' }
-  }
 }
 
 function isRelativeUrl(url: string): boolean {

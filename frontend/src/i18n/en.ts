@@ -175,6 +175,36 @@ const en: Record<string, string> = {
   '解压失败': 'Extraction failed',
   '正在解压…': 'Extracting…',
   '正在压缩…': 'Compressing…',
+  '正在读取压缩包…': 'Reading archive…',
+  '正在读取文件…': 'Reading file…',
+  '无法加载压缩包内容，请下载到本地查看':
+    'Unable to load the archive contents. Download it to view locally.',
+  '加载超时，无法读取压缩包内容，请下载到本地查看':
+    'Loading timed out. Download the archive to view it locally.',
+  '下载压缩包': 'Download archive',
+  '{{count}} 个文件 · 解压后 {{size}}':
+    '{{count}} files · {{size}} after extraction',
+  '仅显示前 {{count}} 项': 'Showing the first {{count}} entries',
+  '条目过多，仅显示前 {{count}} 项':
+    'Too many entries; showing the first {{count}} only',
+  '已跳过 {{count}} 个非法条目': 'Skipped {{count}} invalid entries',
+  '过滤文件': 'Filter files',
+  '没有匹配的文件': 'No matching files',
+  '压缩包是空的': 'The archive is empty',
+  '压缩包密码': 'Archive password',
+  '压缩包已加密，请输入密码': 'The archive is encrypted. Enter the password.',
+  '压缩包密码（需要时填写）': 'Archive password (if required)',
+  '读取': 'Read',
+  '该文件类型暂不支持预览，请下载后查看':
+    'This file type cannot be previewed. Download it to view.',
+  '该文件已加密，请输入压缩包密码':
+    'This file is encrypted. Enter the archive password.',
+  '压缩包已加密，请先输入密码': 'The archive is encrypted. Enter the password first.',
+  '文件较大，请下载后查看': 'The file is too large to preview. Download it instead.',
+  '文件较大，请先解压后再下载':
+    'The file is too large. Extract the archive before downloading it.',
+  '已开始下载「{{name}}」': 'Downloading "{{name}}"',
+  '编码：{{encoding}}': 'Encoding: {{encoding}}',
   '移动「{{name}}」': 'Move "{{name}}"',
   '移动到这里': 'Move here',
   '复制「{{name}}」': 'Copy "{{name}}"',
@@ -481,6 +511,21 @@ const en: Record<string, string> = {
     'Once approved, AI exits plan mode and starts executing; you can also ask it to refine the plan.',
   '批准并执行': 'Approve and run',
   '继续完善': 'Keep refining',
+  '已回答': 'Answered',
+  '已跳过': 'Skipped',
+  '已拒绝': 'Denied',
+  '已超时': 'Timed out',
+  '已完成': 'Done',
+  '已批准': 'Approved',
+  '已处理：': 'Resolved: ',
+  '计划已处理': 'Plan resolved',
+  '你的选择已记录，本轮对话会继续使用这些答案。':
+    'Your choices were recorded and remain visible here.',
+  '该计划已处理，内容保留在对话记录中，可随时展开查看。':
+    'This plan was resolved; its content stays in the transcript.',
+  '查看计划内容': 'View plan',
+  '查看操作详情': 'View details',
+  '查看 AI 收到的回答': 'View the answer AI received',
   '任务清单': 'Task list',
   '正在执行的对话': 'Running conversation',
   '设置分区': 'Settings sections',

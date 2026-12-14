@@ -317,6 +317,8 @@ function createOpenWith({ userData, getServerOrigin, shell }) {
   const cacheDir = path.join(userData, 'open-cache');
   const appCache = new Map();
   let prefs = {};
+  // 正在准备（下载）的文件；渲染进程点「取消」时中止请求并清理临时文件。
+  let activeTask = null;
 
   const proxy = createMediaProxy({ getServerOrigin });
 
@@ -377,7 +379,7 @@ function createOpenWith({ userData, getServerOrigin, shell }) {
     };
   }
 
-  async function download({ token, webdavPath, name, onProgress }) {
+  async function download({ token, webdavPath, name, onProgress, signal }) {
     const origin = getServerOrigin();
     if (!origin) throw new Error('服务器地址未配置');
     const url = `${String(origin).replace(/\/+$/, '')}/WEBDAV/${clipboard.encodeWebdavPath(webdavPath)}`;
@@ -387,6 +389,7 @@ function createOpenWith({ userData, getServerOrigin, shell }) {
     await fsp.mkdir(cacheDir, { recursive: true });
     const target = path.join(cacheDir, `${hash}-${safeName}`);
     const temp = `${target}.part`;
+    if (signal?.aborted) throw new Error('已取消');
 
     const { response } = await new Promise((resolve, reject) => {
       const request = lib.request(
@@ -398,6 +401,11 @@ function createOpenWith({ userData, getServerOrigin, shell }) {
         },
         (res) => resolve({ request, response: res }),
       );
+      const abort = () => request.destroy(new Error('已取消'));
+      if (signal) {
+        signal.addEventListener('abort', abort, { once: true });
+        request.once('close', () => signal.removeEventListener('abort', abort));
+      }
       request.setTimeout(DOWNLOAD_TIMEOUT, () => request.destroy(new Error('下载超时')));
       request.on('error', reject);
       request.end();
@@ -458,6 +466,10 @@ function createOpenWith({ userData, getServerOrigin, shell }) {
   }
 
   async function open({ token, webdavPath, mode, appId, onProgress }) {
+    if (activeTask) activeTask.abort();
+    const controller = new AbortController();
+    activeTask = controller;
+    const { signal } = controller;
     try {
       const ext = extensionOf(webdavPath);
       const name = path.posix.basename(clipboard.normalizePath(webdavPath));
@@ -484,13 +496,13 @@ function createOpenWith({ userData, getServerOrigin, shell }) {
       }
 
       if (mode === 'choose') {
-        const localPath = await download({ token, webdavPath, name, onProgress });
+        const localPath = await download({ token, webdavPath, name, onProgress, signal });
         await spawnDetached('rundll32.exe', ['shell32.dll,OpenAs_RunDLL', localPath]);
         return { ok: true, preferred: prefs[ext] || null };
       }
 
       if (mode === 'default' && !chosen) {
-        const localPath = await download({ token, webdavPath, name, onProgress });
+        const localPath = await download({ token, webdavPath, name, onProgress, signal });
         const error = await shell.openPath(localPath);
         if (error) return { ok: false, error };
         setPref(ext, DEFAULT_PREF);
@@ -507,15 +519,25 @@ function createOpenWith({ userData, getServerOrigin, shell }) {
       if (media) {
         target = await proxy.register({ token, webdavPath, name });
       } else {
-        target = await download({ token, webdavPath, name, onProgress });
+        target = await download({ token, webdavPath, name, onProgress, signal });
       }
 
       await spawnDetached(chosen.id, substituteArgs(chosen.args, target));
       if (preference) setPref(ext, preference);
       return { ok: true, preferred: preference };
     } catch (error) {
+      if (signal.aborted) return { ok: false, canceled: true, error: '已取消' };
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      if (activeTask === controller) activeTask = null;
     }
+  }
+
+  /** 取消正在准备（下载）的文件；返回是否确实中止了任务。 */
+  function cancel() {
+    if (!activeTask) return false;
+    activeTask.abort();
+    return true;
   }
 
   void cleanupCache();
@@ -523,6 +545,7 @@ function createOpenWith({ userData, getServerOrigin, shell }) {
   return {
     list,
     open,
+    cancel,
     getPrefs,
     clearPref: (extension) => clearPref(normalizeExtension(extension)),
     close: () => proxy.close(),

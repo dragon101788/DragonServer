@@ -1214,6 +1214,65 @@
   font-size: 12px;
 }
 
+/* ---------------- 已处理的提问 / 计划（只读回显） ---------------- */
+.dragon-approval.resolved {
+  border-style: dashed;
+  opacity: 0.94;
+  background: var(--dragon-surface);
+}
+
+.dragon-approval.resolved .dragon-approval-head > svg {
+  color: var(--dragon-muted);
+}
+
+.dragon-question-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dragon-question-answers .ant-tag {
+  margin-inline-end: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.dragon-question-empty {
+  color: var(--dragon-muted);
+  font-size: 12px;
+}
+
+.dragon-question-raw,
+.dragon-approval-resolved-body,
+.dragon-plan-resolved {
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.dragon-question-raw summary,
+.dragon-approval-resolved-body summary,
+.dragon-plan-resolved summary {
+  cursor: pointer;
+  color: var(--dragon-muted);
+}
+
+.dragon-question-raw pre {
+  margin: 6px 0 0;
+  padding: 8px 9px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 7px;
+  background: var(--dragon-surface);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dragon-plan-resolved .dragon-plan-body {
+  margin-top: 8px;
+}
+
 /* ---------------- composer ---------------- */
 .dragon-chat-composer {
   flex: 0 0 auto;

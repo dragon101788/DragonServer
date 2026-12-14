@@ -9,6 +9,7 @@ import {
   Radio,
   Tag,
 } from 'antd'
+import { isResolved, resolutionLabel } from './resolved'
 import type { Approval, Question, QuestionAnswers } from './types'
 
 type DecisionHandler = (
@@ -31,9 +32,12 @@ function parseQuestions(approval: Approval): Question[] {
 export default function QuestionCard({
   approval,
   onDecide,
+  toolResult,
 }: {
   approval: Approval
   onDecide: DecisionHandler
+  /** 旧记录没有保存 answers 时，展示 CLI 返回的原始回答文本。 */
+  toolResult?: string
 }) {
   const { t } = useTranslation()
   const questions = useMemo(() => parseQuestions(approval), [approval])
@@ -43,6 +47,56 @@ export default function QuestionCard({
   const [deciding, setDeciding] = useState(false)
 
   const id = approval.id || approval.approval_id || ''
+  const resolved = isResolved(approval)
+
+  if (resolved) {
+    const status = approval.status || ''
+    const answers = approval.answers || {}
+    const hasAnswers = Object.keys(answers).length > 0
+    return (
+      <div className="dragon-approval dragon-question resolved">
+        <div className="dragon-approval-head">
+          <HelpCircle size={18} />
+          <div>
+            <strong>{approval.summary || t('AI 想请你做选择')}</strong>
+            <p>{t('你的选择已记录，本轮对话会继续使用这些答案。')}</p>
+          </div>
+          <Tag color={status === 'allowed' ? 'green' : status === 'denied' ? 'red' : 'default'}>
+            {t(resolutionLabel(status, true))}
+          </Tag>
+        </div>
+
+        {questions.map((question, index) => {
+          const value = answers[question.question]
+          const values = Array.isArray(value) ? value : value ? [value] : []
+          return (
+            <div className="dragon-question-item" key={`${question.question}-${index}`}>
+              <div className="dragon-question-title">
+                {question.header && <Tag>{question.header}</Tag>}
+                <span>{question.question}</span>
+              </div>
+              <div className="dragon-question-answers">
+                {values.length > 0 ? (
+                  values.map((answer) => <Tag key={answer}>{answer}</Tag>)
+                ) : (
+                  <span className="dragon-question-empty">
+                    {t(resolutionLabel(status, true))}
+                  </span>
+                )}
+              </div>
+            </div>
+          )
+        })}
+
+        {!hasAnswers && toolResult && (
+          <details className="dragon-question-raw">
+            <summary>{t('查看 AI 收到的回答')}</summary>
+            <pre>{toolResult}</pre>
+          </details>
+        )}
+      </div>
+    )
+  }
 
   const submit = () => {
     if (!id) return

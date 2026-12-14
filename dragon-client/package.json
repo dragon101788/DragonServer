@@ -1,14 +1,15 @@
 {
   "name": "dragon-client",
   "productName": "DragonClient",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "DragonServer 8900 桌面客户端",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win dir zip",
-    "smoke": "node scripts/clipboard-bridge-smoke.mjs"
+    "smoke": "node scripts/clipboard-bridge-smoke.mjs",
+    "open-with-cancel-smoke": "node scripts/open-with-cancel-smoke.cjs"
   },
   "build": {
     "appId": "com.dragon.dragonclient",

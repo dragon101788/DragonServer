@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from claude_agent_sdk import HookMatcher, PermissionResultDeny
+from claude_agent_sdk import CLIConnectionError, HookMatcher, PermissionResultDeny
 
 from src.account import is_superadmin
 
@@ -289,8 +289,10 @@ class AgentService:
                 if conversation_id in self.active_turns:
                     continue
                 if now - session.last_used > self.config.idle_timeout_sec:
-                    await session.close()
+                    # 先摘掉再关闭：关闭过程中到达的新消息会创建新 session，
+                    # 而不是复用正在 disconnect 的 client。
                     self.sessions.pop(conversation_id, None)
+                    await session.close()
 
     # ---------- bridges ----------
     def _on_service_status(self, **kwargs):
@@ -458,6 +460,7 @@ class AgentService:
             "messages": storage.get_messages(conversation_id),
             "tool_calls": storage.get_tool_calls(conversation_id),
             "pending_approvals": storage.get_pending_approvals(conversation_id),
+            "approvals": storage.get_approvals(conversation_id),
             "context_usage": self.context_usage_cache.get(conversation_id),
             # 最近一轮用量：前端加载历史时恢复底部用量行。
             "last_usage": conv.get("last_usage"),
@@ -654,6 +657,8 @@ class AgentService:
         self.broker.publish(conversation_id, events.EV_MESSAGE, message)
 
         session = self._get_session(conv)
+        # 立即刷新活跃时间，避免刚拿到 session 就被空闲回收线程判定为过期。
+        session.last_used = time.time()
         context_path = str(conv.get("context_path") or "").strip()
         ai_text = f"当前目录：{context_path}\n{text}" if context_path else text
         task = asyncio.create_task(
@@ -694,9 +699,17 @@ class AgentService:
                     status = "canceled"
                 else:
                     status = "error"
-                    session.storage.update_conversation(conversation_id, last_error=str(e)[:500])
+                    if isinstance(e, CLIConnectionError):
+                        # 自动重连也失败时才走到这里；给用户可读提示，不回传 SDK 原始英文。
+                        text = (
+                            "AI 会话连接已中断，已尝试自动重连；"
+                            "请重新发送这条消息（上下文会自动恢复）。"
+                        )
+                    else:
+                        text = str(e)
+                    session.storage.update_conversation(conversation_id, last_error=text[:500])
                     self.broker.publish(conversation_id, events.EV_ERROR, {
-                        "code": "AGENT_ERROR", "message": str(e), "retryable": True,
+                        "code": "AGENT_ERROR", "message": text, "retryable": True,
                     })
             finally:
                 # 记录这一轮的用户消息 UUID / 会话，用于回退文件和对话。
@@ -878,6 +891,7 @@ class AgentService:
             "conversation": updated,
             "messages": storage.get_messages(conversation_id),
             "tool_calls": storage.get_tool_calls(conversation_id),
+            "approvals": storage.get_approvals(conversation_id),
             "text": content.get("text") or "",
             "turn_id": turn,
         }
@@ -1043,7 +1057,10 @@ class AgentService:
                 notice_text = "上下文压缩已取消"
             except Exception as e:
                 status = "error"
-                notice_text = f"上下文压缩失败：{str(e)[:200]}"
+                if isinstance(e, CLIConnectionError):
+                    notice_text = "AI 会话连接已中断，请稍后重新尝试压缩。"
+                else:
+                    notice_text = f"上下文压缩失败：{str(e)[:200]}"
                 self.broker.publish(conversation_id, events.EV_ERROR, {
                     "code": "COMPACT_ERROR", "message": notice_text, "retryable": True,
                 })
