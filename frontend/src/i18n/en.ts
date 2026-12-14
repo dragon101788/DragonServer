@@ -494,6 +494,8 @@ const en: Record<string, string> = {
   '移除附件': 'Remove attachment',
   '输入消息 · / 命令 · @ 引用文件 · Shift+Enter 换行':
     'Message · / commands · @ files · Shift+Enter for newline',
+  '输入消息 · / 命令 · @ 引用文件 · 回车换行':
+    'Message · / commands · @ files · Enter for newline',
   '计划模式：描述目标，AI 会先给出计划，确认后再执行':
     'Plan mode: describe the goal; AI proposes a plan before executing',
   '已粘贴 {{count}} 张图片，正在上传…': 'Pasted {{count}} images, uploading…',

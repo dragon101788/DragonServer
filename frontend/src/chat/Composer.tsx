@@ -24,6 +24,12 @@ interface MenuItem {
   run: () => void
 }
 
+// 触屏设备没有 Shift/Ctrl 组合键，回车必须只用来换行，发送交给按钮。
+function isTouchInput(): boolean {
+  if (typeof window === 'undefined') return false
+  return Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
+}
+
 export default function Composer({
   value,
   onChange,
@@ -224,7 +230,9 @@ export default function Composer({
               ? t('正在连接 AI 服务…')
               : planMode
                 ? t('计划模式：描述目标，AI 会先给出计划，确认后再执行')
-                : t('输入消息 · / 命令 · @ 引用文件 · Shift+Enter 换行')
+                : isTouchInput()
+                  ? t('输入消息 · / 命令 · @ 引用文件 · 回车换行')
+                  : t('输入消息 · / 命令 · @ 引用文件 · Shift+Enter 换行')
           }
           autoSize={{ minRows: 1, maxRows: 6 }}
           onPaste={(event) => {
@@ -242,6 +250,7 @@ export default function Composer({
             void onUpload(files).finally(() => message.destroy('chat-paste'))
           }}
           onKeyDown={(event) => {
+            const touch = isTouchInput()
             if (menuVisible) {
               if (event.key === 'ArrowDown') {
                 event.preventDefault()
@@ -254,7 +263,7 @@ export default function Composer({
                   (index - 1 + Math.max(1, items.length)) % Math.max(1, items.length))
                 return
               }
-              if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) {
+              if (!touch && (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey))) {
                 event.preventDefault()
                 items[Math.min(activeIndex, items.length - 1)]?.run()
                 return
@@ -270,7 +279,7 @@ export default function Composer({
               onTogglePlanMode?.()
               return
             }
-            if (event.key === 'Enter' && !event.shiftKey) {
+            if (event.key === 'Enter' && !event.shiftKey && !touch) {
               event.preventDefault()
               if (!disabledSend) onSend()
             }
