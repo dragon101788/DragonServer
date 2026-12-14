@@ -13,7 +13,7 @@ import socket
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from src import aliyun_config
+from src import aliyun_config, notify_config
 from src.agent.notify import notification_status, send_notification
 from src.aliyun_dns import AliyunDnsError, describe_records
 
@@ -241,25 +241,59 @@ def create_supervisor_router(process_manager, token=None, hub=None, task_schedul
             raise HTTPException(status_code=500, detail=str(exc))
         return {"ok": True, "name": name}
 
+    email_lock = asyncio.Lock()
+
+    def _email_overrides(body: dict) -> dict:
+        allowed = {
+            "enabled", "dry_run", "host", "port", "use_ssl", "use_starttls",
+            "username", "password", "from", "to", "subject_prefix",
+            "send_analysis_followup", "clear_password",
+        }
+        return {key: value for key, value in (body or {}).items() if key in allowed}
+
     @router.get("/notifications/status")
     async def notifications_status(request: Request):
         _require_token(request, token)
-        config = SupervisorConfig()
-        cfg = config.cfg()
-        return notification_status(cfg, cfg.get("email") or {})
+        payload = notify_config.status_payload()
+        email = payload.get("email") or {}
+        alerts = payload.get("alerts") or {}
+        return {
+            "enabled": bool(alerts.get("enabled", True)),
+            "email_enabled": bool(email.get("enabled")),
+            "dry_run": bool(email.get("dry_run", True)),
+            "configured": bool(email.get("configured")),
+            "error": email.get("error") or "",
+            "recipient_count": int(email.get("recipient_count") or 0),
+        }
+
+    @router.get("/notifications/config")
+    async def notifications_config(request: Request):
+        _require_token(request, token)
+        return notify_config.status_payload()
+
+    @router.put("/notifications/config")
+    async def update_notifications_config(request: Request):
+        _require_token(request, token)
+        body = await _json_body(request)
+        try:
+            async with email_lock:
+                return await asyncio.to_thread(notify_config.save_email, body)
+        except notify_config.NotifyConfigError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
     @router.post("/notifications/test")
     async def notifications_test(request: Request):
         _require_token(request, token)
-        config = SupervisorConfig()
-        cfg = config.cfg()
-        result = await send_notification(
-            config, cfg, "supervisor-test", "test",
-            "测试邮件",
-            "这是一封 DragonServer 监管告警测试邮件。\n\n"
-            "收到它说明 8804 的基础邮件通道可用。",
+        body = await _json_body(request)
+        overrides = _email_overrides(body)
+        return await notify_config.test_email(
+            overrides,
+            subject="测试邮件",
+            body_text=(
+                "这是一封 DragonServer 监管告警测试邮件。\n\n"
+                "收到它说明 8804 的基础邮件通道可用。"
+            ),
         )
-        return result
 
     @router.get("/ssl/status")
     async def ssl_status(request: Request):

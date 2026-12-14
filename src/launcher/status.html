@@ -298,14 +298,135 @@
   }
   .toast.error { background: #b91c1c; }
 
+  /* ---------- 设置抽屉（与 8800 服务器设置风格一致） ---------- */
+  .ss-drawer {
+    position: fixed; inset: 0; z-index: 60;
+    display: flex; justify-content: flex-end;
+  }
+  .ss-mask {
+    position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45);
+  }
+  .ss-drawer-panel {
+    position: relative; width: min(960px, 100vw); height: 100dvh;
+    background: var(--surface); border-left: 1px solid var(--border);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .ss-head {
+    flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .ss-title {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 15px; font-weight: 600;
+  }
+  .ss-mobile-tabs { display: none; }
+  .ss-drawer-body {
+    flex: 1; min-height: 0; display: flex; overflow: hidden;
+  }
+  .ss-nav {
+    flex: 0 0 200px; width: 200px; padding: 10px 0;
+    overflow-y: auto; border-right: 1px solid var(--border);
+    background: var(--surface); display: flex; flex-direction: column;
+  }
+  .ss-nav-item {
+    border: 0; background: transparent; color: var(--text);
+    text-align: left; padding: 10px 20px; cursor: pointer; font-size: 13px;
+    display: flex; align-items: center; gap: 8px;
+    border-right: 3px solid transparent;
+  }
+  .ss-nav-item:hover { background: var(--hover); }
+  .ss-nav-item.active {
+    color: var(--primary); background: var(--primary-weak);
+    border-right-color: var(--primary); font-weight: 600;
+  }
+  .ss-content {
+    flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+    overflow: hidden; background: var(--bg);
+  }
+  .ss-view {
+    flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  }
+  .ss-panel {
+    flex: 1; min-height: 0; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 18px 22px calc(28px + env(safe-area-inset-bottom));
+  }
+  .ss-cards {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  }
+  .ss-card {
+    display: flex; flex-direction: column; gap: 6px; padding: 14px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+  }
+  .ss-card-label {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--muted);
+  }
+  .ss-card-value {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    font-size: 14px; font-weight: 600;
+  }
+  .ss-card-hint {
+    font-size: 11px; line-height: 1.5; color: var(--muted); word-break: break-all;
+  }
+  .ss-form { display: flex; flex-direction: column; gap: 12px; }
+  .ss-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+  .ss-dns-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; flex-wrap: wrap;
+  }
+  .ss-dns-list { display: flex; flex-direction: column; gap: 6px; }
+
+  @media (max-width: 991px) {
+    .ss-drawer-panel { width: 100vw; border-left: 0; }
+    .ss-drawer-body { flex-direction: column; }
+    .ss-mobile-tabs {
+      flex: 0 0 auto; display: flex; gap: 8px; padding: 10px 12px;
+      border-bottom: 1px solid var(--border); background: var(--surface);
+    }
+    .ss-mobile-tab {
+      flex: 1; border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; background: var(--bg); color: var(--muted);
+      font-size: 12px; cursor: pointer;
+    }
+    .ss-mobile-tab.active {
+      color: var(--primary); border-color: var(--primary);
+      background: var(--primary-weak); font-weight: 600;
+    }
+    .ss-nav { display: none; }
+    .ss-cards { grid-template-columns: 1fr; }
+    .ss-panel { padding: 12px 14px calc(20px + env(safe-area-inset-bottom)); }
+  }
+
+  body.embed header { display: none; }
+  body.embed main.wrap { padding-top: 10px; }
+
   @media (max-width: 900px) {
-    body { overflow: auto; height: auto; min-height: 100dvh; }
-    main.wrap { height: auto; min-height: 0; }
-    .workspace { grid-template-columns: 1fr; }
-    .service-pane { max-height: 34dvh; }
-    .log-panel { height: 58dvh; }
-    .header-actions { width: 100%; margin-left: 0; }
+    body { overflow: hidden; height: 100dvh; min-height: 0; }
+    .header-inner { padding: 9px 12px; gap: 8px; }
+    main.wrap { flex: 1; height: auto; min-height: 0; padding: 10px 12px 12px; }
+    .workspace {
+      flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px;
+    }
+    .service-pane { flex: 0 0 34%; max-height: none; min-height: 150px; }
+    .log-panel { flex: 1 1 0; height: auto; min-height: 0; }
+    .header-actions { width: 100%; margin-left: 0; gap: 6px; }
+    .chip { font-size: 10px; padding: 3px 8px; }
     .form-grid { grid-template-columns: 1fr; }
+    .modal { padding: 8px; }
+    .modal-panel { max-height: 94dvh; }
+    .log-console { font-size: 11px; }
+  }
+
+  @media (max-width: 480px) {
+    .brand p { display: none; }
+    .brand h1 { font-size: 14px; }
+    .logo { width: 30px; height: 30px; border-radius: 9px; }
+    .pane-head { padding: 8px 10px; }
+    .log-head { padding: 8px 10px; }
+    .log-console { padding: 8px 10px; }
   }
 </style>
 </head>
@@ -324,8 +445,13 @@
       <button id="logout" class="btn small hidden" type="button">退出登录</button>
       <span id="email-chip" class="chip"><span class="dot"></span>邮件检查中…</span>
       <span id="cert-chip" class="chip"><span class="dot"></span>证书检查中…</span>
-      <button id="aliyun-open" class="btn small" type="button">阿里云设置</button>
-      <button id="test-email" class="btn small" type="button">测试邮件</button>
+      <button id="settings-open" class="btn small" type="button" aria-label="服务器设置" title="服务器设置">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+        设置
+      </button>
       <button id="refresh" class="btn small" type="button">刷新</button>
     </div>
   </div>
@@ -566,50 +692,149 @@
   </div>
 </div>
 
-<!-- 阿里云设置（AccessKey 与 DNS 记录） -->
-<div id="aliyun-modal" class="modal hidden" role="dialog" aria-modal="true">
-  <div class="modal-panel">
-    <div class="modal-head">
-      <h2>阿里云设置</h2>
-      <button class="btn small" type="button" data-close="aliyun-modal">关闭</button>
+<!-- 服务器设置抽屉（与 8800 服务器设置风格一致，复用同一份配置与接口） -->
+<div id="settings-drawer" class="ss-drawer hidden" role="dialog" aria-modal="true" aria-label="服务器设置">
+  <div class="ss-mask" data-close-settings></div>
+  <div class="ss-drawer-panel">
+    <div class="ss-head">
+      <span class="ss-title">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+        服务器设置
+      </span>
+      <button class="btn small" type="button" data-close-settings>关闭</button>
     </div>
-    <div class="modal-body">
-      <p id="aliyun-summary" class="hint">读取中…</p>
-      <div class="form-grid" style="margin-top:10px">
-        <label class="field full">AccessKey ID
-          <input id="a-access-key" placeholder="LTAI..." autocomplete="off" />
-        </label>
-        <label class="field full">AccessKey Secret
-          <input id="a-secret-key" type="password" placeholder="已配置，留空则不修改" autocomplete="new-password" />
-        </label>
-        <label class="field">Region
-          <input id="a-region" list="a-region-options" placeholder="cn-hangzhou" autocomplete="off" />
-          <datalist id="a-region-options">
-            <option value="cn-hangzhou">cn-hangzhou（杭州）</option>
-            <option value="cn-shanghai">cn-shanghai（上海）</option>
-            <option value="cn-beijing">cn-beijing（北京）</option>
-            <option value="cn-shenzhen">cn-shenzhen（深圳）</option>
-          </datalist>
-        </label>
-      </div>
-      <div class="hint" style="margin-top:8px">
-        Secret 只保存在服务器本机 config/aliyun.py，页面和接口都不会回显。
-      </div>
-      <div id="aliyun-error" class="modal-error hidden"></div>
-      <div id="aliyun-test-result" class="hint" style="margin-top:8px"></div>
+    <div class="ss-mobile-tabs">
+      <button class="ss-mobile-tab active" type="button" data-settings-section="email">邮件设置</button>
+      <button class="ss-mobile-tab" type="button" data-settings-section="aliyun">阿里云设置</button>
+    </div>
+    <div class="ss-drawer-body">
+      <nav class="ss-nav" aria-label="服务器设置分栏">
+        <button class="ss-nav-item active" type="button" data-settings-section="email">邮件设置</button>
+        <button class="ss-nav-item" type="button" data-settings-section="aliyun">阿里云设置</button>
+      </nav>
+      <div class="ss-content">
+        <div id="ss-section-email" class="ss-view">
+          <div class="ss-panel">
+            <div class="ss-cards">
+              <div class="ss-card">
+                <span class="ss-card-label">邮件通道</span>
+                <div id="email-card-status" class="ss-card-value"></div>
+                <span id="email-card-meta" class="ss-card-hint">读取中…</span>
+              </div>
+              <div class="ss-card">
+                <span class="ss-card-label">发件人 / 收件人</span>
+                <span id="email-card-from" class="ss-card-hint">—</span>
+                <span id="email-card-to" class="ss-card-hint">—</span>
+              </div>
+            </div>
+            <p id="email-config-summary" class="hint">读取中…</p>
+            <div class="ss-form">
+              <div class="form-grid">
+                <label class="field">SMTP 主机
+                  <input id="e-host" placeholder="smtp.example.com" autocomplete="off" />
+                </label>
+                <label class="field">端口
+                  <input id="e-port" type="number" min="1" max="65535" value="465" />
+                </label>
+                <label class="field">SMTP 用户名
+                  <input id="e-username" placeholder="通常为发件邮箱" autocomplete="off" />
+                </label>
+                <label class="field">SMTP 密码 / 授权码
+                  <input id="e-password" type="password" placeholder="已配置，留空则不修改" autocomplete="new-password" />
+                </label>
+                <label class="field">发件人
+                  <input id="e-from" placeholder="me@example.com" autocomplete="off" />
+                </label>
+                <label class="field">主题前缀
+                  <input id="e-prefix" placeholder="[DragonServer]" autocomplete="off" />
+                </label>
+                <label class="field full">收件人（逗号或换行分隔）
+                  <textarea id="e-to" rows="2" placeholder="a@example.com, b@example.com"></textarea>
+                </label>
+                <label class="inline">
+                  <input id="e-enabled" type="checkbox" />
+                  启用邮件通知
+                </label>
+                <label class="inline">
+                  <input id="e-dry-run" type="checkbox" />
+                  测试模式（只写入 .eml，不真正发送）
+                </label>
+                <label class="inline">
+                  <input id="e-ssl" type="checkbox" />
+                  使用 SSL/TLS
+                </label>
+                <label class="inline">
+                  <input id="e-starttls" type="checkbox" />
+                  使用 STARTTLS
+                </label>
+              </div>
+              <div class="hint">
+                密码只保存在服务器本机 config/task_manager.py，页面和接口都不会回显；8804 监管告警与计划任务共用这份配置。
+              </div>
+              <div id="email-config-error" class="modal-error hidden"></div>
+              <div id="email-test-result" class="hint"></div>
+              <div class="ss-actions">
+                <button id="email-config-save" class="btn primary" type="button">保存</button>
+                <button id="email-config-test" class="btn" type="button">发送测试邮件</button>
+              </div>
+            </div>
+          </div>
+        </div>
 
-      <div class="section-title">
-        <span>DNS 记录 <span id="aliyun-domain" class="hint"></span></span>
-        <button id="aliyun-dns-refresh" class="btn small" type="button">刷新</button>
+        <div id="ss-section-aliyun" class="ss-view hidden">
+          <div class="ss-panel">
+            <div class="ss-cards">
+              <div class="ss-card">
+                <span class="ss-card-label">阿里云密钥</span>
+                <p id="aliyun-summary" class="ss-card-hint">读取中…</p>
+              </div>
+              <div class="ss-card">
+                <span class="ss-card-label">DNS 解析</span>
+                <span class="ss-card-hint">配置 AccessKey 后可查看并刷新域名解析记录。</span>
+                <span id="aliyun-domain" class="ss-card-hint"></span>
+              </div>
+            </div>
+            <div class="ss-form">
+              <div class="form-grid">
+                <label class="field full">AccessKey ID
+                  <input id="a-access-key" placeholder="LTAI..." autocomplete="off" />
+                </label>
+                <label class="field full">AccessKey Secret
+                  <input id="a-secret-key" type="password" placeholder="已配置，留空则不修改" autocomplete="new-password" />
+                </label>
+                <label class="field">Region
+                  <input id="a-region" list="a-region-options" placeholder="cn-hangzhou" autocomplete="off" />
+                  <datalist id="a-region-options">
+                    <option value="cn-hangzhou">cn-hangzhou（杭州）</option>
+                    <option value="cn-shanghai">cn-shanghai（上海）</option>
+                    <option value="cn-beijing">cn-beijing（北京）</option>
+                    <option value="cn-shenzhen">cn-shenzhen（深圳）</option>
+                  </datalist>
+                </label>
+              </div>
+              <div class="hint">
+                Secret 只保存在服务器本机 config/aliyun.py，页面和接口都不会回显。
+              </div>
+              <div id="aliyun-error" class="modal-error hidden"></div>
+              <div id="aliyun-test-result" class="hint"></div>
+              <div class="ss-actions">
+                <button id="aliyun-save" class="btn primary" type="button">保存</button>
+                <button id="aliyun-test" class="btn" type="button">测试连接</button>
+              </div>
+              <div class="ss-dns-head section-title" style="margin:0">
+                <span>DNS 记录</span>
+                <button id="aliyun-dns-refresh" class="btn small" type="button">刷新</button>
+              </div>
+              <div id="aliyun-dns" class="ss-dns-list dns-list">
+                <span class="hint">配置 AccessKey 后自动读取。</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
-      <div id="aliyun-dns" class="dns-list">
-        <span class="hint">配置 AccessKey 后自动读取。</span>
-      </div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn" type="button" data-close="aliyun-modal">关闭</button>
-      <button id="aliyun-test" class="btn" type="button">测试连接</button>
-      <button id="aliyun-save" class="btn primary" type="button">保存</button>
     </div>
   </div>
 </div>
@@ -628,6 +853,7 @@ const state = {
   selected: null,
   selectedTask: null,
   selectedKind: 'service',
+  settingsSection: 'email',
   logsFor: null,
   logEpoch: 0,
   logCount: 0,
@@ -636,6 +862,8 @@ const state = {
 const live = { paused: false, source: null, loadTimer: null };
 
 const $ = (id) => document.getElementById(id);
+const EMBED = new URLSearchParams(location.search).has('embed');
+if (EMBED) document.body.classList.add('embed');
 
 // 页面顶部的地址跟随实际访问地址，局域网访问时不再固定显示 127.0.0.1。
 const pageHost = $('page-host');
@@ -657,8 +885,8 @@ function localizeUrl(url) {
   return url;
 }
 
-// 从局域网登录访问时展示当前账号，并提供退出登录；本机直连没有会话，不显示。
-void (async () => {
+// 从局域网登录访问时展示当前账号，并提供退出登录；本机直连或 iframe 嵌入时不显示。
+if (!EMBED) void (async () => {
   try {
     const response = await fetch('/api/session', { cache: 'no-store' });
     if (!response.ok) return;
@@ -1643,13 +1871,251 @@ async function loadEmail() {
     chip.className = `chip ${tone}`;
     chip.innerHTML = '<span class="dot"></span>';
     chip.appendChild(document.createTextNode(text));
-    $('test-email').disabled = !status.email_enabled;
   } catch (error) {
     chip.className = 'chip bad';
     chip.innerHTML = '<span class="dot"></span>';
     chip.appendChild(document.createTextNode(`邮件状态失败：${error.message}`));
   }
 }
+// ---------- email settings ----------
+function showEmailConfigError(text) {
+  const node = $('email-config-error');
+  if (!text) {
+    node.textContent = '';
+    node.classList.add('hidden');
+    return;
+  }
+  node.textContent = text;
+  node.classList.remove('hidden');
+}
+
+function emailFormPayload() {
+  const to = $('e-to').value
+    .split(/[\n,;]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return {
+    enabled: $('e-enabled').checked,
+    dry_run: $('e-dry-run').checked,
+    host: $('e-host').value.trim(),
+    port: Number($('e-port').value || 465),
+    use_ssl: $('e-ssl').checked,
+    use_starttls: $('e-starttls').checked,
+    username: $('e-username').value.trim(),
+    from: $('e-from').value.trim(),
+    to,
+    subject_prefix: $('e-prefix').value.trim(),
+  };
+}
+
+function renderEmailConfigSummary(data) {
+  const email = (data && data.email) || {};
+  const parts = [
+    email.enabled ? '已启用' : '未启用',
+    email.dry_run ? '测试模式' : '真实发送',
+    email.configured ? '配置完整' : '配置不完整',
+    email.host ? `${email.host}:${email.port}` : '',
+    email.from ? `发件人 ${email.from}` : '',
+    email.to && email.to.length ? `${email.to.length} 个收件人` : '',
+    email.password_configured || email.env_override ? '密码已配置' : '密码未配置',
+  ].filter(Boolean);
+  if (email.env_override) parts.push('环境变量优先');
+  if (email.error) parts.push(email.error);
+  if (data && data.config_error) parts.push(`配置读取失败：${data.config_error}`);
+  $('email-config-summary').textContent = parts.join(' · ');
+
+  const statusBox = $('email-card-status');
+  if (statusBox) {
+    statusBox.replaceChildren();
+    const badges = [
+      [email.enabled ? '已启用' : '未启用', email.enabled ? 'ok' : ''],
+      [email.configured ? '配置完整' : '待配置', email.configured ? 'ok' : 'warn'],
+      [email.dry_run ? '测试模式' : '真实发送', email.dry_run ? '' : 'warn'],
+    ];
+    for (const [label, tone] of badges) {
+      const badge = document.createElement('span');
+      badge.className = `badge ${tone}`.trim();
+      badge.textContent = label;
+      statusBox.appendChild(badge);
+    }
+  }
+  const metaNode = $('email-card-meta');
+  if (metaNode) {
+    const meta = [
+      email.host ? `${email.host}:${email.port}` : '未配置 SMTP 主机',
+      email.password_configured || email.env_override ? '密码已保存' : '密码未保存',
+      email.env_override ? '环境变量优先' : '',
+      email.error || '',
+      data && data.config_error ? `配置读取失败：${data.config_error}` : '',
+    ].filter(Boolean);
+    metaNode.textContent = meta.join(' · ');
+  }
+  const fromNode = $('email-card-from');
+  if (fromNode) fromNode.textContent = `发件人：${email.from || '—'}`;
+  const toNode = $('email-card-to');
+  if (toNode) {
+    const recipients = email.to || [];
+    toNode.textContent = `收件人：${recipients.length ? recipients.join('、') : '—'}`;
+  }
+}
+
+async function loadEmailConfig() {
+  try {
+    const data = await api('/notifications/config');
+    renderEmailConfigSummary(data);
+    const email = data.email || {};
+    $('e-host').value = email.host || '';
+    $('e-port').value = email.port || 465;
+    $('e-username').value = email.username || '';
+    $('e-password').value = '';
+    $('e-password').placeholder = (email.password_configured || email.env_override)
+      ? '已配置，留空则不修改'
+      : '请输入 SMTP 密码 / 授权码';
+    $('e-from').value = email.from || '';
+    $('e-to').value = (email.to || []).join('\n');
+    $('e-prefix').value = email.subject_prefix || '';
+    $('e-enabled').checked = Boolean(email.enabled);
+    $('e-dry-run').checked = Boolean(email.dry_run);
+    $('e-ssl').checked = Boolean(email.use_ssl);
+    $('e-starttls').checked = Boolean(email.use_starttls);
+    showEmailConfigError('');
+    return data;
+  } catch (error) {
+    $('email-config-summary').textContent = `读取配置失败：${error.message}`;
+    return null;
+  }
+}
+
+async function saveEmailConfig() {
+  const payload = emailFormPayload();
+  const password = $('e-password').value;
+  if (password.trim()) payload.password = password;
+  if (!payload.host) {
+    showEmailConfigError('SMTP 主机不能为空');
+    return;
+  }
+  if (payload.use_ssl && payload.use_starttls) {
+    showEmailConfigError('SSL 与 STARTTLS 不能同时启用');
+    return;
+  }
+  const button = $('email-config-save');
+  button.disabled = true;
+  showEmailConfigError('');
+  try {
+    await api('/notifications/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    $('email-test-result').textContent = '';
+    $('email-test-result').className = 'hint';
+    toast('邮件配置已保存');
+    await loadEmailConfig();
+    void loadEmail();
+  } catch (error) {
+    showEmailConfigError(`保存失败：${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function testEmailConfig() {
+  const button = $('email-config-test');
+  const resultNode = $('email-test-result');
+  const payload = emailFormPayload();
+  const password = $('e-password').value;
+  if (password.trim()) payload.password = password;
+  button.disabled = true;
+  showEmailConfigError('');
+  resultNode.className = 'hint';
+  resultNode.textContent = '正在发送测试邮件…';
+  try {
+    const result = await api('/notifications/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (result.error) {
+      resultNode.className = 'hint bad';
+      resultNode.textContent = `测试失败：${result.error}`;
+      toast(`测试邮件失败：${result.error}`, true);
+    } else if (result.dry_run) {
+      resultNode.className = 'hint warn';
+      resultNode.textContent = `测试模式：已写入 ${result.path || 'log/notifications'}`;
+      toast('测试邮件已写入 log/notifications（dry-run）');
+    } else {
+      resultNode.className = 'hint ok';
+      resultNode.textContent = '测试邮件已发送';
+      toast('测试邮件已发送');
+    }
+    void loadEmail();
+  } catch (error) {
+    resultNode.className = 'hint bad';
+    resultNode.textContent = `测试失败：${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// ---------- settings drawer ----------
+function clearEmailMessages() {
+  showEmailConfigError('');
+  $('email-test-result').textContent = '';
+  $('email-test-result').className = 'hint';
+}
+
+function clearAliyunMessages() {
+  showAliyunError('');
+  $('aliyun-test-result').textContent = '';
+  $('aliyun-test-result').className = 'hint';
+}
+
+function setSettingsSection(section) {
+  const target = section === 'aliyun' ? 'aliyun' : 'email';
+  state.settingsSection = target;
+  document.querySelectorAll('[data-settings-section]').forEach((button) => {
+    button.classList.toggle('active', button.dataset.settingsSection === target);
+  });
+  $('ss-section-email').classList.toggle('hidden', target !== 'email');
+  $('ss-section-aliyun').classList.toggle('hidden', target !== 'aliyun');
+  if (target === 'email') {
+    void loadEmailConfig();
+  } else {
+    void loadAliyunStatus();
+  }
+}
+
+function openSettingsDrawer(section = 'email') {
+  $('settings-drawer').classList.remove('hidden');
+  clearEmailMessages();
+  clearAliyunMessages();
+  setSettingsSection(section);
+}
+
+function closeSettingsDrawer() {
+  $('settings-drawer').classList.add('hidden');
+}
+
+$('settings-open').addEventListener('click', () => openSettingsDrawer('email'));
+document.querySelectorAll('[data-close-settings]').forEach((node) => {
+  node.addEventListener('click', () => closeSettingsDrawer());
+});
+document.querySelectorAll('[data-settings-section]').forEach((button) => {
+  button.addEventListener('click', () => setSettingsSection(button.dataset.settingsSection));
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !$('settings-drawer').classList.contains('hidden')) {
+    closeSettingsDrawer();
+  }
+});
+
+$('email-config-save').addEventListener('click', () => void saveEmailConfig());
+$('email-config-test').addEventListener('click', () => void testEmailConfig());
+$('e-ssl').addEventListener('change', () => {
+  if ($('e-ssl').checked) $('e-starttls').checked = false;
+});
+$('e-starttls').addEventListener('change', () => {
+  if ($('e-starttls').checked) $('e-ssl').checked = false;
+});
+
 // ---------- certificate ----------
 async function loadCert() {
   const chip = $('cert-chip');
@@ -1686,22 +2152,6 @@ async function loadCert() {
     chip.appendChild(document.createTextNode(`证书状态失败：${error.message}`));
   }
 }
-
-$('test-email').addEventListener('click', async () => {
-  const button = $('test-email');
-  button.disabled = true;
-  try {
-    const result = await api('/notifications/test', { method: 'POST' });
-    if (result.error) toast(`测试邮件失败：${result.error}`, true);
-    else if (result.dry_run) toast('测试邮件已写入 log/notifications（dry-run）');
-    else toast('测试邮件已发送');
-  } catch (error) {
-    toast(`测试邮件失败：${error.message}`, true);
-  } finally {
-    button.disabled = false;
-    void loadEmail();
-  }
-});
 
 // ---------- aliyun ----------
 function showAliyunError(text) {
@@ -1864,13 +2314,6 @@ async function testAliyun() {
   }
 }
 
-$('aliyun-open').addEventListener('click', () => {
-  openModal('aliyun-modal');
-  showAliyunError('');
-  $('aliyun-test-result').textContent = '';
-  $('aliyun-test-result').className = 'hint';
-  void loadAliyunStatus();
-});
 $('aliyun-save').addEventListener('click', () => void saveAliyun());
 $('aliyun-test').addEventListener('click', () => void testAliyun());
 $('aliyun-dns-refresh').addEventListener('click', () => void loadAliyunDns());
