@@ -87,8 +87,29 @@ class ConfigBase(FileSystemEventHandler):
     def update_from_file(self,path):
         raise NotImplementedError("子类必须实现 update_from_file 方法")
     
+    def _is_self_path(self, path):
+        if not path:
+            return False
+        try:
+            target = path.decode() if isinstance(path, bytes) else str(path)
+            return os.path.normcase(os.path.abspath(target)) == \
+                os.path.normcase(os.path.abspath(self.config_path))
+        except (OSError, ValueError):
+            return False
+
+    def _reload_if_self(self, event):
+        if self._is_self_path(getattr(event, "src_path", None)):
+            self.update_from_file(self.config_path)
+
     def on_modified(self, event):
-        if event.src_path == self.config_path:
+        self._reload_if_self(event)
+
+    def on_created(self, event):
+        self._reload_if_self(event)
+
+    def on_moved(self, event):
+        if self._is_self_path(getattr(event, "dest_path", None)) or \
+                self._is_self_path(getattr(event, "src_path", None)):
             self.update_from_file(self.config_path)
     
     def get(self, key, default=None):
