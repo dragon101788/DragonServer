@@ -981,6 +981,14 @@ try {
     assert(text.includes('缩略图缓存'), '缺少缩略图缓存占用')
     assert(text.includes('小文件缓存'), '缺少小文件缓存占用')
     assert(text.includes('目录缓存'), '缺少目录缓存占用')
+    assert(
+      await panel.locator('.dragon-cache-pie svg[aria-label="本地缓存分布图"]').isVisible(),
+      '缺少缓存占用饼图',
+    )
+    assert(
+      (await panel.locator('.dragon-cache-pie-legend-item').count()) > 0,
+      '饼图缺少分类图例',
+    )
     for (const label of [
       '目录列表',
       '缩略图',

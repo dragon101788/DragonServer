@@ -24,6 +24,11 @@ interface ContentMetaRecord {
   lastAccessed: number
 }
 
+export interface ContentGroupUsage {
+  bytes: number
+  entries: number
+}
+
 export interface ContentCacheUsage {
   bytes: number
   entries: number
@@ -31,6 +36,8 @@ export interface ContentCacheUsage {
   thumbEntries: number
   fileBytes: number
   fileEntries: number
+  /** 小文件缓存按分组（text/docx/xlsx/pdf/image/audio/video/archive）统计的占用。 */
+  fileGroups: Record<string, ContentGroupUsage>
 }
 
 export interface ContentCacheClearFilter {
@@ -297,19 +304,21 @@ export async function enforceContentCacheLimit(): Promise<void> {
 export async function getContentCacheUsage(): Promise<ContentCacheUsage> {
   return enqueue(async () => {
     const db = await openCacheDb()
-    const empty: ContentCacheUsage = {
+    const usage: ContentCacheUsage = {
       bytes: 0,
       entries: 0,
       thumbBytes: 0,
       thumbEntries: 0,
       fileBytes: 0,
       fileEntries: 0,
+      fileGroups: {},
     }
-    if (!db) return empty
+    if (!db) return usage
     const map = await scanMeta(db)
     metaIndex = map
     totalBytes = sumMeta(map)
-    const usage: ContentCacheUsage = { ...empty, bytes: totalBytes, entries: map.size }
+    usage.bytes = totalBytes
+    usage.entries = map.size
     for (const meta of map.values()) {
       if (meta.category === 'thumb') {
         usage.thumbBytes += meta.size
@@ -317,6 +326,12 @@ export async function getContentCacheUsage(): Promise<ContentCacheUsage> {
       } else {
         usage.fileBytes += meta.size
         usage.fileEntries += 1
+        const group = meta.group || 'text'
+        const bucket =
+          usage.fileGroups[group] ??
+          (usage.fileGroups[group] = { bytes: 0, entries: 0 })
+        bucket.bytes += meta.size
+        bucket.entries += 1
       }
     }
     return usage

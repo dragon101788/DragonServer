@@ -8,6 +8,7 @@ import {
   CACHE_FILE_TYPES,
   getCachePreferences,
   setCachePreferences,
+  type CacheFileType,
   type CachePreferences,
   type CachePreferencesPatch,
 } from './settings'
@@ -28,6 +29,11 @@ export {
   type CachePreferencesPatch,
 } from './settings'
 
+export interface LocalCacheGroupUsage {
+  bytes: number
+  entries: number
+}
+
 export interface LocalCacheUsage {
   contentBytes: number
   contentEntries: number
@@ -35,8 +41,16 @@ export interface LocalCacheUsage {
   thumbEntries: number
   fileBytes: number
   fileEntries: number
+  /** 小文件缓存按类型分组占用，用于展示缓存分布。 */
+  fileGroups: Record<CacheFileType, LocalCacheGroupUsage>
   dirEntries: number
   dirBytes: number
+}
+
+function emptyFileGroups(): Record<CacheFileType, LocalCacheGroupUsage> {
+  return Object.fromEntries(
+    CACHE_FILE_TYPES.map((group) => [group, { bytes: 0, entries: 0 }]),
+  ) as Record<CacheFileType, LocalCacheGroupUsage>
 }
 
 /** 只清空缩略图缓存。 */
@@ -56,6 +70,14 @@ export async function clearDirectoryCache(): Promise<void> {
 
 export async function getLocalCacheUsage(): Promise<LocalCacheUsage> {
   const [content, dir] = await Promise.all([getContentCacheUsage(), getDirCacheStats()])
+  const fileGroups = emptyFileGroups()
+  for (const [group, value] of Object.entries(content.fileGroups)) {
+    const key = (CACHE_FILE_TYPES as readonly string[]).includes(group)
+      ? (group as CacheFileType)
+      : 'text'
+    fileGroups[key].bytes += value.bytes
+    fileGroups[key].entries += value.entries
+  }
   return {
     contentBytes: content.bytes,
     contentEntries: content.entries,
@@ -63,6 +85,7 @@ export async function getLocalCacheUsage(): Promise<LocalCacheUsage> {
     thumbEntries: content.thumbEntries,
     fileBytes: content.fileBytes,
     fileEntries: content.fileEntries,
+    fileGroups,
     dirEntries: dir.entries,
     dirBytes: dir.bytes,
   }

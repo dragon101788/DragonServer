@@ -713,6 +713,11 @@ const en: Record<string, string> = {
   '超出上限时会自动淘汰最久未使用的缓存内容。':
     'When the limit is exceeded, the least recently used cached content is evicted automatically.',
   '缓存占用': 'Cache usage',
+  '本地缓存分布': 'Local cache breakdown',
+  '本地缓存分布图': 'Local cache breakdown chart',
+  '暂无本地缓存': 'No local cache yet',
+  '总计': 'Total',
+  '文档与文本': 'Documents & text',
   '缩略图缓存 {{size}}（{{count}} 项）': 'Thumbnail cache: {{size}} ({{count}} items)',
   '小文件缓存 {{size}}（{{count}} 项）': 'Small file cache: {{size}} ({{count}} items)',
   '目录缓存 {{count}} 个目录（约 {{size}}）': 'Directory cache: {{count}} folders (~{{size}})',

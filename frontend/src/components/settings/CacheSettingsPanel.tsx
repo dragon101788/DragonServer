@@ -30,23 +30,29 @@ import {
   type LocalCacheUsage,
 } from '../../cache/cacheControl'
 import { formatBytes } from '../../utils/format'
+import CacheUsagePie from './CacheUsagePie'
 
-const EMPTY_USAGE: LocalCacheUsage = {
-  contentBytes: 0,
-  contentEntries: 0,
-  thumbBytes: 0,
-  thumbEntries: 0,
-  fileBytes: 0,
-  fileEntries: 0,
-  dirEntries: 0,
-  dirBytes: 0,
+function emptyUsage(): LocalCacheUsage {
+  return {
+    contentBytes: 0,
+    contentEntries: 0,
+    thumbBytes: 0,
+    thumbEntries: 0,
+    fileBytes: 0,
+    fileEntries: 0,
+    fileGroups: Object.fromEntries(
+      CACHE_FILE_TYPES.map((group) => [group, { bytes: 0, entries: 0 }]),
+    ) as LocalCacheUsage['fileGroups'],
+    dirEntries: 0,
+    dirBytes: 0,
+  }
 }
 
 export default function CacheSettingsPanel({ active }: { active: boolean }) {
   const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const preferences = useCachePreferences()
-  const [usage, setUsage] = useState<LocalCacheUsage>(EMPTY_USAGE)
+  const [usage, setUsage] = useState<LocalCacheUsage>(emptyUsage)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -254,6 +260,7 @@ export default function CacheSettingsPanel({ active }: { active: boolean }) {
         showInfo={false}
         status={percent >= 100 ? 'exception' : 'normal'}
       />
+      <CacheUsagePie usage={usage} />
       <Space direction="vertical" size={8} style={{ width: '100%', maxWidth: 560 }}>
         <Space size={8} wrap>
           <Typography.Text>
