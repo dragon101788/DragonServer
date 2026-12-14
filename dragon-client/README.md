@@ -11,7 +11,7 @@ npm start
 
 默认打开 `https://dragon101788.top:8900/`。服务器地址可以在客户端里设置：
 
-- 文件管理器「更多」→「客户端设置」（复用网页 header 菜单）
+- 文件管理器「更多」→「设置」→「服务器连接设置」（统一设置抽屉）
 - 支持 `http://` 和 `https://`；当前服务 8900 是 HTTPS，8800 是 HTTP
 - 客户端跳过 HTTPS 证书校验（自签名、IP、域名不匹配均可用）；请只连接你信任的服务器
 - 本机 HTTP 调试可填 `http://127.0.0.1:8800/`
@@ -33,8 +33,24 @@ npm start
 ```
 
 产物输出到 `D:\DragonServer\DragonClient\DragonClient.exe`，发布包
-`DragonClient-<版本号>-win-x64.zip` 复制到 `D:\DragonServer\release\`。
+`DragonClient-<版本号>-win-x64.zip` 复制到 `D:\DragonServer\release\`，
+并写入 `release/client-release.json` 的桌面端版本/SHA256 元数据。
 构建目录 `dist/`、依赖 `node_modules/` 和运行时目录 `DragonClient/` 都不入库。
+
+## 检查更新
+
+文件管理器右上角「更多 → 检查更新」会同时检查：
+
+- **客户端本体**：对比服务器 `release/` 中最新 `DragonClient-<版本>-win-x64.zip`；
+  较旧时下载到 `%APPDATA%\DragonClient\updates\` 并校验 SHA256/zip 内容。
+- **前端界面**：对比 `/client_ui/version.json`，有新版立即安装并刷新页面。
+
+桌面端不在运行中覆盖自身；已下载的更新会在**退出客户端时**由
+`%APPDATA%\DragonClient\updater\apply-update.ps1` 助手脚本等待进程退出后解压、
+备份并替换当前安装目录（失败自动回滚），下次启动即为新版本。通知中的
+「立即重启更新」会退出、替换并自动重启。日志：`%APPDATA%\DragonClient\updater\update.log`。
+
+详见 `../docs/client-update.md`。更新模块测试：`npm run client-updater-smoke`。
 
 ## 托盘与标题栏
 

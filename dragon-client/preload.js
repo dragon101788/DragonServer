@@ -42,6 +42,28 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
     });
   },
   offUiUpdateResult: () => ipcRenderer.removeAllListeners('dragon-client:ui-update-result'),
+  checkUpdates: (manual) => ipcRenderer.send('dragon-client:check-updates', Boolean(manual)),
+  onUpdateProgress: (callback) => {
+    ipcRenderer.on('dragon-client:update-progress', (_event, info) => {
+      try {
+        callback(info);
+      } catch {
+        /* 渲染进程异常不影响更新 */
+      }
+    });
+  },
+  offUpdateProgress: () => ipcRenderer.removeAllListeners('dragon-client:update-progress'),
+  onUpdateResult: (callback) => {
+    ipcRenderer.on('dragon-client:update-result', (_event, result) => {
+      try {
+        callback(result);
+      } catch {
+        /* 渲染进程异常不影响更新 */
+      }
+    });
+  },
+  offUpdateResult: () => ipcRenderer.removeAllListeners('dragon-client:update-result'),
+  restartAndUpdate: () => ipcRenderer.invoke('dragon-client:restart-and-update'),
   syncAuthToken: (token) => ipcRenderer.send('dragon-client:sync-auth', token),
   clearAuthToken: () => ipcRenderer.send('dragon-client:clear-auth'),
   listOpenWithApps: (extension) =>

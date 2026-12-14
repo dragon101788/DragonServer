@@ -56,6 +56,7 @@ npm run chat-resolved-cards-smoke
 npm run archive-smoke
 npm run client-openwith-smoke
 npm run server-settings-smoke
+npm run update-check-smoke
 ```
 
 `chat-smoke` 会用本机 Chrome 登录 `dragon`，新建对话、发送一条真实消息、验证流式回复和嵌入模式，最后自动删除测试对话。需要本机 8800 的 AI 运行时可用。
@@ -115,7 +116,12 @@ npm run android:apk
 
 产物：项目根目录 `DragonFiles-debug.apk`，同时复制一份到
 `D:\DragonServer\release\DragonFiles-<版本号>-debug.apk`（版本号取自
-`android/app/build.gradle` 的 `versionName`）。
+`android/app/build.gradle` 的 `versionName`），并写入/合并
+`release/client-release.json` 的 Android 版本元数据，供服务器
+`/client_release/latest.json` 与客户端「检查更新」读取。
+
+客户端更新（桌面 zip / Android APK / 前端界面热更新）说明见
+`../docs/client-update.md`。
 
 服务器地址在 `capacitor.config.json` 的 `server.url`，默认：
 

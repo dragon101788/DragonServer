@@ -12,7 +12,22 @@ export default function DragonProviders({ children }: { children: ReactNode }) {
   const { i18n } = useTranslation()
   // 桌面客户端自绘标题栏占顶部 36px：通知/提示下移，避免盖住右上角窗口按钮。
   const frameless = typeof window !== 'undefined' && typeof window.dragonDesktop?.minimizeWindow === 'function'
-  const floatOffset = frameless ? { top: 44 } : undefined
+  const android = typeof window !== 'undefined' && Boolean(window.DragonAndroid)
+  let floatTop: number | undefined
+  if (frameless) {
+    floatTop = 44
+  } else if (android) {
+    // Android edge-to-edge 下 WebView 顶部被系统状态栏覆盖，toast/通知需下移到状态栏下方。
+    let statusBarHeight = 0
+    try {
+      statusBarHeight = Number(window.DragonAndroid?.getStatusBarHeight?.() || 0)
+    } catch {
+      statusBarHeight = 0
+    }
+    if (!Number.isFinite(statusBarHeight) || statusBarHeight < 0) statusBarHeight = 0
+    floatTop = Math.round(Math.max(64, statusBarHeight + 16))
+  }
+  const floatOffset = floatTop !== undefined ? { top: floatTop } : undefined
 
   useEffect(() => {
     document.documentElement.dataset.theme = mode

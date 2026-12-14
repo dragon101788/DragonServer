@@ -622,6 +622,24 @@ const en: Record<string, string> = {
     'Restart to use the new interface; current work is unaffected.',
   '立即更新': 'Update now',
   '界面已是最新': 'Interface is up to date',
+  '检查更新': 'Check for updates',
+  '已更新到最新界面': 'Interface updated to the latest version',
+  '正在检查更新…': 'Checking for updates…',
+  '正在下载客户端更新 {{percent}}%': 'Downloading client update {{percent}}%',
+  '正在校验更新包…': 'Verifying update package…',
+  '客户端新版本已下载': 'Client update downloaded',
+  '版本 {{version}}，退出后自动更新，下次启动生效。':
+    'Version {{version}} will be installed after exit and take effect on next launch.',
+  '立即重启更新': 'Restart and update now',
+  '重启更新失败': 'Failed to restart for update',
+  '新版本已下载，请允许安装未知应用后再次点击检查更新':
+    'New version downloaded. Allow installing unknown apps, then check for updates again.',
+  '新版本已下载并打开安装界面':
+    'New version downloaded and installer opened',
+  '已是最新版本': 'You are up to date',
+  '检查更新失败：{{error}}': 'Update check failed: {{error}}',
+  '界面更新检查失败，请确认服务器可访问':
+    'Interface update check failed; make sure the server is reachable',
   '检查更新失败，请确认服务器可访问':
     'Update check failed; make sure the server is reachable',
   '图片': 'Image',
@@ -631,6 +649,34 @@ const en: Record<string, string> = {
   '压缩包': 'Archive',
   '文件': 'File',
   '{{ext}} 文件': '{{ext}} file',
+  '后台': 'Background',
+  '后台任务': 'Background task',
+  '后台任务运行中': 'Background task running',
+  '后台任务 {{count}}': 'Background tasks: {{count}}',
+  '运行中': 'Running',
+  '已停止': 'Stopped',
+  '已中断': 'Interrupted',
+  '状态': 'Status',
+  '停止': 'Stop',
+  '停止后台任务': 'Stop background task',
+  '后台任务已完成：{{description}}': 'Background task completed: {{description}}',
+  '后台任务失败：{{description}}': 'Background task failed: {{description}}',
+  '后台任务已停止：{{description}}': 'Background task stopped: {{description}}',
+  '后台任务已中断：{{description}}': 'Background task interrupted: {{description}}',
+  '正在停止后台任务…': 'Stopping background task…',
+  '连接已断开，无法停止后台任务': 'Disconnected; cannot stop the background task',
+  '耗时 {{seconds}} 秒': 'Duration {{seconds}}s',
+  '{{count}} tokens': '{{count}} tokens',
+  '工具调用 {{count}} 次': '{{count}} tool calls',
+  '任务摘要': 'Summary',
+  '输出文件': 'Output file',
+  '后台任务运行中，完成后会自动通知并继续处理。':
+    'Background task is running; you will be notified and processing continues automatically when it finishes.',
+  '暂无更多输出信息': 'No more output information',
+  '会话有后台任务运行中，结束后才能删除':
+    'This conversation has a running background task; wait for it to finish before deleting.',
+  '当前有后台任务运行中，结束后再回退':
+    'A background task is running; wait for it to finish before rewinding.',
 }
 
 export default en

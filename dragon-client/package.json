@@ -1,7 +1,7 @@
 {
   "name": "dragon-client",
   "productName": "DragonClient",
-  "version": "1.0.9",
+  "version": "1.2.0",
   "description": "DragonServer 8900 桌面客户端",
   "main": "main.js",
   "private": true,
@@ -9,6 +9,7 @@
     "start": "electron .",
     "dist": "electron-builder --win dir zip",
     "smoke": "node scripts/clipboard-bridge-smoke.mjs",
+    "client-updater-smoke": "node scripts/client-updater-smoke.cjs",
     "open-with-cancel-smoke": "node scripts/open-with-cancel-smoke.cjs",
     "drag-out-smoke": "node scripts/drag-out-smoke.cjs",
     "window-state-smoke": "node scripts/window-state-smoke.cjs"
@@ -30,6 +31,7 @@
       "error.html",
       "error-renderer.js",
       "ui-updater.js",
+      "client-updater.js",
       "open-with.js",
       "drag-out.js",
       "window-state.js",

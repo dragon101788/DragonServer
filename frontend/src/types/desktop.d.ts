@@ -84,6 +84,34 @@ export interface DragonWindowState {
   fullScreen?: boolean
 }
 
+export type DragonAppUpdateStatus =
+  | 'latest'
+  | 'downloaded'
+  | 'installed'
+  | 'error'
+  | 'busy'
+
+export interface DragonAppUpdateResult {
+  status: DragonAppUpdateStatus
+  version?: string
+  error?: string
+  alreadyDownloaded?: boolean
+  permissionRequired?: boolean
+}
+
+export interface DragonUpdateProgress {
+  stage?: 'download' | 'verify'
+  percent: number
+  received?: number
+  total?: number
+}
+
+export interface DragonUpdatesResult {
+  app: DragonAppUpdateResult
+  ui: 'updated' | 'latest' | 'error'
+  manual?: boolean
+}
+
 export interface DragonDesktopBridge {
   isDesktop: true
   copyFiles: (
@@ -113,6 +141,16 @@ export interface DragonDesktopBridge {
   getPublicUrl?: () => string
   /** 检查客户端界面热更新；结果通过 onUiUpdateResult 回传。 */
   checkUiUpdate?: (manual: boolean) => void
+  /** 统一检查客户端本体 release 与界面热更新。 */
+  checkUpdates?: (manual: boolean) => void
+  /** 客户端更新下载进度。 */
+  onUpdateProgress?: (callback: (info: DragonUpdateProgress) => void) => void
+  offUpdateProgress?: () => void
+  /** 统一检查结果。 */
+  onUpdateResult?: (callback: (result: DragonUpdatesResult) => void) => void
+  offUpdateResult?: () => void
+  /** 立即退出并应用已下载的客户端更新（退出后由助手脚本替换并重启）。 */
+  restartAndUpdate?: () => Promise<{ ok: boolean; error?: string }>
   /** 当前活动界面版本与 APK/内置基线版本（JSON 字符串）。 */
   getUiVersion?: () => string
   /** 订阅界面热更新结果。 */
@@ -155,6 +193,8 @@ export interface DragonDesktopBridge {
 
 export interface AndroidBridge {
   openSettings: () => void
+  /** 系统状态栏高度（dp），用于让 toast/通知避让状态栏。 */
+  getStatusBarHeight?: () => number
   getServerUrl?: () => string
   getDefaultServerUrl?: () => string
   /** 同步调用，返回 JSON 字符串 {"ok":true,"serverUrl":"..."} 或 {"ok":false,"error":"..."} */
@@ -177,6 +217,8 @@ export interface AndroidBridge {
   clearAuthToken?: () => void
   /** 检查客户端界面热更新；结果回调 window.__dragonUiUpdateResult。 */
   checkUiUpdate?: (manual: boolean) => void
+  /** 统一检查客户端 APK 与界面热更新；结果回调 window.__dragonUpdateResult。 */
+  checkUpdates?: (manual: boolean) => void
   /** 当前活动界面版本与 APK 基线版本（JSON 字符串）。 */
   getUiVersion?: () => string
   hasStorageAccess?: () => boolean
@@ -225,6 +267,10 @@ declare global {
     __dragonStorageChanged?: () => void
     /** 界面热更新检查结果。 */
     __dragonUiUpdateResult?: (status: 'updated' | 'latest' | 'error', manual: boolean) => void
+    /** Android 客户端更新下载进度（0~100）。 */
+    __dragonUpdateProgress?: (percent: number) => void
+    /** Android 统一更新检查结果（JSON 字符串）。 */
+    __dragonUpdateResult?: (json: string, manual: boolean) => void
     /** Android 音乐服务状态回调（JSON）。 */
     __dragonMusicState?: (json: string) => void
     /** Android 进入/退出画中画。 */

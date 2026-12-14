@@ -179,6 +179,39 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> startActivity(new Intent(MainActivity.this, SettingsActivity.class)));
         }
 
+        /** 系统状态栏高度（dp），供前端把 toast/通知放到状态栏下方。 */
+        @JavascriptInterface
+        public float getStatusBarHeight() {
+            float density = getResources().getDisplayMetrics().density;
+            if (density <= 0) density = 1f;
+            int heightPx = 0;
+            try {
+                android.view.Window window = getWindow();
+                android.view.View decor = window != null ? window.getDecorView() : null;
+                android.view.WindowInsets insets =
+                        decor != null ? decor.getRootWindowInsets() : null;
+                if (insets != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        heightPx = insets.getInsets(
+                                android.view.WindowInsets.Type.statusBars()
+                                        | android.view.WindowInsets.Type.displayCutout()).top;
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        heightPx = insets.getSystemWindowInsetTop();
+                    }
+                }
+            } catch (Exception ignored) {
+                heightPx = 0;
+            }
+            if (heightPx <= 0) {
+                int resourceId = getResources().getIdentifier(
+                        "status_bar_height", "dimen", "android");
+                if (resourceId > 0) {
+                    heightPx = getResources().getDimensionPixelSize(resourceId);
+                }
+            }
+            return heightPx / density;
+        }
+
         @JavascriptInterface
         public String getServerUrl() {
             return ServerSettings.getUrl(MainActivity.this);
@@ -313,6 +346,93 @@ public class MainActivity extends BridgeActivity {
                                         + JSONObject.quote(status) + ","
                                         + (manual ? "true" : "false") + ")", null);
                     }));
+        }
+
+        /**
+         * 统一检查客户端本体（APK）与前端界面热更新。
+         * 结果通过 window.__dragonUpdateResult(JSON, manual) 回传；
+         * 有新 APK 时直接唤起系统安装界面（未授权未知来源则先跳授权页）。
+         */
+        @JavascriptInterface
+        public void checkUpdates(final boolean manual) {
+            final Context appContext = getApplicationContext();
+            final String apiBase = ServerSettings.getApiBase(MainActivity.this);
+            new Thread(() -> {
+                ClientUpdater.Result appResult;
+                try {
+                    appResult = ClientUpdater.checkAndDownload(
+                            appContext,
+                            apiBase,
+                            percent -> runOnUiThread(() -> {
+                                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                                evalJs(
+                                        webView,
+                                        "window.__dragonUpdateProgress&&window.__dragonUpdateProgress("
+                                                + percent + ")");
+                            }));
+                } catch (Exception error) {
+                    String message = error.getMessage();
+                    appResult = ClientUpdater.Result.error(
+                            message == null || message.isEmpty() ? "检查客户端更新失败" : message);
+                }
+                String uiStatus = UiUpdater.checkSync(appContext, apiBase);
+                final ClientUpdater.Result finalApp = appResult;
+                runOnUiThread(() -> {
+                    WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                    String appStatus = finalApp.status;
+                    String appError = finalApp.error;
+                    boolean permissionRequired = false;
+                    boolean launchInstaller = false;
+                    if ("downloaded".equals(finalApp.status) && finalApp.apkFile != null) {
+                        if (InstallSupport.canInstall(MainActivity.this)) {
+                            appStatus = "installed";
+                            launchInstaller = true;
+                        } else {
+                            permissionRequired = true;
+                        }
+                    }
+                    if (finalApp.apkFile != null
+                            && "error".equals(appStatus)
+                            && appError.isEmpty()) {
+                        appError = "安装包不存在";
+                    }
+                    JSONObject result = new JSONObject();
+                    try {
+                        JSONObject app = new JSONObject();
+                        app.put("status", appStatus);
+                        if (!finalApp.version.isEmpty()) app.put("version", finalApp.version);
+                        if (!appError.isEmpty()) app.put("error", appError);
+                        if (permissionRequired) app.put("permissionRequired", true);
+                        result.put("app", app);
+                        result.put("ui", uiStatus);
+                    } catch (Exception ignored) {
+                        // JSON 构造成败不影响后续流程
+                    }
+                    evalJs(
+                            webView,
+                            "window.__dragonUpdateResult&&window.__dragonUpdateResult("
+                                    + JSONObject.quote(result.toString()) + ","
+                                    + (manual ? "true" : "false") + ")");
+                    if (launchInstaller && finalApp.apkFile != null) {
+                        try {
+                            InstallSupport.install(MainActivity.this, finalApp.apkFile);
+                        } catch (Exception error) {
+                            Log.w("DragonUpdate", "install intent failed", error);
+                            Toast.makeText(
+                                    MainActivity.this,
+                                    String.valueOf(error.getMessage()),
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    } else if (permissionRequired) {
+                        if (!InstallSupport.requestInstallPermission(MainActivity.this)) {
+                            Toast.makeText(
+                                    MainActivity.this,
+                                    "系统没有提供安装未知应用的设置页",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            }, "dragon-update-check").start();
         }
 
         @JavascriptInterface

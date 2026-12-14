@@ -163,6 +163,18 @@ public final class UiUpdater {
         }, "dragon-ui-updater").start();
     }
 
+    /** 同步版本（供统一更新检查在后台线程调用）；返回 updated / latest / error。 */
+    public static String checkSync(Context context, String apiBase) {
+        final Context appContext = context.getApplicationContext();
+        synchronized (LOCK) {
+            try {
+                return doCheck(appContext, apiBase);
+            } catch (Exception error) {
+                return STATUS_ERROR;
+            }
+        }
+    }
+
     private static String doCheck(Context context, String apiBase) throws Exception {
         if (apiBase == null || apiBase.isEmpty()) return STATUS_ERROR;
         Version server = fetchVersion(apiBase);

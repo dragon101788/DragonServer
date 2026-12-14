@@ -1,0 +1,46 @@
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// 打包客户端后由 打包客户端.bat 调用：
+// 为 release/DragonClient-<version>-win-x64.zip 写入 client-release.json 元数据。
+const scriptDir = dirname(fileURLToPath(import.meta.url))
+const clientDir = resolve(scriptDir, '..')
+const rootDir = resolve(clientDir, '..')
+const releaseDir = process.argv[2] ? resolve(process.argv[2]) : join(rootDir, 'release')
+
+const pkg = JSON.parse(readFileSync(join(clientDir, 'package.json'), 'utf8'))
+const version = String(pkg.version || '').trim()
+if (!version) {
+  console.error('package.json 缺少 version')
+  process.exit(1)
+}
+const fileName = `DragonClient-${version}-win-x64.zip`
+const zipPath = join(releaseDir, fileName)
+if (!existsSync(zipPath)) {
+  console.error(`未找到发布包: ${zipPath}`)
+  process.exit(1)
+}
+
+mkdirSync(releaseDir, { recursive: true })
+const metaPath = join(releaseDir, 'client-release.json')
+let meta = {}
+try {
+  const parsed = JSON.parse(readFileSync(metaPath, 'utf8'))
+  if (parsed && typeof parsed === 'object') meta = parsed
+} catch {
+  /* 文件不存在或格式不正确时重新生成 */
+}
+
+const data = readFileSync(zipPath)
+const stat = statSync(zipPath)
+meta.desktop = {
+  version,
+  file: fileName,
+  size: data.length,
+  sha256: createHash('sha256').update(data).digest('hex'),
+  builtAt: Date.now(),
+}
+writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
+console.log(`桌面端发布元数据已写入: ${metaPath} (版本 ${version}, ${stat.size} 字节)`)

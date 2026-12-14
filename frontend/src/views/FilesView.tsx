@@ -2260,8 +2260,12 @@ export default function FilesView() {
   }
 
   const canCheckUiUpdate =
-    (isAndroidDevice() && typeof window.DragonAndroid?.checkUiUpdate === 'function') ||
-    (isDesktop() && typeof window.dragonDesktop?.checkUiUpdate === 'function')
+    (isAndroidDevice() &&
+      (typeof window.DragonAndroid?.checkUpdates === 'function' ||
+        typeof window.DragonAndroid?.checkUiUpdate === 'function')) ||
+    (isDesktop() &&
+      (typeof window.dragonDesktop?.checkUpdates === 'function' ||
+        typeof window.dragonDesktop?.checkUiUpdate === 'function'))
 
   // 桌面下拉菜单与移动端底部面板共用同一套动作。
   const handleMoreAction = (key: string) => {
@@ -2321,8 +2325,7 @@ export default function FilesView() {
         else navigate('/_login')
         break
       case 'ui-update':
-        if (isAndroidDevice()) window.DragonAndroid?.checkUiUpdate?.(true)
-        else window.dragonDesktop?.checkUiUpdate?.(true)
+        window.dispatchEvent(new Event('dragon:check-updates'))
         break
       default:
         break
@@ -2426,7 +2429,7 @@ export default function FilesView() {
             {
               key: 'ui-update',
               icon: <RefreshCw size={14} />,
-              label: t('检查界面更新'),
+              label: t('检查更新'),
             },
           ]
         : []),

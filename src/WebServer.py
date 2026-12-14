@@ -27,6 +27,7 @@ from src.webdav.text_api import router as text_router
 from src.user_manager import router as user_manager_router
 from src.server_settings import router as server_settings_router
 from src.supervisor_embed import router as supervisor_embed_router
+from src.client_release import router as client_release_router
 from src.site_api import router as site_router
 from src.site_hosting import SiteHostMiddleware
 import src.ffmpeg.Server as FFMPEGServer
@@ -102,6 +103,7 @@ app.include_router(account_router)
 app.include_router(user_manager_router)
 app.include_router(server_settings_router)
 app.include_router(supervisor_embed_router)
+app.include_router(client_release_router)
 app.include_router(site_router)
 # 压缩/解压接口要在下面的 catch-all GET 和 WebDAV 路由之前注册。
 app.include_router(archive_router)

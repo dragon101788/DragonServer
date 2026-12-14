@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -80,9 +81,40 @@ copyFileSync(apk, target)
 // 发布产物统一放进 release/，文件名带版本号
 const gradleText = readFileSync(join(androidDir, 'app', 'build.gradle'), 'utf8')
 const versionName = gradleText.match(/versionName\s+"([^"]+)"/)?.[1] ?? 'dev'
+const versionCode = Number(gradleText.match(/versionCode\s+(\d+)/)?.[1] ?? 0)
 const releaseDir = join(rootDir, 'release')
 mkdirSync(releaseDir, { recursive: true })
 const releaseTarget = join(releaseDir, `DragonFiles-${versionName}-debug.apk`)
 copyFileSync(apk, releaseTarget)
 console.log(`\nAPK 已生成: ${target}`)
 console.log(`发布产物: ${releaseTarget}`)
+
+// 写入客户端发布元数据：服务器 /client_release/latest.json 据此提供 versionCode 与 SHA256。
+const releaseMetaPath = join(releaseDir, 'client-release.json')
+let releaseMeta = {}
+try {
+  const parsed = JSON.parse(readFileSync(releaseMetaPath, 'utf8'))
+  if (parsed && typeof parsed === 'object') releaseMeta = parsed
+} catch {
+  /* 文件不存在或格式不正确时重新生成 */
+}
+const previousAndroid = releaseMeta.android
+if (previousAndroid && previousAndroid.file !== `DragonFiles-${versionName}-debug.apk`) {
+  const previousCode = Number(previousAndroid.versionCode) || 0
+  if (previousCode >= versionCode) {
+    console.warn(
+      `[警告] versionCode ${versionCode} 未大于已发布版本 ${previousCode}，手机可能无法覆盖安装新 APK。`,
+    )
+  }
+}
+const apkData = readFileSync(releaseTarget)
+releaseMeta.android = {
+  version: versionName,
+  versionCode,
+  file: `DragonFiles-${versionName}-debug.apk`,
+  size: apkData.length,
+  sha256: createHash('sha256').update(apkData).digest('hex'),
+  builtAt: Date.now(),
+}
+writeFileSync(releaseMetaPath, `${JSON.stringify(releaseMeta, null, 2)}\n`, 'utf8')
+console.log(`发布元数据: ${releaseMetaPath}`)

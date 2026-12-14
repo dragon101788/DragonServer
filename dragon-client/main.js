@@ -26,6 +26,7 @@ const { createOpenWith } = require('./open-with');
 const { createDragOut } = require('./drag-out');
 const windowState = require('./window-state');
 const { UiUpdater } = require('./ui-updater');
+const { ClientUpdater } = require('./client-updater');
 
 const APP_SCHEME = 'dragon';
 const APP_HOST = 'ui';
@@ -109,6 +110,8 @@ if (!serverOrigin && appSettings.serverUrl) {
 }
 let allowedOrigins = new Set([serverOrigin, APP_ORIGIN].filter(Boolean));
 let uiUpdater = null;
+let clientUpdater = null;
+let updateCheckRunning = false;
 
 const openWith = createOpenWith({
   userData: app.getPath('userData'),
@@ -666,6 +669,22 @@ ipcMain.on('dragon-client:check-ui-update', (event, manual) => {
   void checkUiUpdate(Boolean(manual));
 });
 
+ipcMain.on('dragon-client:check-updates', (event, manual) => {
+  if (!frameAllowed(event)) return;
+  void checkAllUpdates(Boolean(manual));
+});
+
+ipcMain.handle('dragon-client:restart-and-update', (event) => {
+  if (!frameAllowed(event)) return { ok: false, error: 'forbidden' };
+  if (!clientUpdater) return { ok: false, error: '更新模块不可用' };
+  const started = clientUpdater.applyPending({ restart: true });
+  if (!started) return { ok: false, error: '没有已下载的客户端更新' };
+  isQuitting = true;
+  // 先让 IPC 返回结果，再退出；助手脚本会等待进程退出后替换并重启。
+  setTimeout(() => app.quit(), 150);
+  return { ok: true };
+});
+
 ipcMain.on('dragon-client:sync-auth', async (event, token) => {
   if (!frameAllowed(event) || typeof token !== 'string' || !serverOrigin) return;
   try {
@@ -697,6 +716,55 @@ async function checkUiUpdate(manual) {
   const status = await uiUpdater.check();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('dragon-client:ui-update-result', status, Boolean(manual));
+  }
+}
+
+function sendUpdateProgress(info) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('dragon-client:update-progress', info);
+  }
+}
+
+function sendUpdateResult(result) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('dragon-client:update-result', result);
+  }
+}
+
+async function checkAllUpdates(manual) {
+  if (!uiUpdater) return;
+  if (updateCheckRunning) {
+    sendUpdateResult({
+      app: { status: 'busy' },
+      ui: 'latest',
+      manual: Boolean(manual),
+    });
+    return;
+  }
+  updateCheckRunning = true;
+  try {
+    let appResult = { status: 'error', error: '客户端更新模块不可用' };
+    if (clientUpdater) {
+      appResult = await clientUpdater.check({ onProgress: sendUpdateProgress });
+    }
+    let uiResult = 'error';
+    try {
+      uiResult = await uiUpdater.check();
+    } catch {
+      uiResult = 'error';
+    }
+    sendUpdateResult({ app: appResult, ui: uiResult, manual: Boolean(manual) });
+  } catch (error) {
+    sendUpdateResult({
+      app: {
+        status: 'error',
+        error: error instanceof Error ? error.message : String(error),
+      },
+      ui: 'error',
+      manual: Boolean(manual),
+    });
+  } finally {
+    updateCheckRunning = false;
   }
 }
 
@@ -921,6 +989,16 @@ if (!gotLock) {
       getServerOrigin: () => serverOrigin,
     });
     uiUpdater.prepare();
+    clientUpdater = new ClientUpdater({
+      userData: app.getPath('userData'),
+      installDir:
+        process.env.DRAGON_CLIENT_INSTALL_DIR ||
+        (app.isPackaged ? path.dirname(process.execPath) : ''),
+      exePath: process.env.DRAGON_CLIENT_EXE || process.execPath,
+      getServerOrigin: () => serverOrigin,
+      getAppVersion: () => app.getVersion(),
+    });
+    clientUpdater.prepare();
     protocol.handle(APP_SCHEME, (request) => {
       let url;
       try {
@@ -950,6 +1028,12 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    // 有已下载的客户端更新时，在进程退出后由独立助手脚本替换安装目录。
+    try {
+      clientUpdater?.applyPending({ restart: false });
+    } catch (error) {
+      console.error('[client-update]', error);
+    }
     if (tray) {
       tray.destroy();
       tray = null;

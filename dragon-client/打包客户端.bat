@@ -70,6 +70,11 @@ if errorlevel 1 (
     echo [错误] 未找到 dist\DragonClient-*-win-x64.zip，发布包复制失败。
     goto :end_fail
 )
+node "%~dp0scripts\write-release-meta.mjs" "%~dp0..\release"
+if errorlevel 1 (
+    echo [错误] 写入发布元数据失败。
+    goto :end_fail
+)
 
 echo [6/6] 完成。
 echo.
