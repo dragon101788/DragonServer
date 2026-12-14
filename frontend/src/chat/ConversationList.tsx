@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button, Empty, Input } from 'antd'
-import { MessageSquarePlus, Search, Trash2, Pencil } from 'lucide-react'
+import { MessageSquarePlus, Search, Trash2, Pencil, Clock } from 'lucide-react'
 import type { Conversation, ConversationActivity } from './types'
 import { formatTokenVolume } from './usage'
 
@@ -73,6 +73,7 @@ export default function ConversationList({
             const state = activity[conversation.id]
             // 服务端 running 和实时活动状态任一为真都视为运行中，避免列表刷新滞后。
             const running = Boolean(state?.running || conversation.running)
+            const backgroundRunning = Number(conversation.background_tasks_running || 0) > 0
             return (
             <div
               key={conversation.id}
@@ -99,6 +100,16 @@ export default function ConversationList({
                       title={state?.waiting ? t('等待确认') : t('正在执行')}
                     />
                   )}
+                  {backgroundRunning && (
+                    <span
+                      className="dragon-chat-conv-bg"
+                      role="status"
+                      aria-label={t('后台任务运行中')}
+                      title={t('后台任务运行中')}
+                    >
+                      <Clock size={12} />
+                    </span>
+                  )}
                 </div>
                 <div className="dragon-chat-conv-meta">
                   {formatTime(conversation.updated_at, locale)}
@@ -123,12 +134,22 @@ export default function ConversationList({
                 <button
                   type="button"
                   className="dragon-chat-conv-action danger"
-                  aria-label={running ? t('运行中的对话不能删除') : t('删除')}
-                  title={running ? t('对话正在运行，结束后才能删除') : t('删除')}
-                  disabled={running}
+                  aria-label={
+                    running || backgroundRunning
+                      ? t('运行中的对话不能删除')
+                      : t('删除')
+                  }
+                  title={
+                    running
+                      ? t('对话正在运行，结束后才能删除')
+                      : backgroundRunning
+                        ? t('会话有后台任务运行中，结束后才能删除')
+                        : t('删除')
+                  }
+                  disabled={running || backgroundRunning}
                   onClick={(event) => {
                     event.stopPropagation()
-                    if (running) return
+                    if (running || backgroundRunning) return
                     onDelete(conversation)
                   }}
                 >

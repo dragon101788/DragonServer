@@ -17,6 +17,10 @@ from claude_agent_sdk import (
     ResultMessage,
     StreamEvent,
     SystemMessage,
+    TaskNotificationMessage,
+    TaskProgressMessage,
+    TaskStartedMessage,
+    TaskUpdatedMessage,
     TextBlock,
     ThinkingBlock,
     ToolResultBlock,
@@ -36,6 +40,12 @@ from .uploads import MAX_IMAGES, MAX_IMAGE_BYTES
 
 
 _CLAUDE_CONFIG_LOCK = threading.Lock()
+
+
+def storage_is_terminal(status):
+    return str(status or "").lower() in (
+        "completed", "failed", "stopped", "killed", "interrupted",
+    )
 
 READ_ONLY_MCP = [
     "mcp__launcher__list_services",
@@ -77,6 +87,14 @@ class AgentSession:
         self.last_user_uuid = None
         self._turn_prompt_text = ""
         self._checkpoint_allowed = False
+        # 持续消息泵：单次 connect 后一直消费 receive_messages()，
+        # 这样后台任务结束触发的注入轮也能被读取、持久化和推送。
+        self._pump_task = None
+        self._pump_client = None
+        self._pending_turns = {}  # prompt uuid -> {turn_id, uuid, future}
+        self._active_human_turn = None
+        self._synthetic_turn = None  # {"turn_id": ...}
+        self._running_task_ids = set()
 
     # ---------- client ----------
     def _options(self):
@@ -122,8 +140,8 @@ class AgentSession:
             )}
             disallowed = list(dict.fromkeys(list(self.config.disallowed_tools) + [
                 "Read", "Glob", "Grep", "Bash", "Write", "Edit", "MultiEdit",
-                "NotebookEdit", "WebFetch", "WebSearch", "Task", "BashOutput",
-                "KillShell", "Skill",
+                "NotebookEdit", "WebFetch", "WebSearch", "Task", "TaskOutput",
+                "TaskStop", "BashOutput", "KillShell", "Skill",
             ]))
             service_names = []
             setting_sources = []
@@ -241,6 +259,29 @@ class AgentSession:
                     raise
             raise
 
+    def _ensure_pump(self, client):
+        """为一个已连接的 client 启动持续消息消费任务（同一个 client 只启动一次）。"""
+        if client is None or not hasattr(client, "receive_messages"):
+            return
+        if self._pump_client is client and self._pump_task is not None \
+                and not self._pump_task.done():
+            return
+        self._pump_client = client
+        self._pump_task = asyncio.create_task(self._pump_messages(client))
+
+    async def _stop_pump(self, client=None):
+        if client is not None and self._pump_client is not client:
+            return
+        task = self._pump_task
+        self._pump_client = None
+        self._pump_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+
     async def ensure_client(self):
         """返回可写的 client；关闭中的实例会被摘下并重建。
 
@@ -249,12 +290,21 @@ class AgentSession:
         """
         stale = None
         async with self._client_lock:
-            if self.client is not None and (
-                self._client_stale or not self._transport_ready()
-            ):
-                stale = self.client
-                self.client = None
-                self._client_stale = False
+            if self.client is not None:
+                ready = self._transport_ready()
+                if self._client_stale and not ready:
+                    # 传输已失效：只能重建。
+                    stale = self.client
+                    self.client = None
+                    self._client_stale = False
+                elif self._client_stale and self.has_background_tasks() and ready:
+                    # 后台任务还在跑：延迟重建，避免断开 CLI 杀掉任务；
+                    # 任务结束后的下一次 ensure_client 会真正重建。
+                    pass
+                elif not ready:
+                    stale = self.client
+                    self.client = None
+                    self._client_stale = False
             if self.client is None:
                 try:
                     self.client = await self._open_client()
@@ -265,6 +315,9 @@ class AgentSession:
                     raise
             client = self.client
         if stale is not None:
+            await self._stop_pump(stale)
+            self._fail_pending_turns("AI 会话连接已重建")
+            self._mark_running_tasks_interrupted()
             try:
                 await stale.disconnect()
             except Exception:
@@ -277,6 +330,10 @@ class AgentSession:
             client = self.client
             self.client = None
             self._client_stale = False
+        await self._stop_pump()
+        self._fail_pending_turns("AI 会话已关闭")
+        self._mark_running_tasks_interrupted()
+        self._close_synthetic_turn("canceled")
         if client is not None:
             try:
                 await client.disconnect()
@@ -305,6 +362,7 @@ class AgentSession:
         """
         for attempt in range(2):
             client = await self.ensure_client()
+            self._ensure_pump(client)
             try:
                 await client.query(prompt_factory())
                 return client
@@ -324,8 +382,9 @@ class AgentSession:
         self.resume_at = conversation.get("resume_at") or None
         self.resume_drops_turn = conversation.get("resume_drops_turn") or None
         if self.client is not None:
-            if defer:
-                # 当前回合还在跑，不能立刻 close；下一条消息 ensure_client 时重建。
+            if defer or self.has_background_tasks() or self.is_turn_active():
+                # 当前回合/后台任务还在跑：不能立刻 close，否则会杀掉后台任务；
+                # 下一条消息 ensure_client 时再重建。
                 self._client_stale = True
             else:
                 await self.close()
@@ -382,7 +441,8 @@ class AgentSession:
         提前落库才能保证“停止后还能回退这一轮”。
         """
         if (not self._checkpoint_allowed or not self.turn_id
-                or not self.cli_session_id or not self.last_user_uuid):
+                or not self.cli_session_id or not self.last_user_uuid
+                or self._active_human_turn is None):
             return
         try:
             self.storage.save_turn_checkpoint(
@@ -391,6 +451,33 @@ class AgentSession:
             )
         except Exception:
             pass
+
+    def _build_text_message(self, text, message_uuid):
+        return {
+            "type": "user",
+            "uuid": message_uuid,
+            "origin": {"kind": "human"},
+            "message": {"role": "user", "content": text},
+            "parent_tool_use_id": None,
+        }
+
+    def _register_pending_turn(self, turn_id, message_uuid):
+        future = asyncio.get_running_loop().create_future()
+        entry = {"turn_id": turn_id, "uuid": message_uuid, "future": future}
+        self._pending_turns[message_uuid] = entry
+        self._active_human_turn = entry
+        return entry
+
+    async def _await_turn_result(self, entry):
+        try:
+            return await entry["future"]
+        finally:
+            self._pending_turns.pop(entry["uuid"], None)
+            if self._active_human_turn is entry:
+                self._active_human_turn = None
+
+    async def _stream_user_message(self, message):
+        yield message
 
     async def run_turn(self, prompt, turn_id, attachments=None):
         self.turn_id = turn_id
@@ -402,34 +489,54 @@ class AgentSession:
         self.last_used = time.time()
 
         attachments = attachments or []
+        entry = None
         try:
             await self.ensure_client()
             self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "thinking"})
             if not attachments:
-                client = await self._query_with_retry(lambda: prompt)
-                result = await self._consume_response(turn_id, client)
+                message_uuid = uuid.uuid4().hex
+                message = self._build_text_message(prompt, message_uuid)
+                entry = self._register_pending_turn(turn_id, message_uuid)
+                await self._query_with_retry(
+                    lambda: self._stream_user_message(message)
+                )
+                result = await self._await_turn_result(entry)
             else:
                 message, fallback_text, has_images = self._build_user_message(prompt, attachments)
+                message["origin"] = {"kind": "human"}
+                message_uuid = message.get("uuid") or uuid.uuid4().hex
+                message["uuid"] = message_uuid
+                entry = self._register_pending_turn(turn_id, message_uuid)
                 # 附件路径由我们生成用户消息 UUID，检查点可以直接使用。
-                self.last_user_uuid = message.get("uuid")
+                self.last_user_uuid = message_uuid
                 self._save_checkpoint()
                 try:
-                    client = await self._query_with_retry(
-                        lambda: self._stream_message(message)
+                    await self._query_with_retry(
+                        lambda: self._stream_user_message(message)
                     )
-                    result = await self._consume_response(turn_id, client)
+                    result = await self._await_turn_result(entry)
                 except Exception:
                     if not has_images or self._turn_had_output:
                         raise
                     # CLI/模型不接受内联图片时，退化为纯文本路径提示并重试一次
                     self._image_blocks_supported = False
+                    self._pending_turns.pop(entry["uuid"], None)
+                    if self._active_human_turn is entry:
+                        self._active_human_turn = None
                     await self.close()
                     await self.ensure_client()
                     self.broker.publish(self.conversation_id, events.EV_STATUS, {
                         "status": "thinking",
                     })
-                    client = await self._query_with_retry(lambda: fallback_text)
-                    result = await self._consume_response(turn_id, client)
+                    fallback_uuid = uuid.uuid4().hex
+                    fallback_message = self._build_text_message(fallback_text, fallback_uuid)
+                    entry = self._register_pending_turn(turn_id, fallback_uuid)
+                    self.last_user_uuid = fallback_uuid
+                    self._save_checkpoint()
+                    await self._query_with_retry(
+                        lambda: self._stream_user_message(fallback_message)
+                    )
+                    result = await self._await_turn_result(entry)
         except asyncio.CancelledError:
             # 快速停止时可能正卡在 connect/写 stdin；旧 client 未必完整，下一轮重建。
             self._client_stale = True
@@ -439,8 +546,14 @@ class AgentSession:
             # 标记为 stale，让下一轮通过 resume 重建，避免整个对话永久失效。
             self._client_stale = True
             raise
+        finally:
+            if entry is not None:
+                self._pending_turns.pop(entry["uuid"], None)
+                if self._active_human_turn is entry:
+                    self._active_human_turn = None
 
-        self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "idle"})
+        if self._synthetic_turn is None and self._active_human_turn is None:
+            self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "idle"})
         return result
 
     async def run_command(self, command, turn_id, timeout_sec=180):
@@ -450,14 +563,19 @@ class AgentSession:
         self._turn_had_output = False
         self.last_used = time.time()
         client = None
+        entry = None
         try:
             await self.ensure_client()
             self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "thinking"})
-            client = await self._query_with_retry(lambda: command)
+            message_uuid = uuid.uuid4().hex
+            message = self._build_text_message(command, message_uuid)
+            entry = self._register_pending_turn(turn_id, message_uuid)
+            await self._query_with_retry(lambda: self._stream_user_message(message))
             result = await asyncio.wait_for(
-                self._consume_response(turn_id, client), timeout=timeout_sec
+                self._await_turn_result(entry), timeout=timeout_sec
             )
         except asyncio.TimeoutError:
+            client = self.client
             if client is not None:
                 try:
                     await client.interrupt()
@@ -472,8 +590,30 @@ class AgentSession:
         except Exception:
             self._client_stale = True
             raise
+        finally:
+            if entry is not None:
+                self._pending_turns.pop(entry["uuid"], None)
+                if self._active_human_turn is entry:
+                    self._active_human_turn = None
         self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "idle"})
         return result
+
+    async def stop_task(self, task_id):
+        """停止一个 CLI 原生后台任务（前端停止按钮 / 控制命令）。"""
+        client = self.client
+        if client is None:
+            raise RuntimeError("会话未连接，无法停止后台任务")
+        stopper = getattr(client, "stop_task", None)
+        if stopper is None:
+            query = getattr(client, "_query", None)
+            sender = getattr(query, "_send_control_request", None) if query else None
+            if sender is None:
+                raise RuntimeError("当前客户端不支持停止后台任务")
+            await asyncio.wait_for(
+                sender({"subtype": "stop_task", "task_id": str(task_id)}), timeout=10
+            )
+            return
+        await asyncio.wait_for(stopper(str(task_id)), timeout=10)
 
     async def context_usage(self):
         if self.client is None:
@@ -676,13 +816,328 @@ class AgentSession:
             except Exception:
                 pass
 
+    # ---------- background task pump ----------
+    def _current_turn_id(self):
+        if self._active_human_turn is not None:
+            return self._active_human_turn["turn_id"]
+        if self._synthetic_turn is not None:
+            return self._synthetic_turn["turn_id"]
+        return None
+
+    def is_turn_active(self):
+        return self._active_human_turn is not None or self._synthetic_turn is not None
+
+    def has_background_tasks(self):
+        if self._running_task_ids:
+            return True
+        try:
+            return bool(self.storage.count_running_background_tasks(self.conversation_id))
+        except Exception:
+            return False
+
+    def _notify_background_tasks_changed(self):
+        callback = getattr(self.service, "on_background_tasks_changed", None)
+        if callback is None:
+            return
+        try:
+            callback(self.conversation_id)
+        except Exception:
+            pass
+
+    def _publish_task(self, tag, row):
+        if not row:
+            return
+        try:
+            self.broker.publish(self.conversation_id, tag, row)
+        except Exception:
+            pass
+
+    def _start_synthetic_turn(self, origin="background"):
+        if self._synthetic_turn is not None:
+            return self._synthetic_turn["turn_id"]
+        turn_id = f"bg-{uuid.uuid4().hex[:8]}"
+        self._synthetic_turn = {"turn_id": turn_id, "origin": origin}
+        self.broker.publish(self.conversation_id, events.EV_TURN_STARTED, {
+            "turn_id": turn_id, "origin": "background",
+        })
+        self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "running"})
+        return turn_id
+
+    def _close_synthetic_turn(self, status="completed"):
+        turn = self._synthetic_turn
+        if turn is None:
+            return None
+        self._synthetic_turn = None
+        self.broker.publish(self.conversation_id, events.EV_TURN_COMPLETE, {
+            "turn_id": turn["turn_id"], "status": status, "origin": "background",
+        })
+        if self._active_human_turn is None:
+            self.broker.publish(self.conversation_id, events.EV_STATUS, {"status": "idle"})
+        return turn["turn_id"]
+
+    async def _handle_pump_message(self, message):
+        if isinstance(message, ResultMessage):
+            await self._dispatch_result(message)
+            return
+        if isinstance(message, SystemMessage):
+            await self._handle_message(message, self._current_turn_id())
+            return
+        if isinstance(message, UserMessage):
+            origin = getattr(message, "origin", None) or {}
+            kind = origin.get("kind") if isinstance(origin, dict) else None
+            is_tool_result = isinstance(message.content, list) and any(
+                isinstance(block, ToolResultBlock) for block in message.content
+            )
+            if kind and kind != "human" and not is_tool_result:
+                # CLI 注入的后台任务通知/唤醒轮；用户轮仍在进行时合并到用户轮。
+                if self._current_turn_id() is None:
+                    self._start_synthetic_turn(origin=kind)
+            elif is_tool_result and self._current_turn_id() is None:
+                self._start_synthetic_turn(origin="tool-result")
+        elif isinstance(message, (AssistantMessage, StreamEvent, RateLimitEvent)):
+            if self._current_turn_id() is None:
+                self._start_synthetic_turn(origin="assistant")
+        await self._handle_message(message, self._current_turn_id())
+
+    async def _pump_messages(self, client):
+        try:
+            async for message in client.receive_messages():
+                if client is not self.client:
+                    break
+                try:
+                    await self._handle_pump_message(message)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    print(f"[agent] 处理会话消息失败: {exc}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if client is self.client:
+                self._client_stale = True
+                message = str(exc) or "AI 会话连接已中断"
+                self._fail_pending_turns(message)
+                self._mark_running_tasks_interrupted()
+                if self._synthetic_turn is not None:
+                    self._close_synthetic_turn("error")
+                    self.broker.publish(self.conversation_id, events.EV_ERROR, {
+                        "code": "AGENT_ERROR", "message": message, "retryable": True,
+                    })
+        finally:
+            if self._pump_client is client:
+                self._pump_client = None
+                self._pump_task = None
+
+    def _fail_pending_turns(self, message):
+        error = CLIConnectionError(message or "AI 会话连接已中断")
+        for entry in list(self._pending_turns.values()):
+            future = entry.get("future")
+            if future is not None and not future.done():
+                future.set_exception(error)
+        self._pending_turns.clear()
+        self._active_human_turn = None
+
+    def _match_pending_result(self, message):
+        candidates = []
+        single = getattr(message, "user_message_uuid", None)
+        if single:
+            candidates.append(single)
+        many = getattr(message, "user_message_uuids", None)
+        if isinstance(many, list):
+            candidates.extend(item for item in many if item)
+        for item in candidates:
+            entry = self._pending_turns.get(item)
+            if entry is not None:
+                return entry
+        if not candidates and len(self._pending_turns) == 1:
+            origin = getattr(message, "origin", None) or {}
+            kind = origin.get("kind") if isinstance(origin, dict) else None
+            if not kind or kind == "human":
+                return next(iter(self._pending_turns.values()))
+        return None
+
+    async def _dispatch_result(self, message):
+        result = self._result_to_dict(message)
+        entry = self._match_pending_result(message)
+        if entry is not None:
+            await self._handle_result(message, entry["turn_id"])
+            self._pending_turns.pop(entry["uuid"], None)
+            if self._active_human_turn is entry:
+                self._active_human_turn = None
+            if not entry["future"].done():
+                entry["future"].set_result(result)
+            # 让 manager._run_turn 先完成收尾/发 turn_complete，再处理后续注入轮。
+            await asyncio.sleep(0)
+            return
+        if self._synthetic_turn is not None:
+            turn_id = self._synthetic_turn["turn_id"]
+            await self._handle_result(message, turn_id)
+            status = result.get("status") or "completed"
+            if getattr(self, "cancelled", False) and status == "error":
+                status = "canceled"
+            self._close_synthetic_turn(status)
+            try:
+                publisher = getattr(self.service, "publish_context_usage", None)
+                if publisher is not None:
+                    await publisher(self.conversation_id)
+            except Exception:
+                pass
+            await asyncio.sleep(0)
+            return
+        # 无归属的残留 ResultMessage 只记录用量，不创建轮次。
+        await self._handle_result(message, self.turn_id)
+
+    def _task_turn_id(self):
+        return self._current_turn_id() or self.turn_id
+
+    async def _handle_task_started(self, message):
+        task_id = str(getattr(message, "task_id", "") or "")
+        if not task_id:
+            return
+        self.last_used = time.time()
+        self._running_task_ids.add(task_id)
+        row = self.storage.upsert_background_task(
+            self.conversation_id,
+            task_id,
+            turn_id=self._task_turn_id(),
+            tool_use_id=getattr(message, "tool_use_id", None),
+            description=str(getattr(message, "description", "") or ""),
+            task_type=getattr(message, "task_type", None),
+            status="running",
+        )
+        self._publish_task(events.EV_TASK_STARTED, row)
+        self._notify_background_tasks_changed()
+
+    async def _handle_task_progress(self, message):
+        task_id = str(getattr(message, "task_id", "") or "")
+        if not task_id:
+            return
+        self.last_used = time.time()
+        fields = {"status": "running"}
+        description = getattr(message, "description", None)
+        if description:
+            fields["description"] = str(description)
+        usage = getattr(message, "usage", None)
+        if usage is not None:
+            fields["usage_json"] = usage
+        last_tool = getattr(message, "last_tool_name", None)
+        if last_tool:
+            fields["last_tool_name"] = str(last_tool)
+        tool_use_id = getattr(message, "tool_use_id", None)
+        if tool_use_id:
+            fields["tool_use_id"] = tool_use_id
+        row = self.storage.update_background_task(
+            self.conversation_id, task_id, **fields
+        )
+        self._publish_task(events.EV_TASK_PROGRESS, row)
+
+    async def _handle_task_notification(self, message):
+        task_id = str(getattr(message, "task_id", "") or "")
+        if not task_id:
+            return
+        self.last_used = time.time()
+        raw_status = str(getattr(message, "status", "") or "completed").lower()
+        status = "stopped" if raw_status == "killed" else raw_status
+        if status not in ("completed", "failed", "stopped"):
+            status = "completed"
+        if storage_is_terminal(status):
+            self._running_task_ids.discard(task_id)
+        fields = {
+            "status": status,
+            "output_file": getattr(message, "output_file", None),
+            "summary": getattr(message, "summary", None),
+        }
+        usage = getattr(message, "usage", None)
+        if usage is not None:
+            fields["usage_json"] = usage
+        tool_use_id = getattr(message, "tool_use_id", None)
+        if tool_use_id:
+            fields["tool_use_id"] = tool_use_id
+        row = self.storage.update_background_task(
+            self.conversation_id, task_id, **fields
+        )
+        self._publish_task(events.EV_TASK_UPDATED, row)
+        self._notify_background_tasks_changed()
+
+    async def _handle_task_updated(self, message):
+        task_id = str(getattr(message, "task_id", "") or "")
+        if not task_id:
+            return
+        patch = getattr(message, "patch", None) or {}
+        if not isinstance(patch, dict):
+            patch = {}
+        raw_status = patch.get("status") or getattr(message, "status", None)
+        fields = {}
+        if raw_status:
+            mapped = {
+                "pending": "running", "running": "running", "paused": "running",
+                "completed": "completed", "failed": "failed",
+                "killed": "stopped", "stopped": "stopped",
+            }.get(str(raw_status).lower(), str(raw_status).lower())
+            fields["status"] = mapped
+        for key in ("description", "output_file", "summary", "last_tool_name"):
+            if patch.get(key) is not None:
+                fields[key] = patch[key]
+        if patch.get("usage") is not None:
+            fields["usage_json"] = patch["usage"]
+        if not fields:
+            return
+        self.last_used = time.time()
+        if storage_is_terminal(fields.get("status")):
+            self._running_task_ids.discard(task_id)
+        row = self.storage.update_background_task(
+            self.conversation_id, task_id, **fields
+        )
+        if row:
+            self._publish_task(events.EV_TASK_UPDATED, row)
+            if storage_is_terminal(fields.get("status")):
+                self._notify_background_tasks_changed()
+
+    def _mark_running_tasks_interrupted(self):
+        changed = False
+        try:
+            tasks = self.storage.list_background_tasks(self.conversation_id)
+        except Exception:
+            tasks = []
+        running_ids = set(self._running_task_ids)
+        for task in tasks:
+            task_id = task.get("task_id")
+            status = str(task.get("status") or "").lower()
+            if status in ("running", "pending", "paused") or task_id in running_ids:
+                try:
+                    row = self.storage.update_background_task(
+                        self.conversation_id, task_id, status="interrupted"
+                    )
+                except Exception:
+                    row = None
+                changed = True
+                if row:
+                    self._publish_task(events.EV_TASK_UPDATED, row)
+        self._running_task_ids.clear()
+        if running_ids:
+            changed = True
+        if changed:
+            self._notify_background_tasks_changed()
+
     # ---------- message handling ----------
     async def _handle_message(self, message, turn_id):
+        if isinstance(message, TaskStartedMessage):
+            await self._handle_task_started(message)
+            return
+        if isinstance(message, TaskProgressMessage):
+            await self._handle_task_progress(message)
+            return
+        if isinstance(message, TaskNotificationMessage):
+            await self._handle_task_notification(message)
+            return
+        if isinstance(message, TaskUpdatedMessage):
+            await self._handle_task_updated(message)
+            return
         if isinstance(message, SystemMessage):
             await self._handle_system(message)
             return
         if isinstance(message, StreamEvent):
-            self._handle_stream(message)
+            self._handle_stream(message, turn_id)
             return
         if isinstance(message, AssistantMessage):
             await self._handle_assistant(message, turn_id)
@@ -698,7 +1153,7 @@ class AgentSession:
             })
             return
         if isinstance(message, ResultMessage):
-            await self._handle_result(message)
+            await self._handle_result(message, turn_id)
 
     async def _handle_system(self, message):
         if message.subtype == "init":
@@ -722,7 +1177,7 @@ class AgentSession:
             self._streamed_text = False
             self._blocks.clear()
 
-    def _handle_stream(self, message):
+    def _handle_stream(self, message, turn_id=None):
         event = message.event or {}
         event_type = event.get("type")
         if event_type == "message_start":
@@ -754,7 +1209,7 @@ class AgentSession:
             if block["message_id"] is None:
                 draft = self.storage.add_message(
                     self.conversation_id, "assistant", block["kind"],
-                    {"text": ""}, turn_id=self.turn_id, complete=0,
+                    {"text": ""}, turn_id=turn_id or self.turn_id, complete=0,
                 )
                 block["message_id"] = draft["id"]
                 self.broker.publish(self.conversation_id, events.EV_BLOCK_START, {
@@ -829,8 +1284,14 @@ class AgentSession:
 
     async def _handle_user(self, message, turn_id):
         content = message.content
-        # 捕获本轮用户消息 UUID，作为文件检查点和会话回退的定位点。
-        if message.uuid and not self.last_user_uuid and not message.tool_use_result:
+        raw_origin = getattr(message, "origin", None)
+        origin_kind = raw_origin.get("kind") if isinstance(raw_origin, dict) else None
+        injected = bool(origin_kind and origin_kind != "human")
+        # 捕获本轮用户消息 UUID，作为文件检查点和会话回退的定位点；
+        # CLI 注入的后台任务通知轮不参与用户轮次检查点。
+        if (message.uuid and not injected and not self.last_user_uuid
+                and not message.tool_use_result
+                and self._active_human_turn is not None):
             text = self._content_text(content).strip()
             expected = (self._turn_prompt_text or "").strip()
             if text and (not expected or expected in text or text in expected):
@@ -862,7 +1323,7 @@ class AgentSession:
                 "status": status,
             })
 
-    async def _handle_result(self, message):
+    async def _handle_result(self, message, turn_id=None):
         session_id = getattr(message, "session_id", None)
         if session_id:
             self.cli_session_id = session_id
@@ -870,7 +1331,7 @@ class AgentSession:
         cost = getattr(message, "total_cost_usd", None) or 0
         usage = getattr(message, "usage", None)
         payload = {
-            "turn_id": self.turn_id,
+            "turn_id": turn_id or self.turn_id,
             "usage": usage,
             "cost_usd": cost,
             "duration_ms": getattr(message, "duration_ms", None),

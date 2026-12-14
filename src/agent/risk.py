@@ -514,6 +514,11 @@ class RiskPolicy:
         if tool_name == "Bash":
             command = str(input_data.get("command") or input_data.get("cmd") or "").strip()
             return self.classify_bash(command)
+        if tool_name in ("TaskOutput", "TaskStop"):
+            return RiskAssessment(
+                level=RISK_LOW, auto_allow=True,
+                reason="查看/停止后台任务", summary=tool_name,
+            )
         if tool_name in WRITE_TOOLS:
             return RiskAssessment(level=RISK_HIGH, reason="写入文件",
                                   summary=f"{tool_name}: {input_data.get('file_path', '')}")

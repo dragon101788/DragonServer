@@ -81,6 +81,26 @@ CREATE TABLE IF NOT EXISTS tool_calls(
 );
 CREATE INDEX IF NOT EXISTS idx_tool_conv ON tool_calls(conversation_id, id);
 
+CREATE TABLE IF NOT EXISTS background_tasks(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    turn_id TEXT,
+    tool_use_id TEXT,
+    description TEXT,
+    task_type TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    output_file TEXT,
+    summary TEXT,
+    usage_json TEXT,
+    last_tool_name TEXT,
+    started_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    UNIQUE(conversation_id, task_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bg_task_conv ON background_tasks(conversation_id, status);
+
 CREATE TABLE IF NOT EXISTS approvals(
     id TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL,
@@ -176,7 +196,7 @@ CREATE TABLE IF NOT EXISTS incident_events(
 CREATE INDEX IF NOT EXISTS idx_incident_events ON incident_events(incident_id, id);
 """
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def _dumps(value):
@@ -283,6 +303,11 @@ class AgentStorage:
         )
         self._conn.execute(
             "UPDATE tool_calls SET status='error', error='interrupted' WHERE status='running'"
+        )
+        self._conn.execute(
+            "UPDATE background_tasks SET status='interrupted', updated_at=?, "
+            "finished_at=COALESCE(finished_at, ?) WHERE status IN ('running','pending','paused')",
+            (now, now),
         )
         self._conn.execute(
             "DELETE FROM tool_grants WHERE expires_at IS NOT NULL AND expires_at <= ?",
@@ -408,7 +433,7 @@ class AgentStorage:
     def delete_conversation(self, conversation_id):
         with self._lock:
             for table in ("messages", "tool_calls", "approvals", "approval_rules",
-                          "tool_grants", "turn_checkpoints"):
+                          "tool_grants", "turn_checkpoints", "background_tasks"):
                 self._conn.execute(f"DELETE FROM {table} WHERE conversation_id=?", (conversation_id,))
             self._conn.execute("DELETE FROM conversations WHERE id=?", (conversation_id,))
             self._conn.commit()
@@ -573,6 +598,10 @@ class AgentStorage:
                     f"DELETE FROM turn_checkpoints WHERE conversation_id=? AND turn_id IN ({placeholders})",
                     (conversation_id, *turn_ids),
                 )
+                self._conn.execute(
+                    f"DELETE FROM background_tasks WHERE conversation_id=? AND turn_id IN ({placeholders})",
+                    (conversation_id, *turn_ids),
+                )
             self._conn.execute(
                 "DELETE FROM approvals WHERE conversation_id=? AND created_at>=?",
                 (conversation_id, created_at),
@@ -625,6 +654,96 @@ class AgentStorage:
             item["result"] = _loads(item.pop("result_json"), None)
             result.append(item)
         return result
+
+    # ---------- background tasks ----------
+    _BG_TASK_FIELDS = (
+        "turn_id", "tool_use_id", "description", "task_type", "status",
+        "output_file", "summary", "usage_json", "last_tool_name",
+        "finished_at",
+    )
+
+    @staticmethod
+    def _background_task_row(row):
+        if row is None:
+            return None
+        item = dict(row)
+        item["usage"] = _loads(item.pop("usage_json", None), None)
+        return item
+
+    def upsert_background_task(self, conversation_id, task_id, **fields):
+        task_id = str(task_id or "")
+        if not task_id:
+            raise ValueError("task_id 不能为空")
+        ts = now_ms()
+        allowed = {k: fields[k] for k in self._BG_TASK_FIELDS if k in fields}
+        status = str(allowed.get("status") or "running")
+        allowed["status"] = status
+        if "usage_json" in allowed and not isinstance(allowed["usage_json"], str):
+            allowed["usage_json"] = _dumps(allowed["usage_json"])
+        if status in ("completed", "failed", "stopped", "killed", "interrupted"):
+            allowed.setdefault("finished_at", ts)
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT id FROM background_tasks WHERE conversation_id=? AND task_id=?",
+                (conversation_id, task_id),
+            ).fetchone()
+            if existing is None:
+                columns = ["conversation_id", "task_id", "started_at", "updated_at", *allowed.keys()]
+                values = [conversation_id, task_id, ts, ts, *allowed.values()]
+                placeholders = ",".join("?" for _ in columns)
+                self._conn.execute(
+                    f"INSERT INTO background_tasks({','.join(columns)}) VALUES({placeholders})",
+                    values,
+                )
+            else:
+                allowed["updated_at"] = ts
+                assigns = ", ".join(f"{k}=?" for k in allowed)
+                self._conn.execute(
+                    f"UPDATE background_tasks SET {assigns} "
+                    "WHERE conversation_id=? AND task_id=?",
+                    (*allowed.values(), conversation_id, task_id),
+                )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT * FROM background_tasks WHERE conversation_id=? AND task_id=?",
+                (conversation_id, task_id),
+            ).fetchone()
+        return self._background_task_row(row)
+
+    def update_background_task(self, conversation_id, task_id, **fields):
+        return self.upsert_background_task(conversation_id, task_id, **fields)
+
+    def get_background_task(self, conversation_id, task_id):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM background_tasks WHERE conversation_id=? AND task_id=?",
+                (conversation_id, task_id),
+            ).fetchone()
+        return self._background_task_row(row)
+
+    def list_background_tasks(self, conversation_id):
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM background_tasks WHERE conversation_id=? "
+                "ORDER BY started_at ASC, id ASC",
+                (conversation_id,),
+            ).fetchall()
+        return [self._background_task_row(row) for row in rows]
+
+    def count_running_background_tasks(self, conversation_id):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS n FROM background_tasks WHERE conversation_id=? "
+                "AND status IN ('running','pending','paused')",
+                (conversation_id,),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    @staticmethod
+    def is_terminal_task_status(status):
+        return str(status or "").lower() in (
+            "completed", "failed", "stopped", "killed", "interrupted",
+        )
 
     # ---------- approvals ----------
     def add_approval(self, conversation_id, tool_call_id, tool_name, input_data,

@@ -27,6 +27,33 @@ export interface Conversation {
   running?: boolean
   /** 服务端补充：该会话是否有等待用户确认的审批。 */
   waiting_approval?: boolean
+  /** 服务端补充：仍在运行的后台任务数量。 */
+  background_tasks_running?: number
+}
+
+export interface BackgroundTaskUsage {
+  total_tokens?: number
+  tool_uses?: number
+  duration_ms?: number
+  [key: string]: unknown
+}
+
+export interface BackgroundTask {
+  id?: number
+  conversation_id?: string
+  task_id: string
+  turn_id?: string | null
+  tool_use_id?: string | null
+  description?: string
+  task_type?: string | null
+  status: string
+  output_file?: string | null
+  summary?: string | null
+  usage?: BackgroundTaskUsage | null
+  last_tool_name?: string | null
+  started_at?: number
+  updated_at?: number
+  finished_at?: number | null
 }
 
 export interface ConversationActivity {
@@ -144,6 +171,7 @@ export interface History {
   conversation: Conversation
   messages: Message[]
   tool_calls: ToolCall[]
+  background_tasks?: BackgroundTask[]
   pending_approvals: Approval[]
   /** 已处理的审批，用于时间线只读回显。 */
   approvals?: Approval[]
@@ -155,6 +183,7 @@ export interface RewindResult {
   conversation: Conversation
   messages: Message[]
   tool_calls: ToolCall[]
+  background_tasks?: BackgroundTask[]
   approvals?: Approval[]
   /** 被回退那一轮的用户原文，用来放回输入框重新编辑。 */
   text: string

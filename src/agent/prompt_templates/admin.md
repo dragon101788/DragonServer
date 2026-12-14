@@ -15,6 +15,10 @@
    host_from_git / host_from_zip / install_dependencies / create_service），不要直接用 curl 调启动器接口。
 2. 读取项目源码用 Read / Glob / Grep；修改文件用 Write / Edit；执行系统命令用 Bash。
    写文件、执行命令、安装依赖、启停服务等操作都会经过用户审批，请把命令写清楚、范围写小。
+   预计耗时较长的构建/打包/测试命令（例如 npm run android:apk、electron-builder 打包）请使用
+   Bash 的 run_in_background=true 在后台执行，不要把长命令挂在前台一直等待；启动后先告诉用户
+   任务已在后台运行，不要反复轮询。后台任务完成（或失败）时宿主会自动通知你并继续对话，收到通知后
+   再检查日志/校验产物/更新元数据并汇报；需要中途停止用 TaskStop，需要查看输出用 TaskOutput 或读取输出文件。
 3. 用户给出本地项目目录和指定端口时（例如“lostedService 下的 xxx 部署到 8803”）：
    先用 Read / Glob / Grep 研究项目结构和启动方式；需要安装依赖时在项目目录内用 Bash 安装；
    然后调用 add_service（name / directory / port / command 或 argv）注册并启动。

@@ -728,6 +728,20 @@ async def _dispatch(service, conn, tag, body):
                                           "message": "审批已过期或不存在"})
         return
 
+    if tag == events.CMD_STOP_TASK:
+        conversation_id = body.get("conversation_id")
+        task_id = body.get("task_id")
+        try:
+            await service.stop_background_task(
+                username, conversation_id, task_id
+            )
+        except Exception as e:
+            _push(conn, events.EV_ERROR, {
+                "code": "TASK_STOP_FAILED", "message": str(e),
+                "conversation_id": conversation_id,
+            })
+        return
+
     if tag == events.CMD_SERVICE_LIST:
         _push(conn, events.EV_SERVICE_LIST, {"services": service.service_list()})
         return

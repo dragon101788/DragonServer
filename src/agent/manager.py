@@ -288,6 +288,9 @@ class AgentService:
             for conversation_id, session in list(self.sessions.items()):
                 if conversation_id in self.active_turns:
                     continue
+                if session.is_turn_active() or session.has_background_tasks():
+                    session.last_used = now
+                    continue
                 if now - session.last_used > self.config.idle_timeout_sec:
                     # 先摘掉再关闭：关闭过程中到达的新消息会创建新 session，
                     # 而不是复用正在 disconnect 的 client。
@@ -422,6 +425,12 @@ class AgentService:
             conv["message_count"] = storage.count_messages(conversation_id)
         except Exception:
             pass
+        try:
+            conv["background_tasks_running"] = int(
+                storage.count_running_background_tasks(conversation_id) or 0
+            )
+        except Exception:
+            conv["background_tasks_running"] = 0
         raw_usage = conv.pop("last_usage_json", None)
         if raw_usage:
             try:
@@ -429,7 +438,10 @@ class AgentService:
             except (TypeError, ValueError):
                 pass
         task = self.active_turns.get(conversation_id)
-        running = bool(task is not None and not task.done())
+        session = self.sessions.get(conversation_id)
+        running = bool(task is not None and not task.done()) or bool(
+            session is not None and session.is_turn_active()
+        )
         conv["running"] = running
         if not running:
             conv["waiting_approval"] = False
@@ -441,6 +453,22 @@ class AgentService:
         except Exception:
             conv["waiting_approval"] = False
         return conv
+
+    def on_background_tasks_changed(self, conversation_id):
+        """后台任务开始/结束时刷新会话列表中的运行中任务数量。"""
+        try:
+            storage = self.storage_for_conversation(conversation_id)
+            conv = storage.get_conversation(conversation_id)
+            if not conv:
+                return
+            self._decorate_conversation(conv, storage)
+            username = conv.get("username")
+            if username and self.broker:
+                self.broker.publish_user(
+                    username, events.EV_CONVERSATION_UPDATED, conv
+                )
+        except Exception:
+            pass
 
     def list_conversations(self, username):
         storage = self.storage_for(username)
@@ -459,6 +487,7 @@ class AgentService:
             "conversation": conv,
             "messages": storage.get_messages(conversation_id),
             "tool_calls": storage.get_tool_calls(conversation_id),
+            "background_tasks": storage.list_background_tasks(conversation_id),
             "pending_approvals": storage.get_pending_approvals(conversation_id),
             "approvals": storage.get_approvals(conversation_id),
             "context_usage": self.context_usage_cache.get(conversation_id),
@@ -529,8 +558,10 @@ class AgentService:
         session = self.sessions.get(conversation_id)
         if session is not None:
             # 权限模式由审批回调每次从 DB 读取，可立即生效；
-            # 模型/推理深度需要重建 SDK client，当前回合结束后再应用。
-            await session.refresh_from_conversation(conv, defer=active)
+            # 模型/推理深度需要重建 SDK client，当前回合/后台任务结束后再应用。
+            await session.refresh_from_conversation(
+                conv, defer=active or session.has_background_tasks()
+            )
         self._decorate_conversation(conv, storage)
         self.broker.publish(conversation_id, events.EV_CONVERSATION_UPDATED, conv)
         return conv
@@ -564,7 +595,10 @@ class AgentService:
             if getattr(session, "username", None) != username:
                 continue
             turn = self.active_turns.get(conversation_id)
-            defer = turn is not None and not turn.done()
+            defer = (
+                (turn is not None and not turn.done())
+                or session.has_background_tasks()
+            )
             try:
                 await session.refresh_from_conversation(session.conversation, defer=defer)
             except Exception:
@@ -588,9 +622,13 @@ class AgentService:
         if conv is None:
             raise ValueError("会话不存在")
         task = self.active_turns.get(conversation_id)
+        session = self.sessions.get(conversation_id)
         # 运行中的会话允许继续执行；删除会中断回合并丢失结果，先让用户等它结束或手动停止。
         if task is not None and not task.done():
             raise RuntimeError("会话正在运行，结束后才能删除")
+        if session is not None and (
+                session.is_turn_active() or session.has_background_tasks()):
+            raise RuntimeError("会话有后台任务运行中，结束后才能删除")
         session = self.sessions.pop(conversation_id, None)
         if session is not None:
             asyncio.create_task(session.close())
@@ -626,6 +664,9 @@ class AgentService:
             raise ValueError("会话不存在")
         current = self.active_turns.get(conversation_id)
         if current is not None and not current.done():
+            raise RuntimeError("上一条消息仍在处理中")
+        existing_session = self.sessions.get(conversation_id)
+        if existing_session is not None and existing_session.is_turn_active():
             raise RuntimeError("上一条消息仍在处理中")
 
         public = [public_attachment(item) for item in normalized]
@@ -790,6 +831,11 @@ class AgentService:
         active = self.active_turns.get(conversation_id)
         if active is not None and not active.done():
             raise RuntimeError("当前回合仍在进行，结束后再回退")
+        running_session = self.sessions.get(conversation_id)
+        if running_session is not None and (
+                running_session.is_turn_active()
+                or running_session.has_background_tasks()):
+            raise RuntimeError("会话有后台任务运行中，结束后再回退")
 
         target = None
         if message_id is not None:
@@ -891,6 +937,7 @@ class AgentService:
             "conversation": updated,
             "messages": storage.get_messages(conversation_id),
             "tool_calls": storage.get_tool_calls(conversation_id),
+            "background_tasks": storage.list_background_tasks(conversation_id),
             "approvals": storage.get_approvals(conversation_id),
             "text": content.get("text") or "",
             "turn_id": turn,
@@ -935,9 +982,32 @@ class AgentService:
             )
             self._cancel_watchers.add(watcher)
             watcher.add_done_callback(self._cancel_watchers.discard)
+        elif session is not None and session.is_turn_active():
+            # 后台任务完成后的自动续轮没有对应的 active_turns 任务，直接中断。
+            await session.cancel()
         if self.approvals:
             self.approvals.deny_all(conversation_id)
         return True
+
+    async def stop_background_task(self, username, conversation_id, task_id):
+        storage = self.storage_for(username)
+        conv = storage.get_conversation(conversation_id, username)
+        if conv is None:
+            raise ValueError("会话不存在")
+        task = storage.get_background_task(conversation_id, str(task_id))
+        if task is None:
+            raise ValueError("后台任务不存在")
+        if storage.is_terminal_task_status(task.get("status")):
+            raise RuntimeError("后台任务已结束")
+        session = self.sessions.get(conversation_id)
+        if session is None:
+            raise RuntimeError("会话未连接，无法停止后台任务")
+        await session.stop_task(str(task_id))
+        storage.audit(
+            "background_task_stop", username, conversation_id,
+            target=str(task_id), result="requested",
+        )
+        return {"task_id": str(task_id), "stopping": True}
 
     async def _watch_cancel(self, task, session, conversation_id, timeout=20):
         """等待中断自然结束；中断被忽略时补发，超时才强杀。
@@ -1015,6 +1085,9 @@ class AgentService:
         if current is not None and not current.done():
             raise RuntimeError("上一条消息仍在处理中")
         session = self.sessions.get(conversation_id)
+        if session is not None and (
+                session.is_turn_active() or session.has_background_tasks()):
+            raise RuntimeError("会话有后台任务运行中，结束后才能压缩")
         if session is None and not conv.get("cli_session_id"):
             raise ValueError("该对话尚未建立模型会话，无法压缩")
         if session is None:

@@ -4,9 +4,12 @@ import { Bot, FileDown, Sparkles, Undo2, UserRound } from 'lucide-react'
 import { Button, Spin } from 'antd'
 import { agentFileUrl } from './api'
 import ApprovalCard from './ApprovalCard'
+import BackgroundTaskCard from './BackgroundTaskCard'
 import Markdown from './Markdown'
 import ToolCard from './ToolCard'
-import type { Approval, Message, QuestionAnswers, ToolCall, TurnUsage } from './types'
+import type {
+  Approval, BackgroundTask, Message, QuestionAnswers, ToolCall, TurnUsage,
+} from './types'
 import { formatTokenVolume } from './usage'
 
 interface StreamingBlock {
@@ -29,6 +32,7 @@ type TimelineEntry =
   | { kind: 'message'; key: string; at: number; order: number; message: Message }
   | { kind: 'stream'; key: string; at: number; order: number; block: StreamingBlock }
   | { kind: 'tool'; key: string; at: number; order: number; tool: ToolCall }
+  | { kind: 'task'; key: string; at: number; order: number; task: BackgroundTask }
   | { kind: 'approval'; key: string; at: number; order: number; approval: Approval }
 
 /** 单条消息独立 memo：流式输出时不会重渲染全部历史消息。 */
@@ -129,11 +133,13 @@ export default function MessageThread({
   messages,
   streaming,
   tools,
+  backgroundTasks = [],
   approvals,
   resolvedApprovals,
   onDecide,
   onSuggestion,
   onRewind,
+  onStopBackgroundTask,
   busy = false,
   autoScroll,
   onScrollState,
@@ -147,6 +153,7 @@ export default function MessageThread({
   messages: Message[]
   streaming: Record<string, StreamingBlock>
   tools: ToolCall[]
+  backgroundTasks?: BackgroundTask[]
   approvals: Approval[]
   /** 已处理的提问/计划，只读回显在时间线里。 */
   resolvedApprovals: Approval[]
@@ -157,6 +164,7 @@ export default function MessageThread({
   ) => void
   onSuggestion: (text: string) => void
   onRewind?: (message: Message) => void
+  onStopBackgroundTask?: (taskId: string) => void
   busy?: boolean
   autoScroll: boolean
   onScrollState: (value: boolean) => void
@@ -259,6 +267,15 @@ export default function MessageThread({
       at: Number(block.started_at) || Date.now(),
       order: index,
       block,
+    })
+  })
+  backgroundTasks.forEach((task, index) => {
+    timeline.push({
+      kind: 'task',
+      key: `bg-${task.task_id}`,
+      at: Number(task.started_at) || 0,
+      order: index,
+      task,
     })
   })
 
@@ -381,6 +398,16 @@ export default function MessageThread({
               return (
                 <div className="dragon-tool-item" key={entry.key}>
                   <ToolCard tool={entry.tool} />
+                </div>
+              )
+            }
+            if (entry.kind === 'task') {
+              return (
+                <div className="dragon-tool-item" key={entry.key}>
+                  <BackgroundTaskCard
+                    task={entry.task}
+                    onStop={onStopBackgroundTask}
+                  />
                 </div>
               )
             }

@@ -312,6 +312,11 @@ function ToolCard({ tool }: { tool: ToolCall }) {
             {target}
           </span>
         )}
+        {name === 'Bash' && Boolean(input.run_in_background) && (
+          <Tag color="blue" style={{ marginInlineStart: 0 }}>
+            {t('后台')}
+          </Tag>
+        )}
         {tool.risk_level && tool.risk_level !== 'low' && (
           <Tag color={riskColor(tool.risk_level)} style={{ marginInlineStart: 0 }}>
             {tool.risk_level}

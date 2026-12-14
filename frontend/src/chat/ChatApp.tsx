@@ -5,7 +5,7 @@ import {
   Tooltip,
 } from 'antd'
 import {
-  Bell, Bot, ClipboardList, Cpu, Folder, ListCollapse, LogOut, Menu, MessageSquarePlus, Moon,
+  Bell, Bot, ClipboardList, Clock, Cpu, Folder, ListCollapse, LogOut, Menu, MessageSquarePlus, Moon,
   ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
@@ -17,6 +17,7 @@ import {
   agentApi, getAgentPreferences, getAgentPrompt, saveAgentPreferences, saveAgentPrompt,
   type AgentPreferences,
 } from './api'
+import { isBackgroundTaskActive } from './BackgroundTaskCard'
 import ConversationList from './ConversationList'
 import MessageThread from './MessageThread'
 import Composer from './Composer'
@@ -29,7 +30,7 @@ import {
 import { readFoldThinking, writeFoldThinking } from './prefs'
 import { useAgentSocket } from './useAgentSocket'
 import type {
-  AgentInfo, Approval, Attachment, ContextUsage, Conversation,
+  AgentInfo, Approval, Attachment, BackgroundTask, ContextUsage, Conversation,
   ConversationActivity, History, Message, QuestionAnswers, TodoItem, ToolCall, TurnUsage,
 } from './types'
 import './chat.css'
@@ -165,6 +166,7 @@ function historySignature(history: History): string {
   const conversation = history.conversation
   const messages = history.messages || []
   const tools = history.tool_calls || []
+  const tasks = history.background_tasks || []
   const approvals = history.pending_approvals || []
   const resolved = history.approvals || []
   const last = messages[messages.length - 1]
@@ -174,6 +176,7 @@ function historySignature(history: History): string {
     messages.length,
     last?.id ?? 0,
     tools.length,
+    tasks.map((item) => `${item.task_id}:${item.status}:${item.updated_at || 0}`).join(','),
     approvals.length,
     resolved.length,
   ].join(':')
@@ -236,6 +239,8 @@ export default function ChatApp({
   const [streaming, setStreaming] = useState<Record<string, StreamingBlock>>({})
   const streamingRef = useRef<Record<string, StreamingBlock>>({})
   const [tools, setTools] = useState<ToolCall[]>([])
+  const [backgroundTasks, setBackgroundTasks] = useState<BackgroundTask[]>([])
+  const taskStatusRef = useRef<Record<string, string>>({})
   const [approvals, setApprovals] = useState<Approval[]>([])
   // 已处理的提问/计划审批：保留在时间线里只读展示，不再随 pending 一起消失。
   const [resolvedApprovals, setResolvedApprovals] = useState<Approval[]>([])
@@ -380,6 +385,7 @@ export default function ChatApp({
       conversation: currentConv || entry.history.conversation,
       messages,
       tool_calls: tools,
+      background_tasks: backgroundTasks,
       pending_approvals: approvals,
       approvals: resolvedApprovals,
       context_usage: contextUsage ?? undefined,
@@ -389,7 +395,10 @@ export default function ChatApp({
     entry.signature = historySignature(history)
     entry.at = Date.now()
     entry.dirty = false
-  }, [currentConv, messages, tools, approvals, resolvedApprovals, contextUsage, turnUsage])
+  }, [
+    currentConv, messages, tools, backgroundTasks, approvals, resolvedApprovals,
+    contextUsage, turnUsage,
+  ])
 
   // 切换账号时清掉上一位用户的历史缓存。
   useEffect(() => {
@@ -499,6 +508,7 @@ export default function ChatApp({
       if (!conversation || conversation.id !== currentIdRef.current) return
       const nextMessages = history.messages || []
       const nextTools = history.tool_calls || []
+      const nextTasks = history.background_tasks || []
       const nextApprovals = history.pending_approvals || []
       const nextResolved = history.approvals || []
       const signature = historySignature(history)
@@ -520,6 +530,10 @@ export default function ChatApp({
         streamingRef.current = {}
         setStreaming({})
         setTools(nextTools)
+        setBackgroundTasks(nextTasks)
+        taskStatusRef.current = Object.fromEntries(
+          nextTasks.map((task) => [task.task_id, task.status]),
+        )
         setPendingApprovals(nextApprovals)
         setResolvedApprovals(nextResolved)
         setContextUsage((history.context_usage as ContextUsage | undefined) ?? null)
@@ -541,6 +555,7 @@ export default function ChatApp({
           conversation,
           messages: nextMessages,
           tool_calls: nextTools,
+          background_tasks: nextTasks,
           pending_approvals: nextApprovals,
           approvals: nextResolved,
           context_usage: history.context_usage,
@@ -561,6 +576,7 @@ export default function ChatApp({
       conversation,
       messages: [],
       tool_calls: [],
+      background_tasks: [],
       pending_approvals: [],
       approvals: [],
     }
@@ -605,6 +621,8 @@ export default function ChatApp({
     streamingRef.current = {}
     setStreaming({})
     setTools([])
+    setBackgroundTasks([])
+    taskStatusRef.current = {}
     setPendingApprovals([])
     setResolvedApprovals([])
     setContextUsage(null)
@@ -848,6 +866,50 @@ export default function ChatApp({
           )
           break
         }
+        case 'agent_task_started':
+        case 'agent_task_progress':
+        case 'agent_task_updated': {
+          const task = body as unknown as BackgroundTask
+          if (!task?.task_id) break
+          const taskId = task.task_id
+          const taskConversationId = String(task.conversation_id || conversationId || '')
+          const previousStatus = taskStatusRef.current[taskId]
+          const wasTerminal = previousStatus
+            ? !isBackgroundTaskActive({ task_id: taskId, status: previousStatus })
+            : false
+          const isTerminal = !isBackgroundTaskActive(task)
+          taskStatusRef.current[taskId] = task.status
+          if (!belongs) {
+            const cached = historyCacheRef.current.get(taskConversationId)
+            if (cached) cached.dirty = true
+            if (tag !== 'agent_task_updated' || !isTerminal || wasTerminal) break
+          } else {
+            setBackgroundTasks((previous) => {
+              const index = previous.findIndex((item) => item.task_id === taskId)
+              if (index < 0) return [...previous, task]
+              const next = [...previous]
+              next[index] = { ...next[index], ...task }
+              return next
+            })
+            if (tag !== 'agent_task_updated' || !isTerminal || wasTerminal) break
+          }
+          const description = task.description || task.tool_use_id || taskId
+          const otherTitle = !belongs
+            ? conversationsRef.current.find((item) => item.id === taskConversationId)?.title
+            : ''
+          const label = otherTitle ? `「${otherTitle}」${description}` : description
+          const normalized = String(task.status || '').toLowerCase()
+          if (normalized === 'completed') {
+            message.success(t('后台任务已完成：{{description}}', { description: label }))
+          } else if (normalized === 'failed') {
+            message.error(t('后台任务失败：{{description}}', { description: label }))
+          } else if (normalized === 'interrupted') {
+            message.warning(t('后台任务已中断：{{description}}', { description: label }))
+          } else {
+            message.warning(t('后台任务已停止：{{description}}', { description: label }))
+          }
+          break
+        }
         case 'agent_approval_request': {
           const approval = body as unknown as Approval
           const approvalConversation = String(
@@ -1022,6 +1084,8 @@ export default function ChatApp({
       setCurrentConv(conversation)
       setPendingApprovals([])
       setResolvedApprovals([])
+      setBackgroundTasks([])
+      taskStatusRef.current = {}
       setContextUsage(null)
       setTurnUsage(null)
       setError(null)
@@ -1337,6 +1401,20 @@ export default function ChatApp({
     sendRef.current('agent_cancel', { conversation_id: currentIdRef.current })
   }, [])
 
+  const stopBackgroundTask = useCallback((taskId: string) => {
+    const conversationId = currentIdRef.current
+    if (!conversationId || !taskId) return
+    const ok = sendRef.current('agent_stop_task', {
+      conversation_id: conversationId,
+      task_id: taskId,
+    })
+    if (!ok) {
+      message.error(t('连接已断开，无法停止后台任务'))
+      return
+    }
+    message.info(t('正在停止后台任务…'))
+  }, [message, t])
+
   const uploadFiles = useCallback(
     async (files: File[]) => {
       let added = 0
@@ -1471,6 +1549,10 @@ export default function ChatApp({
         message.info(t('当前回合仍在进行，结束后再回退'))
         return
       }
+      if (backgroundTasks.some((task) => isBackgroundTaskActive(task))) {
+        message.info(t('当前有后台任务运行中，结束后再回退'))
+        return
+      }
       modal.confirm({
         title: target ? t('回退到这一轮之前') : t('回退上一轮'),
         content: t(
@@ -1490,6 +1572,11 @@ export default function ChatApp({
             streamingRef.current = {}
             setStreaming({})
             setTools(result.tool_calls || [])
+            const nextTasks = result.background_tasks || []
+            setBackgroundTasks(nextTasks)
+            taskStatusRef.current = Object.fromEntries(
+              nextTasks.map((task) => [task.task_id, task.status]),
+            )
             setPendingApprovals([])
             setResolvedApprovals(result.approvals || [])
             setCurrentConv(result.conversation)
@@ -1504,7 +1591,7 @@ export default function ChatApp({
         },
       })
     },
-    [busy, currentConv, message, modal, setPendingApprovals, t, upsertConversation],
+    [backgroundTasks, busy, currentConv, message, modal, setPendingApprovals, t, upsertConversation],
   )
 
   const compactConversation = useCallback(async () => {
@@ -1568,6 +1655,10 @@ export default function ChatApp({
         message.warning(t('对话正在运行，结束后才能删除'))
         return
       }
+      if (Number(conversation.background_tasks_running || 0) > 0) {
+        message.warning(t('会话有后台任务运行中，结束后才能删除'))
+        return
+      }
       try {
         await agentApi.remove(conversation.id)
         setConversations((previous) =>
@@ -1584,6 +1675,10 @@ export default function ChatApp({
 
   const statusText = t(STATUS_TEXT[status] || status)
   const usage = contextUsage?.percentage
+  const activeBackgroundCount = Math.max(
+    backgroundTasks.filter((task) => isBackgroundTaskActive(task)).length,
+    Number(currentConv?.background_tasks_running || 0),
+  )
 
   const sidebarBrand = (
     <div className="dragon-chat-brand">
@@ -2264,6 +2359,12 @@ export default function ChatApp({
               {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
               {socket.connected ? statusText : t('离线')}
             </span>
+            {activeBackgroundCount > 0 && (
+              <span className="dragon-chat-bg-chip" title={t('后台任务运行中')}>
+                <Clock size={12} />
+                {t('后台任务 {{count}}', { count: activeBackgroundCount })}
+              </span>
+            )}
             {contextPath && (
               <span className="dragon-chat-path-chip" title={contextPath}>
                 <Folder size={12} />
@@ -2350,6 +2451,12 @@ export default function ChatApp({
                   {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
                   {socket.connected ? statusText : t('离线')}
                 </span>
+                {activeBackgroundCount > 0 && (
+                  <span className="dragon-chat-bg-chip" title={t('后台任务运行中')}>
+                    <Clock size={12} />
+                    {t('后台任务 {{count}}', { count: activeBackgroundCount })}
+                  </span>
+                )}
               </div>
               <div className="dragon-chat-subheader-actions">
                 {contextMeter}
@@ -2392,11 +2499,13 @@ export default function ChatApp({
           messages={messages}
           streaming={streaming}
           tools={tools}
+          backgroundTasks={backgroundTasks}
           approvals={approvals}
           resolvedApprovals={resolvedApprovals}
           onDecide={decideApproval}
           onSuggestion={(text) => setDraft(text)}
           onRewind={rewindConversation}
+          onStopBackgroundTask={stopBackgroundTask}
           busy={busy}
           autoScroll={autoScroll}
           onScrollState={setAutoScroll}
