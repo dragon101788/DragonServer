@@ -105,7 +105,7 @@ export function thumbUrl(
   if (folderShallow) {
     params.set('folder', 'shallow')
     // 文件夹缩略图渲染逻辑变更时递增，绕过浏览器里旧的占位图缓存。
-    params.set('tv', '2')
+    params.set('tv', '4')
   }
   return withAuthQuery(`${serverFileUrl(value)}?${params.toString()}`)
 }

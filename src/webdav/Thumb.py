@@ -6,10 +6,15 @@ import hashlib
 import subprocess
 import shutil
 import email.utils
+import threading
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 import Resource
 import src.config as config
+from src.webdav.FolderThumb import (
+    FOLDER_THUMB_VERSION,
+    build_folder_thumbnail,
+)
 
 
 def get_cache_path(full_path, size, variant=''):
@@ -326,189 +331,129 @@ def getVideoThumb(full_path, size=128):
     
     return img_byte_arr
 
+_FOLDER_THUMB_LOCKS = [threading.RLock() for _ in range(32)]
+
+
+def _folder_thumb_variant():
+    return FOLDER_THUMB_VERSION
+
+
+def _empty_marker_variant():
+    return f"{FOLDER_THUMB_VERSION}_empty"
+
+
+def _folder_lock(full_path, size):
+    digest = hashlib.md5(f"{os.path.abspath(full_path)}|{size}".encode("utf-8", "ignore")).digest()
+    return _FOLDER_THUMB_LOCKS[int.from_bytes(digest[:4], "big") % len(_FOLDER_THUMB_LOCKS)]
+
+
+def _load_cached_folder_image(data):
+    try:
+        with Image.open(data) as opened:
+            opened.load()
+            return opened.convert("RGB")
+    except Exception:
+        return None
+
+
+def _load_cached_child_image(child_path, size):
+    """只读取子目录已有缓存，不触发生成。"""
+    sizes = []
+    for value in (size, 256, 128, 512, 64):
+        try:
+            value = max(32, min(1024, int(value)))
+        except (TypeError, ValueError):
+            continue
+        if value not in sizes:
+            sizes.append(value)
+    variant = _folder_thumb_variant()
+    for candidate_size in sizes:
+        try:
+            data = get_cache(child_path, candidate_size, variant)
+        except Exception:
+            data = None
+        if not data:
+            continue
+        image = _load_cached_folder_image(data)
+        if image is not None:
+            return image
+    return None
+
+
+def _resolve_folder_thumb_image(full_path, size=128, shallow=False):
+    """带缓存地解析目录缩略图，返回 PIL.Image 或 None。"""
+    if not os.path.isdir(full_path):
+        return None
+    try:
+        size = max(32, min(1024, int(size)))
+    except (TypeError, ValueError):
+        size = 128
+
+    variant = _folder_thumb_variant()
+    empty_marker = get_cache_path(full_path, size, _empty_marker_variant())
+
+    with _folder_lock(full_path, size):
+        cached_data = get_cache(full_path, size, variant)
+        if cached_data:
+            image = _load_cached_folder_image(cached_data)
+            if image is not None:
+                return image
+
+        # 没有可用内容时使用负缓存，避免每次列表刷新都重复扫描；目录 mtime 变化后自动失效。
+        try:
+            if (
+                os.path.exists(empty_marker)
+                and os.path.getmtime(full_path) < os.path.getmtime(empty_marker)
+            ):
+                return None
+        except OSError:
+            pass
+
+        deferred = []
+        image = build_folder_thumbnail(
+            full_path,
+            size,
+            shallow=shallow,
+            load_cached_child=_load_cached_child_image,
+            deferred=deferred,
+        )
+
+        if image is None:
+            # 只有未缓存的视频时暂不写负缓存，等视频缩略图缓存出现后还能自动补上。
+            if not deferred:
+                try:
+                    with open(empty_marker, "wb"):
+                        pass
+                except OSError:
+                    pass
+            return None
+
+        try:
+            if os.path.exists(empty_marker):
+                os.remove(empty_marker)
+        except OSError:
+            pass
+
+        output = io.BytesIO()
+        image.save(output, format="PNG")
+        output.seek(0)
+        save_cache(full_path, size, output, variant)
+        return image
+
+
 def getFloderThumb(full_path, size=128, shallow=False):
-    """
-    生成文件夹的缩略图
-    
-    Args:
-        full_path: 文件夹的完整路径
-        size: 缩略图的尺寸，默认为128x128
-        
-    Returns:
-        io.BytesIO: 包含缩略图的字节流
-        
-    Raises:
-        Exception: 如果路径不是文件夹或无法生成缩略图
-    """
-    # 检查路径是否存在且是文件夹
+    """生成目录缩略图 PNG；没有可用预览内容时返回 404。"""
     if not os.path.exists(full_path) or not os.path.isdir(full_path):
         raise Exception(f"Path not found or not a directory: {full_path}")
 
-    # 没有可用子图时使用负缓存，避免反复扫描；同时返回 404 让前端渲染透明图标。
-    empty_marker = get_cache_path(full_path, size, "empty")
-    try:
-        if (
-            os.path.exists(empty_marker)
-            and os.path.getmtime(full_path) <= os.path.getmtime(empty_marker)
-        ):
-            raise HTTPException(status_code=404, detail="No folder thumbnail")
-    except OSError:
-        pass
+    image = _resolve_folder_thumb_image(full_path, size, shallow)
+    if image is None:
+        raise HTTPException(status_code=404, detail="No folder thumbnail")
 
-    # 尝试从缓存获取
-    cached_data = get_cache(full_path, size)
-    if cached_data:
-        return cached_data
-    
-    # 创建缩略图
-    try:
-        # 定义支持的图片和视频扩展名
-        image_extensions = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'}
-        video_extensions = {'.mp4', '.avi', '.mov', '.mkv', '.flv', '.wmv'}
-        
-        # 创建大的画布
-        combined_img = Image.new('RGB', (size, size), color=(240, 240, 240))
-        
-        # 用于存储成功处理的媒体文件
-        processed_files = []
-        max_files = 4
-        
-        # 默认递归查找；shallow=True 时只扫描当前目录，避免整盘/大目录扫描。
-        if shallow:
-            try:
-                walker = [(full_path, [], sorted(os.listdir(full_path)))]
-            except OSError:
-                walker = []
-        else:
-            walker = os.walk(full_path)
-
-        for root, dirs, files in walker:
-            # 对文件进行排序，确保顺序一致
-            files.sort()
-            for item in files:
-                item_path = os.path.join(root, item)
-                if os.path.isfile(item_path):
-                    _, ext = os.path.splitext(item.lower())
-                    if ext in image_extensions or ext in video_extensions:
-                        try:
-                            # 尝试获取缩略图 - 暂时使用size作为临时尺寸，后续会根据实际数量调整
-                            temp_size = size
-                            if ext in image_extensions:
-                                small_thumb = getImageThumb(item_path, temp_size)
-                            else:  # video
-                                small_thumb = getVideoThumb(item_path, temp_size)
-                            
-                            # 打开缩略图
-                            small_img = Image.open(small_thumb)
-                            
-                            # 添加到已处理文件列表
-                            processed_files.append((small_img, ext))
-                            
-                            # 如果已经处理了足够的文件，停止寻找
-                            if len(processed_files) >= max_files:
-                                break
-                        except Exception:
-                            # 如果无法处理当前文件，继续尝试下一个
-                            continue
-            
-            # 如果已经处理了足够的文件，停止遍历
-            if len(processed_files) >= max_files:
-                break
-        
-        # 创建组合缩略图
-        if len(processed_files) == 0:
-            # 没有可用的子图：不再生成灰色占位图，记录负缓存后返回 404。
-            try:
-                with open(empty_marker, "wb"):
-                    pass
-            except OSError:
-                pass
-            raise HTTPException(status_code=404, detail="No folder thumbnail")
-
-        # 目录里新增了媒体文件，清掉之前的空目录负缓存。
-        if os.path.exists(empty_marker):
-            try:
-                os.remove(empty_marker)
-            except OSError:
-                pass
-
-        num_files = len(processed_files)
-            
-        # 处理每个成功获取的媒体文件并放置到网格中
-        for i, (small_img, _) in enumerate(processed_files):
-            # 根据文件数量确定每个缩略图的尺寸和位置
-            if num_files == 1:
-                # 单个文件 - 填充整个画布
-                target_size = size
-                x, y = 0, 0
-            elif num_files == 2:
-                # 两个文件 - 左右排列，无白边
-                target_size = size
-                x = (i % 2) * size
-                y = 0
-            elif num_files == 3:
-                # 三个文件 - 上面一个大的，下面两个小的，无白边
-                if i == 0:
-                    # 上面的大文件
-                    target_size = size
-                    x, y = 0, 0
-                else:
-                    # 下面的小文件
-                    target_size = size // 2
-                    x = (i - 1) * target_size
-                    y = target_size
-            else:  # num_files >= 4
-                # 四个文件 - 2x2网格，无白边
-                target_size = size // 2
-                x = (i % 2) * target_size
-                y = (i // 2) * target_size
-            
-            # 裁剪图像以填满目标区域，保持宽高比
-            img_width, img_height = small_img.size
-            target_width, target_height = target_size, target_size
-            
-            # 计算裁剪区域以确保填充目标区域
-            # 计算缩放比例
-            scale = max(target_width / img_width, target_height / img_height)
-            
-            # 计算新的尺寸
-            new_width = int(img_width * scale)
-            new_height = int(img_height * scale)
-            
-            # 调整图像大小
-            resized_img = small_img.resize((new_width, new_height), Image.LANCZOS)
-            
-            # 计算裁剪区域
-            left = (new_width - target_width) // 2
-            top = (new_height - target_height) // 2
-            right = left + target_width
-            bottom = top + target_height
-            
-            # 裁剪图像
-            cropped_img = resized_img.crop((left, top, right, bottom))
-            
-            # 粘贴到组合图中，确保没有白边
-            combined_img.paste(cropped_img, (x, y))
-
-        # 保存组合图
-        img_byte_arr = io.BytesIO()
-        combined_img.save(img_byte_arr, format='PNG')
-
-        img_byte_arr.seek(0)
-
-    except HTTPException:
-        # 404（没有可用子图）必须原样返回，不能被包装成 300。
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to generate folder thumbnail: {str(e)}")
-
-    # 保存到缓存
-    save_cache(full_path, size, img_byte_arr)
-    
-    # 重置文件指针
-    img_byte_arr.seek(0)
-    
-    return img_byte_arr
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    output.seek(0)
+    return output
 
 
 def thumb_etag(full_path, size):
@@ -538,7 +483,7 @@ def ResponseThumb(full_path, size=128,mimetype=None,folder_shallow=False):
         full_path: 文件的完整路径
         size: 缩略图的尺寸，默认为128x128
         mimetype: 文件的MIME类型，如果为None则自动检测
-        folder_shallow: 文件夹只扫描当前目录
+        folder_shallow: 兼容旧客户端参数；目录预览统一使用有界扫描策略
 
     Returns:
         StreamingResponse: 包含缩略图的响应

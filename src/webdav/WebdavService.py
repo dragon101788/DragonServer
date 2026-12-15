@@ -20,7 +20,8 @@ from xml.etree import ElementTree as ET
 import aiofiles
 
 from PIL import Image
-from src.server_config import *    
+from starlette.concurrency import run_in_threadpool
+from src.server_config import *
 from src.webdav.Thumb import ResponseThumb ,remove_cache, thumb_etag
 # 定义 WebDAV 命名空间
 ns = {'D': 'DAV:'}
@@ -400,7 +401,8 @@ async def do_GET(request: Request, path: str):
                 status_code=304,
                 headers={"ETag": etag, "Cache-Control": cache_control},
             )
-        response = ResponseThumb(
+        response = await run_in_threadpool(
+            ResponseThumb,
             full_path,
             size=size,
             mimetype=mimetype,

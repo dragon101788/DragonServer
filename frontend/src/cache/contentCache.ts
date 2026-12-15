@@ -8,6 +8,8 @@ import { getCachePreferences } from './settings'
  */
 
 const THUMB_KEY_VERSION = 1
+// 文件夹缩略图策略变化时递增，只让文件夹缩略图本地缓存失效，不影响普通图片/视频缩略图。
+const FOLDER_THUMB_KEY_VERSION = 3
 
 export function thumbCacheKey(
   path: string,
@@ -15,7 +17,7 @@ export function thumbCacheKey(
   version: string,
   folderShallow = false,
 ): string {
-  return `thumb|${THUMB_KEY_VERSION}|${currentCacheScope()}|${size}|${folderShallow ? 'folder' : 'file'}|${path}|${version || ''}`
+  return `thumb|${THUMB_KEY_VERSION}|${currentCacheScope()}|${size}|${folderShallow ? `folder-${FOLDER_THUMB_KEY_VERSION}` : 'file'}|${path}|${version || ''}`
 }
 
 const inflight = new Map<string, Promise<Blob | null>>()
