@@ -29,6 +29,7 @@ import {
   writeTurnSoundPreset, writeTurnSoundVolume, type TurnSoundPreset,
 } from './notify'
 import { readFoldThinking, writeFoldThinking } from './prefs'
+import ChatTitleButton from './ScrollingTitle'
 import { useTurnNoticeStore } from './turnNotice'
 import { useAgentSocket } from './useAgentSocket'
 import type {
@@ -280,6 +281,7 @@ export default function ChatApp({
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(!isMobile && !embed)
+  const chatRootRef = useRef<HTMLDivElement>(null)
   const [autoScroll, setAutoScroll] = useState(true)
   const [contextPath, setContextPath] = useState<string | null>(() =>
     contextPathProp !== undefined ? contextPathProp : readContextFromHash(),
@@ -340,6 +342,59 @@ export default function ChatApp({
   const stoppedRef = useRef<Set<string>>(new Set())
   // 已经响过的提问，避免同一审批被重复推送时反复响铃。
   const soundedQuestionsRef = useRef<Set<string>>(new Set())
+
+  // 移动端：从屏幕左边缘向右滑动打开对话侧栏（抽屉）。
+  useEffect(() => {
+    const root = chatRootRef.current
+    if (!root || !isMobile || sidebarOpen) return
+    const EDGE_ZONE = 48
+    const OPEN_DISTANCE = 56
+    let tracking = false
+    let startX = 0
+    let startY = 0
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        tracking = false
+        return
+      }
+      const touch = event.touches[0]
+      if (touch.clientX > EDGE_ZONE) {
+        tracking = false
+        return
+      }
+      tracking = true
+      startX = touch.clientX
+      startY = touch.clientY
+    }
+    const onTouchMove = (event: TouchEvent) => {
+      if (!tracking || event.touches.length !== 1) return
+      const touch = event.touches[0]
+      const dx = touch.clientX - startX
+      const dy = touch.clientY - startY
+      if (dx >= OPEN_DISTANCE && dx > Math.abs(dy) * 1.5) {
+        tracking = false
+        setSidebarOpen(true)
+        return
+      }
+      // 明显纵向滚动或反向移动时放弃本次手势，避免误触。
+      if (Math.abs(dy) > 40 || dx < -12) {
+        tracking = false
+      }
+    }
+    const stopTracking = () => {
+      tracking = false
+    }
+    root.addEventListener('touchstart', onTouchStart, { passive: true })
+    root.addEventListener('touchmove', onTouchMove, { passive: true })
+    root.addEventListener('touchend', stopTracking, { passive: true })
+    root.addEventListener('touchcancel', stopTracking, { passive: true })
+    return () => {
+      root.removeEventListener('touchstart', onTouchStart)
+      root.removeEventListener('touchmove', onTouchMove)
+      root.removeEventListener('touchend', stopTracking)
+      root.removeEventListener('touchcancel', stopTracking)
+    }
+  }, [isMobile, sidebarOpen])
 
   useEffect(() => {
     let cancelled = false
@@ -2187,9 +2242,12 @@ export default function ChatApp({
   }, [busy, compactConversation, currentConv, message, modal, t, usagePercent])
 
   // 上下文用量：40% 起橙色，60% 起红色；点击可直接压缩。
-  // 没有统计数据时也显示进度条（0%），避免同一位置时有时无。
+  // 显示为圆环 + 中间整数百分比，节省标题栏横向空间。
   const contextLevel = usagePercent >= 60 ? 'danger' : usagePercent >= 40 ? 'warn' : 'normal'
   const usageKnown = typeof usage === 'number'
+  const contextPercentLabel = usageKnown ? String(Math.round(usagePercent)) : '—'
+  const CONTEXT_RING_RADIUS = 14.5
+  const contextRingCircumference = 2 * Math.PI * CONTEXT_RING_RADIUS
   const contextMeter = (
     <Tooltip
       title={usageKnown
@@ -2204,17 +2262,34 @@ export default function ChatApp({
         className={`dragon-context-meter ${contextLevel}${usageKnown ? '' : ' unknown'}`}
         disabled={compacting}
         aria-label={usageKnown
-          ? t('上下文已用 {{percent}}%，点击压缩', { percent: usagePercent })
+          ? t('上下文已用 {{percent}}%，点击压缩', { percent: Math.round(usagePercent) })
           : t('上下文用量统计中')}
         onClick={confirmCompactConversation}
       >
-        <span className="dragon-context-meter-track">
-          <span
-            className="dragon-context-meter-fill"
-            style={{ width: `${usagePercent}%` }}
-          />
+        <span className="dragon-context-meter-ring" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="36" height="36">
+            <circle
+              className="dragon-context-meter-ring-track"
+              cx="18"
+              cy="18"
+              r={CONTEXT_RING_RADIUS}
+            />
+            <circle
+              className="dragon-context-meter-ring-fill"
+              cx="18"
+              cy="18"
+              r={CONTEXT_RING_RADIUS}
+              transform="rotate(-90 18 18)"
+              strokeDasharray={contextRingCircumference}
+              strokeDashoffset={
+                usageKnown
+                  ? contextRingCircumference * (1 - usagePercent / 100)
+                  : contextRingCircumference
+              }
+            />
+          </svg>
         </span>
-        <span className="dragon-context-meter-text">{usageKnown ? `${usagePercent}%` : '—'}</span>
+        <span className="dragon-context-meter-text">{contextPercentLabel}</span>
       </button>
     </Tooltip>
   )
@@ -2589,7 +2664,10 @@ export default function ChatApp({
   )
 
   return (
-    <div className={`dragon-chat${hideHeader ? ' dragon-chat-in-view' : ''}${embed ? ' embed' : ''}`}>
+    <div
+      ref={chatRootRef}
+      className={`dragon-chat${hideHeader ? ' dragon-chat-in-view' : ''}${embed ? ' embed' : ''}`}
+    >
       {!hideHeader && (
       <header className="dragon-chat-header">
         <div className="dragon-chat-header-left">
@@ -2597,14 +2675,11 @@ export default function ChatApp({
             <Button type="text" icon={<Menu size={18} />} onClick={() => setSidebarOpen(true)} />
           )}
           <div className="dragon-chat-title">
-            <button
-              type="button"
-              className="dragon-chat-title-name"
-              title={t('点击归位到当前对话目录')}
+            <ChatTitleButton
+              title={currentConv?.title || t('AI 对话')}
+              hint={t('点击归位到当前对话目录')}
               onClick={returnToConversationDirectory}
-            >
-              {currentConv?.title || t('AI 对话')}
-            </button>
+            />
             <span className={`dragon-chat-conn ${socket.connected ? 'online' : 'offline'}`}>
               {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
               {socket.connected ? statusText : t('离线')}
@@ -2696,14 +2771,11 @@ export default function ChatApp({
                 />
               )}
               <div className="dragon-chat-subheader-title">
-                <button
-                  type="button"
-                  className="dragon-chat-title-name"
-                  title={t('点击归位到当前对话目录')}
+                <ChatTitleButton
+                  title={currentConv?.title || t('AI 对话')}
+                  hint={t('点击归位到当前对话目录')}
                   onClick={returnToConversationDirectory}
-                >
-                  {currentConv?.title || t('AI 对话')}
-                </button>
+                />
                 <span className={`dragon-chat-conn ${socket.connected ? 'online' : 'offline'}`}>
                   {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
                   {socket.connected ? statusText : t('离线')}

@@ -54,6 +54,8 @@
 }
 
 .dragon-chat-title-name {
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
   max-width: 100%;
   padding: 2px 5px;
@@ -65,9 +67,6 @@
   font: inherit;
   font-weight: 600;
   text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
   transition: color 0.12s ease, background 0.12s ease;
 }
@@ -81,6 +80,50 @@
 
 .dragon-chat-title-name:focus-visible {
   box-shadow: 0 0 0 2px var(--dragon-primary);
+}
+
+.dragon-chat-title-viewport {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.dragon-chat-title-track {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.dragon-chat-title-text {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.dragon-chat-title-name.is-scrolling .dragon-chat-title-track {
+  gap: 28px;
+  will-change: transform;
+  animation: dragon-chat-title-marquee var(--marquee-duration, 6s) linear infinite;
+}
+
+.dragon-chat-title-name.is-scrolling .dragon-chat-title-track::after {
+  content: attr(data-title);
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.dragon-chat-title-name.is-scrolling:hover .dragon-chat-title-track,
+.dragon-chat-title-name.is-scrolling:focus-visible .dragon-chat-title-track {
+  animation-play-state: paused;
+}
+
+@keyframes dragon-chat-title-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-1 * var(--dragon-title-shift, 0px)));
+  }
 }
 
 .dragon-chat-sidebar {
@@ -265,6 +308,18 @@
   .dragon-chat-conv-spinner {
     animation-duration: 2.4s;
   }
+
+  .dragon-chat-title-name.is-scrolling .dragon-chat-title-track {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    animation: none;
+  }
+
+  .dragon-chat-title-name.is-scrolling .dragon-chat-title-track::after {
+    content: none;
+  }
 }
 
 .dragon-chat-conv-meta {
@@ -404,25 +459,32 @@
 }
 
 .dragon-context-meter {
+  position: relative;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border: 1px solid var(--dragon-border);
-  border-radius: 999px;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
   background: transparent;
   color: var(--dragon-muted);
-  font-size: 12px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
-  transition: border-color 0.2s ease, color 0.2s ease;
+  transition: background 0.2s ease, color 0.2s ease;
 }
 
 .dragon-context-meter:hover:not(:disabled) {
-  border-color: #165dff;
-  color: #165dff;
+  background: var(--dragon-hover);
+  color: var(--dragon-primary);
+}
+
+.dragon-context-meter:hover:not(:disabled) .dragon-context-meter-ring-track {
+  stroke: rgba(22, 93, 255, 0.35);
 }
 
 .dragon-context-meter:disabled {
@@ -430,29 +492,46 @@
   opacity: 0.6;
 }
 
-.dragon-context-meter-track {
+.dragon-context-meter-ring {
+  position: absolute;
+  inset: 0;
   display: block;
-  width: 56px;
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.22);
-  overflow: hidden;
 }
 
-.dragon-context-meter-fill {
+.dragon-context-meter-ring svg {
   display: block;
+  width: 100%;
   height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #165dff, #36cfc9);
-  transition: width 0.25s ease;
 }
 
-.dragon-context-meter.warn .dragon-context-meter-fill {
-  background: linear-gradient(90deg, #fa8c16, #faad14);
+.dragon-context-meter-ring-track {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.24);
+  stroke-width: 3;
 }
 
-.dragon-context-meter.danger .dragon-context-meter-fill {
-  background: linear-gradient(90deg, #fa541c, #f5222d);
+.dragon-context-meter-ring-fill {
+  fill: none;
+  stroke: var(--dragon-primary);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.25s ease, stroke 0.2s ease;
+}
+
+.dragon-context-meter.warn .dragon-context-meter-ring-fill {
+  stroke: #fa8c16;
+}
+
+.dragon-context-meter.danger .dragon-context-meter-ring-fill {
+  stroke: #f5222d;
+}
+
+.dragon-context-meter-text {
+  position: relative;
+  z-index: 1;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
 }
 
 .dragon-context-meter.warn .dragon-context-meter-text {
@@ -460,6 +539,14 @@
 }
 
 .dragon-context-meter.danger .dragon-context-meter-text {
+  color: #f5222d;
+}
+
+.dragon-context-meter.warn:hover:not(:disabled) {
+  color: #fa8c16;
+}
+
+.dragon-context-meter.danger:hover:not(:disabled) {
   color: #f5222d;
 }
 
@@ -595,14 +682,24 @@
   cursor: default;
 }
 
-.dragon-chat-current-request {
+/* 零高度 sticky 锚点：悬浮条覆盖在消息上方，出现/消失不挤动列表。 */
+.dragon-chat-pinned-anchor {
   position: sticky;
   top: 0;
   z-index: 4;
+  display: block;
+  height: 0;
+  margin-bottom: -16px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.dragon-chat-current-request {
+  pointer-events: auto;
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin: -4px 0 0;
+  margin: 8px 0 0;
   padding: 8px 12px;
   border: 1px solid var(--dragon-border);
   border-radius: 10px;
@@ -2169,12 +2266,37 @@
     gap: 2px;
   }
 
-  .dragon-context-meter-track {
-    width: 40px;
+  .dragon-context-meter {
+    width: 30px;
+    height: 30px;
+  }
+
+  .dragon-context-meter-text {
+    font-size: 9px;
   }
 
   .dragon-chat-title {
     font-size: 13px;
+  }
+
+  /* 竖屏空间紧张：任务名固定宽度滚动，状态图标不参与压缩。 */
+  .dragon-chat-title-name {
+    flex: 0 0 auto;
+    width: clamp(76px, 26vw, 124px);
+  }
+
+  .dragon-chat-conn {
+    flex: 0 0 auto;
+  }
+
+  .dragon-chat-subheader-title {
+    gap: 6px;
+  }
+
+  /* 移动端隐藏 SuperAdmin 标签，把空间留给任务名与状态。 */
+  .dragon-chat-header-right .ant-tag,
+  .dragon-chat-subheader-actions .ant-tag {
+    display: none;
   }
 
   .dragon-chat-path-chip {
@@ -2184,6 +2306,20 @@
   .dragon-chat-thread {
     padding: 14px 12px 22px;
     gap: 14px;
+  }
+
+  /* 竖屏空间紧张：常驻提问锚点压成单行。 */
+  .dragon-chat-pinned-anchor {
+    margin-bottom: -14px;
+  }
+
+  .dragon-chat-current-request {
+    padding: 6px 10px;
+    border-radius: 8px;
+  }
+
+  .dragon-chat-current-request-text {
+    -webkit-line-clamp: 1;
   }
 
   .dragon-msg-bubble {

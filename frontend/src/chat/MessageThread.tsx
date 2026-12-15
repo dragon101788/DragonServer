@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Bot, FileDown, Sparkles, Undo2, UserRound } from 'lucide-react'
 import { Button, Spin } from 'antd'
@@ -51,7 +51,7 @@ const MessageItem = memo(function MessageItem({
   const content = message.content || {}
   if (message.role === 'user') {
     return (
-      <div className="dragon-msg user">
+      <div className="dragon-msg user" data-message-id={message.id}>
         {onRewind && (
           <button
             type="button"
@@ -215,7 +215,57 @@ export default function MessageThread({
     container.scrollTop = container.scrollHeight
   }, [active, autoScroll])
 
+  // 顶部锚点跟随滚动：显示当前视口上方最近一条已滚出屏幕的用户提问；
+  // 若下一条用户提问还在视口里（正在看它），则隐藏，避免和气泡重复。
+  const lastUserMessage = [...messages].reverse().find((item) => item.role === 'user')
+  const [pinnedMessageId, setPinnedMessageId] = useState<string | null>(null)
+
+  const syncPinned = useCallback(() => {
+    const container = containerRef.current
+    if (!container || loading) {
+      setPinnedMessageId(null)
+      return
+    }
+    const containerRect = container.getBoundingClientRect()
+    const nodes = Array.from(container.querySelectorAll<HTMLElement>('.dragon-msg.user'))
+    let aboveId: string | null = null
+    let nextNode: HTMLElement | null = null
+    for (const node of nodes) {
+      const rect = node.getBoundingClientRect()
+      if (rect.bottom <= containerRect.top + 1) {
+        aboveId = node.dataset.messageId ?? null
+      } else {
+        nextNode = node
+        break
+      }
+    }
+    if (!aboveId) {
+      setPinnedMessageId(null)
+      return
+    }
+    // 下一条提问完全在视口下方时，说明正在翻更早的历史，锚点对应上方那条提问；
+    // 它若仍在视口内，则隐藏锚点。
+    const nextVisible = nextNode
+      ? nextNode.getBoundingClientRect().top < containerRect.bottom
+      : false
+    setPinnedMessageId(nextVisible ? null : aboveId)
+  }, [loading])
+
+  useEffect(() => {
+    syncPinned()
+  }, [
+    syncPinned,
+    messages,
+    streaming,
+    tools,
+    approvals,
+    backgroundTasks,
+    conversationId,
+    active,
+  ])
+
   const handleScroll = () => {
+    syncPinned()
     if (performance.now() < jumpUntilRef.current) return
     const container = containerRef.current
     if (!container) return
@@ -223,14 +273,15 @@ export default function MessageThread({
     onScrollState(distance < 80)
   }
 
-  // 点「本轮要求」时滚到当前这轮用户消息的位置。
+  // 点顶部锚点时滚到锚点对应的那条用户提问。
   const scrollToCurrentRequest = () => {
     const container = containerRef.current
-    if (!container) return
+    if (!container || !pinnedMessageId) return
     // 内容不足一屏时没有可定位的位置，保持原来的贴底行为。
     if (container.scrollHeight - container.clientHeight < 80) return
-    const userMessages = container.querySelectorAll<HTMLElement>('.dragon-msg.user')
-    const target = userMessages[userMessages.length - 1]
+    const target = Array.from(
+      container.querySelectorAll<HTMLElement>('.dragon-msg.user'),
+    ).find((node) => node.dataset.messageId === pinnedMessageId)
     if (!target) return
     // 先关掉贴底跟随，并在一小段时间内忽略 scroll 事件：
     // 平滑滚动第一帧的位移很小，若此时按阈值判断会把 autoScroll 重新打开，
@@ -238,13 +289,11 @@ export default function MessageThread({
     followBottomRef.current = false
     onScrollState(false)
     jumpUntilRef.current = performance.now() + 1200
-    // 顶部这条「本轮要求」是 sticky 的，落点要避开它的高度。
-    const banner = container.querySelector<HTMLElement>('.dragon-chat-current-request')
+    // 锚点是零高度覆盖层，不占布局；目标进入视口后锚点自动隐藏。
     const top =
       container.scrollTop +
       target.getBoundingClientRect().top -
       container.getBoundingClientRect().top -
-      (banner?.offsetHeight || 0) -
       12
     container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
   }
@@ -345,10 +394,21 @@ export default function MessageThread({
   )
 
   const empty = timeline.length === 0
-  const currentRequest = busy
-    ? [...messages].reverse().find((item) => item.role === 'user')
+  const pinnedMessage = pinnedMessageId
+    ? messages.find((item) => String(item.id) === pinnedMessageId) || null
     : null
-  const currentRequestText = (currentRequest?.content?.text || '').trim()
+  const requestText = (pinnedMessage?.content?.text || '').trim()
+  const requestAttachments = pinnedMessage?.content?.attachments || []
+  const currentRequestText =
+    requestText
+    || (requestAttachments.length === 1
+      ? requestAttachments[0].name
+      : requestAttachments.length > 1
+        ? t('附件 {{count}} 个', { count: requestAttachments.length })
+        : '')
+  const pinnedIsCurrent = Boolean(
+    pinnedMessage && lastUserMessage && pinnedMessage.id === lastUserMessage.id,
+  )
 
   return (
     <div className="dragon-chat-messages" ref={containerRef} onScroll={handleScroll}>
@@ -378,19 +438,21 @@ export default function MessageThread({
         </div>
       ) : (
         <div className="dragon-chat-thread">
-          {busy && currentRequestText && (
-            <button
-              type="button"
-              className="dragon-chat-current-request"
-              onClick={scrollToCurrentRequest}
-              title={t('跳转到本轮提问')}
-              aria-label={t('跳转到本轮提问')}
-            >
-              <span>{t('本轮要求')}</span>
-              <span className="dragon-chat-current-request-text">
-                {currentRequestText}
-              </span>
-            </button>
+          {pinnedMessage && currentRequestText && (
+            <div className="dragon-chat-pinned-anchor">
+              <button
+                type="button"
+                className="dragon-chat-current-request"
+                onClick={scrollToCurrentRequest}
+                title={t('跳转到这条提问')}
+                aria-label={t('跳转到这条提问')}
+              >
+                <span>{busy && pinnedIsCurrent ? t('本轮要求') : t('提问')}</span>
+                <span className="dragon-chat-current-request-text">
+                  {currentRequestText}
+                </span>
+              </button>
+            </div>
           )}
           {timeline.map((entry) => {
             if (entry.kind === 'message') return renderMessage(entry.message)
