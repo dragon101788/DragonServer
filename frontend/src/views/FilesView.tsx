@@ -544,13 +544,19 @@ export default function FilesView() {
     const currentRoute = pathView()
     if (mode === 'chat' || currentRoute !== null) {
       setRouteMode(mode)
-      const prefixes: Record<ViewMode, string> = {
-        list: '/list/',
-        grid: '/file/',
-        photos: '/albums/',
-        chat: '/chat/',
+      // 安卓客户端由 Capacitor 本地服务在 https://localhost 根路径提供界面：
+      // 一旦把 pathname 改成 /chat/ 等子路径，页面刷新（如界面热更新后 reload）
+      // 会请求不存在的本地路径并落到真实网络，报 ERR_CONNECTION_REFUSED。
+      // 安卓端只在内存/持久化状态里切换视图，不改 pathname。
+      if (!isAndroidDevice()) {
+        const prefixes: Record<ViewMode, string> = {
+          list: '/list/',
+          grid: '/file/',
+          photos: '/albums/',
+          chat: '/chat/',
+        }
+        window.history.pushState(null, '', `${prefixes[mode]}${window.location.hash || '#/'}`)
       }
-      window.history.pushState(null, '', `${prefixes[mode]}${window.location.hash || '#/'}`)
       return
     }
     // 旧 /files/ 入口保留 query 方式，避免破坏旧链接和测试。

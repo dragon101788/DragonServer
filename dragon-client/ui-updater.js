@@ -233,15 +233,21 @@ class UiUpdater {
     if (!fs.existsSync(file) && dir !== this.bundledDir) {
       file = path.join(this.bundledDir, clean);
     }
+    // 与服务器端 StaticFiles(html=True) 对齐：/list/、/file/、/albums/、/chat/
+    // 这类无扩展名的视图路由回退到 index.html，避免刷新/热更新 reload 后
+    // 请求 dragon://ui/chat/ 等路径得到 404 "not found" 白屏。
+    if (!fs.existsSync(file) && !path.extname(clean)) {
+      file = path.join(dir, 'index.html');
+    }
     try {
       const data = await fsp.readFile(file);
       const ext = path.extname(file).toLowerCase();
+      const isIndex = file === path.join(dir, 'index.html');
       return new Response(data, {
         status: 200,
         headers: {
           'Content-Type': MIME[ext] || 'application/octet-stream',
-          'Cache-Control':
-            clean === 'index.html' ? 'no-cache' : 'public, max-age=3600',
+          'Cache-Control': isIndex ? 'no-cache' : 'public, max-age=3600',
         },
       });
     } catch {

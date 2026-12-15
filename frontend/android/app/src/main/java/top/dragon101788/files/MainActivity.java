@@ -854,6 +854,13 @@ public class MainActivity extends BridgeActivity {
             if (uri != null && "localhost".equals(uri.getHost())) {
                 WebResourceResponse response = UiUpdater.openAsset(appContext, uri);
                 if (response != null) return response;
+                // 单页应用的历史子路径（/chat/、/list/ 等）在本地没有对应文件，
+                // 导航请求回落到 index.html，避免刷新时发往真实 localhost 被拒绝。
+                if (request.isForMainFrame()) {
+                    Uri root = uri.buildUpon().path("/").clearQuery().fragment(null).build();
+                    WebResourceResponse fallback = UiUpdater.openAsset(appContext, root);
+                    if (fallback != null) return fallback;
+                }
             }
             return super.shouldInterceptRequest(view, request);
         }
