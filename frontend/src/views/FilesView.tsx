@@ -330,11 +330,65 @@ export default function FilesView() {
   const [selectMode, setSelectMode] = useState(false)
   const [treeOverlayOpen, setTreeOverlayOpen] = useState(false)
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false)
+  const appRootRef = useRef<HTMLDivElement>(null)
 
   // 切回桌面宽度时收起底部面板，避免再次变窄时意外弹开。
   useEffect(() => {
     if (!isMobile) setMobileMoreOpen(false)
   }, [isMobile])
+
+  // 移动端网格文件视图：从屏幕左边缘向右滑动打开目录树侧栏（抽屉）。
+  useEffect(() => {
+    const root = appRootRef.current
+    if (!root || !isMobile || viewMode !== 'grid' || treeOverlayOpen) return
+    const EDGE_ZONE = 48
+    const OPEN_DISTANCE = 56
+    let tracking = false
+    let startX = 0
+    let startY = 0
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        tracking = false
+        return
+      }
+      const touch = event.touches[0]
+      if (touch.clientX > EDGE_ZONE) {
+        tracking = false
+        return
+      }
+      tracking = true
+      startX = touch.clientX
+      startY = touch.clientY
+    }
+    const onTouchMove = (event: TouchEvent) => {
+      if (!tracking || event.touches.length !== 1) return
+      const touch = event.touches[0]
+      const dx = touch.clientX - startX
+      const dy = touch.clientY - startY
+      if (dx >= OPEN_DISTANCE && dx > Math.abs(dy) * 1.5) {
+        tracking = false
+        setTreeOverlayOpen(true)
+        return
+      }
+      // 明显纵向滚动或反向移动时放弃本次手势，避免误触。
+      if (Math.abs(dy) > 40 || dx < -12) {
+        tracking = false
+      }
+    }
+    const stopTracking = () => {
+      tracking = false
+    }
+    root.addEventListener('touchstart', onTouchStart, { passive: true })
+    root.addEventListener('touchmove', onTouchMove, { passive: true })
+    root.addEventListener('touchend', stopTracking, { passive: true })
+    root.addEventListener('touchcancel', stopTracking, { passive: true })
+    return () => {
+      root.removeEventListener('touchstart', onTouchStart)
+      root.removeEventListener('touchmove', onTouchMove)
+      root.removeEventListener('touchend', stopTracking)
+      root.removeEventListener('touchcancel', stopTracking)
+    }
+  }, [isMobile, viewMode, treeOverlayOpen])
   const [embedBarVisible, setEmbedBarVisible] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('profile')
@@ -486,6 +540,7 @@ export default function FilesView() {
   const changeView = (mode: ViewMode) => {
     storeSetView(mode)
     setSelectMode(false)
+    setTreeOverlayOpen(false)
     const currentRoute = pathView()
     if (mode === 'chat' || currentRoute !== null) {
       setRouteMode(mode)
@@ -2731,6 +2786,16 @@ export default function FilesView() {
       <div className="dragon-tree-head">
         <span className="dragon-brand-mark">D</span>
         <span className="dragon-tree-brand">{t('Dragon 云盘')}</span>
+        {isMobile && (
+          <button
+            type="button"
+            className="dragon-tree-close"
+            aria-label={t('关闭')}
+            onClick={() => setTreeOverlayOpen(false)}
+          >
+            <X size={16} />
+          </button>
+        )}
       </div>
       <DirectoryTree
         currentPath={currentPath}
@@ -2829,6 +2894,7 @@ export default function FilesView() {
 
   return (
     <div
+      ref={appRootRef}
       className={`dragon-app${embed ? ' embed' : ''}${showMobileNav ? ' with-mobile-nav' : ''}`}
       onDragOver={onDragOver}
       onDragLeave={(event) => {
@@ -3182,7 +3248,21 @@ export default function FilesView() {
         </>
       )}
 
-      {embed && treeOverlayOpen && (
+      {isMobile && (
+        <Drawer
+          placement="left"
+          width={280}
+          open={treeOverlayOpen}
+          closable={false}
+          onClose={() => setTreeOverlayOpen(false)}
+          rootClassName="dragon-tree-drawer"
+          styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}
+        >
+          {treeSidebar}
+        </Drawer>
+      )}
+
+      {embed && !isMobile && treeOverlayOpen && (
         <>
           <div
             className="dragon-tree-overlay-backdrop"

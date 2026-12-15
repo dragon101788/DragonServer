@@ -696,6 +696,36 @@ html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
   height: 100%;
 }
 
+.dragon-tree-close {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.dragon-tree-close:hover {
+  background: rgba(148, 163, 184, 0.16);
+  color: #fff;
+}
+
+.dragon-tree-drawer .ant-drawer-body {
+  background: var(--dragon-sidebar);
+}
+
+.dragon-tree-drawer .dragon-tree {
+  width: 100%;
+  flex: 1;
+  height: 100%;
+}
+
 /* ============================================================
    文件夹缩略图（轮廓遮罩）
    ============================================================ */
