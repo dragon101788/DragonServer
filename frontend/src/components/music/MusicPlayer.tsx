@@ -106,12 +106,14 @@ export function MusicPlayer() {
       } else if (event.key === 'ArrowLeft') {
         seek(Math.max(0, position - 5))
       } else if (event.key === 'Escape') {
-        setOpen(false)
+        // 播放列表抽屉打开时先关抽屉，再按一次才最小化播放器。
+        if (playlistOpen) setPlaylistOpen(false)
+        else setOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [duration, position, seek, setOpen, toggle])
+  }, [duration, position, seek, setOpen, toggle, playlistOpen])
 
   if (!track) return null
 
@@ -252,7 +254,7 @@ export function MusicPlayer() {
                 onError={() => setCoverFailed(true)}
               />
             ) : (
-              <CoverFallback playing={playing} analyser={analyser} hue={hue} />
+              <CoverFallback key={track.path} playing={playing} analyser={analyser} hue={hue} />
             )}
           </div>
           <div className="dragon-music-meta">

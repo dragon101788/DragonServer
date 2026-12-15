@@ -1884,6 +1884,20 @@ export default function FilesView() {
       })
 
     const handleBack = (): string => {
+      // 全屏音乐播放器：返回键最小化回迷你播放条（抽屉打开时先收起抽屉）。
+      if (useMusicStore.getState().open) {
+        const playlistDrawer = document.querySelector(
+          '.dragon-music-playlist-drawer-root .ant-drawer-open',
+        )
+        if (playlistDrawer) {
+          document.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }),
+          )
+        } else {
+          useMusicStore.getState().setOpen(false)
+        }
+        return 'handled'
+      }
       if (transfer) {
         transferAbortRef.current?.abort()
         return 'handled'
