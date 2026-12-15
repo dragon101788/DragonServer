@@ -66,6 +66,24 @@ def create_app() -> FastAPI:
     async def room_ws(websocket: WebSocket, room_id: str):
         await _handle_room_ws(websocket, gateway, token, room_id)
 
+    @app.get("/internal/logs")
+    async def logs(request: Request):
+        supplied = request.headers.get(TOKEN_HEADER) or ""
+        if not supplied or not secrets.compare_digest(supplied, token):
+            return JSONResponse({"detail": "无效的运行时 token"}, status_code=401)
+        username = (request.query_params.get("user") or "").strip()
+        if not username:
+            return _bad_request("缺少用户")
+        try:
+            limit = int(request.query_params.get("limit") or 100)
+        except ValueError:
+            limit = 100
+        limit = max(1, min(limit, manager.LOG_BUFFER_LINES))
+        return JSONResponse(
+            {"user": username, "lines": manager.logs(username, limit)},
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.post("/internal/invoke")
     async def invoke(request: Request):
         supplied = request.headers.get(TOKEN_HEADER) or ""

@@ -184,10 +184,11 @@ def create_agent_router(service):
             result = service.config.save_user_agent_settings(username, body)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        # 模型/推理/回复语言会影响 SDK client（系统提示词），变化时让已有会话下回合重建。
+        # 模型/推理/回复语言/写权限都会影响 SDK client（系统提示词与工具列表），
+        # 变化时让已有会话下回合重建。
         changed = any(
             before.get(key) != result.get(key)
-            for key in ("model", "effort", "language")
+            for key in ("model", "effort", "language", "file_write")
         )
         if changed:
             service.apply_user_settings(username)

@@ -91,6 +91,13 @@ class RoomGateway:
         except Exception:
             pass
 
+    def _record(self, username: str, message: str):
+        """把房间事件记入该用户的轻服务日志，便于 AI/开发者调试。"""
+        try:
+            self.manager.record_log(username, message)
+        except Exception:
+            pass
+
     async def _safe_send(self, ws, text: str):
         try:
             await asyncio.wait_for(ws.send_text(text), timeout=2.0)
@@ -188,6 +195,10 @@ class RoomGateway:
                         self._log(
                             f"room {room.user}/{room.id} tick error: {result.get('error')}"
                         )
+                        self._record(
+                            room.user,
+                            f"[room {room.id}] tick error: {result.get('error')}",
+                        )
                         if room.consecutive_errors >= 5:
                             await self._end_room_locked(room, "房间逻辑异常，已关闭")
                             break
@@ -272,6 +283,7 @@ class RoomGateway:
         )
         room.clients[client.id] = client
         self._log(f"connect user={username} room={room_id} client={client.id} ({len(room.clients)}/{room.max_clients})")
+        self._record(username, f"[room {room_id}] connect client={client.id} ({len(room.clients)}/{room.max_clients})")
 
         cleanup_task = None
         async with room.lock:
@@ -284,6 +296,10 @@ class RoomGateway:
                         return
                 else:
                     self._log(f"room {room.user}/{room.id} init error: {init_result.get('error')}")
+                    self._record(
+                        room.user,
+                        f"[room {room.id}] init error: {init_result.get('error')}",
+                    )
             join_result = await room.call("join", client=client)
             if not join_result.get("ok"):
                 room.clients.pop(client.id, None)
@@ -346,6 +362,10 @@ class RoomGateway:
                         self._log(
                             f"room {room.user}/{room.id} onMessage error: {result.get('error')}"
                         )
+                        self._record(
+                            room.user,
+                            f"[room {room.id}] onMessage error: {result.get('error')}",
+                        )
                         await self._safe_send(
                             websocket,
                             json.dumps({"type": "error", "detail": "房间处理消息失败"}, ensure_ascii=False),
@@ -371,10 +391,15 @@ class RoomGateway:
                         self._log(
                             f"room {room.user}/{room.id} onLeave error: {leave_result.get('error')}"
                         )
+                        self._record(
+                            room.user,
+                            f"[room {room.id}] onLeave error: {leave_result.get('error')}",
+                        )
                 cleanup_task = self._drop_room_if_empty_locked(room)
             if cleanup_task is not None and cleanup_task is not asyncio.current_task():
                 cleanup_task.cancel()
             self._log(f"disconnect user={username} room={room_id} client={client.id}")
+            self._record(username, f"[room {room_id}] disconnect client={client.id}")
 
     async def shutdown(self):
         self._closed = True

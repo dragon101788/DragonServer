@@ -314,6 +314,7 @@ export default function ChatApp({
   // 设置页里配置的用户默认值；对话选“默认”时跟随它们。
   const [defaultPermission, setDefaultPermission] =
     useState<AgentPreferences['permission_mode']>('standard')
+  const [defaultFileWrite, setDefaultFileWrite] = useState(false)
   const [defaultModel, setDefaultModel] = useState('')
   const [defaultEffort, setDefaultEffort] = useState('default')
   const [settingsPlan, setSettingsPlan] = useState(false)
@@ -402,6 +403,7 @@ export default function ChatApp({
       .then((value) => {
         if (cancelled) return
         setDefaultPermission(value.permission_mode)
+        setDefaultFileWrite(Boolean(value.file_write))
         setDefaultModel(value.model || '')
         setDefaultEffort(value.effort || 'default')
         // 系统提示词里的“回复用{{language}}”在后端渲染，这里把界面语言同步过去。
@@ -1696,8 +1698,12 @@ export default function ChatApp({
     try {
       if (settingsSection === 'permission') {
         // 权限页配置的是用户默认权限：新建对话和选择“默认”的对话都跟随它。
-        const saved = await saveAgentPreferences({ permission_mode: defaultPermission })
+        const saved = await saveAgentPreferences({
+          permission_mode: defaultPermission,
+          file_write: defaultFileWrite,
+        })
         setDefaultPermission(saved.permission_mode)
+        setDefaultFileWrite(Boolean(saved.file_write))
         message.success(t('默认权限已保存'))
       } else {
         // 模型页配置的是用户默认模型/推理，对话里选“默认”时跟随。
@@ -1718,7 +1724,7 @@ export default function ChatApp({
       setSettingsSaving(false)
     }
   }, [
-    currentConv, defaultEffort, defaultModel, defaultPermission,
+    currentConv, defaultEffort, defaultFileWrite, defaultModel, defaultPermission,
     message, settingsSection, t,
   ])
 
@@ -2408,6 +2414,29 @@ export default function ChatApp({
               showIcon
               message={t('Bypass 模式会跳过大部分确认，仅建议在你完全信任当前任务时使用。')}
             />
+          )}
+          {!agentInfo?.is_superadmin && (
+            <>
+              <div className="dragon-settings-switch-row" style={{ marginTop: 20 }}>
+                <div className="dragon-settings-switch-text">
+                  <strong>{t('允许 AI 修改我的 WebDAV 文件')}</strong>
+                  <small>
+                    {t(
+                      '开启后 AI 可以修改你 WebDAV 主目录内的静态页面和轻服务代码（/service/main.js），并可调用接口、查看日志、模拟房间测试；虚拟目录始终只读。',
+                    )}
+                  </small>
+                </div>
+                <Switch
+                  checked={defaultFileWrite}
+                  onChange={setDefaultFileWrite}
+                />
+              </div>
+              <div className="dragon-settings-hint">
+                {t(
+                  '写操作仅限你的 WebDAV 主目录，单次写入上限 2MB，并会记录审计日志。保存后从下一条消息生效。',
+                )}
+              </div>
+            </>
           )}
         </section>
       )

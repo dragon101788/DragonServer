@@ -105,8 +105,9 @@ def resolve_spec(username: str) -> ServiceSpec | None:
 
 
 class SandboxProcess:
-    def __init__(self, spec: ServiceSpec):
+    def __init__(self, spec: ServiceSpec, on_log=None):
         self.spec = spec
+        self.on_log = on_log
         self.lock = threading.Lock()
         self.proc: subprocess.Popen | None = None
         self.queue: queue.Queue | None = None
@@ -128,6 +129,11 @@ class SandboxProcess:
             print(f"[user-service:{self.spec.user}] {message}", flush=True)
         except Exception:
             pass
+        if self.on_log is not None:
+            try:
+                self.on_log(message)
+            except Exception:
+                pass
 
     def _reader(self, proc, out_queue):
         try:
@@ -357,12 +363,48 @@ class SandboxProcess:
 
 
 class UserRuntimeManager:
+    # 每个用户最近的运行日志条数（内存环，运行时重启后清空）。
+    LOG_BUFFER_LINES = 500
+
     def __init__(self):
         self._lock = threading.Lock()
         self._processes: dict[str, SandboxProcess] = {}
+        self._logs_lock = threading.Lock()
+        self._logs: dict[str, collections.deque] = {}
         self._closed = False
         self._reaper = threading.Thread(target=self._reap_loop, daemon=True)
         self._reaper.start()
+
+    def record_log(self, username: str, message: str):
+        """记录某用户的运行日志（控制台输出、加载错误、房间事件），供开发调试读取。"""
+        name = str(username or "").strip()
+        if not name:
+            return
+        text = str(message or "")
+        if len(text) > 4000:
+            text = text[:4000] + "...(truncated)"
+        entry = {"ts": int(time.time() * 1000), "text": text}
+        with self._logs_lock:
+            buffer = self._logs.get(name)
+            if buffer is None:
+                buffer = collections.deque(maxlen=self.LOG_BUFFER_LINES)
+                self._logs[name] = buffer
+            buffer.append(entry)
+
+    def logs(self, username: str, limit: int = 100) -> list[dict]:
+        try:
+            name = account.validate_username(str(username or "").strip())
+        except Exception:
+            return []
+        try:
+            count = max(1, min(int(limit), self.LOG_BUFFER_LINES))
+        except (TypeError, ValueError):
+            count = 100
+        with self._logs_lock:
+            buffer = self._logs.get(name)
+            if not buffer:
+                return []
+            return list(buffer)[-count:]
 
     def _reap_loop(self):
         while not self._closed:
@@ -420,7 +462,10 @@ class UserRuntimeManager:
             ):
                 if proc is not None:
                     proc.kill()
-                proc = SandboxProcess(spec)
+                proc = SandboxProcess(
+                    spec,
+                    on_log=lambda text, user=spec.user: self.record_log(user, text),
+                )
                 self._processes[spec.user] = proc
             return proc
 

@@ -5,6 +5,8 @@
 
 写工具默认不注册；只有用户在 agent_settings.json 里开启 file_write 后，
 才能修改自己 WebDAV 主目录内的文件（虚拟目录始终只读）。
+开启写权限时还会注册 service_request / service_room_test，
+用于调用和测试自己的轻服务接口与实时房间；service_logs 始终可用。
 """
 
 import json
@@ -15,10 +17,13 @@ import time
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
+from .service_dev import UserServiceDev
+
 READ_PROXY_TOOLS = [
     "mcp__files__list_files",
     "mcp__files__read_file",
     "mcp__files__search_files",
+    "mcp__files__service_logs",
 ]
 
 WRITE_PROXY_TOOLS = [
@@ -27,6 +32,8 @@ WRITE_PROXY_TOOLS = [
     "mcp__files__make_dir",
     "mcp__files__move_file",
     "mcp__files__delete_file",
+    "mcp__files__service_request",
+    "mcp__files__service_room_test",
 ]
 
 FILE_PROXY_TOOLS = READ_PROXY_TOOLS + WRITE_PROXY_TOOLS
@@ -447,6 +454,7 @@ class FileProxy:
 
 def build_user_file_mcp(service, username, allow_write=False, conversation_id=None):
     proxy = FileProxy(service.config, username, allow_write=allow_write)
+    service_dev = UserServiceDev(username)
     cfg = service.config
 
     def _audit(action, target, result, detail=None):
@@ -496,9 +504,79 @@ def build_user_file_mcp(service, username, allow_write=False, conversation_id=No
         except Exception as e:
             return _text({"error": str(e)})
 
-    tools = [list_files, read_file, search_files]
+    @tool("service_logs", "查看自己站点轻服务最近的运行日志（console.log/warn/error、加载错误、房间事件）。",
+          {"type": "object",
+           "properties": {"lines": {"type": "integer", "description": "返回最近多少行，默认 50，最多 200"}}})
+    async def service_logs(args):
+        try:
+            result = await service_dev.logs(args.get("lines", 50))
+            return _text(result, limit=cfg.max_tool_output)
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    tools = [list_files, read_file, search_files, service_logs]
     if not allow_write:
         return create_sdk_mcp_server(name="files", version="1.0.0", tools=tools)
+
+    @tool("service_request",
+          "直接请求自己站点轻服务（/api/*）并返回状态码、响应头和响应体，用于验证接口改动。"
+          "path 必须以 /api 开头；body 可以是字符串或 JSON 对象。",
+          {"type": "object",
+           "properties": {
+               "method": {"type": "string",
+                          "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+                          "description": "HTTP 方法，默认 GET"},
+               "path": {"type": "string", "description": "轻服务路径，例如 /api/leaderboard"},
+               "query": {"type": "object", "description": "查询参数对象"},
+               "headers": {"type": "object", "description": "额外请求头对象"},
+               "body": {"description": "请求体；发送 JSON 时可直接传对象或 JSON 字符串"},
+           },
+           "required": ["path"]})
+    async def service_request(args):
+        try:
+            result = await service_dev.request(
+                args.get("method") or "GET",
+                args.get("path") or "",
+                args.get("query"),
+                args.get("headers"),
+                args.get("body"),
+            )
+            return _text(result, limit=cfg.max_tool_output)
+        except Exception as e:
+            return _text({"error": str(e)})
+
+    @tool("service_room_test",
+          "模拟多个 WebSocket 客户端连接自己站点的 /ws/room，按脚本执行 join/send/wait/leave "
+          "并返回每个客户端收到的消息，用于测试房间钩子。建议用 test_ 开头的临时房间号。",
+          {"type": "object",
+           "properties": {
+               "room": {"type": "string", "description": "房间号（1-40 位字母数字下划线短横线）"},
+               "actions": {
+                   "type": "array",
+                   "description": "按顺序执行的步骤：join 连接客户端（query 例如 {\"token\":\"...\"}），"
+                                  "send 发送消息（client 为客户端序号，从 0 开始；message 为 JSON 或字符串），"
+                                  "wait 等待 ms 毫秒收集广播/tick，leave 断开客户端",
+                   "items": {
+                       "type": "object",
+                       "properties": {
+                           "action": {"type": "string", "enum": ["join", "send", "wait", "leave"]},
+                           "client": {"type": "integer"},
+                           "query": {"type": "object"},
+                           "headers": {"type": "object"},
+                           "message": {},
+                           "ms": {"type": "integer"},
+                       },
+                       "required": ["action"],
+                   },
+               },
+           },
+           "required": ["room", "actions"]})
+    async def service_room_test(args):
+        try:
+            result = await service_dev.room_test(args.get("room") or "", args.get("actions"))
+            return _text(result, limit=cfg.max_tool_output)
+        except Exception as e:
+            return _text({"error": str(e)})
 
     @tool("write_file", "在 WebDAV 主目录内新建文件（或 overwrite=true 整体覆盖）。path 使用逻辑路径。",
           {"type": "object",
@@ -580,4 +658,5 @@ def build_user_file_mcp(service, username, allow_write=False, conversation_id=No
             return _text({"error": str(e)})
 
     tools.extend([write_file, edit_file, make_dir, move_file, delete_file])
+    tools.extend([service_request, service_room_test])
     return create_sdk_mcp_server(name="files", version="1.0.0", tools=tools)

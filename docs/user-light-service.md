@@ -123,3 +123,12 @@ wss://<slug>.<domain>:8900/ws/room?room=<房间号>&token=<业务令牌>
 - JS 不能接触宿主机文件与网络，所有数据库/加密操作都在宿主绑定内完成。
 - 服务代码目录 `service/` 通过静态站点访问一律 404。
 - 用户脚本运行在子进程里，崩溃、死循环不会影响 8800/8900 主服务与其他用户。
+
+## AI 辅助开发与调试
+
+普通用户在设置页「默认权限」中开启「允许 AI 修改我的 WebDAV 文件」（写入 `account/<用户名>/agent_settings.json` 的 `file_write: true`）后，AI 会话会额外注册：
+
+- `mcp__files__write_file` / `edit_file` / `make_dir` / `move_file` / `delete_file`：只能在 WebDAV 主目录内修改静态页面和 `/service/main.js`（虚拟目录只读，单次写入上限 2MB，写操作记审计）。
+- `mcp__files__service_request`：通过 8806 运行时直接调用自己站点的 `/api/*` 接口，返回状态码、响应头和响应体，修改 `main.js` 后下个请求自动重载即可立刻验证。
+- `mcp__files__service_logs`：读取该用户最近的轻服务日志（`console.*` 输出、加载错误、房间 connect/disconnect/钩子错误），日志保存在 8806 进程内存环中（每用户最近 500 条，运行时重启后清空）；只读模式下也可用。
+- `mcp__files__service_room_test`：连接 `/ws/room/<房间号>` 模拟多个 WebSocket 客户端，按 `join/send/wait/leave` 脚本收集每个客户端收到的消息，用于验证房间钩子。

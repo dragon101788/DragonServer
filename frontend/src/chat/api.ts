@@ -81,6 +81,8 @@ export interface AgentPreferences {
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null
   /** AI 回复语言：与界面语言同步，用于系统提示词里的“回复用{{language}}”。 */
   language: 'zh' | 'en'
+  /** 是否允许 AI 在自己的 WebDAV 主目录内写文件（含轻服务代码）。 */
+  file_write: boolean
 }
 
 export function getAgentPreferences(): Promise<AgentPreferences> {
@@ -89,7 +91,7 @@ export function getAgentPreferences(): Promise<AgentPreferences> {
 
 export function saveAgentPreferences(
   patch: Partial<
-    Pick<AgentPreferences, 'permission_mode' | 'model' | 'effort' | 'language'>
+    Pick<AgentPreferences, 'permission_mode' | 'model' | 'effort' | 'language' | 'file_write'>
   >,
 ): Promise<AgentPreferences> {
   return apiJson<AgentPreferences>('/api/agent/preferences', {
