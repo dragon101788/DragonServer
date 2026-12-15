@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 
 from fastapi import HTTPException
 from starlette.datastructures import Headers
+from starlette.requests import Request
 from starlette.responses import (
     FileResponse,
     JSONResponse,
@@ -35,6 +36,7 @@ from starlette.responses import (
 import src.account as account
 import src.webdav.WebdavService as WebdavService
 import src.vfs_service as vfs_service
+import src.user_service as user_service
 from src.config import PythonConfig
 from src.webdav.Thumb import ResponseThumb
 
@@ -909,11 +911,14 @@ async def _serve_site_vfs(scope, receive, send, username: str, site: dict,
 
 async def serve_site(scope, receive, send, username: str) -> None:
     method = str(scope.get("method") or "GET").upper()
-    if method not in ("GET", "HEAD", "OPTIONS"):
+    if method not in ("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"):
         await PlainTextResponse("405 Method Not Allowed", status_code=405)(scope, receive, send)
         return
     if method == "OPTIONS":
-        await Response(status_code=204, headers={"Allow": "GET, HEAD, OPTIONS"})(scope, receive, send)
+        await Response(
+            status_code=204,
+            headers={"Allow": "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"},
+        )(scope, receive, send)
         return
 
     site = load_site(username)
@@ -936,6 +941,55 @@ async def serve_site(scope, receive, send, username: str) -> None:
         await _serve_site_vfs(scope, receive, send, username, site, path, query)
         return
 
+    # 站点范围内的目录 API：只允许访问当前站点根目录以内。
+    if (
+        path == "/api/list_files" or path.startswith("/api/list_files/")
+        or path == "/api/check_path" or path.startswith("/api/check_path/")
+    ):
+        if method not in ("GET", "HEAD"):
+            await PlainTextResponse("405 Method Not Allowed", status_code=405)(scope, receive, send)
+            return
+        try:
+            root = resolve_source(username, str(site.get("source") or "/"))
+        except HTTPException as error:
+            response = _not_found() if error.status_code == 404 else _forbidden(str(error.detail))
+            await response(scope, receive, send)
+            return
+        except Exception:
+            await _not_found()(scope, receive, send)
+            return
+        if path == "/api/list_files" or path.startswith("/api/list_files/"):
+            try:
+                parts = _clean_relative(_api_relative(path, "/api/list_files"))
+                payload = _site_entries(root, parts)
+            except HTTPException:
+                payload = []
+            response = _json_response(payload, method)
+            await response(scope, receive, send)
+            return
+        exists = False
+        try:
+            parts = _clean_relative(_api_relative(path, "/api/check_path"))
+            exists = os.path.exists(_safe_join(root, parts))
+        except HTTPException:
+            exists = False
+        response = _json_response({"exists": exists}, method)
+        await response(scope, receive, send)
+        return
+
+    # 其他 /api/* 交给该用户的轻服务（WebDAV 中的 service/main.js）。
+    if path == "/api" or path.startswith("/api/"):
+        if method not in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"):
+            await PlainTextResponse("405 Method Not Allowed", status_code=405)(scope, receive, send)
+            return
+        response = await user_service.proxy_request(username, Request(scope, receive))
+        await response(scope, receive, send)
+        return
+
+    if method not in ("GET", "HEAD"):
+        await PlainTextResponse("405 Method Not Allowed", status_code=405)(scope, receive, send)
+        return
+
     try:
         root = resolve_source(username, str(site.get("source") or "/"))
     except HTTPException as error:
@@ -946,31 +1000,6 @@ async def serve_site(scope, receive, send, username: str) -> None:
         await _not_found()(scope, receive, send)
         return
 
-    # 站点范围内的目录 API：只允许访问当前站点根目录以内。
-    if path == "/api/list_files" or path.startswith("/api/list_files/"):
-        try:
-            parts = _clean_relative(_api_relative(path, "/api/list_files"))
-            payload = _site_entries(root, parts)
-        except HTTPException:
-            payload = []
-        response = _json_response(payload, method)
-        await response(scope, receive, send)
-        return
-    if path == "/api/check_path" or path.startswith("/api/check_path/"):
-        exists = False
-        try:
-            parts = _clean_relative(_api_relative(path, "/api/check_path"))
-            exists = os.path.exists(_safe_join(root, parts))
-        except HTTPException:
-            exists = False
-        response = _json_response({"exists": exists}, method)
-        await response(scope, receive, send)
-        return
-    if path == "/api" or path.startswith("/api/"):
-        response = _site_vfs_json({"detail": "Not Found"}, method, 404)
-        await response(scope, receive, send)
-        return
-
     try:
         parts = _clean_relative(path)
         candidate = _safe_join(root, parts)
@@ -979,6 +1008,11 @@ async def serve_site(scope, receive, send, username: str) -> None:
         await response(scope, receive, send)
         return
     except Exception:
+        await _not_found()(scope, receive, send)
+        return
+
+    # 服务端代码目录不通过静态站点对外暴露。
+    if user_service.is_service_path(username, candidate):
         await _not_found()(scope, receive, send)
         return
 
@@ -1006,6 +1040,10 @@ async def serve_site(scope, receive, send, username: str) -> None:
                 await _not_found()(scope, receive, send)
                 return
     except HTTPException:
+        await _not_found()(scope, receive, send)
+        return
+
+    if user_service.is_service_path(username, candidate):
         await _not_found()(scope, receive, send)
         return
 
@@ -1066,11 +1104,23 @@ class SiteHostMiddleware:
             if location:
                 await RedirectResponse(location, status_code=308)(scope, receive, send)
                 return
-        # 用户子域不能连接主站的 WebSocket（实时接口只允许主站 Host）。
-        if scope.get("type") == "websocket":
-            await send({"type": "websocket.close", "code": 1008})
-            return
         username = resolve_slug(label or "")
+        if scope.get("type") == "websocket":
+            # 用户子域的 WebSocket 只允许连接自己的轻服务房间（/ws/room），
+            # 转发到用户运行时；主站实时接口仍然只允许主站 Host。
+            path = str(scope.get("path") or "")
+            if not username or not (path == "/ws/room" or path.startswith("/ws/room/")):
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            site = load_site(username)
+            if not site.get("enabled"):
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            if site.get("visibility") == "password" and not _basic_ok(scope, username, site):
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            await user_service.proxy_site_ws(scope, receive, send, username)
+            return
         if not username:
             await _not_found()(scope, receive, send)
             return

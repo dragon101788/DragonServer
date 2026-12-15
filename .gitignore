@@ -57,6 +57,8 @@ tools/lego.exe
 config/agent.py
 config/task_manager.py
 config/supervisor_token
+config/user_runtime_token
+config/user_runtime.py
 data/
 workspace/
 log/services/
