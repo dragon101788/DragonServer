@@ -245,6 +245,8 @@ export interface AndroidBridge {
   musicStop?: () => void
   musicUpdateMetadata?: (index: number, json: string) => void
   enterMusicPip?: () => void
+  /** 走系统通知音频流（USAGE_NOTIFICATION）播放提示音；返回 false 时前端回退 Web Audio。 */
+  playNotificationSound?: (preset: string, volume: number) => boolean
 }
 
 interface DocumentPictureInPictureBridge {

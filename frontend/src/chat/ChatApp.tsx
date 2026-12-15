@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, App as AntdApp, Button, Drawer, Input, Modal, Progress, Select, Space, Switch, Tag,
+  Alert, App as AntdApp, Button, Drawer, Input, Modal, Progress, Select, Slider, Space, Switch, Tag,
   Tooltip,
 } from 'antd'
 import {
-  Bell, Bot, ClipboardList, Clock, Copy, Cpu, ExternalLink, Folder, ListCollapse, LogOut, Menu,
-  MessageSquarePlus, Moon, ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi,
-  WifiOff, X,
+  Bell, Bot, ClipboardList, Clock, Copy, Cpu, Folder, ListCollapse, LogOut, Menu,
+  MessageSquarePlus, Moon, Play, ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2,
+  Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -24,11 +24,12 @@ import MessageThread from './MessageThread'
 import Composer from './Composer'
 import TodoPanel from './TodoPanel'
 import {
-  playTurnSound, readTurnSound, readTurnSoundPreset, TURN_SOUND_OPTIONS,
-  turnSoundSupported, unlockTurnSound, writeTurnSound, writeTurnSoundPreset,
-  type TurnSoundPreset,
+  playTurnSound, readTurnSound, readTurnSoundPreset, readTurnSoundVolume, TURN_SOUND_OPTIONS,
+  turnSoundSupported, turnSoundUsesNotificationStream, unlockTurnSound, writeTurnSound,
+  writeTurnSoundPreset, writeTurnSoundVolume, type TurnSoundPreset,
 } from './notify'
 import { readFoldThinking, writeFoldThinking } from './prefs'
+import { useTurnNoticeStore } from './turnNotice'
 import { useAgentSocket } from './useAgentSocket'
 import type {
   AgentInfo, Approval, Attachment, BackgroundTask, ContextUsage, Conversation,
@@ -220,6 +221,7 @@ export default function ChatApp({
   contextPath: contextPathProp,
   active = true,
   onOpenDirectory,
+  onShowConversation,
 }: {
   hideHeader?: boolean
   contextPath?: string | null
@@ -227,6 +229,8 @@ export default function ChatApp({
   active?: boolean
   /** 将当前浏览目录切换到指定 WebDAV 目录（保持当前视图）；未提供时跳转到主界面聊天视图。 */
   onOpenDirectory?: (path: string) => void
+  /** 点击 AI 完成提示时切回聊天视图（嵌在主界面时由文件管理器收起其他视图与浮层）。 */
+  onShowConversation?: (conversation: Conversation) => void
 } = {}) {
   const manageHash = contextPathProp === undefined
   const { t } = useTranslation()
@@ -320,6 +324,7 @@ export default function ChatApp({
   const [promptSaving, setPromptSaving] = useState(false)
   const [turnSound, setTurnSound] = useState(readTurnSound)
   const [turnSoundPreset, setTurnSoundPreset] = useState(readTurnSoundPreset)
+  const [turnSoundVolume, setTurnSoundVolume] = useState(readTurnSoundVolume)
   const [foldThinking, setFoldThinking] = useState(readFoldThinking)
   const [chatApkTask, setChatApkTask] = useState<{ name: string; percent: number } | null>(null)
   // 事件回调里读取最新开关，避免把状态塞进依赖导致重复订阅。
@@ -327,6 +332,10 @@ export default function ChatApp({
   useEffect(() => {
     turnSoundRef.current = turnSound
   }, [turnSound])
+  // 点击完成提示时的打开动作需要 selectConversation 等后置定义，用 ref 转发。
+  const openConversationRef = useRef<(conversationId: string) => void>(() => undefined)
+  // 从完成提示返回对话时，跳过“聊天视图跟随当前浏览目录”的一次同步，确保定位到提示对应的对话。
+  const skipContextSyncRef = useRef<string | null>(null)
   // 手动停止的会话不播放完成音；回合真正开始时清掉标记。
   const stoppedRef = useRef<Set<string>>(new Set())
   // 已经响过的提问，避免同一审批被重复推送时反复响铃。
@@ -1000,11 +1009,23 @@ export default function ChatApp({
           break
         }
         case 'agent_turn_complete': {
-          // 手动停止的回合不响；后台会话完成也提醒，切走时也能知道跑完了。
+          // 手动停止的回合不响不发提示；后台会话完成也提醒，切走时也能知道跑完了。
           const stoppedByUser = conversationId
             ? stoppedRef.current.delete(conversationId)
             : false
-          if (turnSoundRef.current && !stoppedByUser) playTurnSound()
+          if (!stoppedByUser) {
+            if (turnSoundRef.current) playTurnSound()
+            const targetId = conversationId || currentIdRef.current || ''
+            if (targetId) {
+              const target = conversationsRef.current.find((item) => item.id === targetId)
+                || (currentConvRef.current?.id === targetId ? currentConvRef.current : null)
+              useTurnNoticeStore.getState().show({
+                conversationId: targetId,
+                conversationTitle: target?.title || '',
+                onOpen: () => openConversationRef.current(targetId),
+              })
+            }
+          }
           if (conversationId) {
             setConversationActivity(conversationId, {
               running: false,
@@ -1065,7 +1086,7 @@ export default function ChatApp({
     [
       applyHistory, finalizeStreaming, mergeActivity, message,
       reconcileCurrentHistory, resetConversationState, seedStreamingFromMessage,
-      setConversationActivity, setPendingApprovals, subscribeConversation, upsertConversation,
+      setConversationActivity, setPendingApprovals, subscribeConversation, t, upsertConversation,
     ],
   )
 
@@ -1172,6 +1193,54 @@ export default function ChatApp({
     ],
   )
 
+  /** 点击“AI 任务已完成”提示：定位到对应对话，并让主界面切回聊天视图。 */
+  const openConversationFromNotice = useCallback(async (conversationId: string) => {
+    const targetId = conversationId || currentIdRef.current
+    if (!targetId) return
+    setSettingsOpen(false)
+    setSidebarOpen(false)
+    let conversation = conversationsRef.current.find((item) => item.id === targetId)
+      || (currentConvRef.current?.id === targetId ? currentConvRef.current : null)
+    if (!conversation) {
+      try {
+        const list = await agentApi.conversations()
+        conversationsRef.current = list
+        setConversations(list)
+        mergeActivity(list)
+        subscribeAll(list)
+        conversation = list.find((item) => item.id === targetId) || null
+      } catch (reason) {
+        message.error(t('加载对话失败：{{message}}', { message: errorText(reason) }))
+        return
+      }
+    }
+    if (!conversation) {
+      message.warning(t('对话不存在或已被删除'))
+      return
+    }
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      try {
+        await document.exitFullscreen()
+      } catch {
+        // 退出全屏失败时仍继续切换视图
+      }
+    }
+    if (!active) skipContextSyncRef.current = conversation.id
+    onShowConversation?.(conversation)
+    selectConversation(conversation)
+  }, [active, mergeActivity, message, onShowConversation, selectConversation, subscribeAll, t])
+
+  useEffect(() => {
+    openConversationRef.current = (conversationId: string) => {
+      void openConversationFromNotice(conversationId)
+    }
+  }, [openConversationFromNotice])
+
+  useEffect(() => () => {
+    // 聊天页卸载（如退出登录）后清掉残留的完成提示，避免点击无响应。
+    useTurnNoticeStore.getState().dismiss()
+  }, [])
+
   useEffect(() => {
     if (bootRef.current) return
     bootRef.current = true
@@ -1244,6 +1313,12 @@ export default function ChatApp({
     browseRef.current = browse
     if (!becameActive && !browseChanged) return
     const current = currentConvRef.current
+    // 从完成提示返回指定对话时，保留目标对话，不被当前浏览目录的自动切换覆盖。
+    const returningId = skipContextSyncRef.current
+    if (returningId) {
+      skipContextSyncRef.current = null
+      if (current?.id === returningId) return
+    }
     if (current && (current.context_path || null) === browse) return
     // 首次挂载由 boot 流程负责选择会话，这里不并发创建。
     if (!current && !currentIdRef.current) return
@@ -1527,6 +1602,17 @@ export default function ChatApp({
     },
     [onOpenDirectory],
   )
+
+  /** 点击 Header 标题：文件管理器的浏览目录归位到当前对话绑定的目录。 */
+  const returnToConversationDirectory = useCallback(() => {
+    const path = currentConvRef.current?.context_path || contextPath || ''
+    if (!path) {
+      message.info(t('当前对话没有绑定目录'))
+      return
+    }
+    openDirectoryInFiles(path)
+    message.success(t('已归位到目录：{{path}}', { path }))
+  }, [contextPath, message, openDirectoryInFiles, t])
 
   const savePrompt = useCallback(
     async (text: string, reset = false) => {
@@ -2031,6 +2117,21 @@ export default function ChatApp({
     playTurnSound(preset)
   }, [])
 
+  const changeTurnSoundVolume = useCallback((value: number) => {
+    setTurnSoundVolume(value)
+    writeTurnSoundVolume(value)
+  }, [])
+
+  const previewTurnSound = useCallback((value: number) => {
+    unlockTurnSound()
+    playTurnSound(turnSoundPreset, value)
+  }, [turnSoundPreset])
+
+  const testTurnSound = useCallback(() => {
+    unlockTurnSound()
+    playTurnSound(turnSoundPreset, turnSoundVolume)
+  }, [turnSoundPreset, turnSoundVolume])
+
   const changeFoldThinking = useCallback((value: boolean) => {
     setFoldThinking(value)
     writeFoldThinking(value)
@@ -2162,17 +2263,6 @@ export default function ChatApp({
                   {t('复制')}
                 </Button>
               )}
-              {conversationPath && (
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<ExternalLink size={14} />}
-                  aria-label={t('跳转到此目录')}
-                  onClick={() => openDirectoryInFiles(conversationPath)}
-                >
-                  {t('跳转到此目录')}
-                </Button>
-              )}
             </div>
             <small>
               {t('AI 发送消息时会收到「当前目录：…」提示，相对路径都以该目录为基准。')}
@@ -2271,6 +2361,7 @@ export default function ChatApp({
 
     if (settingsSection === 'notify') {
       const supported = turnSoundSupported()
+      const notificationStream = turnSoundUsesNotificationStream()
       return (
         <section className="dragon-settings-panel">
           <header className="dragon-settings-panel-head">
@@ -2287,6 +2378,38 @@ export default function ChatApp({
               <small>{t('任意对话的回合结束或需要你回答时播放；手动停止的回合不响。')}</small>
             </div>
             <Switch checked={turnSound} onChange={changeTurnSound} disabled={!supported} />
+          </div>
+          <div className="dragon-sound-volume">
+            <div className="dragon-sound-volume-head">
+              <strong>{t('提示音音量')}</strong>
+              <span className="dragon-sound-volume-value">{turnSoundVolume}%</span>
+            </div>
+            <div className="dragon-sound-volume-row">
+              <Slider
+                className="dragon-sound-volume-slider"
+                min={0}
+                max={100}
+                step={5}
+                value={turnSoundVolume}
+                disabled={!supported}
+                tooltip={{ formatter: (value) => `${value}%` }}
+                onChange={changeTurnSoundVolume}
+                onChangeComplete={previewTurnSound}
+              />
+              <Button
+                size="small"
+                icon={<Play size={13} />}
+                disabled={!supported}
+                onClick={testTurnSound}
+              >
+                {t('播放测试')}
+              </Button>
+            </div>
+            <small className="dragon-sound-volume-hint">
+              {notificationStream
+                ? t('拖动滑杆松手或点击「播放测试」即可试听当前音色和音量；如果仍听不到，请检查系统通知音量或勿扰模式。')
+                : t('拖动滑杆松手或点击「播放测试」即可试听当前音色和音量；如果仍听不到，请检查系统媒体音量。')}
+            </small>
           </div>
           <div
             className="dragon-settings-options"
@@ -2312,7 +2435,9 @@ export default function ChatApp({
             })}
           </div>
           <div className="dragon-settings-hint">
-            {t('点击音色即可试听；音量跟随系统媒体音量。')}
+            {notificationStream
+              ? t('提示音通过系统通知音频流播放，受系统通知音量控制；点击音色即可试听。')
+              : t('点击音色即可试听；实际音量还会受设备媒体音量影响。')}
           </div>
           {!supported && (
             <Alert
@@ -2472,7 +2597,14 @@ export default function ChatApp({
             <Button type="text" icon={<Menu size={18} />} onClick={() => setSidebarOpen(true)} />
           )}
           <div className="dragon-chat-title">
-            {currentConv?.title || t('AI 对话')}
+            <button
+              type="button"
+              className="dragon-chat-title-name"
+              title={t('点击归位到当前对话目录')}
+              onClick={returnToConversationDirectory}
+            >
+              {currentConv?.title || t('AI 对话')}
+            </button>
             <span className={`dragon-chat-conn ${socket.connected ? 'online' : 'offline'}`}>
               {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
               {socket.connected ? statusText : t('离线')}
@@ -2564,7 +2696,14 @@ export default function ChatApp({
                 />
               )}
               <div className="dragon-chat-subheader-title">
-                <span>{currentConv?.title || t('AI 对话')}</span>
+                <button
+                  type="button"
+                  className="dragon-chat-title-name"
+                  title={t('点击归位到当前对话目录')}
+                  onClick={returnToConversationDirectory}
+                >
+                  {currentConv?.title || t('AI 对话')}
+                </button>
                 <span className={`dragon-chat-conn ${socket.connected ? 'online' : 'offline'}`}>
                   {socket.connected ? <Wifi size={13} /> : <WifiOff size={13} />}
                   {socket.connected ? statusText : t('离线')}

@@ -1,0 +1,98 @@
+.dragon-turn-toast {
+  position: fixed;
+  left: 50%;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 10px 10px 10px 12px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 12px;
+  background: var(--dragon-surface);
+  color: var(--dragon-text);
+  box-shadow: 0 12px 32px var(--dragon-shadow), 0 2px 8px var(--dragon-shadow);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transform: translateX(-50%);
+  animation: dragon-turn-toast-in 0.18s ease-out;
+}
+
+.dragon-turn-toast:hover,
+.dragon-turn-toast:focus-visible {
+  border-color: var(--dragon-primary);
+  outline: none;
+}
+
+.dragon-turn-toast:focus-visible {
+  box-shadow: 0 0 0 2px var(--dragon-primary), 0 12px 32px var(--dragon-shadow);
+}
+
+.dragon-turn-toast-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: rgba(22, 93, 255, 0.12);
+  color: var(--dragon-primary);
+}
+
+.dragon-turn-toast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dragon-turn-toast-body strong {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dragon-turn-toast-body > span {
+  font-size: 12px;
+  color: var(--dragon-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dragon-turn-toast-close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dragon-muted);
+  cursor: pointer;
+}
+
+.dragon-turn-toast-close:hover {
+  background: var(--dragon-hover);
+  color: var(--dragon-text);
+}
+
+@keyframes dragon-turn-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}

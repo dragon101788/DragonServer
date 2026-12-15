@@ -5,6 +5,7 @@ import zhCN from 'antd/locale/zh_CN'
 import { useTranslation } from 'react-i18next'
 import { applyDocumentLanguage } from '../i18n'
 import { useUiStore } from '../stores/ui'
+import TurnNoticeToast from '../chat/TurnNoticeToast'
 
 export default function DragonProviders({ children }: { children: ReactNode }) {
   const mode = useUiStore((state) => state.theme)
@@ -56,6 +57,7 @@ export default function DragonProviders({ children }: { children: ReactNode }) {
     >
       <AntdApp message={floatOffset} notification={floatOffset}>
         {children}
+        <TurnNoticeToast />
       </AntdApp>
     </ConfigProvider>
   )

@@ -789,6 +789,15 @@ public class MainActivity extends BridgeActivity {
         public void enterMusicPip() {
             runOnUiThread(MainActivity.this::enterMusicPip);
         }
+
+        /**
+         * 走系统通知音频流播放聊天提示音（USAGE_NOTIFICATION），
+         * 跟随通知音量而不是媒体音量。返回 false 时前端会回退到 Web Audio。
+         */
+        @JavascriptInterface
+        public boolean playNotificationSound(String preset, float volume) {
+            return NotificationSoundPlayer.play(preset, volume);
+        }
     }
 
     @Override
@@ -876,6 +885,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        NotificationSoundPlayer.stop();
         musicHandler.removeCallbacks(musicTick);
         if (musicController != null) {
             musicController.removeListener(musicListener);

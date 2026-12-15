@@ -118,6 +118,7 @@ import {
   useOpenWithApps,
 } from '../utils/openWith'
 import { downloadEntry } from '../cache/fileCache'
+import type { Conversation } from '../chat/types'
 import { isLightboxMedia, isVideoPreview, previewKind } from '../utils/preview'
 import { isTouchContextMenu } from '../utils/touch'
 import { FileActions } from '../components/files/FileActions'
@@ -548,6 +549,47 @@ export default function FilesView() {
     },
     [ensureDeviceAccess, loggedIn, navigate, searchParams, viewerPipActive],
   )
+
+  /**
+   * 点击“AI 任务已完成”提示：退出全屏/关闭预览与弹窗、收起全屏音乐播放器，
+   * 切回聊天视图并定位到目标对话（必要时同步切换浏览目录）。
+   */
+  const showConversationInChat = (conversation: Conversation) => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined)
+    }
+    // 收起全屏音乐播放器；音乐继续在后台/迷你播放器播放。
+    if (useMusicStore.getState().open || useMusicStore.getState().pip) {
+      useMusicStore.getState().setOpen(false)
+    }
+    setSelectedRowKeys([])
+    selectionAnchorRef.current = null
+    setActiveSearch(null)
+    setSearchInput('')
+    setSearchOpen(false)
+    setSelectMode(false)
+    setTreeOverlayOpen(false)
+    setMobileMoreOpen(false)
+    setActiveEntry(null)
+    setContextMenu(null)
+    setBlankMenu(null)
+    setFolderOpen(false)
+    setRenameEntry(null)
+    setExtractEntry(null)
+    setDetailEntry(null)
+    setPreviewEntry(null)
+    setEditEntry(null)
+    setViewerPipActive(false)
+    setShareEntry(null)
+    setCompressTargets(null)
+    setDestination(null)
+    setSettingsOpen(false)
+    const target = conversation.context_path || null
+    if (target && target !== currentPath) {
+      goTo(target)
+    }
+    changeView('chat')
+  }
 
   // 点击来源图标：切到另一个来源最后浏览的目录，而不是回到根目录。
   const switchSource = useCallback(() => {
@@ -2828,6 +2870,7 @@ export default function FilesView() {
                 active={viewMode === 'chat'}
                 contextPath={deviceMode ? null : currentPath}
                 onOpenDirectory={goTo}
+                onShowConversation={showConversationInChat}
               />
             </div>
           )}

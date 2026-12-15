@@ -373,6 +373,14 @@ const en: Record<string, string> = {
   '未指定': 'Not set',
   '复制路径': 'Copy path',
   '跳转到此目录': 'Go to this directory',
+  'AI 任务已完成': 'AI task complete',
+  'AI 任务已完成，点击返回对话': 'AI task complete. Click to return to the conversation',
+  '「{{title}}」点击返回对话': '“{{title}}” · Click to return to the conversation',
+  '点击返回对话': 'Click to return to the conversation',
+  '对话不存在或已被删除': 'This conversation no longer exists or was deleted.',
+  '点击归位到当前对话目录': 'Click to return to this conversation’s folder',
+  '当前对话没有绑定目录': 'This conversation is not bound to a folder',
+  '已归位到目录：{{path}}': 'Returned to folder: {{path}}',
   '路径已复制': 'Path copied',
   'AI 发送消息时会收到「当前目录：…」提示，相对路径都以该目录为基准。':
     'When you send a message, the AI receives a "Current directory: …" hint and resolves relative paths from it.',
@@ -425,18 +433,28 @@ const en: Record<string, string> = {
   '任意对话的回合结束或需要你回答时播放；手动停止的回合不响。':
     'Plays when any conversation finishes or needs your answer; manually stopped turns stay silent.',
   '提示音音色': 'Sound style',
-  '点击音色即可试听；音量跟随系统媒体音量。':
-    'Click a sound to preview it; volume follows system media volume.',
+  '提示音音量': 'Sound volume',
+  '播放测试': 'Play test',
+  '拖动滑杆松手或点击「播放测试」即可试听当前音色和音量；如果仍听不到，请检查系统媒体音量。':
+    'Drag the slider and release, or click "Play test", to preview the current sound and volume; if you still cannot hear it, check your system media volume.',
+  '拖动滑杆松手或点击「播放测试」即可试听当前音色和音量；如果仍听不到，请检查系统通知音量或勿扰模式。':
+    'Drag the slider and release, or click "Play test", to preview the current sound and volume; if you still cannot hear it, check your system notification volume or Do Not Disturb mode.',
+  '点击音色即可试听；实际音量还会受设备媒体音量影响。':
+    'Click a sound to preview it; actual loudness also depends on your device media volume.',
+  '提示音通过系统通知音频流播放，受系统通知音量控制；点击音色即可试听。':
+    'Sounds play on the system notification audio stream and follow notification volume; click a sound to preview it.',
   '当前环境不支持 Web Audio，无法播放提示音。':
     'Web Audio is not supported here, so sounds cannot play.',
   '清脆': 'Chime',
-  '两声上行叮咚，短促清晰': 'Two ascending chimes, short and clear',
+  '三声上行叮咚，清晰明亮': 'Three ascending chimes, bright and clear',
   '铃音': 'Bell',
-  '带泛音的铃声，余音更长': 'A bell with overtones and a longer tail',
+  '双次敲铃，带泛音与长余音': 'Double bell strike with overtones and a long tail',
   '三连': 'Triple',
   '连续三声，最不容易错过': 'Three chimes in a row, hard to miss',
   '低沉': 'Deep',
-  '低音双响，安静环境更柔和': 'Two low chimes, gentler in quiet settings',
+  '低音双响并带中高泛音，安静环境更柔和': 'Two low chimes with added harmonics, gentler in quiet settings',
+  '强提醒': 'Alert',
+  '四声长响，最响亮最持久': 'Four loud, sustained chimes that are hardest to miss',
   '系统提示词': 'System prompt',
   '自定义 AI 行为': 'Customize AI behavior',
   '决定 AI 的角色、规则和文件访问方式，对之后发送的消息生效。':
