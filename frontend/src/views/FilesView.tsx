@@ -542,7 +542,9 @@ export default function FilesView() {
     setSelectMode(false)
     setTreeOverlayOpen(false)
     const currentRoute = pathView()
-    if (mode === 'chat' || currentRoute !== null) {
+    // 安卓端不改 pathname，pathView() 始终为 null；一旦通过聊天进入过路由模式，
+    // routeMode 会一直优先于 ?view=，所以安卓端每次切换都必须同步 routeMode。
+    if (mode === 'chat' || currentRoute !== null || routeMode !== null || isAndroidDevice()) {
       setRouteMode(mode)
       // 安卓客户端由 Capacitor 本地服务在 https://localhost 根路径提供界面：
       // 一旦把 pathname 改成 /chat/ 等子路径，页面刷新（如界面热更新后 reload）
