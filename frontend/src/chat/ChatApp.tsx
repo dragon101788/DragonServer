@@ -19,6 +19,7 @@ import {
   type AgentPreferences,
 } from './api'
 import { isBackgroundTaskActive } from './BackgroundTaskCard'
+import { clipboardFiles } from './clipboard'
 import ConversationList from './ConversationList'
 import MessageThread from './MessageThread'
 import Composer from './Composer'
@@ -1591,6 +1592,32 @@ export default function ChatApp({
     },
     [message, t],
   )
+
+  // 聊天视图任意位置 Ctrl+V 粘贴文件（截图或从资源管理器复制的各类文件）都上传为附件。
+  useEffect(() => {
+    if (!active || settingsOpen) return
+    const onPaste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented) return
+      const target = event.target
+      if (
+        target instanceof Element
+        && target.closest('.ant-modal-root, .ant-modal-wrap, .ant-drawer')
+      ) {
+        return
+      }
+      const files = clipboardFiles(event.clipboardData)
+      if (!files.length) return
+      event.preventDefault()
+      message.loading({
+        content: t('已粘贴 {{count}} 个文件，正在上传…', { count: files.length }),
+        key: 'chat-paste',
+        duration: 0,
+      })
+      void uploadFiles(files).finally(() => message.destroy('chat-paste'))
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [active, message, settingsOpen, t, uploadFiles])
 
   const decideApproval = useCallback(
     (approvalId: string, decision: string, answers?: QuestionAnswers) => {

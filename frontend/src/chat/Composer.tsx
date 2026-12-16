@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { App as AntdApp, Button, Input, Tooltip } from 'antd'
 import { Paperclip, Send, Square, X } from 'lucide-react'
 import { agentFileUrl } from './api'
+import { clipboardFiles } from './clipboard'
 import type { Attachment } from './types'
 
 export interface SlashCommand {
@@ -236,18 +237,19 @@ export default function Composer({
           }
           autoSize={{ minRows: 1, maxRows: 6 }}
           onPaste={(event) => {
-            const files = Array.from(event.clipboardData?.items || [])
-              .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
-              .map((item) => item.getAsFile())
-              .filter((file): file is File => Boolean(file))
+            const files = clipboardFiles(event.clipboardData)
             if (!files.length) return
             event.preventDefault()
+            setUploading(true)
             message.loading({
-              content: t('已粘贴 {{count}} 张图片，正在上传…', { count: files.length }),
+              content: t('已粘贴 {{count}} 个文件，正在上传…', { count: files.length }),
               key: 'chat-paste',
               duration: 0,
             })
-            void onUpload(files).finally(() => message.destroy('chat-paste'))
+            void onUpload(files).finally(() => {
+              setUploading(false)
+              message.destroy('chat-paste')
+            })
           }}
           onKeyDown={(event) => {
             const touch = isTouchInput()

@@ -530,7 +530,7 @@ const en: Record<string, string> = {
     'Message · / commands · @ files · Enter for newline',
   '计划模式：描述目标，AI 会先给出计划，确认后再执行':
     'Plan mode: describe the goal; AI proposes a plan before executing',
-  '已粘贴 {{count}} 张图片，正在上传…': 'Pasted {{count}} images, uploading…',
+  '已粘贴 {{count}} 个文件，正在上传…': 'Pasted {{count}} files, uploading…',
   '上传 {{name}} 失败：{{message}}': 'Failed to upload {{name}}: {{message}}',
   '已添加 {{count}} 个附件': 'Added {{count}} attachments',
   'AI 服务正在连接，请稍候': 'Connecting to the AI service, please wait',
