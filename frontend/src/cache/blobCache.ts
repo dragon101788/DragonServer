@@ -9,7 +9,7 @@ import { getCachePreferences } from './settings'
  * 本地 Blob 缓存（索引键由调用方生成，内含服务器/账号作用域和文件版本）。
  * - Blob 与元数据分两个 store 保存，统计 / LRU 淘汰只需扫描很小的元数据。
  * - 每次写入后按最久未使用（lastAccessed）淘汰，直到不超过设置里的容量上限。
- * - 关闭本地缓存、退出登录、切换账号时整体清空。
+ * - 只在关闭本地缓存或手动清空时整体清空；退出登录/切换账号保留（键含账号作用域）。
  */
 
 const RECORD_VERSION = 1
@@ -344,7 +344,7 @@ function matchesClearFilter(meta: ContentMetaRecord, filter: ContentCacheClearFi
   return true
 }
 
-/** 清空 Blob 缓存；不传 filter 时清空全部（退出登录、关闭缓存、手动清空）。 */
+/** 清空 Blob 缓存；不传 filter 时清空全部（关闭缓存、手动清空）。 */
 export async function clearContentCache(filter?: ContentCacheClearFilter): Promise<void> {
   await enqueue(async () => {
     const db = await openCacheDb()

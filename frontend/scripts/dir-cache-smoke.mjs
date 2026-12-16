@@ -3,7 +3,7 @@
  *
  * 覆盖：缓存写入、重启后先展示缓存并后台校验、外部改动同步、离线兜底与重试、
  * 未缓存目录错误页、写操作（新建/重命名/删除/上传/移动）缓存失效、目录树缓存、
- * 缓存版本/损坏数据兜底、退出登录清理与账号隔离、IndexedDB 不可用降级、
+ * 缓存版本/损坏数据兜底、退出登录保留缓存与账号隔离、IndexedDB 不可用降级、
  * 安卓根目录 serverOffline 合成清单不覆盖缓存。
  *
  * 用法：node scripts/dir-cache-smoke.mjs
@@ -694,19 +694,20 @@ try {
     return '离线目录树缓存可用'
   })
 
-  // ========== 9. 退出登录清空 + 账号隔离 ==========
-  await step('退出登录清空本地目录缓存', async () => {
+  // ========== 9. 退出登录保留缓存 + 账号隔离 ==========
+  await step('退出登录保留本地目录缓存', async () => {
     // 回到列表视图再通过「更多 → 退出登录」退出
     await page.goto(folderUrl, { waitUntil: 'domcontentloaded' })
     await row(page, uiSrcName).waitFor({ timeout: 15_000 })
+    const before = (await cacheSnapshot(page)).keys.filter((key) => key.startsWith('dir|'))
     await openMore(page)
     await menuItem(page, '退出登录').click()
     await page.waitForSelector('input[autocomplete="username"]', { timeout: 10_000 })
     await page.waitForTimeout(500)
-    const snap = await cacheSnapshot(page)
-    const dirKeys = snap.keys.filter((key) => key.startsWith('dir|'))
-    assert(dirKeys.length === 0, `退出后仍有缓存：${dirKeys.join(', ')}`)
-    return 'IndexedDB 目录缓存已清空'
+    const after = (await cacheSnapshot(page)).keys.filter((key) => key.startsWith('dir|'))
+    assert(after.length >= before.length && before.length > 0,
+      `退出登录后目录缓存被清空：${before.length} → ${after.length}`)
+    return 'IndexedDB 目录缓存保留'
   })
 
   await step('切换账号后缓存按用户隔离，不展示上一账号数据', async () => {
@@ -722,13 +723,13 @@ try {
       '新账号缓存写入',
     )
     const snap = await cacheSnapshot(page)
-    const badKeys = snap.keys.filter(
-      (key) => key.startsWith('dir|') && !key.includes(`|${other.name}|`),
+    const otherKeys = snap.keys.filter(
+      (key) => key.startsWith('dir|') && key.includes(`|${other.name}|`),
     )
-    assert(badKeys.length === 0, `存在非当前用户的缓存键：${badKeys.join(', ')}`)
+    assert(otherKeys.length > 0, '新账号应写入自己作用域的目录缓存')
     const body = await page.locator('body').innerText()
     assert(!body.includes(folderName), '新账号页面出现了上一账号的目录名')
-    return `${snap.keys.length} 条缓存均为 ${other.name}`
+    return `${otherKeys.length} 条缓存为 ${other.name}，上一账号缓存保留但未展示`
   })
 
   // ========== 10. IndexedDB 不可用降级 ==========

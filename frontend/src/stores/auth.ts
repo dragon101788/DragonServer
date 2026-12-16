@@ -2,18 +2,17 @@ import { create } from 'zustand'
 import { login as loginRequest, loadSession, logout as logoutRequest } from '../api/account'
 import { syncNativeAuth, type TokenPayload } from '../api/token'
 import { queryClient } from '../queryClient'
-import { clearDirCache, setActiveCacheScope } from '../cache/dirCache'
-import { clearContentCache } from '../cache/blobCache'
+import { setActiveCacheScope } from '../cache/dirCache'
 import { useClipboardStore } from './clipboard'
 import { useUploadStore } from './uploads'
 
 // 查询缓存按“路径”而不是“用户”做 key，切换账号时必须整体丢弃，
 // 否则新用户会先看到上一个用户的目录树/配额等内容（staleTime 内还不会重新请求）。
+// IndexedDB 里的目录清单/缩略图/小文件缓存键已带「服务器源|用户名」作用域，
+// 各账号天然隔离，退出登录或切换账号时保留，避免隔天重登就把缩略图缓存清空。
 function clearUserScopedCache() {
   void queryClient.cancelQueries()
   queryClient.clear()
-  void clearDirCache()
-  void clearContentCache()
   useUploadStore.getState().reset()
   useClipboardStore.getState().clear()
   try {

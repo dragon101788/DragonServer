@@ -4,7 +4,7 @@
  * 覆盖：缩略图写入 IndexedDB（文件/文件夹/照片墙/封面）、断网命中缓存秒开、
  * 文件更新后版本号换键并重新下载、缓存设置面板（占用统计、容量上限、开关、清空）、
  * 关闭缓存后清空并回退网络直连、重新开启恢复缓存、LRU 上限淘汰、
- * 设置持久化、退出登录清空间隔、账号隔离、IndexedDB 不可用降级。
+ * 设置持久化、退出登录保留缓存、账号隔离、IndexedDB 不可用降级。
  *
  * 用法：node scripts/thumb-cache-smoke.mjs
  */
@@ -814,7 +814,7 @@ try {
     return '按最久未使用淘汰到 ≤ 64 MB'
   })
 
-  await step('退出登录清空缩略图与目录缓存', async () => {
+  await step('退出登录保留缩略图与目录缓存', async () => {
     await closeSettings(page)
     await ensureListView(page)
     await gotoHash(page, folderPath)
@@ -827,6 +827,7 @@ try {
       12_000,
       '退出前生成缓存',
     )
+    const before = await contentSnapshot(page)
     await page.getByRole('button', { name: '更多', exact: true }).click()
     await page
       .locator('.ant-dropdown:visible')
@@ -834,16 +835,15 @@ try {
       .last()
       .click()
     await page.waitForSelector('input[autocomplete="username"]', { timeout: 10_000 })
-    await waitUntil(
-      async () => {
-        const snap = await contentSnapshot(page)
-        return snap.cacheKeys.length === 0 && snap.metaKeys.length === 0 && snap.dirKeys.length === 0
-      },
-      8000,
-      150,
-      '退出后清空缓存',
+    await page.waitForTimeout(500)
+    const after = await contentSnapshot(page)
+    assert(
+      after.cacheKeys.length === before.cacheKeys.length &&
+        after.metaKeys.length === before.metaKeys.length &&
+        after.dirKeys.length === before.dirKeys.length,
+      `退出登录后缓存被清空：${before.cacheKeys.length}/${before.dirKeys.length} → ${after.cacheKeys.length}/${after.dirKeys.length}`,
     )
-    return '缓存已全部清空'
+    return '退出后缓存保留'
   })
 
   await step('切换账号：缓存作用域按账号隔离', async () => {
@@ -859,11 +859,12 @@ try {
       '新账号目录缓存写入',
     )
     const snap = await contentSnapshot(page)
-    const bad = [...snap.dirKeys, ...snap.cacheKeys].filter(
-      (key) => key.includes(`|${guest.name}|`),
+    const otherKeys = [...snap.dirKeys, ...snap.cacheKeys].filter((key) =>
+      key.includes(`|${other.name}|`),
     )
-    assert(bad.length === 0, `仍存在上一账号的缓存键：${bad.join(', ')}`)
-    return `${other.name} 作用域独立`
+    assert(otherKeys.length > 0 && otherKeys.length < snap.dirKeys.length + snap.cacheKeys.length,
+      '新账号应独立写入自己的作用域缓存')
+    return `${other.name} 作用域独立，上一账号缓存保留不串用`
   })
 
   await step('IndexedDB 不可用：缩略图仍能正常显示且无页面异常', async () => {
