@@ -16,6 +16,7 @@ import {
   Globe,
   HardDrive,
   Languages,
+  Laptop,
   Link,
   Mail,
   Server,
@@ -35,6 +36,7 @@ import {
 } from './PersonalSettingsPanels'
 import SiteSettingsPanel from './SiteSettingsPanel'
 import CacheSettingsPanel from './CacheSettingsPanel'
+import DesktopClientPanel from './DesktopClientPanel'
 import ServerConnectionPanel from '../server/ServerConnectionPanel'
 import '../server/serverSettings.css'
 
@@ -51,6 +53,7 @@ export type SettingsSection =
   | 'storage'
   | 'cache'
   | 'interface'
+  | 'desktop'
   | 'site'
   | 'security'
   | 'connection'
@@ -118,12 +121,18 @@ export default function SettingsDrawer({
   const isAdmin = roles.includes('Admin')
   const roleLabel = isSuperAdmin ? 'SuperAdmin' : isAdmin ? 'Admin' : t('普通用户')
   const roleColor = isSuperAdmin ? 'gold' : isAdmin ? 'blue' : 'default'
+  const desktopSettingsAvailable = Boolean(
+    window.dragonDesktop?.getClientSettings && window.dragonDesktop?.saveClientSettings,
+  )
 
   const sections = [
     { key: 'profile', icon: <User size={15} />, label: t('个人资料') },
     { key: 'storage', icon: <HardDrive size={15} />, label: t('存储与目录') },
     { key: 'cache', icon: <Database size={15} />, label: t('本地缓存') },
     { key: 'interface', icon: <Languages size={15} />, label: t('界面') },
+    ...(desktopSettingsAvailable
+      ? [{ key: 'desktop', icon: <Laptop size={15} />, label: t('桌面客户端') }]
+      : []),
     { key: 'site', icon: <Globe size={15} />, label: t('网站') },
     { key: 'security', icon: <Shield size={15} />, label: t('安全') },
     { key: 'connection', icon: <Link size={15} />, label: t('服务器连接设置') },
@@ -214,6 +223,13 @@ export default function SettingsDrawer({
       return (
         <div className="ss-panel">
           <InterfacePanel />
+        </div>
+      )
+    }
+    if (currentSection === 'desktop') {
+      return (
+        <div className="ss-panel">
+          <DesktopClientPanel active={open} />
         </div>
       )
     }

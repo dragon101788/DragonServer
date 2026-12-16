@@ -101,6 +101,31 @@ function DesktopUpdateDownloadContent() {
     }
   }
 
+  const openInstallFolder = async () => {
+    const desktop = window.dragonDesktop
+    if (typeof desktop?.openInstallFolder !== 'function') {
+      message.error(t('当前客户端版本不支持打开现有目录，请手动打开 DragonClient 目录'))
+      return
+    }
+    try {
+      const result = await desktop.openInstallFolder()
+      if (result && !result.ok) {
+        message.error(result.error || t('无法打开现有目录'))
+      }
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('无法打开现有目录'))
+    }
+  }
+
+  const quitApp = () => {
+    const desktop = window.dragonDesktop
+    if (typeof desktop?.quitApp !== 'function') {
+      message.warning(t('当前客户端版本不支持从此处退出，请从托盘图标菜单退出'))
+      return
+    }
+    desktop.quitApp()
+  }
+
   if (state.status === 'downloading') {
     return (
       <div>
@@ -120,9 +145,15 @@ function DesktopUpdateDownloadContent() {
             path: state.path,
           })}
         </div>
-        <div style={{ marginTop: 8 }}>
+        <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button size="small" type="primary" onClick={openDownloadsFolder}>
             {t('打开下载目录')}
+          </Button>
+          <Button size="small" onClick={() => void openInstallFolder()}>
+            {t('打开现有目录')}
+          </Button>
+          <Button size="small" danger onClick={quitApp}>
+            {t('退出程序')}
           </Button>
         </div>
       </div>

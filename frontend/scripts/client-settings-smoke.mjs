@@ -109,6 +109,94 @@ try {
     .getByRole('button', { name: '保存并重连' })
     .isDisabled()
   check('非法地址显示错误并禁用保存', errorVisible > 0 && saveDisabled)
+
+  // 桌面客户端设置：开机启动与全局快捷键。
+  await page.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await waitHeader(page)
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  const settingsMenu = page.locator('.ant-dropdown:visible')
+  await settingsMenu.getByText('设置', { exact: true }).waitFor({ timeout: 10_000 })
+  await settingsMenu.getByText('设置', { exact: true }).click()
+  await page.waitForSelector('.ss-body', { timeout: 15_000 })
+  await page.locator('.ss-nav').getByText('桌面客户端', { exact: true }).click()
+  await page.waitForSelector('.dragon-desktop-settings', { timeout: 10_000 })
+  check('桌面客户端设置分栏显示', true)
+
+  const startupSwitch = page.locator('.dragon-desktop-settings .ant-switch').first()
+  const startupDisabled = await startupSwitch.evaluate(
+    (el) =>
+      Boolean(el.disabled) ||
+      el.getAttribute('aria-disabled') === 'true' ||
+      el.classList.contains('ant-switch-disabled'),
+  )
+  check('临时数据目录禁用开机启动开关', startupDisabled)
+
+  const shortcutInput = page.locator('.dragon-desktop-settings input[readonly]').first()
+  check(
+    '默认全局快捷键显示 Ctrl+Alt+E',
+    (await shortcutInput.inputValue()) === 'Ctrl+Alt+E',
+    await shortcutInput.inputValue(),
+  )
+  await shortcutInput.click()
+  await page.keyboard.press('Control+Alt+k')
+  let shortcutSaved = false
+  for (let index = 0; index < 24; index += 1) {
+    await page.waitForTimeout(250)
+    try {
+      const data = JSON.parse(readFileSync(settingsFile, 'utf8'))
+      if (data.globalShortcut === 'Ctrl+Alt+K') {
+        shortcutSaved = true
+        break
+      }
+    } catch {
+      /* 写入瞬间文件可能尚未就绪 */
+    }
+  }
+  check('录制并保存新的全局快捷键', shortcutSaved)
+  check(
+    '快捷键输入框显示新组合键',
+    (await shortcutInput.inputValue()) === 'Ctrl+Alt+K',
+    await shortcutInput.inputValue(),
+  )
+
+  await page
+    .locator('.dragon-desktop-settings')
+    .getByRole('button', { name: '恢复默认' })
+    .click()
+  let shortcutReset = false
+  for (let index = 0; index < 24; index += 1) {
+    await page.waitForTimeout(250)
+    try {
+      const data = JSON.parse(readFileSync(settingsFile, 'utf8'))
+      if (data.globalShortcut === 'Ctrl+Alt+E') {
+        shortcutReset = true
+        break
+      }
+    } catch {
+      /* 忽略 */
+    }
+  }
+  check('恢复默认全局快捷键', shortcutReset)
+
+  const settingsWindowPromise = app.waitForEvent('window')
+  await page.evaluate(() => window.dragonDesktop?.openSettings?.())
+  const settingsPage = await settingsWindowPromise
+  await settingsPage.waitForLoadState('domcontentloaded')
+  await settingsPage.waitForFunction(
+    () => (document.getElementById('global-shortcut')?.value || '').length > 0,
+  )
+  check(
+    '原生设置窗口显示当前快捷键',
+    (await settingsPage.inputValue('#global-shortcut')) === 'Ctrl+Alt+E',
+    await settingsPage.inputValue('#global-shortcut'),
+  )
+  check(
+    '原生设置窗口在临时数据目录禁用开机启动',
+    await settingsPage.locator('#launch-at-startup').evaluate((el) => el.disabled),
+  )
+  await settingsPage.evaluate(() => window.dragonClientSettings.close())
 } finally {
   if (app) await app.close().catch(() => {})
   try {

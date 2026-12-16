@@ -13,6 +13,7 @@ const {
   screen,
   session,
   shell,
+  globalShortcut,
 } = require('electron');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
@@ -134,6 +135,8 @@ let lastSystemPaths = new Set();
 let lastTempRoot = '';
 let copyBusy = false;
 let showingErrorPage = false;
+let registeredShortcut = '';
+let shortcutError = '';
 
 const settingsFileUrl = pathToFileURL(path.join(__dirname, 'settings.html')).href;
 const errorFileUrl = pathToFileURL(path.join(__dirname, 'error.html')).href;
@@ -161,6 +164,76 @@ function settingsFrameAllowed(event) {
   } catch {
     return false;
   }
+}
+
+function clientSettingsFrameAllowed(event) {
+  return frameAllowed(event) || settingsFrameAllowed(event);
+}
+
+// 只有打包后的正式客户端才写入 Windows 登录启动项；开发运行 / 测试临时 userData 不动系统设置。
+function launchAtStartupSupported() {
+  return process.platform === 'win32' && app.isPackaged && !process.env.DRAGON_CLIENT_USER_DATA;
+}
+
+function applyLaunchAtStartup(enabled) {
+  if (!launchAtStartupSupported()) return { ok: true };
+  try {
+    app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
+    const current = app.getLoginItemSettings();
+    if (Boolean(current.openAtLogin) !== Boolean(enabled)) {
+      return {
+        ok: false,
+        error: enabled ? '无法写入开机启动项' : '无法移除开机启动项',
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function registerGlobalShortcut(enabled, accelerator) {
+  if (registeredShortcut) {
+    try {
+      globalShortcut.unregister(registeredShortcut);
+    } catch {
+      /* 已注销时忽略 */
+    }
+    registeredShortcut = '';
+  }
+  shortcutError = '';
+  if (!enabled) return { ok: true };
+  try {
+    const ok = globalShortcut.register(accelerator, () => {
+      toggleMainWindow();
+    });
+    if (!ok) {
+      shortcutError = `快捷键 ${accelerator} 已被其他程序占用`;
+      return { ok: false, error: shortcutError };
+    }
+    registeredShortcut = accelerator;
+    return { ok: true };
+  } catch (error) {
+    shortcutError = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: shortcutError };
+  }
+}
+
+function clientSettingsState() {
+  return {
+    ok: true,
+    launchAtStartup: appSettings.launchAtStartup,
+    startupSupported: launchAtStartupSupported(),
+    globalShortcut: appSettings.globalShortcut,
+    globalShortcutEnabled: appSettings.globalShortcutEnabled,
+    defaultGlobalShortcut: settingsStore.DEFAULT_GLOBAL_SHORTCUT,
+    shortcutRegistered:
+      Boolean(registeredShortcut) && registeredShortcut === appSettings.globalShortcut,
+    shortcutError: appSettings.globalShortcutEnabled ? shortcutError : '',
+  };
 }
 
 function errorFrameAllowed(event) {
@@ -504,6 +577,27 @@ function showMainWindow() {
   mainWindow.focus();
 }
 
+// 全局快捷键：窗口已在最前面时再按一次隐藏到托盘，否则显示并聚焦。
+function toggleMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (
+    mainWindow.isFocused() &&
+    mainWindow.isVisible() &&
+    !mainWindow.isMinimized()
+  ) {
+    if (tray) {
+      mainWindow.close();
+    } else {
+      mainWindow.minimize();
+    }
+    return;
+  }
+  showMainWindow();
+}
+
 function notifyTrayHint() {
   if (trayHintShown || !tray) return;
   trayHintShown = true;
@@ -529,7 +623,7 @@ function createTray() {
       Menu.buildFromTemplate([
         { label: '打开 DragonClient', click: () => showMainWindow() },
         {
-          label: '服务器设置…',
+          label: '设置…',
           click: () => {
             showMainWindow();
             openSettingsWindow();
@@ -562,8 +656,8 @@ function openSettingsWindow() {
   }
 
   const options = {
-    width: 560,
-    height: 330,
+    width: 580,
+    height: 640,
     resizable: false,
     minimizable: false,
     maximizable: false,
@@ -604,10 +698,90 @@ ipcMain.handle('dragon-client:settings:save', (event, rawUrl) => {
   if (!settingsFrameAllowed(event)) return { ok: false, error: 'forbidden' };
   try {
     const normalized = settingsStore.save(app.getPath('userData'), rawUrl);
+    const changed = normalized !== appSettings.serverUrl;
     appSettings.serverUrl = normalized;
-    applyServerUrl(normalized);
+    if (changed) applyServerUrl(normalized);
     return { ok: true, serverUrl: normalized };
   } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+ipcMain.handle('dragon-client:client-settings:get', (event) => {
+  if (!clientSettingsFrameAllowed(event)) return { ok: false, error: 'forbidden' };
+  return clientSettingsState();
+});
+
+ipcMain.handle('dragon-client:client-settings:save', (event, patch) => {
+  if (!clientSettingsFrameAllowed(event)) return { ok: false, error: 'forbidden' };
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return { ok: false, error: '参数错误' };
+  }
+  const previous = {
+    launchAtStartup: appSettings.launchAtStartup,
+    globalShortcutEnabled: appSettings.globalShortcutEnabled,
+    globalShortcut: appSettings.globalShortcut,
+  };
+  const next = { ...previous };
+  try {
+    if ('launchAtStartup' in patch) {
+      if (typeof patch.launchAtStartup !== 'boolean') throw new Error('参数错误');
+      if (
+        patch.launchAtStartup !== previous.launchAtStartup &&
+        !launchAtStartupSupported()
+      ) {
+        throw new Error('当前运行方式不支持设置开机启动');
+      }
+      next.launchAtStartup = patch.launchAtStartup;
+    }
+    if ('globalShortcutEnabled' in patch) {
+      if (typeof patch.globalShortcutEnabled !== 'boolean') throw new Error('参数错误');
+      next.globalShortcutEnabled = patch.globalShortcutEnabled;
+    }
+    if ('globalShortcut' in patch) {
+      next.globalShortcut = settingsStore.normalizeShortcut(patch.globalShortcut);
+    }
+
+    const shortcutChanged =
+      next.globalShortcutEnabled !== previous.globalShortcutEnabled ||
+      next.globalShortcut !== previous.globalShortcut;
+    if (shortcutChanged) {
+      const applied = registerGlobalShortcut(
+        next.globalShortcutEnabled,
+        next.globalShortcut,
+      );
+      if (!applied.ok) {
+        registerGlobalShortcut(previous.globalShortcutEnabled, previous.globalShortcut);
+        return { ok: false, error: applied.error };
+      }
+    }
+
+    const launchChanged = next.launchAtStartup !== previous.launchAtStartup;
+    if (launchChanged) {
+      const applied = applyLaunchAtStartup(next.launchAtStartup);
+      if (!applied.ok) {
+        if (shortcutChanged) {
+          registerGlobalShortcut(previous.globalShortcutEnabled, previous.globalShortcut);
+        }
+        return { ok: false, error: applied.error };
+      }
+    }
+
+    settingsStore.savePreferences(app.getPath('userData'), next);
+    appSettings.launchAtStartup = next.launchAtStartup;
+    appSettings.globalShortcutEnabled = next.globalShortcutEnabled;
+    appSettings.globalShortcut = next.globalShortcut;
+    return clientSettingsState();
+  } catch (error) {
+    if (
+      next.globalShortcutEnabled !== previous.globalShortcutEnabled ||
+      next.globalShortcut !== previous.globalShortcut
+    ) {
+      registerGlobalShortcut(previous.globalShortcutEnabled, previous.globalShortcut);
+    }
+    if (next.launchAtStartup !== previous.launchAtStartup) {
+      applyLaunchAtStartup(previous.launchAtStartup);
+    }
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 });
@@ -707,6 +881,25 @@ ipcMain.handle('dragon-client:open-downloads-folder', async (event) => {
       error: error instanceof Error ? error.message : String(error),
     };
   }
+});
+
+ipcMain.handle('dragon-client:open-install-folder', async (event) => {
+  if (!frameAllowed(event)) return { ok: false, error: 'forbidden' };
+  try {
+    const installDir = app.isPackaged ? path.dirname(process.execPath) : app.getAppPath();
+    const error = await shell.openPath(installDir);
+    return error ? { ok: false, error } : { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+});
+
+ipcMain.on('dragon-client:quit-app', (event) => {
+  if (!frameAllowed(event)) return;
+  app.quit();
 });
 
 ipcMain.on('dragon-client:sync-auth', async (event, token) => {
@@ -964,7 +1157,7 @@ function buildMenu() {
         label: '文件',
         submenu: [
           {
-            label: '服务器设置…',
+            label: '设置…',
             accelerator: 'CommandOrControl+,',
             click: () => openSettingsWindow(),
           },
@@ -1036,6 +1229,13 @@ if (!gotLock) {
     });
 
     void client.cleanupOldClipboardRoots();
+    const startupResult = applyLaunchAtStartup(appSettings.launchAtStartup);
+    if (!startupResult.ok) console.warn(`[startup] ${startupResult.error}`);
+    const shortcutResult = registerGlobalShortcut(
+      appSettings.globalShortcutEnabled,
+      appSettings.globalShortcut,
+    );
+    if (!shortcutResult.ok) console.warn(`[shortcut] ${shortcutResult.error}`);
     buildMenu();
     createWindow();
     createTray();
@@ -1051,6 +1251,11 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    try {
+      globalShortcut.unregisterAll();
+    } catch {
+      /* 退出阶段忽略 */
+    }
     if (tray) {
       tray.destroy();
       tray = null;

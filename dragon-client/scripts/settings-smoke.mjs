@@ -44,13 +44,53 @@ for (const value of ['', 'ftp://example.com', 'http://', 'http://user:pass@examp
 }
 check('拒绝非法地址', rejected === 4, `${rejected}/4`)
 
+check(
+  '默认快捷键',
+  settings.normalizeShortcut(settings.DEFAULT_GLOBAL_SHORTCUT) === 'Ctrl+Alt+E',
+  settings.DEFAULT_GLOBAL_SHORTCUT,
+)
+check(
+  '快捷键别名规范化',
+  settings.normalizeShortcut('shift+control+e') === 'Ctrl+Shift+E',
+)
+check(
+  '快捷键修饰键顺序',
+  settings.normalizeShortcut('Alt+Ctrl+E') === 'Ctrl+Alt+E',
+)
+let shortcutRejected = 0
+for (const value of ['', 'E', 'Ctrl+Alt', 'Ctrl+E+F', 'Ctrl+Alt+Ctrl+E', 'Ctrl+Alt+Foo']) {
+  try {
+    settings.normalizeShortcut(value)
+  } catch {
+    shortcutRejected += 1
+  }
+}
+check('拒绝非法快捷键', shortcutRejected === 6, `${shortcutRejected}/6`)
+
 const dir = mkdtempSync(join(tmpdir(), 'dragon-client-settings-'))
 try {
   const saved = settings.save(dir, 'http://10.0.0.2:8900/files')
   check('保存并规范化', saved === 'http://10.0.0.2:8900/files/')
   const loaded = settings.load(dir)
   check('重新读取', loaded.serverUrl === saved)
+  check('默认开机启动开启', loaded.launchAtStartup === true)
+  check('默认快捷键启用', loaded.globalShortcutEnabled === true)
+  check('默认快捷键值', loaded.globalShortcut === 'Ctrl+Alt+E')
   check('写入 JSON', readFileSync(join(dir, 'settings.json'), 'utf8').includes(saved))
+
+  settings.savePreferences(dir, {
+    launchAtStartup: false,
+    globalShortcutEnabled: true,
+    globalShortcut: 'shift+ctrl+space',
+  })
+  const prefs = settings.load(dir)
+  check('保存开机启动偏好', prefs.launchAtStartup === false)
+  check('规范化快捷键偏好', prefs.globalShortcut === 'Ctrl+Shift+Space')
+  check('保存偏好保留地址', prefs.serverUrl === saved)
+  settings.save(dir, 'http://10.0.0.3:8900/')
+  const afterUrl = settings.load(dir)
+  check('保存地址保留偏好', afterUrl.launchAtStartup === false)
+  check('保存地址保留快捷键', afterUrl.globalShortcut === 'Ctrl+Shift+Space')
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   getServerUrl: () => ipcRenderer.sendSync('dragon-client:get-server-url'),
   getDefaultServerUrl: () => ipcRenderer.sendSync('dragon-client:get-default-server-url'),
   saveServerUrl: (url) => ipcRenderer.invoke('dragon-client:save-server-url', url),
+  getClientSettings: () => ipcRenderer.invoke('dragon-client:client-settings:get'),
+  saveClientSettings: (patch) =>
+    ipcRenderer.invoke('dragon-client:client-settings:save', patch),
   // 自绘标题栏窗口按钮（仅主窗口无边框时使用）。
   minimizeWindow: () => ipcRenderer.send('dragon-client:window:minimize'),
   toggleMaximizeWindow: () => ipcRenderer.send('dragon-client:window:toggle-maximize'),
@@ -66,6 +69,8 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   downloadUpdate: () => ipcRenderer.invoke('dragon-client:download-update'),
   cancelDownloadUpdate: () => ipcRenderer.send('dragon-client:cancel-download-update'),
   openDownloadsFolder: () => ipcRenderer.invoke('dragon-client:open-downloads-folder'),
+  openInstallFolder: () => ipcRenderer.invoke('dragon-client:open-install-folder'),
+  quitApp: () => ipcRenderer.send('dragon-client:quit-app'),
   syncAuthToken: (token) => ipcRenderer.send('dragon-client:sync-auth', token),
   clearAuthToken: () => ipcRenderer.send('dragon-client:clear-auth'),
   listOpenWithApps: (extension) =>

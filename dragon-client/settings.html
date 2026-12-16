@@ -22,12 +22,22 @@
         color: #1f2329;
       }
       h1 {
-        margin: 0 0 6px;
+        margin: 0 0 16px;
         font-size: 18px;
         font-weight: 600;
       }
+      h2 {
+        margin: 0 0 10px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .section {
+        margin-top: 18px;
+        padding-top: 16px;
+        border-top: 1px solid #e5e6eb;
+      }
       .desc {
-        margin: 0 0 16px;
+        margin: 0 0 12px;
         color: #646a73;
         font-size: 12px;
         line-height: 1.6;
@@ -38,7 +48,8 @@
         font-size: 13px;
         font-weight: 600;
       }
-      input {
+      input[type="text"],
+      input:not([type]) {
         width: 100%;
         height: 36px;
         padding: 0 10px;
@@ -49,15 +60,66 @@
         font-size: 13px;
         outline: none;
       }
-      input:focus {
+      input[type="text"]:focus,
+      input:not([type]):focus {
         border-color: #3370ff;
         box-shadow: 0 0 0 2px rgba(51, 112, 255, 0.15);
+      }
+      input[readonly] {
+        cursor: pointer;
+        caret-color: transparent;
+      }
+      input.recording {
+        border-color: #3370ff;
+        box-shadow: 0 0 0 2px rgba(51, 112, 255, 0.15);
+      }
+      input:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .row {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .row input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+        margin: 1px 0 0;
+        accent-color: #3370ff;
+        flex: none;
+      }
+      .row-text {
+        min-width: 0;
+      }
+      .row-title {
+        font-size: 13px;
+        line-height: 18px;
+      }
+      .shortcut-row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .shortcut-row input {
+        flex: 1;
       }
       .hint {
         margin-top: 6px;
         color: #8f959e;
         font-size: 12px;
         line-height: 1.5;
+      }
+      .status {
+        margin-top: 6px;
+        color: #646a73;
+        font-size: 12px;
+        line-height: 1.5;
+        min-height: 17px;
+      }
+      .status.error {
+        color: #d83931;
       }
       .error {
         margin-top: 8px;
@@ -80,10 +142,15 @@
         color: #1f2329;
         font-size: 13px;
         cursor: pointer;
+        white-space: nowrap;
       }
       button:hover {
         border-color: #3370ff;
         color: #3370ff;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
       }
       button.primary {
         border-color: #3370ff;
@@ -99,11 +166,16 @@
           background: #1f2023;
           color: #e8eaed;
         }
+        .section {
+          border-top-color: #3a3d42;
+        }
         .desc,
-        .hint {
+        .hint,
+        .status {
           color: #9aa0a6;
         }
-        input,
+        input[type="text"],
+        input:not([type]),
         button {
           background: #2b2d31;
           color: #e8eaed;
@@ -118,7 +190,9 @@
     </style>
   </head>
   <body>
-    <h1>服务器设置</h1>
+    <h1>DragonClient 设置</h1>
+
+    <h2>服务器</h2>
     <p class="desc">
       DragonClient 会打开这个地址。支持 http:// 和 https://。
       当前服务：8900 使用 HTTPS，8800 使用 HTTP；本机 HTTP 调试可填
@@ -128,11 +202,50 @@
     <label for="server-url">服务器地址</label>
     <input id="server-url" type="text" spellcheck="false" autocomplete="off" />
     <div id="default-url" class="hint"></div>
+
+    <div class="section">
+      <h2>启动与快捷键</h2>
+      <div class="row">
+        <input id="launch-at-startup" type="checkbox" />
+        <div class="row-text">
+          <div class="row-title">开机自动启动</div>
+          <div id="startup-hint" class="hint">
+            登录 Windows 后自动启动 DragonClient。
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <input id="shortcut-enabled" type="checkbox" />
+        <div class="row-text">
+          <div class="row-title">启用全局快捷键</div>
+          <div class="hint">在任意窗口按下快捷键可快速显示并聚焦 DragonClient；窗口已在最前面时再按一次会关闭到系统托盘。</div>
+        </div>
+      </div>
+
+      <label for="global-shortcut">全局快捷键</label>
+      <div class="shortcut-row">
+        <input
+          id="global-shortcut"
+          type="text"
+          readonly
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Ctrl+Alt+E"
+        />
+        <button id="reset-shortcut" type="button">恢复默认</button>
+      </div>
+      <div class="hint">
+        点击输入框后按下组合键（例如 Ctrl+Alt+E），按 Esc 取消录制。
+      </div>
+      <div id="shortcut-status" class="status"></div>
+    </div>
+
     <div id="error" class="error"></div>
     <div class="actions">
       <button id="cancel" type="button">取消</button>
-      <button id="reset" type="button">恢复默认</button>
-      <button id="save" class="primary" type="button">保存并打开</button>
+      <button id="reset" type="button">恢复默认地址</button>
+      <button id="save" class="primary" type="button">保存</button>
     </div>
     <script src="./settings-renderer.js"></script>
   </body>

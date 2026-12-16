@@ -122,6 +122,24 @@ export interface DragonUpdatesResult {
   manual?: boolean
 }
 
+export interface DragonClientSettingsState {
+  ok: boolean
+  error?: string
+  launchAtStartup?: boolean
+  startupSupported?: boolean
+  globalShortcut?: string
+  globalShortcutEnabled?: boolean
+  defaultGlobalShortcut?: string
+  shortcutRegistered?: boolean
+  shortcutError?: string
+}
+
+export interface DragonClientSettingsPatch {
+  launchAtStartup?: boolean
+  globalShortcutEnabled?: boolean
+  globalShortcut?: string
+}
+
 export interface DragonDesktopBridge {
   isDesktop: true
   copyFiles: (
@@ -138,6 +156,10 @@ export interface DragonDesktopBridge {
   getServerUrl?: () => string
   getDefaultServerUrl?: () => string
   saveServerUrl?: (url: string) => Promise<{ ok: boolean; serverUrl?: string; error?: string }>
+  /** 读取本机客户端偏好（开机启动、全局快捷键）。 */
+  getClientSettings?: () => Promise<DragonClientSettingsState>
+  /** 保存本机客户端偏好，返回最新状态。 */
+  saveClientSettings?: (patch: DragonClientSettingsPatch) => Promise<DragonClientSettingsState>
   /** 主窗口自绘标题栏按钮（无边框窗口）。 */
   minimizeWindow?: () => void
   toggleMaximizeWindow?: () => void
@@ -165,6 +187,10 @@ export interface DragonDesktopBridge {
   cancelDownloadUpdate?: () => void
   /** 打开系统「下载」目录。 */
   openDownloadsFolder?: () => Promise<{ ok: boolean; error?: string }>
+  /** 打开当前 DragonClient 安装目录（存放 DragonClient.exe 的目录）。 */
+  openInstallFolder?: () => Promise<{ ok: boolean; error?: string }>
+  /** 退出桌面客户端（即使最小化到托盘）。 */
+  quitApp?: () => void
   /** 当前活动界面版本与 APK/内置基线版本（JSON 字符串）。 */
   getUiVersion?: () => string
   /** 订阅界面热更新结果。 */

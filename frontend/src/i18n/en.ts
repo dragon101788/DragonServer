@@ -672,6 +672,13 @@ const en: Record<string, string> = {
     'Download complete. Update package saved to Downloads: {{path}}',
   '打开下载目录': 'Open Downloads folder',
   '无法打开下载目录': 'Unable to open the Downloads folder',
+  '打开现有目录': 'Open current folder',
+  '无法打开现有目录': 'Unable to open the current folder',
+  '退出程序': 'Quit app',
+  '当前客户端版本不支持打开现有目录，请手动打开 DragonClient 目录':
+    'This client version cannot open the current folder automatically. Open the DragonClient folder manually.',
+  '当前客户端版本不支持从此处退出，请从托盘图标菜单退出':
+    'This client version cannot quit from here. Use the tray icon menu to quit.',
   '已取消下载': 'Download canceled',
   '重新下载': 'Download again',
   '下载更新包失败：{{error}}': 'Failed to download update package: {{error}}',
@@ -772,6 +779,38 @@ const en: Record<string, string> = {
   '清空': 'Clear',
   '缓存已清空': 'Cache cleared',
   '本地缓存已关闭并清空': 'Local cache disabled and cleared',
+  // ---------- 桌面客户端 ----------
+  '桌面客户端': 'Desktop client',
+  '开机启动': 'Launch at startup',
+  '登录 Windows 后自动启动 DragonClient。':
+    'Start DragonClient automatically after signing in to Windows.',
+  '当前运行方式不支持设置开机启动（仅打包后的客户端可用）。':
+    'Launch at startup is unavailable in this mode (packaged desktop client only).',
+  '已开启开机自动启动': 'Launch at startup enabled',
+  '已关闭开机自动启动': 'Launch at startup disabled',
+  '全局快捷键': 'Global shortcut',
+  '启用全局快捷键': 'Enable global shortcut',
+  '在任意窗口按下该快捷键即可快速显示并聚焦 DragonClient 窗口；窗口已在最前面时再按一次会关闭到系统托盘。':
+    'Press this shortcut from any window to quickly show and focus DragonClient. Press it again while DragonClient is in front to hide it to the system tray.',
+  '已启用全局快捷键': 'Global shortcut enabled',
+  '已关闭全局快捷键': 'Global shortcut disabled',
+  '全局快捷键已更新为 {{shortcut}}': 'Global shortcut updated to {{shortcut}}',
+  '已恢复默认快捷键 {{shortcut}}': 'Default shortcut restored: {{shortcut}}',
+  '按下组合键…': 'Press shortcut…',
+  '恢复默认': 'Reset to default',
+  '点击输入框后按下组合键（例如 Ctrl+Alt+E）；按 Esc 取消录制，默认 {{shortcut}}。':
+    'Click the field, then press a key combination (for example Ctrl+Alt+E). Press Esc to cancel; default {{shortcut}}.',
+  '不支持该按键，请使用字母、数字、F1-F24 或方向键。':
+    'Unsupported key. Use a letter, number, F1-F24 or arrow key.',
+  '快捷键需要至少一个修饰键（Ctrl/Alt/Shift）。':
+    'The shortcut needs at least one modifier (Ctrl/Alt/Shift).',
+  '全局快捷键未生效，请更换其他组合键。':
+    'The global shortcut is not active. Please choose another combination.',
+  '当前快捷键已生效：{{shortcut}}': 'Active shortcut: {{shortcut}}',
+  '当前客户端不支持这些设置': 'This client does not support these settings',
+  '读取设置失败': 'Failed to load settings',
+  '读取桌面客户端设置失败': 'Failed to load desktop client settings',
+  '保存失败': 'Failed to save',
 }
 
 export default en
