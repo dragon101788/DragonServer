@@ -16,6 +16,11 @@ export const CACHE_LIMIT_OPTIONS: readonly CacheLimitOption[] = [
   { mb: 512, label: '512 MB' },
   { mb: 1024, label: '1 GB' },
   { mb: 2048, label: '2 GB' },
+  { mb: 4096, label: '4 GB' },
+  { mb: 8192, label: '8 GB' },
+  { mb: 16384, label: '16 GB' },
+  { mb: 32768, label: '32 GB' },
+  { mb: 65536, label: '64 GB' },
 ]
 
 export const DEFAULT_CACHE_LIMIT_MB = 512
@@ -110,7 +115,7 @@ function defaultFileTypes(): Record<CacheFileType, boolean> {
 
 function sanitizeLimitMb(value: unknown): number {
   const parsed = Number(value)
-  if (!Number.isFinite(parsed) || parsed < 16 || parsed > 8192) {
+  if (!Number.isFinite(parsed) || parsed < 16 || parsed > 65536) {
     return DEFAULT_CACHE_LIMIT_MB
   }
   return Math.round(parsed)

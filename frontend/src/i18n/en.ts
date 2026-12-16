@@ -739,8 +739,8 @@ const en: Record<string, string> = {
   '超过该大小的图片、音乐、视频、压缩包等文件不会写入本地缓存；预览仍可正常使用。':
     'Files larger than this (images, music, videos, archives, etc.) are not cached locally; previews still work.',
   '容量上限': 'Size limit',
-  '超出上限时会自动淘汰最久未使用的缓存内容。':
-    'When the limit is exceeded, the least recently used cached content is evicted automatically.',
+  '超出上限时会自动淘汰最久未使用的缓存内容；实际可用容量还受浏览器或系统分配的存储配额限制。':
+    'When the limit is exceeded, the least recently used cached content is evicted automatically. The usable size is also bounded by the browser/system storage quota.',
   '缓存占用': 'Cache usage',
   '本地缓存分布': 'Local cache breakdown',
   '本地缓存分布图': 'Local cache breakdown chart',

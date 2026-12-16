@@ -179,7 +179,7 @@ export default function CacheSettingsPanel({ active }: { active: boolean }) {
           aria-label={t('容量上限')}
         />
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {t('超出上限时会自动淘汰最久未使用的缓存内容。')}
+          {t('超出上限时会自动淘汰最久未使用的缓存内容；实际可用容量还受浏览器或系统分配的存储配额限制。')}
         </Typography.Text>
         <Typography.Text style={{ fontSize: 13 }}>
           {t('单个文件缓存上限')}
