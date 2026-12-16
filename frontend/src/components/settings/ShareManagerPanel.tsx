@@ -275,22 +275,14 @@ export default function ShareManagerPanel({ active }: { active: boolean }) {
     }
   }
 
-  const handleDelete = (record: ShareRecord) => {
-    modal.confirm({
-      title: '删除这个分享？',
-      content: '删除后链接立即失效，分享记录和访问统计也会一并删除。',
-      okText: '删除',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          await deleteShare(record.id)
-          await query.refetch()
-          message.success('分享已删除')
-        } catch (reason) {
-          message.error(reason instanceof Error ? reason.message : '删除失败')
-        }
-      },
-    })
+  const handleDelete = async (record: ShareRecord) => {
+    try {
+      await deleteShare(record.id)
+      await query.refetch()
+      message.success('分享已删除')
+    } catch (reason) {
+      message.error(reason instanceof Error ? reason.message : '删除失败')
+    }
   }
 
   if (query.isLoading) {
@@ -400,7 +392,7 @@ export default function ShareManagerPanel({ active }: { active: boolean }) {
                   <Button size="small" onClick={() => void handleToggle(record)}>
                     {record.enabled ? '停用' : '启用'}
                   </Button>
-                  <Button size="small" danger icon={<Trash2 size={14} />} onClick={() => handleDelete(record)}>
+                  <Button size="small" danger icon={<Trash2 size={14} />} onClick={() => void handleDelete(record)}>
                     删除
                   </Button>
                 </div>
