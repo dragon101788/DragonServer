@@ -920,6 +920,11 @@ export default function FilesView() {
     }
     setClipboard(mode, allowed, currentPath)
     const verb = mode === 'cut' ? i18n.t('已剪切') : i18n.t('已复制')
+    // 剪切只用于站内移动：不把文件下载到本机临时目录，立即完成。
+    if (mode === 'cut') {
+      message.success(i18n.t('{{verb}} {{count}} 项', { verb, count: allowed.length }))
+      return
+    }
     if (isDesktop() && typeof window.dragonDesktop?.copyFiles === 'function') {
       const desktop = window.dragonDesktop
       const canProgress =

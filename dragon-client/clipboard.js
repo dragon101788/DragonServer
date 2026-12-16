@@ -9,6 +9,7 @@
  * 服务端暴露本机路径，因此客户端装在别的电脑上也能正常工作。
  */
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
@@ -19,6 +20,11 @@ const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
 const CLIPBOARD_ROOT = path.join(os.tmpdir(), 'DragonClientClipboard');
+const CACHE_DIR = path.join(CLIPBOARD_ROOT, 'cache');
+const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+const SCAN_CONCURRENCY = 4;
+const DOWNLOAD_CONCURRENCY = 4;
 const MAX_ENTRIES = 500;
 const MAX_PATH_LENGTH = 4096;
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
@@ -124,16 +130,128 @@ function sanitizeLocalName(name) {
   return value.slice(0, 180);
 }
 
-function uniqueLocalPath(directory, name) {
+function uniqueLocalPath(directory, name, reserved) {
+  const available = (candidate) =>
+    !fs.existsSync(candidate) && !(reserved && reserved.has(candidate.toLowerCase()));
   let candidate = path.join(directory, name);
-  if (!fs.existsSync(candidate)) return candidate;
+  if (available(candidate)) {
+    reserved?.add(candidate.toLowerCase());
+    return candidate;
+  }
   const extension = path.extname(name);
   const stem = extension ? name.slice(0, -extension.length) : name;
   for (let index = 1; index < 1000; index += 1) {
     candidate = path.join(directory, `${stem} (${index})${extension}`);
-    if (!fs.existsSync(candidate)) return candidate;
+    if (available(candidate)) {
+      reserved?.add(candidate.toLowerCase());
+      return candidate;
+    }
   }
   throw new Error('同名文件过多');
+}
+
+function createLimiter(limit) {
+  let active = 0;
+  const queue = [];
+  const drain = () => {
+    while (active < limit && queue.length) {
+      const job = queue.shift();
+      active += 1;
+      Promise.resolve()
+        .then(job.fn)
+        .then(job.resolve, job.reject)
+        .finally(() => {
+          active -= 1;
+          drain();
+        });
+    }
+  };
+  return (fn) =>
+    new Promise((resolve, reject) => {
+      queue.push({ fn, resolve, reject });
+      drain();
+    });
+}
+
+async function mapLimit(items, limit, fn) {
+  if (!items.length) return [];
+  const results = new Array(items.length);
+  let next = 0;
+  let abortError = null;
+  const worker = async () => {
+    while (true) {
+      if (abortError) return;
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      try {
+        results[index] = await fn(items[index], index);
+      } catch (error) {
+        if (!abortError) abortError = error;
+        return;
+      }
+    }
+  };
+  const count = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(Array.from({ length: count }, () => worker()));
+  if (abortError) throw abortError;
+  return results;
+}
+
+function cachePathFor(node) {
+  if (!node || !node.lastModified) return '';
+  const key = crypto
+    .createHash('sha256')
+    .update(`${node.webdavPath}\0${Number(node.size) || 0}\0${node.lastModified}`)
+    .digest('hex');
+  return path.join(CACHE_DIR, key);
+}
+
+async function cachedFileValid(cacheFile, expectedSize) {
+  try {
+    const stat = await fsp.stat(cacheFile);
+    if (!stat.isFile()) return false;
+    const size = Number(expectedSize) || 0;
+    return size <= 0 || stat.size === size;
+  } catch {
+    return false;
+  }
+}
+
+async function linkOrCopy(source, target) {
+  try {
+    await fsp.link(source, target);
+  } catch {
+    await fsp.copyFile(source, target);
+  }
+}
+
+async function storeCacheFile(localPath, cacheFile) {
+  if (!cacheFile) return;
+  try {
+    await fsp.access(cacheFile);
+    return;
+  } catch {
+    /* 尚无缓存 */
+  }
+  await fsp.mkdir(CACHE_DIR, { recursive: true });
+  const temp = `${cacheFile}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  try {
+    try {
+      await fsp.link(localPath, temp);
+    } catch {
+      await fsp.copyFile(localPath, temp);
+    }
+    try {
+      await fsp.rename(temp, cacheFile);
+    } catch (error) {
+      // Windows 上目标已存在时 rename 可能失败，说明已有并发写入的缓存。
+      if (error?.code !== 'EEXIST' && error?.code !== 'EPERM') throw error;
+      await fsp.rm(temp, { force: true }).catch(() => {});
+    }
+  } catch {
+    await fsp.rm(temp, { force: true }).catch(() => {});
+  }
 }
 
 function mimeType(filePath) {
@@ -342,10 +460,14 @@ function parseMultiStatus(xml, base) {
     const sizeMatch = block.match(
       /<(?:[A-Za-z0-9_-]+:)?getcontentlength\b[^>]*>([\s\S]*?)<\//i,
     );
+    const modifiedMatch = block.match(
+      /<(?:[A-Za-z0-9_-]+:)?getlastmodified\b[^>]*>([\s\S]*?)<\//i,
+    );
     entries.push({
       path: hrefToPath(href, base),
       isDirectory,
       size: Number(sizeMatch ? sizeMatch[1] : 0) || 0,
+      lastModified: modifiedMatch ? decodeHref(modifiedMatch[1].trim()) : '',
     });
   }
   return entries;
@@ -456,11 +578,13 @@ async function planRemoteTree({
   depth = 0,
   visited = new Set(),
   counter = { entries: 0, files: 0, bytes: 0 },
+  propfindLimit,
 }) {
   throwIfCancelled(signal);
   if (depth > MAX_DEPTH) throw new Error('目录层级过深');
   const normalized = safeWebdavPath(webdavPath);
-  const folder = await listFolder(base, token, normalized, signal);
+  const runList = () => listFolder(base, token, normalized, signal);
+  const folder = await (propfindLimit ? propfindLimit(runList) : runList());
   if (!folder) throw new Error('路径不存在');
   const self = folder.self;
   if (!self.isDirectory) {
@@ -472,18 +596,18 @@ async function planRemoteTree({
       name: entryName(normalized),
       isDirectory: false,
       size,
+      lastModified: self.lastModified || '',
       children: [],
     };
   }
   if (visited.has(normalized)) return null;
   visited.add(normalized);
-  const children = [];
-  for (const child of folder.children) {
+  const nodes = await mapLimit(folder.children, SCAN_CONCURRENCY, async (child) => {
     throwIfCancelled(signal);
     counter.entries += 1;
     if (counter.entries > MAX_TREE_ENTRIES) throw new Error('文件数量过多');
     if (child.isDirectory) {
-      const node = await planRemoteTree({
+      return planRemoteTree({
         base,
         token,
         webdavPath: child.path,
@@ -491,52 +615,28 @@ async function planRemoteTree({
         depth: depth + 1,
         visited,
         counter,
-      });
-      if (node) children.push(node);
-    } else {
-      const size = Number(child.size) || 0;
-      counter.files += 1;
-      counter.bytes += size;
-      children.push({
-        webdavPath: child.path,
-        name: entryName(child.path),
-        isDirectory: false,
-        size,
-        children: [],
+        propfindLimit,
       });
     }
-  }
+    const size = Number(child.size) || 0;
+    counter.files += 1;
+    counter.bytes += size;
+    return {
+      webdavPath: child.path,
+      name: entryName(child.path),
+      isDirectory: false,
+      size,
+      lastModified: child.lastModified || '',
+      children: [],
+    };
+  });
   return {
     webdavPath: normalized,
     name: entryName(normalized),
     isDirectory: true,
     size: 0,
-    children,
+    children: nodes.filter(Boolean),
   };
-}
-
-async function downloadPlanNode({ base, token, node, localPath, signal, tracker }) {
-  throwIfCancelled(signal);
-  if (!node.isDirectory) {
-    await downloadFile(webdavUrl(base, node.webdavPath), token, localPath, {
-      signal,
-      onProgress: (info) => tracker.onBytes(node, info),
-    });
-    tracker.onFileDone(node);
-    return;
-  }
-  await fsp.mkdir(localPath, { recursive: true });
-  for (const child of node.children) {
-    const childLocal = uniqueLocalPath(localPath, sanitizeLocalName(child.name));
-    await downloadPlanNode({
-      base,
-      token,
-      node: child,
-      localPath: childLocal,
-      signal,
-      tracker,
-    });
-  }
 }
 
 async function downloadTree({
@@ -918,6 +1018,20 @@ async function pastePaths({ base, token, target, sources, onProgress, signal }) 
   return { imported, failed, canceled };
 }
 
+async function collectPlanFiles(node, localPath, plan, tasks, signal, reserved) {
+  throwIfCancelled(signal);
+  if (!node.isDirectory) {
+    tasks.push({ plan, node, localPath });
+    return;
+  }
+  await fsp.mkdir(localPath, { recursive: true });
+  for (const child of node.children) {
+    throwIfCancelled(signal);
+    const childLocal = uniqueLocalPath(localPath, sanitizeLocalName(child.name), reserved);
+    await collectPlanFiles(child, childLocal, plan, tasks, signal, reserved);
+  }
+}
+
 async function copyEntriesToTemp({
   base,
   token,
@@ -928,16 +1042,15 @@ async function copyEntriesToTemp({
 }) {
   throwIfCancelled(signal);
   await fsp.mkdir(tempRoot, { recursive: true });
-  const paths = [];
   const failed = [];
   const plans = [];
   let totalBytes = 0;
   let totalFiles = 0;
+  const propfindLimit = createLimiter(SCAN_CONCURRENCY);
 
-  // 扫描阶段：递归读取云盘目录树，统计总字节数，为下载进度提供准确分母。
-  for (let index = 0; index < entries.length; index += 1) {
+  // 扫描阶段：并发读取云盘目录树，统计总字节数，为下载进度提供准确分母。
+  await mapLimit(entries, SCAN_CONCURRENCY, async (entry, index) => {
     throwIfCancelled(signal);
-    const entry = entries[index];
     const name = entryName(entry.path);
     onProgress?.({
       percent: Math.max(
@@ -955,66 +1068,142 @@ async function copyEntriesToTemp({
         webdavPath: entry.path,
         signal,
         counter,
+        propfindLimit,
       });
       if (node) {
-        plans.push({ entry, name, node });
+        plans[index] = { entry, name, node };
         totalBytes += counter.bytes;
         totalFiles += counter.files;
       }
     } catch (error) {
       if (isCancellation(error, signal)) throw cancelledError();
+      plans[index] = { entry, name, node: null };
       failed.push({ name, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  throwIfCancelled(signal);
+
+  const reserved = new Set();
+  const tasks = [];
+  const activePlans = [];
+  for (const plan of plans.filter(Boolean)) {
+    if (!plan.node) continue;
+    let localPath = '';
+    try {
+      localPath = uniqueLocalPath(tempRoot, sanitizeLocalName(plan.name), reserved);
+      await collectPlanFiles(plan.node, localPath, plan, tasks, signal, reserved);
+      plan.localPath = localPath;
+      activePlans.push(plan);
+    } catch (error) {
+      if (isCancellation(error, signal)) throw cancelledError();
+      if (localPath) {
+        await fsp.rm(localPath, { recursive: true, force: true }).catch(() => {});
+      }
+      failed.push({ name: plan.name, error: error instanceof Error ? error.message : String(error) });
     }
   }
 
-  let doneBytes = 0;
+  let progressBytes = 0;
   let doneFiles = 0;
   let lastTick = 0;
-  const emit = (extraBytes, name, force = false) => {
+  let lastPercent = 0;
+  const emit = (name, force = false) => {
     const now = Date.now();
     if (!force && now - lastTick < 100) return;
     lastTick = now;
     let percent = 100;
     if (totalBytes > 0) {
-      percent = 5 + Math.min(94, Math.floor(((doneBytes + extraBytes) / totalBytes) * 95));
+      percent = 5 + Math.floor((Math.min(progressBytes, totalBytes) / totalBytes) * 94);
     } else if (totalFiles > 0) {
-      percent = 5 + Math.min(94, Math.floor((doneFiles / totalFiles) * 95));
+      percent = 5 + Math.floor((Math.min(doneFiles, totalFiles) / totalFiles) * 94);
     }
+    lastPercent = Math.max(lastPercent, Math.min(99, percent));
     onProgress?.({
-      percent: Math.min(99, percent),
+      percent: lastPercent,
       name,
       phase: 'transfer',
     });
   };
 
-  for (const plan of plans) {
+  const receivedByTask = new Map();
+  const planErrors = new Map();
+
+  const runTask = async (task) => {
     throwIfCancelled(signal);
-    let localPath = '';
-    try {
-      localPath = uniqueLocalPath(tempRoot, sanitizeLocalName(plan.name));
-      const tracker = {
-        onBytes: (node, info) => emit(Number(info.received) || 0, node.name || plan.name),
-        onFileDone: (node) => {
-          doneBytes += Number(node.size) || 0;
-          doneFiles += 1;
-          emit(0, node.name || plan.name, true);
-        },
-      };
-      await downloadPlanNode({
-        base,
-        token,
-        node: plan.node,
-        localPath,
-        signal,
-        tracker,
-      });
-      paths.push(localPath);
-    } catch (error) {
-      if (localPath) {
-        await fsp.rm(localPath, { recursive: true, force: true }).catch(() => {});
+    const { node, localPath, plan } = task;
+    const label = node.name || plan.name;
+    const cacheFile = cachePathFor(node);
+    if (cacheFile && (await cachedFileValid(cacheFile, node.size))) {
+      await linkOrCopy(cacheFile, localPath);
+      const size = Number(node.size) || 0;
+      receivedByTask.set(task, size);
+      progressBytes += size;
+      doneFiles += 1;
+      emit(label, true);
+      const now = new Date();
+      fsp.utimes(cacheFile, now, now).catch(() => {});
+      return;
+    }
+    await downloadFile(webdavUrl(base, node.webdavPath), token, localPath, {
+      signal,
+      onProgress: (info) => {
+        const received = Number(info.received) || 0;
+        const previous = receivedByTask.get(task) || 0;
+        if (received > previous) {
+          receivedByTask.set(task, received);
+          progressBytes += received - previous;
+          emit(label);
+        }
+      },
+    });
+    const stat = await fsp.stat(localPath).catch(() => null);
+    const finalBytes = stat ? stat.size : receivedByTask.get(task) || 0;
+    const previous = receivedByTask.get(task) || 0;
+    if (finalBytes > previous) {
+      progressBytes += finalBytes - previous;
+      receivedByTask.set(task, finalBytes);
+    }
+    doneFiles += 1;
+    emit(label, true);
+    if (cacheFile) await storeCacheFile(localPath, cacheFile);
+  };
+
+  // 下载阶段：有限并发下载/复用缓存；单文件失败只影响它所属的顶层项。
+  let nextTask = 0;
+  const worker = async () => {
+    while (true) {
+      if (signal?.aborted) return;
+      const index = nextTask;
+      nextTask += 1;
+      if (index >= tasks.length) return;
+      const task = tasks[index];
+      try {
+        await runTask(task);
+      } catch (error) {
+        if (isCancellation(error, signal)) {
+          if (!planErrors.has(task.plan)) planErrors.set(task.plan, cancelledError());
+          return;
+        }
+        if (!planErrors.has(task.plan)) planErrors.set(task.plan, error);
       }
+    }
+  };
+  const workerCount = Math.min(DOWNLOAD_CONCURRENCY, Math.max(1, tasks.length));
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (signal?.aborted) throw cancelledError();
+
+  const paths = [];
+  for (const plan of activePlans) {
+    if (planErrors.has(plan)) {
+      await fsp.rm(plan.localPath, { recursive: true, force: true }).catch(() => {});
+      const error = planErrors.get(plan);
       if (isCancellation(error, signal)) throw cancelledError();
-      failed.push({ name: plan.name, error: error instanceof Error ? error.message : String(error) });
+      failed.push({
+        name: plan.name,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } else {
+      paths.push(plan.localPath);
     }
   }
 
@@ -1022,12 +1211,46 @@ async function copyEntriesToTemp({
   return { paths, failed };
 }
 
+async function cleanupClipboardCache(
+  maxAgeMs = CACHE_MAX_AGE_MS,
+  maxBytes = CACHE_MAX_BYTES,
+) {
+  let items;
+  try {
+    items = await fsp.readdir(CACHE_DIR, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  const files = [];
+  let total = 0;
+  for (const item of items) {
+    if (!item.isFile()) continue;
+    const fullPath = path.join(CACHE_DIR, item.name);
+    const stat = await fsp.stat(fullPath).catch(() => null);
+    if (!stat) continue;
+    if (item.name.includes('.tmp-') || now - stat.mtimeMs > maxAgeMs) {
+      await fsp.rm(fullPath, { force: true }).catch(() => {});
+      continue;
+    }
+    files.push({ fullPath, size: stat.size, mtimeMs: stat.mtimeMs });
+    total += stat.size;
+  }
+  if (total <= maxBytes) return;
+  files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  for (const file of files) {
+    if (total <= maxBytes) break;
+    await fsp.rm(file.fullPath, { force: true }).catch(() => {});
+    total -= file.size;
+  }
+}
+
 async function cleanupOldClipboardRoots(maxAgeMs = 24 * 60 * 60 * 1000) {
   try {
     const items = await fsp.readdir(CLIPBOARD_ROOT, { withFileTypes: true });
     const now = Date.now();
     for (const item of items) {
-      if (!item.isDirectory()) continue;
+      if (!item.isDirectory() || item.name === 'cache') continue;
       const fullPath = path.join(CLIPBOARD_ROOT, item.name);
       const stat = await fsp.stat(fullPath).catch(() => null);
       if (stat && now - stat.mtimeMs > maxAgeMs) {
@@ -1037,6 +1260,7 @@ async function cleanupOldClipboardRoots(maxAgeMs = 24 * 60 * 60 * 1000) {
   } catch {
     /* 首次运行没有目录 */
   }
+  await cleanupClipboardCache().catch(() => {});
 }
 
 function newTempRoot() {
