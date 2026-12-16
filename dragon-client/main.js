@@ -134,6 +134,9 @@ let isQuitting = false;
 let lastSystemPaths = new Set();
 let lastTempRoot = '';
 let copyBusy = false;
+let copyAbort = null;
+let pasteBusy = false;
+let pasteAbort = null;
 let showingErrorPage = false;
 let registeredShortcut = '';
 let shortcutError = '';
@@ -302,12 +305,31 @@ async function writeSystemFilePaths(paths) {
   await clipboard.write([new ClipboardItem({ 'text/uri-list': uriList })]);
 }
 
+function sendClientProgress(event, channel, info) {
+  try {
+    if (!event.sender.isDestroyed()) event.sender.send(channel, info);
+  } catch {
+    /* 窗口已关闭时忽略进度事件 */
+  }
+}
+
+function isAbortError(error, controller) {
+  return Boolean(
+    controller?.signal?.aborted
+    || error?.code === 'ABORTED'
+    || error?.name === 'AbortError'
+    || String(error?.message || '') === '已取消',
+  );
+}
+
 ipcMain.handle('dragon-client:copy-files', async (event, entries, token, apiBase) => {
   if (!frameAllowed(event)) return { ok: false, error: '当前页面不允许使用系统剪贴板' };
   if (!baseAllowed(apiBase)) return { ok: false, error: '服务器地址不允许' };
   if (copyBusy) return { ok: false, error: '正在准备上一次复制的文件，请稍候' };
 
   copyBusy = true;
+  const controller = new AbortController();
+  copyAbort = controller;
   let tempRoot = '';
   try {
     const safeToken = client.validateToken(token);
@@ -320,7 +342,13 @@ ipcMain.handle('dragon-client:copy-files', async (event, entries, token, apiBase
       token: safeToken,
       entries: safeEntries,
       tempRoot,
+      signal: controller.signal,
+      onProgress: (info) => sendClientProgress(event, 'dragon-client:copy-files-progress', info),
     });
+    if (controller.signal.aborted) {
+      await fsp.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
+      return { ok: false, canceled: true, error: '已取消' };
+    }
     if (!result.paths.length) {
       await fsp.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
       return {
@@ -341,24 +369,46 @@ ipcMain.handle('dragon-client:copy-files', async (event, entries, token, apiBase
     return { ok: true, count: result.paths.length, failed: result.failed.length };
   } catch (error) {
     if (tempRoot) await fsp.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
+    if (isAbortError(error, controller)) {
+      return { ok: false, canceled: true, error: '已取消' };
+    }
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   } finally {
+    if (copyAbort === controller) copyAbort = null;
     copyBusy = false;
   }
+});
+
+ipcMain.on('dragon-client:cancel-copy-files', (event) => {
+  if (!frameAllowed(event)) return;
+  if (copyAbort) copyAbort.abort();
 });
 
 ipcMain.handle('dragon-client:paste-files', async (event, target, token, apiBase) => {
   if (!frameAllowed(event)) return { status: 'error', error: '当前页面不允许使用系统剪贴板' };
   if (!baseAllowed(apiBase)) return { status: 'error', error: '服务器地址不允许' };
+  if (pasteBusy) return { status: 'error', error: '正在处理上一次粘贴，请稍候' };
 
+  let safeToken;
+  let base;
+  let targetPath;
   try {
-    const safeToken = client.validateToken(token);
+    safeToken = client.validateToken(token);
     if (typeof target !== 'string' || !target || target.length > client.MAX_PATH_LENGTH) {
       return { status: 'error', error: '目标目录参数错误' };
     }
-    const base = client.validateBase(apiBase);
+    base = client.validateBase(apiBase);
+    targetPath = client.safeWebdavPath(target);
+  } catch (error) {
+    return { status: 'error', error: error instanceof Error ? error.message : String(error) };
+  }
 
+  pasteBusy = true;
+  const controller = new AbortController();
+  pasteAbort = controller;
+  try {
     const paths = await readSystemFilePaths();
+    if (controller.signal.aborted) return { status: 'canceled', error: '已取消' };
     if (!paths.length) return { status: 'empty' };
     if (samePathSet(new Set(paths.map(pathKey)), lastSystemPaths)) {
       return { status: 'self' };
@@ -367,17 +417,38 @@ ipcMain.handle('dragon-client:paste-files', async (event, target, token, apiBase
     const result = await client.pastePaths({
       base,
       token: safeToken,
-      target: client.safeWebdavPath(target),
+      target: targetPath,
       sources: paths,
+      signal: controller.signal,
+      onProgress: (info) => sendClientProgress(event, 'dragon-client:paste-files-progress', info),
     });
+    if (result.canceled || controller.signal.aborted) {
+      return {
+        status: 'canceled',
+        imported: result.imported,
+        failed: result.failed,
+        error: '已取消',
+      };
+    }
     return {
       status: 'imported',
       imported: result.imported,
       failed: result.failed,
     };
   } catch (error) {
+    if (isAbortError(error, controller)) {
+      return { status: 'canceled', error: '已取消' };
+    }
     return { status: 'error', error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (pasteAbort === controller) pasteAbort = null;
+    pasteBusy = false;
   }
+});
+
+ipcMain.on('dragon-client:cancel-paste-files', (event) => {
+  if (!frameAllowed(event)) return;
+  if (pasteAbort) pasteAbort.abort();
 });
 
 function originMatchesServer(value) {

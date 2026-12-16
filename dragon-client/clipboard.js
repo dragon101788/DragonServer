@@ -15,6 +15,7 @@ const http = require('node:http');
 const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
+const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
 const CLIPBOARD_ROOT = path.join(os.tmpdir(), 'DragonClientClipboard');
@@ -144,28 +145,99 @@ function isDevicePath(value) {
   return normalized.startsWith('\\\\?\\') || normalized.startsWith('\\\\.\\');
 }
 
+function cancelledError() {
+  const error = new Error('已取消');
+  error.code = 'ABORTED';
+  return error;
+}
+
+function throwIfCancelled(signal) {
+  if (signal?.aborted) throw cancelledError();
+}
+
+function isCancellation(error, signal) {
+  return Boolean(
+    signal?.aborted
+    || error?.code === 'ABORTED'
+    || error?.name === 'AbortError'
+    || String(error?.message || '') === '已取消',
+  );
+}
+
 async function rawRequest(urlString, options = {}) {
   const url = new URL(urlString);
   const lib = url.protocol === 'https:' ? https : http;
+  const signal = options.signal;
+  throwIfCancelled(signal);
   return new Promise((resolve, reject) => {
-    const request = lib.request(
-      url,
-      {
-        method: options.method || 'GET',
-        headers: options.headers || {},
-        // 只连当前配置的服务器；客户端按设置跳过证书校验（支持 IP/自签/域名不匹配）。
-        rejectUnauthorized: false,
-      },
-      (response) => resolve({ request, response }),
-    );
-    request.on('error', reject);
+    const body = options.body;
+    let request = null;
+    let settled = false;
+    const cleanup = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      if (body && typeof body.removeListener === 'function') {
+        body.removeListener('error', onBodyError);
+      }
+    };
+    const onAbort = () => {
+      const error = cancelledError();
+      try {
+        request?.destroy(error);
+      } catch {
+        /* 请求已结束 */
+      }
+      try {
+        body?.destroy?.();
+      } catch {
+        /* 流已关闭 */
+      }
+    };
+    const onBodyError = (error) => {
+      try {
+        request?.destroy(error);
+      } catch {
+        /* 请求已结束 */
+      }
+    };
+    try {
+      request = lib.request(
+        url,
+        {
+          method: options.method || 'GET',
+          headers: options.headers || {},
+          // 只连当前配置的服务器；客户端按设置跳过证书校验（支持 IP/自签/域名不匹配）。
+          rejectUnauthorized: false,
+        },
+        (response) => {
+          response.once('close', cleanup);
+          settled = true;
+          resolve({ request, response });
+        },
+      );
+    } catch (error) {
+      cleanup();
+      reject(error);
+      return;
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    request.on('error', (error) => {
+      cleanup();
+      try {
+        body?.destroy?.();
+      } catch {
+        /* 忽略流销毁错误 */
+      }
+      if (!settled) reject(error);
+    });
+    request.on('close', cleanup);
     request.setTimeout(30 * 60 * 1000, () => request.destroy(new Error('网络请求超时')));
-    if (options.body == null) {
+    if (body == null) {
       request.end();
-    } else if (typeof options.body.pipe === 'function') {
-      options.body.pipe(request);
+    } else if (typeof body.pipe === 'function') {
+      body.on?.('error', onBodyError);
+      body.pipe(request);
     } else {
-      request.end(options.body);
+      request.end(body);
     }
   });
 }
@@ -185,16 +257,37 @@ async function readLimited(stream, maxBytes) {
 
 async function requestText(urlString, options = {}) {
   const { response } = await rawRequest(urlString, options);
+  const signal = options.signal;
+  const onAbort = () => {
+    try {
+      response.destroy(cancelledError());
+    } catch {
+      /* 响应已结束 */
+    }
+  };
+  if (signal?.aborted) {
+    response.destroy(cancelledError());
+    throw cancelledError();
+  }
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
   const chunks = [];
   let size = 0;
-  for await (const chunk of response) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buffer.length;
-    if (size > MAX_RESPONSE_BYTES) {
-      response.destroy();
-      throw new Error('服务器响应过大');
+  try {
+    for await (const chunk of response) {
+      if (signal?.aborted) throw cancelledError();
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buffer.length;
+      if (size > MAX_RESPONSE_BYTES) {
+        response.destroy();
+        throw new Error('服务器响应过大');
+      }
+      chunks.push(buffer);
     }
-    chunks.push(buffer);
+  } catch (error) {
+    if (isCancellation(error, signal)) throw cancelledError();
+    throw error;
+  } finally {
+    if (signal) signal.removeEventListener('abort', onAbort);
   }
   return {
     status: response.statusCode,
@@ -258,7 +351,7 @@ function parseMultiStatus(xml, base) {
   return entries;
 }
 
-async function propfind(base, token, webdavPath, depth) {
+async function propfind(base, token, webdavPath, depth, signal) {
   const body = PROPFIND_BODY;
   const result = await requestText(webdavUrl(base, webdavPath), {
     method: 'PROPFIND',
@@ -269,6 +362,7 @@ async function propfind(base, token, webdavPath, depth) {
       'Content-Length': Buffer.byteLength(body),
     },
     body,
+    signal,
   });
   if (result.status === 404) return null;
   if (result.status !== 207) {
@@ -279,9 +373,9 @@ async function propfind(base, token, webdavPath, depth) {
   return parseMultiStatus(result.text, base);
 }
 
-async function getEntry(base, token, webdavPath) {
+async function getEntry(base, token, webdavPath, signal) {
   const normalized = safeWebdavPath(webdavPath);
-  const entries = await propfind(base, token, normalized, 0);
+  const entries = await propfind(base, token, normalized, 0, signal);
   if (!entries) return null;
   return (
     entries.find((item) => item.path === normalized) ||
@@ -290,27 +384,159 @@ async function getEntry(base, token, webdavPath) {
   );
 }
 
-async function listChildren(base, token, webdavPath) {
+async function listFolder(base, token, webdavPath, signal) {
   const normalized = safeWebdavPath(webdavPath);
-  const entries = await propfind(base, token, normalized, 1);
-  if (!entries) return [];
-  return entries.filter(
+  const entries = await propfind(base, token, normalized, 1, signal);
+  if (!entries) return null;
+  const self = entries.find((item) => item.path === normalized) || entries[0] || null;
+  if (!self) return null;
+  const children = entries.filter(
     (item) =>
       item.path !== normalized &&
       (normalized === '/' ? item.path !== '/' : item.path.startsWith(`${normalized}/`)),
   );
+  return { self, children };
 }
 
-async function downloadFile(url, token, filePath) {
+async function listChildren(base, token, webdavPath, signal) {
+  const folder = await listFolder(base, token, webdavPath, signal);
+  return folder ? folder.children : [];
+}
+
+async function downloadFile(url, token, filePath, options = {}) {
+  const { signal, onProgress } = options;
+  throwIfCancelled(signal);
   const { response } = await rawRequest(url, {
     headers: { Authorization: `Bearer ${token}` },
+    signal,
   });
   if (response.statusCode < 200 || response.statusCode >= 300) {
     const body = await readLimited(response, 4096);
     throw new Error(`下载失败（HTTP ${response.statusCode}）${body ? `：${body}` : ''}`);
   }
   await fsp.mkdir(path.dirname(filePath), { recursive: true });
-  await pipeline(response, fs.createWriteStream(filePath));
+  const total = Number(response.headers['content-length'] || 0);
+  let received = 0;
+  let lastTick = 0;
+  const progress = new Transform({
+    transform(chunk, _encoding, callback) {
+      if (signal?.aborted) {
+        callback(cancelledError());
+        return;
+      }
+      received += chunk.length;
+      const now = Date.now();
+      if (onProgress && (now - lastTick > 100 || (total > 0 && received >= total))) {
+        lastTick = now;
+        onProgress({ received, total });
+      }
+      callback(null, chunk);
+    },
+  });
+  try {
+    const streams = [response, progress, fs.createWriteStream(filePath)];
+    if (signal) await pipeline(...streams, { signal });
+    else await pipeline(...streams);
+    onProgress?.({ received: total > 0 ? total : received, total: total > 0 ? total : received });
+  } catch (error) {
+    if (isCancellation(error, signal)) throw cancelledError();
+    throw error;
+  }
+}
+
+/**
+ * 先扫描云盘目录树（每个目录一次 PROPFIND），得到文件数量与总字节数，
+ * 用于下载进度百分比；下载阶段直接使用扫描结果，不再重复请求目录。
+ */
+async function planRemoteTree({
+  base,
+  token,
+  webdavPath,
+  signal,
+  depth = 0,
+  visited = new Set(),
+  counter = { entries: 0, files: 0, bytes: 0 },
+}) {
+  throwIfCancelled(signal);
+  if (depth > MAX_DEPTH) throw new Error('目录层级过深');
+  const normalized = safeWebdavPath(webdavPath);
+  const folder = await listFolder(base, token, normalized, signal);
+  if (!folder) throw new Error('路径不存在');
+  const self = folder.self;
+  if (!self.isDirectory) {
+    const size = Number(self.size) || 0;
+    counter.files += 1;
+    counter.bytes += size;
+    return {
+      webdavPath: normalized,
+      name: entryName(normalized),
+      isDirectory: false,
+      size,
+      children: [],
+    };
+  }
+  if (visited.has(normalized)) return null;
+  visited.add(normalized);
+  const children = [];
+  for (const child of folder.children) {
+    throwIfCancelled(signal);
+    counter.entries += 1;
+    if (counter.entries > MAX_TREE_ENTRIES) throw new Error('文件数量过多');
+    if (child.isDirectory) {
+      const node = await planRemoteTree({
+        base,
+        token,
+        webdavPath: child.path,
+        signal,
+        depth: depth + 1,
+        visited,
+        counter,
+      });
+      if (node) children.push(node);
+    } else {
+      const size = Number(child.size) || 0;
+      counter.files += 1;
+      counter.bytes += size;
+      children.push({
+        webdavPath: child.path,
+        name: entryName(child.path),
+        isDirectory: false,
+        size,
+        children: [],
+      });
+    }
+  }
+  return {
+    webdavPath: normalized,
+    name: entryName(normalized),
+    isDirectory: true,
+    size: 0,
+    children,
+  };
+}
+
+async function downloadPlanNode({ base, token, node, localPath, signal, tracker }) {
+  throwIfCancelled(signal);
+  if (!node.isDirectory) {
+    await downloadFile(webdavUrl(base, node.webdavPath), token, localPath, {
+      signal,
+      onProgress: (info) => tracker.onBytes(node, info),
+    });
+    tracker.onFileDone(node);
+    return;
+  }
+  await fsp.mkdir(localPath, { recursive: true });
+  for (const child of node.children) {
+    const childLocal = uniqueLocalPath(localPath, sanitizeLocalName(child.name));
+    await downloadPlanNode({
+      base,
+      token,
+      node: child,
+      localPath: childLocal,
+      signal,
+      tracker,
+    });
+  }
 }
 
 async function downloadTree({
@@ -383,10 +609,11 @@ async function deletePath(base, token, webdavPath) {
   }
 }
 
-async function uniqueName(base, token, directory, name, isDirectory) {
+async function uniqueName(base, token, directory, name, isDirectory, signal) {
   let candidate = joinPath(directory, name);
   for (let index = 0; index < 1000; index += 1) {
-    if (!(await getEntry(base, token, candidate))) return candidate.split('/').pop();
+    throwIfCancelled(signal);
+    if (!(await getEntry(base, token, candidate, signal))) return candidate.split('/').pop();
     const extension = isDirectory ? '' : path.extname(name);
     const stem = extension ? name.slice(0, -extension.length) : name;
     candidate = joinPath(directory, `${stem} (${index + 1})${extension}`);
@@ -394,22 +621,46 @@ async function uniqueName(base, token, directory, name, isDirectory) {
   throw new Error('同名文件过多，无法自动重命名');
 }
 
-async function uploadFile(base, token, webdavPath, localPath) {
+async function uploadFile(base, token, webdavPath, localPath, options = {}) {
+  const { signal, onProgress } = options;
+  throwIfCancelled(signal);
   const stat = await fsp.stat(localPath);
-  const { response } = await rawRequest(webdavUrl(base, webdavPath), {
-    method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': mimeType(localPath),
-      'Content-Length': stat.size,
-    },
-    body: fs.createReadStream(localPath),
-  });
-  const body = await readLimited(response, 4096);
-  if (![200, 201, 204].includes(response.statusCode)) {
-    throw new Error(
-      `上传失败（HTTP ${response.statusCode}）${body ? `：${body}` : ''}`,
-    );
+  const total = stat.size;
+  let sent = 0;
+  let lastTick = 0;
+  const stream = fs.createReadStream(localPath);
+  if (onProgress) {
+    stream.on('data', (chunk) => {
+      sent += chunk.length;
+      const now = Date.now();
+      if (now - lastTick > 100 || sent >= total) {
+        lastTick = now;
+        onProgress(sent, total);
+      }
+    });
+  }
+  try {
+    const { response } = await rawRequest(webdavUrl(base, webdavPath), {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': mimeType(localPath),
+        'Content-Length': total,
+      },
+      body: stream,
+      signal,
+    });
+    const body = await readLimited(response, 4096);
+    if (signal?.aborted) throw cancelledError();
+    if (![200, 201, 204].includes(response.statusCode)) {
+      throw new Error(
+        `上传失败（HTTP ${response.statusCode}）${body ? `：${body}` : ''}`,
+      );
+    }
+  } catch (error) {
+    if (!stream.destroyed) stream.destroy();
+    if (isCancellation(error, signal)) throw cancelledError();
+    throw error;
   }
 }
 
@@ -421,7 +672,12 @@ async function uploadDirectoryContents({
   depth = 0,
   visited = new Set(),
   counter = { entries: 0 },
+  signal,
+  onFileStart,
+  onFileProgress,
+  onFileDone,
 }) {
+  throwIfCancelled(signal);
   if (depth > MAX_DEPTH) throw new Error('目录层级过深');
   if (counter.entries > MAX_TREE_ENTRIES) throw new Error('文件数量过多');
   let realPath;
@@ -435,6 +691,7 @@ async function uploadDirectoryContents({
 
   const items = await fsp.readdir(sourcePath, { withFileTypes: true });
   for (const item of items) {
+    throwIfCancelled(signal);
     counter.entries += 1;
     if (counter.entries > MAX_TREE_ENTRIES) throw new Error('文件数量过多');
     const childSource = path.join(sourcePath, item.name);
@@ -452,25 +709,54 @@ async function uploadDirectoryContents({
         depth: depth + 1,
         visited,
         counter,
+        signal,
+        onFileStart,
+        onFileProgress,
+        onFileDone,
       });
     } else {
-      await uploadFile(base, token, childTarget, childSource);
+      onFileStart?.(item.name, childStat.size);
+      await uploadFile(base, token, childTarget, childSource, {
+        signal,
+        onProgress: (sent) => onFileProgress?.(item.name, sent, childStat.size),
+      });
+      onFileDone?.(item.name, childStat.size);
     }
   }
 }
 
-async function uploadTree({ base, token, targetDir, sourcePath }) {
+async function uploadTree({
+  base,
+  token,
+  targetDir,
+  sourcePath,
+  signal,
+  onFileStart,
+  onFileProgress,
+  onFileDone,
+}) {
+  throwIfCancelled(signal);
   const stat = await fsp.lstat(sourcePath);
   if (stat.isSymbolicLink()) throw new Error('不支持符号链接/junction');
   if (!stat.isFile() && !stat.isDirectory()) throw new Error('不支持的文件类型');
 
   const name = path.basename(sourcePath);
   if (!name || name === '.' || name === '..') throw new Error('非法名称');
-  const targetName = await uniqueName(base, token, targetDir, name, stat.isDirectory());
+  const targetName = await uniqueName(base, token, targetDir, name, stat.isDirectory(), signal);
   const targetPath = joinPath(targetDir, targetName);
 
   if (stat.isFile()) {
-    await uploadFile(base, token, targetPath, sourcePath);
+    onFileStart?.(name, stat.size);
+    try {
+      await uploadFile(base, token, targetPath, sourcePath, {
+        signal,
+        onProgress: (sent) => onFileProgress?.(name, sent, stat.size),
+      });
+    } catch (error) {
+      await deletePath(base, token, targetPath);
+      throw error;
+    }
+    onFileDone?.(name, stat.size);
     return targetName;
   }
 
@@ -481,6 +767,10 @@ async function uploadTree({ base, token, targetDir, sourcePath }) {
       token,
       sourcePath,
       targetPath,
+      signal,
+      onFileStart,
+      onFileProgress,
+      onFileDone,
     });
   } catch (error) {
     await deletePath(base, token, targetPath);
@@ -489,55 +779,246 @@ async function uploadTree({ base, token, targetDir, sourcePath }) {
   return targetName;
 }
 
-async function pastePaths({ base, token, target, sources }) {
+async function scanLocalPath(sourcePath, signal, depth = 0, counter = { entries: 0, files: 0, bytes: 0 }) {
+  throwIfCancelled(signal);
+  if (depth > MAX_DEPTH) throw new Error('目录层级过深');
+  if (isDevicePath(sourcePath)) throw new Error('不支持设备路径');
+  const stat = await fsp.lstat(sourcePath);
+  if (stat.isSymbolicLink()) throw new Error('不支持符号链接/junction');
+  if (!stat.isFile() && !stat.isDirectory()) throw new Error('不支持的文件类型');
+  if (stat.isFile()) {
+    counter.files += 1;
+    counter.bytes += stat.size;
+    return counter;
+  }
+  const items = await fsp.readdir(sourcePath, { withFileTypes: true });
+  for (const item of items) {
+    throwIfCancelled(signal);
+    counter.entries += 1;
+    if (counter.entries > MAX_TREE_ENTRIES) throw new Error('文件数量过多');
+    const child = path.join(sourcePath, item.name);
+    const childStat = await fsp.lstat(child).catch(() => null);
+    if (!childStat || childStat.isSymbolicLink()) continue;
+    if (!childStat.isDirectory() && !childStat.isFile()) continue;
+    if (childStat.isDirectory()) {
+      await scanLocalPath(child, signal, depth + 1, counter);
+    } else {
+      counter.files += 1;
+      counter.bytes += childStat.size;
+    }
+  }
+  return counter;
+}
+
+async function pastePaths({ base, token, target, sources, onProgress, signal }) {
+  throwIfCancelled(signal);
   const targetPath = safeWebdavPath(target);
-  const targetEntry = await getEntry(base, token, targetPath);
+  const targetEntry = await getEntry(base, token, targetPath, signal);
   if (!targetEntry || !targetEntry.isDirectory) throw new Error('目标不是文件夹');
 
   const imported = [];
   const failed = [];
-  for (const source of sources) {
+  let canceled = false;
+  const prepared = [];
+  let totalBytes = 0;
+  let totalFiles = 0;
+
+  // 先扫描本地源文件大小，得到上传进度的总量；不存在的源直接计入失败。
+  for (let index = 0; index < sources.length; index += 1) {
+    throwIfCancelled(signal);
+    const source = sources[index];
     const name = path.basename(String(source || '')) || '未知';
+    onProgress?.({
+      percent: Math.max(
+        1,
+        Math.floor(((index + 0.2) / Math.max(1, sources.length)) * 5),
+      ),
+      name,
+      phase: 'scan',
+    });
     try {
-      if (isDevicePath(source)) throw new Error('不支持设备路径');
-      const stat = await fsp.lstat(source);
-      if (stat.isSymbolicLink()) throw new Error('不支持符号链接/junction');
-      if (!stat.isFile() && !stat.isDirectory()) throw new Error('不支持的文件类型');
+      const counter = { entries: 0, files: 0, bytes: 0 };
+      await scanLocalPath(source, signal, 0, counter);
+      prepared.push({ source, name, bytes: counter.bytes });
+      totalBytes += counter.bytes;
+      totalFiles += counter.files;
+    } catch (error) {
+      if (isCancellation(error, signal)) throw cancelledError();
+      failed.push({ name, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  let doneBytes = 0;
+  let doneFiles = 0;
+  let inflightBytes = 0;
+  let lastTick = 0;
+  let currentName = '';
+  const emit = (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastTick < 100) return;
+    lastTick = now;
+    let percent = 100;
+    if (totalBytes > 0) {
+      percent = 5 + Math.min(94, Math.floor(((doneBytes + inflightBytes) / totalBytes) * 95));
+    } else if (totalFiles > 0) {
+      percent = 5 + Math.min(94, Math.floor((doneFiles / totalFiles) * 95));
+    }
+    onProgress?.({
+      percent: Math.min(99, percent),
+      name: currentName,
+      phase: 'transfer',
+    });
+  };
+
+  for (let index = 0; index < prepared.length; index += 1) {
+    if (signal?.aborted) {
+      canceled = true;
+      break;
+    }
+    const item = prepared[index];
+    currentName = item.name;
+    inflightBytes = 0;
+    try {
       const targetName = await uploadTree({
         base,
         token,
         targetDir: targetPath,
-        sourcePath: source,
+        sourcePath: item.source,
+        signal,
+        onFileStart: (name) => {
+          currentName = name;
+          inflightBytes = 0;
+          emit(true);
+        },
+        onFileProgress: (name, sent) => {
+          currentName = name;
+          const firstReport = inflightBytes === 0;
+          inflightBytes = sent;
+          emit(firstReport);
+        },
+        onFileDone: (name, size) => {
+          currentName = name;
+          doneBytes += Number(size) || 0;
+          doneFiles += 1;
+          inflightBytes = 0;
+          emit(true);
+        },
       });
       imported.push(targetName);
     } catch (error) {
-      failed.push({ name, error: error instanceof Error ? error.message : String(error) });
+      if (isCancellation(error, signal)) {
+        canceled = true;
+        break;
+      }
+      failed.push({ name: item.name, error: error instanceof Error ? error.message : String(error) });
     }
   }
-  return { imported, failed };
+
+  if (!canceled) onProgress?.({ percent: 100, name: '', phase: 'done' });
+  return { imported, failed, canceled };
 }
 
-async function copyEntriesToTemp({ base, token, entries, tempRoot }) {
+async function copyEntriesToTemp({
+  base,
+  token,
+  entries,
+  tempRoot,
+  onProgress,
+  signal,
+}) {
+  throwIfCancelled(signal);
   await fsp.mkdir(tempRoot, { recursive: true });
   const paths = [];
   const failed = [];
-  for (const entry of entries) {
+  const plans = [];
+  let totalBytes = 0;
+  let totalFiles = 0;
+
+  // 扫描阶段：递归读取云盘目录树，统计总字节数，为下载进度提供准确分母。
+  for (let index = 0; index < entries.length; index += 1) {
+    throwIfCancelled(signal);
+    const entry = entries[index];
     const name = entryName(entry.path);
-    let localPath = '';
+    onProgress?.({
+      percent: Math.max(
+        1,
+        Math.floor(((index + 0.2) / Math.max(1, entries.length)) * 5),
+      ),
+      name,
+      phase: 'scan',
+    });
     try {
-      localPath = uniqueLocalPath(tempRoot, sanitizeLocalName(name));
-      await downloadTree({
+      const counter = { entries: 0, files: 0, bytes: 0 };
+      const node = await planRemoteTree({
         base,
         token,
         webdavPath: entry.path,
-        localPath,
+        signal,
+        counter,
       });
-      paths.push(localPath);
+      if (node) {
+        plans.push({ entry, name, node });
+        totalBytes += counter.bytes;
+        totalFiles += counter.files;
+      }
     } catch (error) {
-      if (localPath) await fsp.rm(localPath, { recursive: true, force: true }).catch(() => {});
+      if (isCancellation(error, signal)) throw cancelledError();
       failed.push({ name, error: error instanceof Error ? error.message : String(error) });
     }
   }
+
+  let doneBytes = 0;
+  let doneFiles = 0;
+  let lastTick = 0;
+  const emit = (extraBytes, name, force = false) => {
+    const now = Date.now();
+    if (!force && now - lastTick < 100) return;
+    lastTick = now;
+    let percent = 100;
+    if (totalBytes > 0) {
+      percent = 5 + Math.min(94, Math.floor(((doneBytes + extraBytes) / totalBytes) * 95));
+    } else if (totalFiles > 0) {
+      percent = 5 + Math.min(94, Math.floor((doneFiles / totalFiles) * 95));
+    }
+    onProgress?.({
+      percent: Math.min(99, percent),
+      name,
+      phase: 'transfer',
+    });
+  };
+
+  for (const plan of plans) {
+    throwIfCancelled(signal);
+    let localPath = '';
+    try {
+      localPath = uniqueLocalPath(tempRoot, sanitizeLocalName(plan.name));
+      const tracker = {
+        onBytes: (node, info) => emit(Number(info.received) || 0, node.name || plan.name),
+        onFileDone: (node) => {
+          doneBytes += Number(node.size) || 0;
+          doneFiles += 1;
+          emit(0, node.name || plan.name, true);
+        },
+      };
+      await downloadPlanNode({
+        base,
+        token,
+        node: plan.node,
+        localPath,
+        signal,
+        tracker,
+      });
+      paths.push(localPath);
+    } catch (error) {
+      if (localPath) {
+        await fsp.rm(localPath, { recursive: true, force: true }).catch(() => {});
+      }
+      if (isCancellation(error, signal)) throw cancelledError();
+      failed.push({ name: plan.name, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  onProgress?.({ percent: 100, name: '', phase: 'done' });
   return { paths, failed };
 }
 

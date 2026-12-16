@@ -99,6 +99,19 @@ try {
       return ''
     })
 
+  const waitForTasksIdle = async () => {
+    await page.waitForFunction(
+      () =>
+        !Array.from(document.querySelectorAll('.dragon-transfer-body')).some((el) => {
+          const rect = el.getBoundingClientRect()
+          const style = getComputedStyle(el)
+          return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
+        }),
+      null,
+      { timeout: 20_000 },
+    )
+  }
+
   await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).click()
   const row = page.locator('.dragon-list-row', { hasText: 'a.txt' }).first()
   await row.locator('.ant-checkbox-input').check({ force: true })
@@ -113,6 +126,7 @@ try {
   const localCopy = firstUri ? fileURLToPath(firstUri.trim()) : ''
   check('复制到系统剪贴板', copied && Boolean(localCopy), firstUri.slice(0, 120))
   check('系统剪贴板文件内容', Boolean(localCopy) && readFileSync(localCopy, 'utf8') === 'hello')
+  await waitForTasksIdle()
 
   // 站内自己写的系统剪贴板，按 Ctrl+V 应走站内复制，而不是把临时文件重新上传。
   await page.keyboard.press('Control+v')
@@ -125,6 +139,7 @@ try {
 
   await page.keyboard.press('Control+v')
   check('从系统剪贴板上传', await waitFor(() => exists(`${enc(demo)}/${enc(pasteName)}`)))
+  await waitForTasksIdle()
   check(
     '上传内容正确',
     (await readText(`${enc(demo)}/${enc(pasteName)}`)) === 'from-explorer',
@@ -159,6 +174,7 @@ try {
       readFileSync(join(localFolder, 'inner.txt'), 'utf8') === 'nested',
     folderUri.slice(0, 120),
   )
+  await waitForTasksIdle()
 
   await electronApp.evaluate(async ({ clipboard }) => {
     clipboard.clear()

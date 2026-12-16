@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
 import { isDevicePath } from '../../api/device'
@@ -26,6 +33,8 @@ interface DirectoryTreeProps {
   onTreeDragOver?: () => void
   /** 当前拖拽是否来自桌面客户端的原生拖出（用于提示移动/复制）。 */
   isNativeDrag?: () => boolean
+  /** 右键目录树节点（打开与网格一致的条目操作菜单）。 */
+  onContextMenu?: (entry: Entry, event: ReactMouseEvent<HTMLDivElement>) => void
 }
 
 // 展开状态按用户隔离，避免切换账号后看到上一个用户的目录展开项。
@@ -82,6 +91,7 @@ interface TreeNodeProps {
   onDropFiles?: DirectoryTreeProps['onDropFiles']
   onTreeDragOver?: DirectoryTreeProps['onTreeDragOver']
   isNativeDrag?: DirectoryTreeProps['isNativeDrag']
+  onContextMenu?: DirectoryTreeProps['onContextMenu']
 }
 
 function TreeNode({
@@ -95,6 +105,7 @@ function TreeNode({
   onDropFiles,
   onTreeDragOver,
   isNativeDrag,
+  onContextMenu,
 }: TreeNodeProps) {
   const { t } = useTranslation()
   const isOpen = expanded.has(entry.path)
@@ -200,6 +211,7 @@ function TreeNode({
         className={`dragon-tree-row${active ? ' active' : ''}`}
         style={{ paddingLeft: 6 + depth * 14 }}
         onClick={() => onNavigate(entry.path)}
+        onContextMenu={(event) => onContextMenu?.(entry, event)}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -248,6 +260,7 @@ function TreeNode({
               onDropFiles={onDropFiles}
               onTreeDragOver={onTreeDragOver}
               isNativeDrag={isNativeDrag}
+              onContextMenu={onContextMenu}
             />
           ))}
         </div>
@@ -263,6 +276,7 @@ export function DirectoryTree({
   onDropFiles,
   onTreeDragOver,
   isNativeDrag,
+  onContextMenu,
 }: DirectoryTreeProps) {
   const { t } = useTranslation()
   const username = useAuthStore((state) => state.username)
@@ -332,6 +346,7 @@ export function DirectoryTree({
         onDropFiles={onDropFiles}
         onTreeDragOver={onTreeDragOver}
         isNativeDrag={isNativeDrag}
+        onContextMenu={onContextMenu}
       />
     </div>
   )

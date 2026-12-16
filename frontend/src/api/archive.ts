@@ -43,12 +43,14 @@ export function extractArchive(
   target?: string,
   password?: string,
   overwrite = false,
+  signal?: AbortSignal,
 ): Promise<ExtractResult> {
   return apiJson<ExtractResult>(
     '/api/archive/extract',
     {
       method: 'POST',
       body: JSON.stringify({ path, target, password: password || undefined, overwrite }),
+      signal,
     },
     { timeoutMs: ARCHIVE_TIMEOUT_MS },
   )
@@ -66,6 +68,7 @@ export function compressEntries(
   format: ArchiveFormat,
   password?: string,
   level?: number,
+  signal?: AbortSignal,
 ): Promise<CompressResult> {
   return apiJson<CompressResult>(
     '/api/archive/compress',
@@ -78,6 +81,7 @@ export function compressEntries(
         password: password || undefined,
         level,
       }),
+      signal,
     },
     { timeoutMs: ARCHIVE_TIMEOUT_MS },
   )

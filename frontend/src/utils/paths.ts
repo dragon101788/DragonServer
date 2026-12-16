@@ -8,12 +8,26 @@ export function isSameOrInside(path: string, parent: string): boolean {
   return child === base || child.startsWith(`${base}/`)
 }
 
+async function getEntryForUniquePath(path: string, signal?: AbortSignal) {
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  try {
+    return await getEntry(path, signal)
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return null
+  }
+}
+
 /**
  * 目标已存在时返回第一个可用的 "name (n).ext" 路径。
  * 目录使用完整名称做后缀，避免把名称里的点误当成扩展名。
  */
-export async function uniquePath(target: string, directory = false): Promise<string> {
-  const existing = await getEntry(target).catch(() => null)
+export async function uniquePath(
+  target: string,
+  directory = false,
+  signal?: AbortSignal,
+): Promise<string> {
+  const existing = await getEntryForUniquePath(target, signal)
   if (!existing) return target
 
   const parent = dirname(target)
@@ -24,7 +38,7 @@ export async function uniquePath(target: string, directory = false): Promise<str
 
   for (let index = 1; index < 1000; index += 1) {
     const candidate = joinPath(parent, `${stem} (${index})${extension}`)
-    const hit = await getEntry(candidate).catch(() => null)
+    const hit = await getEntryForUniquePath(candidate, signal)
     if (!hit) return candidate
   }
 

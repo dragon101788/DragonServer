@@ -69,6 +69,28 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   downloadUpdate: () => ipcRenderer.invoke('dragon-client:download-update'),
   cancelDownloadUpdate: () => ipcRenderer.send('dragon-client:cancel-download-update'),
   openDownloadsFolder: () => ipcRenderer.invoke('dragon-client:open-downloads-folder'),
+  onCopyFilesProgress: (callback) => {
+    ipcRenderer.on('dragon-client:copy-files-progress', (_event, info) => {
+      try {
+        callback(info);
+      } catch {
+        /* 渲染进程异常不影响复制 */
+      }
+    });
+  },
+  offCopyFilesProgress: () => ipcRenderer.removeAllListeners('dragon-client:copy-files-progress'),
+  cancelCopyFiles: () => ipcRenderer.send('dragon-client:cancel-copy-files'),
+  onPasteFilesProgress: (callback) => {
+    ipcRenderer.on('dragon-client:paste-files-progress', (_event, info) => {
+      try {
+        callback(info);
+      } catch {
+        /* 渲染进程异常不影响粘贴 */
+      }
+    });
+  },
+  offPasteFilesProgress: () => ipcRenderer.removeAllListeners('dragon-client:paste-files-progress'),
+  cancelPasteFiles: () => ipcRenderer.send('dragon-client:cancel-paste-files'),
   openInstallFolder: () => ipcRenderer.invoke('dragon-client:open-install-folder'),
   quitApp: () => ipcRenderer.send('dragon-client:quit-app'),
   syncAuthToken: (token) => ipcRenderer.send('dragon-client:sync-auth', token),

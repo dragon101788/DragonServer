@@ -319,11 +319,12 @@ export async function listDirectory(
   }
 }
 
-export async function getEntry(path: string): Promise<Entry | null> {
+export async function getEntry(path: string, signal?: AbortSignal): Promise<Entry | null> {
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceStat(normalized)
 
-  const result = await propfind(normalized, '0')
+  const result = await propfind(normalized, '0', signal)
   if (!result.doc) return null
   const { entries } = parsePropfind(result.doc)
   return entries.find((entry) => entry.path === normalized) ?? entries[0] ?? null
@@ -440,7 +441,9 @@ export async function move(
   destination: string,
   overwrite = false,
   timeoutMs = 30_000,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   const sourceDevice = isDevicePath(source)
   const targetDevice = isDevicePath(destination)
   if (sourceDevice || targetDevice) {
@@ -456,6 +459,7 @@ export async function move(
         Destination: destinationHeader(destination),
         Overwrite: overwrite ? 'T' : 'F',
       },
+      signal,
     },
     { timeoutMs },
   )
@@ -466,7 +470,9 @@ export async function copy(
   destination: string,
   overwrite = false,
   timeoutMs = 30_000,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   const sourceDevice = isDevicePath(source)
   const targetDevice = isDevicePath(destination)
   if (sourceDevice || targetDevice) {
@@ -482,6 +488,7 @@ export async function copy(
         Destination: destinationHeader(destination),
         Overwrite: overwrite ? 'T' : 'F',
       },
+      signal,
     },
     { timeoutMs },
   )

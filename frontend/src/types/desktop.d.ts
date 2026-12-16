@@ -12,16 +12,24 @@ export interface DragonDesktopCopyResult {
   ok: boolean
   count?: number
   failed?: number
+  canceled?: boolean
   error?: string
 }
 
-export type DragonDesktopPasteStatus = 'empty' | 'self' | 'imported' | 'error'
+export type DragonDesktopPasteStatus = 'empty' | 'self' | 'imported' | 'canceled' | 'error'
 
 export interface DragonDesktopPasteResult {
   status: DragonDesktopPasteStatus
   imported?: string[]
   failed?: { name: string; error: string }[]
+  canceled?: boolean
   error?: string
+}
+
+export interface DragonClipboardProgress {
+  percent: number
+  name?: string
+  phase?: 'scan' | 'transfer' | 'done'
 }
 
 export interface DragonOpenWithApp {
@@ -187,6 +195,16 @@ export interface DragonDesktopBridge {
   cancelDownloadUpdate?: () => void
   /** 打开系统「下载」目录。 */
   openDownloadsFolder?: () => Promise<{ ok: boolean; error?: string }>
+  /** 拷贝到系统剪贴板的进度事件。 */
+  onCopyFilesProgress?: (callback: (info: DragonClipboardProgress) => void) => void
+  offCopyFilesProgress?: () => void
+  /** 取消正在进行的系统剪贴板拷贝。 */
+  cancelCopyFiles?: () => void
+  /** 系统剪贴板粘贴（上传）的进度事件。 */
+  onPasteFilesProgress?: (callback: (info: DragonClipboardProgress) => void) => void
+  offPasteFilesProgress?: () => void
+  /** 取消正在进行的系统剪贴板粘贴。 */
+  cancelPasteFiles?: () => void
   /** 打开当前 DragonClient 安装目录（存放 DragonClient.exe 的目录）。 */
   openInstallFolder?: () => Promise<{ ok: boolean; error?: string }>
   /** 退出桌面客户端（即使最小化到托盘）。 */

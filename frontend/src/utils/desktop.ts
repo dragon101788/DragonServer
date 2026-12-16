@@ -2,6 +2,7 @@ import { serverOrigin } from '../api/http'
 import { getStoredToken } from '../api/token'
 import type { Entry } from '../api/types'
 import type {
+  DragonClipboardProgress,
   DragonDesktopCopyResult,
   DragonDesktopPasteResult,
   DragonDragOutProgress,
@@ -13,12 +14,25 @@ export function isDesktop(): boolean {
   return Boolean(window.dragonDesktop?.isDesktop)
 }
 
-export async function copyToSystemClipboard(entries: Entry[]): Promise<DragonDesktopCopyResult> {
+export async function copyToSystemClipboard(
+  entries: Entry[],
+  onProgress?: (info: DragonClipboardProgress) => void,
+): Promise<DragonDesktopCopyResult> {
   const bridge = window.dragonDesktop
   const token = getStoredToken()
   if (!bridge || !token || !entries.length) {
     return { ok: false, error: '桌面剪贴板不可用' }
   }
+  let active = true
+  const handler = (info: DragonClipboardProgress) => {
+    if (!active) return
+    try {
+      onProgress?.(info)
+    } catch {
+      /* 进度回调异常不影响复制 */
+    }
+  }
+  bridge.onCopyFilesProgress?.(handler)
   try {
     return await bridge.copyFiles(
       entries.map((entry) => ({
@@ -31,20 +45,45 @@ export async function copyToSystemClipboard(entries: Entry[]): Promise<DragonDes
     )
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    active = false
+    bridge.offCopyFilesProgress?.()
   }
+}
+
+export function cancelCopyToSystemClipboard(): void {
+  window.dragonDesktop?.cancelCopyFiles?.()
 }
 
 export async function importFromSystemClipboard(
   target: string,
+  onProgress?: (info: DragonClipboardProgress) => void,
 ): Promise<DragonDesktopPasteResult> {
   const bridge = window.dragonDesktop
   const token = getStoredToken()
   if (!bridge || !token) return { status: 'empty' }
+  let active = true
+  const handler = (info: DragonClipboardProgress) => {
+    if (!active) return
+    try {
+      onProgress?.(info)
+    } catch {
+      /* 进度回调异常不影响粘贴 */
+    }
+  }
+  bridge.onPasteFilesProgress?.(handler)
   try {
     return await bridge.pasteFiles(target, token, serverOrigin())
   } catch (error) {
     return { status: 'error', error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    active = false
+    bridge.offPasteFilesProgress?.()
   }
+}
+
+export function cancelImportFromSystemClipboard(): void {
+  window.dragonDesktop?.cancelPasteFiles?.()
 }
 
 /** 新版 DragonClient 才支持把云盘文件拖到系统。 */

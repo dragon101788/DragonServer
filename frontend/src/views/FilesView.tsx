@@ -70,6 +70,7 @@ import {
   webdavUrl,
 } from '../api/webdav'
 import type { Entry } from '../api/types'
+import type { DragonDesktopCopyResult, DragonDesktopPasteResult } from '../types/desktop'
 import {
   compressEntries,
   extractArchive,
@@ -99,6 +100,8 @@ import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
 import { isSameOrInside, uniquePath } from '../utils/paths'
 import {
+  cancelCopyToSystemClipboard,
+  cancelImportFromSystemClipboard,
   copyToSystemClipboard,
   importFromSystemClipboard,
   isDesktop,
@@ -400,6 +403,12 @@ export default function FilesView() {
   const transferAbortRef = useRef<AbortController | null>(null)
   const skipAuthRedirectRef = useRef(false)
   const [transfer, setTransfer] = useState<{
+    title: string
+    name: string
+    percent: number
+  } | null>(null)
+  const [clipboardTask, setClipboardTask] = useState<{
+    kind: 'copy' | 'paste'
     title: string
     name: string
     percent: number
@@ -904,10 +913,17 @@ export default function FilesView() {
     }
     setClipboard(mode, allowed, currentPath)
     const verb = mode === 'cut' ? i18n.t('已剪切') : i18n.t('已复制')
-    if (isDesktop()) {
+    if (isDesktop() && typeof window.dragonDesktop?.copyFiles === 'function') {
+      const desktop = window.dragonDesktop
+      const canProgress =
+        typeof desktop.onCopyFilesProgress === 'function'
+        && typeof desktop.cancelCopyFiles === 'function'
       const key = 'dragon-system-copy'
-      message.loading({ content: i18n.t('正在准备系统剪贴板…'), key, duration: 0 })
-      void copyToSystemClipboard(allowed).then((result) => {
+      const report = (result: DragonDesktopCopyResult) => {
+        if (result.canceled) {
+          message.info(i18n.t('已取消复制到系统剪贴板'))
+          return
+        }
         if (result.ok) {
           const failed = result.failed
             ? i18n.t('，{{count}} 项无法转换', { count: result.failed })
@@ -928,7 +944,46 @@ export default function FilesView() {
             key,
           })
         }
-      })
+      }
+      if (canProgress) {
+        let active = true
+        setClipboardTask({
+          kind: 'copy',
+          title: i18n.t('正在准备系统剪贴板…'),
+          name:
+            allowed.length === 1
+              ? allowed[0].name
+              : i18n.t('{{count}} 项', { count: allowed.length }),
+          percent: 1,
+        })
+        void copyToSystemClipboard(allowed, (info) => {
+          if (!active) return
+          const percent = Math.max(0, Math.min(99, Math.round(Number(info?.percent) || 0)))
+          setClipboardTask((current) =>
+            current && current.kind === 'copy'
+              ? { ...current, percent, name: info?.name || current.name }
+              : current,
+          )
+        })
+          .then((result) => {
+            active = false
+            setClipboardTask(null)
+            report(result)
+          })
+          .catch((error: unknown) => {
+            active = false
+            setClipboardTask(null)
+            message.warning({
+              content: i18n.t('已复制到站内剪贴板；系统剪贴板写入失败{{detail}}', {
+                detail: error ? `：${error instanceof Error ? error.message : String(error)}` : '',
+              }),
+              key,
+            })
+          })
+      } else {
+        message.loading({ content: i18n.t('正在准备系统剪贴板…'), key, duration: 0 })
+        void copyToSystemClipboard(allowed).then(report)
+      }
     } else {
       message.success(i18n.t('{{verb}} {{count}} 项', { verb, count: allowed.length }))
     }
@@ -947,7 +1002,7 @@ export default function FilesView() {
     let aborted = false
     try {
       for (const item of items) {
-        setTransfer({ title, name: item.entry.name, percent: 0 })
+        setTransfer({ title, name: item.entry.name, percent: 5 })
         try {
           await transferEntry(
             {
@@ -958,7 +1013,11 @@ export default function FilesView() {
               size: item.entry.size,
             },
             (progress) =>
-              setTransfer({ title, name: item.entry.name, percent: progress.percent }),
+              setTransfer({
+                title,
+                name: item.entry.name,
+                percent: Math.max(5, progress.percent),
+              }),
             controller.signal,
           )
           success += 1
@@ -1054,54 +1113,105 @@ export default function FilesView() {
     }
 
     pastingRef.current = true
-    const key = 'dragon-clipboard-paste'
     const action = clip.mode === 'cut' ? i18n.t('移动') : i18n.t('复制')
-    message.loading({
-      content: i18n.t('正在{{action}} {{count}} 项…', { action, count: clip.entries.length }),
-      key,
-      duration: 0,
+    const total = clip.entries.length
+    const controller = new AbortController()
+    transferAbortRef.current = controller
+    setTransfer({
+      title: i18n.t('正在{{action}} {{count}} 项…', { action, count: total }),
+      name: clip.entries[0]?.name || '',
+      percent: 5,
     })
 
     let success = 0
     let failed = 0
     let noop = 0
+    let canceled = false
     const skipped: string[] = []
     const remaining: Entry[] = []
     const sourceDirs = new Set<string>()
+    const updateTask = (index: number, name: string, completed = false) => {
+      if (controller.signal.aborted) return
+      setTransfer((current) =>
+        current
+          ? {
+            ...current,
+            name,
+            percent: Math.min(
+              99,
+              Math.max(5, Math.round((((completed ? index + 1 : index) / total) * 100))),
+            ),
+          }
+          : current,
+      )
+    }
+    const pushUnprocessed = (startIndex: number) => {
+      for (let index = startIndex; index < clip.entries.length; index += 1) {
+        remaining.push(clip.entries[index])
+      }
+    }
 
     try {
-      for (const entry of clip.entries) {
+      for (let index = 0; index < clip.entries.length; index += 1) {
+        const entry = clip.entries[index]
+        if (controller.signal.aborted) {
+          canceled = true
+          pushUnprocessed(index)
+          break
+        }
         if (clip.mode === 'cut' ? !can('delete', entry) : !can('download', entry)) {
           failed += 1
           remaining.push(entry)
+          updateTask(index, entry.name, true)
           continue
         }
         if (entry.type === 'directory' && isSameOrInside(currentPath, entry.path)) {
           skipped.push(entry.name)
           remaining.push(entry)
+          updateTask(index, entry.name, true)
           continue
         }
         const rawTarget = joinPath(currentPath, entry.name)
         if (clip.mode === 'cut' && normalizePath(rawTarget) === normalizePath(entry.path)) {
           noop += 1
           remaining.push(entry)
+          updateTask(index, entry.name, true)
           continue
         }
         try {
-          const target = await uniquePath(rawTarget, entry.type === 'directory')
+          updateTask(index, entry.name)
+          const target = await uniquePath(
+            rawTarget,
+            entry.type === 'directory',
+            controller.signal,
+          )
+          if (controller.signal.aborted) {
+            canceled = true
+            pushUnprocessed(index)
+            break
+          }
           if (clip.mode === 'cut') {
-            await move(entry.path, target, false, 600_000)
+            await move(entry.path, target, false, 600_000, controller.signal)
           } else {
-            await copy(entry.path, target, false, 600_000)
+            await copy(entry.path, target, false, 600_000, controller.signal)
           }
           success += 1
           sourceDirs.add(dirname(entry.path))
-        } catch {
+          updateTask(index, entry.name, true)
+        } catch (error) {
+          if (controller.signal.aborted) {
+            canceled = true
+            pushUnprocessed(index)
+            break
+          }
           failed += 1
           remaining.push(entry)
+          updateTask(index, entry.name, true)
         }
       }
     } finally {
+      if (transferAbortRef.current === controller) transferAbortRef.current = null
+      setTransfer(null)
       pastingRef.current = false
     }
 
@@ -1110,6 +1220,17 @@ export default function FilesView() {
     if (clip.mode === 'cut') {
       if (remaining.length) setClipboard('cut', remaining, clip.sourcePath)
       else clearClipboard()
+    }
+
+    if (canceled) {
+      const cancelParts = [
+        success
+          ? i18n.t('已取消，成功 {{count}} 项', { count: success })
+          : i18n.t('已取消'),
+      ]
+      if (failed) cancelParts.push(i18n.t('失败 {{count}} 项', { count: failed }))
+      message.warning(cancelParts.join(i18n.t('，')))
+      return
     }
 
     const parts: string[] = []
@@ -1122,25 +1243,73 @@ export default function FilesView() {
     const content = parts.join(i18n.t('，')) || i18n.t('{{action}}失败', { action })
 
     if (success && !failed && !skipped.length) {
-      message.success({ content, key })
+      message.success(content)
     } else if (success || skipped.length || noop) {
-      message.warning({ content, key })
+      message.warning(content)
     } else {
-      message.error({ content, key })
+      message.error(content)
     }
   }
 
   const pasteClipboard = async () => {
     if (pastingRef.current) return
-    if (isDesktop()) {
-      pastingRef.current = true
+    if (isDesktop() && typeof window.dragonDesktop?.pasteFiles === 'function') {
+      const desktop = window.dragonDesktop
+      const canProgress =
+        typeof desktop.onPasteFilesProgress === 'function'
+        && typeof desktop.cancelPasteFiles === 'function'
       const key = 'dragon-system-paste'
-      message.loading({ content: i18n.t('正在处理系统剪贴板…'), key, duration: 0 })
-      const system = await importFromSystemClipboard(currentPath).catch((error: unknown) => ({
-        status: 'error' as const,
-        error: error instanceof Error ? error.message : String(error),
-      }))
-      pastingRef.current = false
+      let system: DragonDesktopPasteResult
+      let showedLoading = false
+      if (canProgress) {
+        pastingRef.current = true
+        let active = true
+        setClipboardTask({
+          kind: 'paste',
+          title: i18n.t('正在处理系统剪贴板…'),
+          name: '',
+          percent: 1,
+        })
+        try {
+          system = await importFromSystemClipboard(currentPath, (info) => {
+            if (!active) return
+            const percent = Math.max(0, Math.min(99, Math.round(Number(info?.percent) || 0)))
+            setClipboardTask((current) =>
+              current && current.kind === 'paste'
+                ? { ...current, percent, name: info?.name || current.name }
+                : current,
+            )
+          }).catch((error: unknown) => ({
+            status: 'error' as const,
+            error: error instanceof Error ? error.message : String(error),
+          }))
+        } finally {
+          active = false
+          pastingRef.current = false
+          setClipboardTask(null)
+        }
+      } else {
+        pastingRef.current = true
+        showedLoading = true
+        message.loading({ content: i18n.t('正在处理系统剪贴板…'), key, duration: 0 })
+        system = await importFromSystemClipboard(currentPath).catch((error: unknown) => ({
+          status: 'error' as const,
+          error: error instanceof Error ? error.message : String(error),
+        }))
+        pastingRef.current = false
+      }
+
+      if (system.status === 'canceled' || system.canceled) {
+        const imported = system.imported?.length ?? 0
+        if (showedLoading) message.destroy(key)
+        if (imported > 0) {
+          refresh()
+          message.warning(i18n.t('已取消粘贴，已导入 {{count}} 项', { count: imported }))
+        } else {
+          message.info(i18n.t('已取消粘贴'))
+        }
+        return
+      }
 
       if (system.status === 'imported') {
         const count = system.imported?.length ?? 0
@@ -1166,7 +1335,7 @@ export default function FilesView() {
         message.error({ content: system.error || i18n.t('从系统剪贴板导入失败'), key })
         return
       }
-      message.destroy(key)
+      if (showedLoading) message.destroy(key)
     }
     await pasteFromInternalClipboard()
   }
@@ -1303,11 +1472,22 @@ export default function FilesView() {
       return
     }
     setBusy(true)
+    const previous = renameEntry
+    const nextPath = joinPath(dirname(previous.path), name)
     try {
-      await move(renameEntry.path, joinPath(dirname(renameEntry.path), name))
+      await move(previous.path, nextPath)
       message.success(i18n.t('已重命名'))
       setRenameEntry(null)
-      refresh()
+      if (previous.type === 'directory') invalidateAllDirs()
+      else invalidateDirs([dirname(previous.path), currentPath])
+      if (
+        previous.type === 'directory'
+        && isSameOrInside(currentPath, previous.path)
+      ) {
+        goTo(`${nextPath}${currentPath.slice(previous.path.length)}`)
+      } else {
+        refresh()
+      }
     } catch (error) {
       message.error(error instanceof Error ? error.message : i18n.t('重命名失败'))
     } finally {
@@ -1343,29 +1523,38 @@ export default function FilesView() {
       return
     }
     setArchiveBusy(true)
-    const key = 'dragon-archive'
-    message.loading({ content: i18n.t('正在解压…'), key, duration: 0 })
+    const controller = new AbortController()
+    transferAbortRef.current = controller
+    setTransfer({
+      title: i18n.t('正在解压…'),
+      name: extractEntry.name,
+      percent: 5,
+    })
     try {
       const result = await extractArchive(
         extractEntry.path,
         joinPath(currentPath, folder),
         extractPassword.trim() || undefined,
+        false,
+        controller.signal,
       )
       message.success({
         content: i18n.t('已解压 {{count}} 个文件到「{{name}}」', {
           count: result.files,
           name: basename(result.path),
         }),
-        key,
       })
       setExtractEntry(null)
       refresh()
     } catch (error) {
-      message.error({
-        content: error instanceof Error ? error.message : i18n.t('解压失败'),
-        key,
-      })
+      if (controller.signal.aborted) {
+        message.info(i18n.t('已取消解压'))
+      } else {
+        message.error(error instanceof Error ? error.message : i18n.t('解压失败'))
+      }
     } finally {
+      if (transferAbortRef.current === controller) transferAbortRef.current = null
+      setTransfer(null)
       setArchiveBusy(false)
     }
   }
@@ -1418,27 +1607,34 @@ export default function FilesView() {
     if (!name.toLowerCase().endsWith(extension)) name += extension
 
     setArchiveBusy(true)
-    const key = 'dragon-archive'
-    message.loading({ content: i18n.t('正在压缩…'), key, duration: 0 })
+    const controller = new AbortController()
+    transferAbortRef.current = controller
+    setTransfer({
+      title: i18n.t('正在压缩…'),
+      name,
+      percent: 5,
+    })
     try {
       const result = await compressEntries(
         compressTargets.map((entry) => entry.path),
         joinPath(currentPath, name),
         compressFormat,
         compressFormat === '7z' ? compressPassword.trim() || undefined : undefined,
+        undefined,
+        controller.signal,
       )
-      message.success({
-        content: i18n.t('已创建「{{name}}」', { name: basename(result.path) }),
-        key,
-      })
+      message.success(i18n.t('已创建「{{name}}」', { name: basename(result.path) }))
       setCompressTargets(null)
       refresh()
     } catch (error) {
-      message.error({
-        content: error instanceof Error ? error.message : i18n.t('压缩失败'),
-        key,
-      })
+      if (controller.signal.aborted) {
+        message.info(i18n.t('已取消压缩'))
+      } else {
+        message.error(error instanceof Error ? error.message : i18n.t('压缩失败'))
+      }
     } finally {
+      if (transferAbortRef.current === controller) transferAbortRef.current = null
+      setTransfer(null)
       setArchiveBusy(false)
     }
   }
@@ -1466,10 +1662,12 @@ export default function FilesView() {
         let failed = 0
         let lastError = ''
         const removedPaths = new Set<string>()
+        const removedEntries: Entry[] = []
         for (const entry of targets) {
           try {
             await remove(entry.path)
             removedPaths.add(entry.path)
+            removedEntries.push(entry)
           } catch (error) {
             failed += 1
             lastError = error instanceof Error ? error.message : String(error)
@@ -1478,7 +1676,23 @@ export default function FilesView() {
         const remaining = selectedRowKeys.filter((key) => !removedPaths.has(String(key)))
         setSelectedRowKeys(remaining)
         if (!remaining.length) setSelectMode(false)
-        refresh()
+        const removedDir = removedEntries.find(
+          (entry) => entry.type === 'directory' && isSameOrInside(currentPath, entry.path),
+        )
+        const removedDirectory = removedEntries.some((entry) => entry.type === 'directory')
+        if (removedDir) {
+          invalidateAllDirs()
+          goTo(dirname(removedDir.path))
+        } else {
+          if (removedDirectory) invalidateAllDirs()
+          else {
+            invalidateDirs([
+              ...removedEntries.map((entry) => dirname(entry.path)),
+              currentPath,
+            ])
+          }
+          refresh()
+        }
         if (failed) {
           if (targets.length === 1 && lastError) {
             message.error(i18n.t('删除失败：{{message}}', { message: lastError }))
@@ -1599,6 +1813,8 @@ export default function FilesView() {
     }
 
     const cross = isDevicePath(targetPath) !== isDevicePath(valid[0].path)
+    const movedPairs: { entry: Entry; target: string }[] = []
+    const completedEntries: Entry[] = []
     try {
       if (cross) {
         const rows: { entry: Entry; target: string; mode: 'cut' | 'copy' }[] = []
@@ -1614,6 +1830,19 @@ export default function FilesView() {
           i18n.t('正在{{action}}到{{target}}', { action, target: targetLabel }),
           rows,
         )
+        if (result.success > 0 && !result.aborted) {
+          completedEntries.push(...rows.map((row) => row.entry))
+        }
+        if (
+          mode === 'move'
+          && !result.aborted
+          && result.failed === 0
+          && result.success === rows.length
+        ) {
+          for (const row of rows) {
+            if (row.mode === 'cut') movedPairs.push({ entry: row.entry, target: row.target })
+          }
+        }
         if (result.aborted) {
           message.warning(i18n.t('已取消传输'))
         } else if (result.failed) {
@@ -1626,46 +1855,92 @@ export default function FilesView() {
           )
         }
       } else {
-        const key = 'dragon-drop-transfer'
-        message.loading({
-          content: i18n.t('正在{{action}} {{count}} 项…', { action, count: valid.length }),
-          key,
-          duration: 0,
+        const total = valid.length
+        const controller = new AbortController()
+        transferAbortRef.current = controller
+        setTransfer({
+          title: i18n.t('正在{{action}} {{count}} 项…', { action, count: total }),
+          name: valid[0]?.name || '',
+          percent: 5,
         })
         let success = 0
         let failed = 0
-        for (const entry of valid) {
-          try {
-            const target = await uniquePath(
-              joinPath(targetPath, entry.name),
-              entry.type === 'directory',
+        let canceled = false
+        try {
+          for (let index = 0; index < valid.length; index += 1) {
+            const entry = valid[index]
+            if (controller.signal.aborted) {
+              canceled = true
+              break
+            }
+            setTransfer((current) =>
+              current
+                ? {
+                  ...current,
+                  name: entry.name,
+                  percent: Math.min(99, Math.max(5, Math.round((index / total) * 100))),
+                }
+                : current,
             )
-            if (mode === 'move') await move(entry.path, target, false, 600_000)
-            else await copy(entry.path, target, false, 600_000)
-            success += 1
-          } catch {
-            failed += 1
+            try {
+              const target = await uniquePath(
+                joinPath(targetPath, entry.name),
+                entry.type === 'directory',
+                controller.signal,
+              )
+              if (controller.signal.aborted) {
+                canceled = true
+                break
+              }
+              if (mode === 'move') await move(entry.path, target, false, 600_000, controller.signal)
+              else await copy(entry.path, target, false, 600_000, controller.signal)
+              if (mode === 'move') movedPairs.push({ entry, target })
+              completedEntries.push(entry)
+              success += 1
+              setTransfer((current) =>
+                current
+                  ? {
+                    ...current,
+                    percent: Math.min(99, Math.max(5, Math.round(((index + 1) / total) * 100))),
+                  }
+                  : current,
+              )
+            } catch (error) {
+              if (controller.signal.aborted) {
+                canceled = true
+                break
+              }
+              failed += 1
+            }
           }
+        } finally {
+          if (transferAbortRef.current === controller) transferAbortRef.current = null
+          setTransfer(null)
         }
-        if (failed && !success) {
-          message.error({ content: i18n.t('{{action}}失败', { action }), key })
+        if (canceled) {
+          const cancelParts = [
+            success
+              ? i18n.t('已取消，成功 {{count}} 项', { count: success })
+              : i18n.t('已取消'),
+          ]
+          if (failed) cancelParts.push(i18n.t('失败 {{count}} 项', { count: failed }))
+          message.warning(cancelParts.join(i18n.t('，')))
+        } else if (failed && !success) {
+          message.error(i18n.t('{{action}}失败', { action }))
         } else if (failed) {
-          message.warning({
-            content: i18n.t('已{{action}} {{count}} 项，{{failed}} 项失败', {
+          message.warning(
+            i18n.t('已{{action}} {{count}} 项，{{failed}} 项失败', {
               action,
               count: success,
               failed,
             }),
-            key,
-          })
+          )
         } else {
-          message.success({
-            content:
-              success === 1
-                ? i18n.t('已{{action}}', { action })
-                : i18n.t('已{{action}} {{count}} 项', { action, count: success }),
-            key,
-          })
+          message.success(
+            success === 1
+              ? i18n.t('已{{action}}', { action })
+              : i18n.t('已{{action}} {{count}} 项', { action, count: success }),
+          )
         }
       }
     } catch (error) {
@@ -1681,12 +1956,21 @@ export default function FilesView() {
 
     if (mode === 'move') {
       setSelectedRowKeys((keys) =>
-        keys.filter((key) => !valid.some((entry) => entry.path === key)),
+        keys.filter(
+          (key) => !completedEntries.some((entry) => entry.path === key),
+        ),
       )
     }
     // 可能移动/复制了目录，子路径的缓存和目录树节点一并失效。
+    const movedAncestor = movedPairs.find(
+      (pair) => pair.entry.type === 'directory' && isSameOrInside(currentPath, pair.entry.path),
+    )
     invalidateAllDirs()
-    refresh()
+    if (movedAncestor) {
+      goTo(`${movedAncestor.target}${currentPath.slice(movedAncestor.entry.path.length)}`)
+    } else {
+      refresh()
+    }
   }
 
   const handleDestination = async (destinationDir: string) => {
@@ -1790,6 +2074,18 @@ export default function FilesView() {
     setActiveEntry(entry)
     // 列表/移动端保持原行为：右键只打开该项的操作菜单，不改变选区。
     setContextMenu({ entry, entries: [entry], ...clampMenu(event.clientX, event.clientY, 210, 460) })
+  }
+
+  // 左侧目录树右键：菜单动作直接作用于该目录节点，不改变当前网格选区。
+  const openTreeContextMenu = (entry: Entry, event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setBlankMenu(null)
+    setContextMenu({
+      entry,
+      entries: [entry],
+      ...clampMenu(event.clientX, event.clientY, 210, 460),
+    })
   }
 
   // 网格右键：选中项右键保留整个选区，未选中项右键改为只选它；Ctrl/⌘ 右键追加。
@@ -1961,6 +2257,11 @@ export default function FilesView() {
         }
         return 'handled'
       }
+      if (clipboardTask) {
+        if (clipboardTask.kind === 'copy') cancelCopyToSystemClipboard()
+        else cancelImportFromSystemClipboard()
+        return 'handled'
+      }
       if (transfer) {
         transferAbortRef.current?.abort()
         return 'handled'
@@ -2051,6 +2352,7 @@ export default function FilesView() {
     previewTarget,
     shareEntry,
     transfer,
+    clipboardTask,
     destination,
     detailEntry,
     renameEntry,
@@ -2086,7 +2388,9 @@ export default function FilesView() {
         detailEntry ||
         previewTarget ||
         shareEntry ||
-        destination,
+        destination ||
+        transfer ||
+        clipboardTask,
     ),
     openEntry,
     openRename,
@@ -2117,7 +2421,14 @@ export default function FilesView() {
       viewMode,
       gridColumns,
       modalOpen: Boolean(
-        folderOpen || renameEntry || detailEntry || previewTarget || shareEntry || destination,
+        folderOpen ||
+          renameEntry ||
+          detailEntry ||
+          previewTarget ||
+          shareEntry ||
+          destination ||
+          transfer ||
+          clipboardTask,
       ),
       openEntry,
       openRename,
@@ -2816,6 +3127,7 @@ export default function FilesView() {
         }}
         onTreeDragOver={() => setDragActive(false)}
         isNativeDrag={() => nativeDragRef.current}
+        onContextMenu={openTreeContextMenu}
       />
       <div className="dragon-tree-foot">
         <div className="dragon-tree-quota">
@@ -3360,6 +3672,33 @@ export default function FilesView() {
           <Progress percent={transfer?.percent ?? 0} status="active" />
           <div className="dragon-transfer-actions">
             <Button size="small" onClick={() => transferAbortRef.current?.abort()}>
+              {t('取消')}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(clipboardTask)}
+        title={clipboardTask?.title}
+        footer={null}
+        closable={false}
+        maskClosable={false}
+        keyboard={false}
+      >
+        <div className="dragon-transfer-body">
+          <div className="dragon-transfer-name" title={clipboardTask?.name}>
+            {clipboardTask?.name}
+          </div>
+          <Progress percent={clipboardTask?.percent ?? 0} status="active" />
+          <div className="dragon-transfer-actions">
+            <Button
+              size="small"
+              onClick={() => {
+                if (clipboardTask?.kind === 'copy') cancelCopyToSystemClipboard()
+                else cancelImportFromSystemClipboard()
+              }}
+            >
               {t('取消')}
             </Button>
           </div>

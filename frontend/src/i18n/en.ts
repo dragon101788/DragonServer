@@ -303,7 +303,13 @@ const en: Record<string, string> = {
   '已加入上传队列（{{count}} 个文件）': 'Added {{count}} files to the upload queue',
   '加入上传队列失败': 'Failed to add to the upload queue',
   '已忽略 {{count}} 个本机文件': 'Ignored {{count}} local files',
+  '已取消': 'Cancelled',
   '已取消传输': 'Transfer cancelled',
+  '已取消复制到系统剪贴板': 'Copy to system clipboard cancelled',
+  '已取消粘贴': 'Paste cancelled',
+  '已取消粘贴，已导入 {{count}} 项': 'Paste cancelled, {{count}} item(s) imported',
+  '已取消解压': 'Extraction cancelled',
+  '已取消压缩': 'Compression cancelled',
   '已取消，成功 {{count}} 项': 'Cancelled, {{count}} succeeded',
   '跨端{{action}}失败': 'Cross-device {{action}} failed',
   '已{{action}} {{success}} 项，失败 {{failed}} 项':
