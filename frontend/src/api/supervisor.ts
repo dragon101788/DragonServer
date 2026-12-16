@@ -257,3 +257,94 @@ export async function streamSupervisorEvents(
     }
   }
 }
+
+// ---------- 服务器性能监控 ----------
+
+export interface MonitorPoint {
+  t: number
+  cpu: number | null
+  mem: number | null
+  memTotal: number | null
+  memPct: number | null
+  diskRead: number | null
+  diskWrite: number | null
+  netSent: number | null
+  netRecv: number | null
+  req: number | null
+}
+
+export interface MonitorPeak {
+  ts: number
+  value: number
+  pct?: number
+}
+
+export interface MonitorSample {
+  ts: number
+  cpu: number
+  mem: number
+  memTotal: number
+  memPct: number
+  diskRead: number
+  diskWrite: number
+  diskUsed: number
+  diskTotal: number
+  netSent: number
+  netRecv: number
+}
+
+export interface MonitorStats {
+  from: number
+  to: number
+  bucket: number
+  generatedAt: number
+  series: { bucket: number; points: MonitorPoint[] }
+  peaks: {
+    cpu: MonitorPeak | null
+    mem: MonitorPeak | null
+    diskRead: MonitorPeak | null
+    diskWrite: MonitorPeak | null
+    netSent: MonitorPeak | null
+    netRecv: MonitorPeak | null
+    requests: MonitorPeak | null
+    topRequestMinutes: { ts: number; count: number }[]
+  }
+  current: {
+    reqPerMin: number
+    staleSec?: number
+    sample: MonitorSample | null
+  }
+}
+
+export type MonitorMetricKey =
+  | 'requests'
+  | 'cpu'
+  | 'mem'
+  | 'disk'
+  | 'netRecv'
+  | 'netSent'
+
+export interface MonitorProfile {
+  days: number
+  dates: string[]
+  from: number
+  to: number
+  generatedAt: number
+  metrics: Record<
+    MonitorMetricKey,
+    {
+      unit: string
+      cells: (number | null)[][]
+      peak: { date: string; hour: number; value: number } | null
+    }
+  >
+}
+
+export async function getMonitorStats(from: number, to: number): Promise<MonitorStats> {
+  const query = `?from=${Math.round(from)}&to=${Math.round(to)}`
+  return apiJson<MonitorStats>(`${prefix}/monitor/stats${query}`)
+}
+
+export async function getMonitorProfile(days = 7): Promise<MonitorProfile> {
+  return apiJson<MonitorProfile>(`${prefix}/monitor/profile?days=${days}`)
+}

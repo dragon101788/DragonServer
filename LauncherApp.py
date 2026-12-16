@@ -22,6 +22,7 @@ import webbrowser
 from src.launcher.Process import ProcessManager
 from src.launcher.Server import LauncherServer
 from src.supervisor.monitor import SupervisorMonitor
+from src.monitoring.sampler import ResourceSampler
 from src.supervisor.tasks import TaskScheduler
 from src.redirect_stdout import redirect_stdout
 import Resource
@@ -91,6 +92,7 @@ class LauncherService:
         self.supervisor_monitor = SupervisorMonitor(self.process_manager)
         # 通用计划任务（含 SSL 续期）由 8804 自己调度，不注册系统计划任务。
         self.task_scheduler = TaskScheduler()
+        self.resource_sampler = ResourceSampler()
         self.server = LauncherServer(
             None,
             self.process_manager,
@@ -105,6 +107,7 @@ class LauncherService:
         self.server.start()
         self.supervisor_monitor.start()
         self.task_scheduler.start()
+        self.resource_sampler.start()
         print(
             f"启动器服务已启动: http://127.0.0.1:{self.port}/"
             f"（监听 {self.server.host}:{self.port}）"
@@ -137,6 +140,10 @@ class LauncherService:
             pass
         try:
             self.supervisor_monitor.stop()
+        except Exception:
+            pass
+        try:
+            self.resource_sampler.stop()
         except Exception:
             pass
         if self.agent_service is not None:

@@ -379,6 +379,78 @@
   }
   .ss-dns-list { display: flex; flex-direction: column; gap: 6px; }
 
+  /* ---------- 性能监控 ---------- */
+  .pm-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 10px;
+  }
+  .pm-seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .pm-seg-btn, .pm-heat-btn {
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--surface); color: var(--muted);
+    padding: 5px 10px; font-size: 12px; cursor: pointer;
+  }
+  .pm-seg-btn.active, .pm-heat-btn.active {
+    color: var(--primary); border-color: var(--primary);
+    background: var(--primary-weak); font-weight: 600;
+  }
+  .pm-cards {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px;
+  }
+  .pm-card-value { font-size: 20px; font-weight: 600; line-height: 1.25; word-break: break-word; }
+  .pm-card-speed { font-size: 16px; }
+  .pm-card-unit { margin-left: 4px; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .pm-chart {
+    border: 1px solid var(--border); border-radius: 12px;
+    background: var(--surface); padding: 12px 14px; min-width: 0;
+  }
+  .pm-chart-head {
+    display: flex; flex-wrap: wrap; align-items: flex-start;
+    justify-content: space-between; gap: 8px; margin-bottom: 6px;
+  }
+  .pm-chart-title { font-size: 13px; font-weight: 600; }
+  .pm-chart-sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
+  .pm-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  .pm-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+  .pm-legend-item i, .pm-tooltip-row i {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  }
+  .pm-chart-wrap { position: relative; }
+  .pm-svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .pm-axis-text { fill: var(--muted); font-size: 10px; }
+  .pm-tooltip {
+    position: absolute; top: 4px; transform: translateX(-50%);
+    min-width: 130px; padding: 8px 10px; border: 1px solid var(--border);
+    border-radius: 8px; background: var(--surface);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+    pointer-events: none; font-size: 12px; z-index: 2;
+  }
+  .pm-tooltip-time { margin-bottom: 4px; font-weight: 600; }
+  .pm-tooltip-row { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+  .pm-tooltip-row b { margin-left: auto; color: var(--text); font-weight: 600; }
+  .pm-empty { padding: 18px 4px; text-align: center; color: var(--muted); font-size: 12px; }
+  .pm-peaks-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 18px; margin-top: 8px;
+  }
+  .pm-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .pm-table td { padding: 5px 4px; border-bottom: 1px solid var(--border); }
+  .pm-table tr:last-child td { border-bottom: 0; }
+  .pm-table .pm-muted { color: var(--muted); }
+  .pm-table .pm-strong { font-weight: 600; }
+  .pm-table .pm-nowrap { white-space: nowrap; }
+  .pm-heat-scroll { overflow-x: auto; padding-bottom: 4px; }
+  .pm-heat-grid {
+    display: grid; grid-template-columns: 42px repeat(24, minmax(16px, 1fr));
+    gap: 2px; min-width: 600px; align-items: center;
+  }
+  .pm-heat-hour, .pm-heat-date { font-size: 10px; color: var(--muted); text-align: center; }
+  .pm-heat-date { text-align: left; white-space: nowrap; }
+  .pm-heat-cell { height: 20px; border-radius: 3px; background: var(--hover); }
+  .pm-heat-cell.is-peak { outline: 2px solid var(--primary); outline-offset: -1px; }
+  .pm-heat-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .pm-heat-metrics { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+
   @media (max-width: 991px) {
     .ss-drawer-panel { width: 100vw; border-left: 0; }
     .ss-drawer-body { flex-direction: column; }
@@ -714,6 +786,7 @@
       <nav class="ss-nav" aria-label="服务器设置分栏">
         <button class="ss-nav-item active" type="button" data-settings-section="email">邮件设置</button>
         <button class="ss-nav-item" type="button" data-settings-section="aliyun">阿里云设置</button>
+        <button class="ss-nav-item" type="button" data-settings-section="monitor">性能监控</button>
       </nav>
       <div class="ss-content">
         <div id="ss-section-email" class="ss-view">
@@ -832,6 +905,32 @@
                 <span class="hint">配置 AccessKey 后自动读取。</span>
               </div>
             </div>
+          </div>
+        </div>
+
+        <div id="ss-section-monitor" class="ss-view hidden">
+          <div class="ss-panel pm-panel">
+            <div class="pm-toolbar">
+              <div class="pm-seg" id="pm-range">
+                <button class="pm-seg-btn" type="button" data-pm-range="1h">最近 1 小时</button>
+                <button class="pm-seg-btn active" type="button" data-pm-range="24h">24 小时</button>
+                <button class="pm-seg-btn" type="button" data-pm-range="7d">7 天</button>
+                <button class="pm-seg-btn" type="button" data-pm-range="30d">30 天</button>
+              </div>
+              <div class="pm-refresh">
+                <button id="pm-refresh" class="btn small" type="button">刷新</button>
+                <span class="hint">每 10 秒自动刷新</span>
+              </div>
+            </div>
+            <div id="pm-error" class="modal-error hidden"></div>
+            <div id="pm-empty" class="hint">正在读取监控数据…</div>
+            <div id="pm-cards" class="pm-cards"></div>
+            <div id="pm-chart-cpu" class="pm-chart"></div>
+            <div id="pm-chart-disk" class="pm-chart"></div>
+            <div id="pm-chart-net" class="pm-chart"></div>
+            <div id="pm-chart-req" class="pm-chart"></div>
+            <div id="pm-peaks" class="pm-chart"></div>
+            <div id="pm-heat" class="pm-chart"></div>
           </div>
         </div>
       </div>
@@ -2069,17 +2168,23 @@ function clearAliyunMessages() {
 }
 
 function setSettingsSection(section) {
-  const target = section === 'aliyun' ? 'aliyun' : 'email';
+  const target = ['email', 'aliyun', 'monitor'].includes(section) ? section : 'email';
   state.settingsSection = target;
   document.querySelectorAll('[data-settings-section]').forEach((button) => {
     button.classList.toggle('active', button.dataset.settingsSection === target);
   });
-  $('ss-section-email').classList.toggle('hidden', target !== 'email');
-  $('ss-section-aliyun').classList.toggle('hidden', target !== 'aliyun');
-  if (target === 'email') {
-    void loadEmailConfig();
+  ['email', 'aliyun', 'monitor'].forEach((name) => {
+    $(`ss-section-${name}`).classList.toggle('hidden', target !== name);
+  });
+  if (target === 'monitor') {
+    pmStartPolling();
   } else {
-    void loadAliyunStatus();
+    pmStopPolling();
+    if (target === 'email') {
+      void loadEmailConfig();
+    } else {
+      void loadAliyunStatus();
+    }
   }
 }
 
@@ -2092,6 +2197,7 @@ function openSettingsDrawer(section = 'email') {
 
 function closeSettingsDrawer() {
   $('settings-drawer').classList.add('hidden');
+  pmStopPolling();
 }
 
 $('settings-open').addEventListener('click', () => openSettingsDrawer('email'));
@@ -2317,6 +2423,400 @@ async function testAliyun() {
 $('aliyun-save').addEventListener('click', () => void saveAliyun());
 $('aliyun-test').addEventListener('click', () => void testAliyun());
 $('aliyun-dns-refresh').addEventListener('click', () => void loadAliyunDns());
+
+// ---------- 性能监控 ----------
+const PM_RANGES = { '1h': 3600, '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 };
+const PM_METRICS = [
+  ['requests', '访问请求'], ['cpu', 'CPU'], ['mem', '内存'],
+  ['disk', '磁盘 IO'], ['netRecv', '下行'], ['netSent', '上行'],
+];
+const monitor = {
+  range: '24h',
+  metric: 'requests',
+  stats: null,
+  profile: null,
+  error: '',
+  profileError: '',
+  statsSeq: 0,
+  profileSeq: 0,
+  timer: null,
+  active: false,
+  profileAt: 0,
+};
+
+function pmPad(n) { return String(n).padStart(2, '0'); }
+
+function pmBytes(value) {
+  if (value == null || !Number.isFinite(value) || value < 0) return '—';
+  if (value === 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+  const scaled = value / 1024 ** index;
+  return `${scaled >= 10 || index === 0 ? scaled.toFixed(0) : scaled.toFixed(1)} ${units[index]}`;
+}
+
+function pmSpeed(value) {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return `${pmBytes(Math.max(0, value))}/s`;
+}
+
+function pmFullTime(ts) {
+  const d = new Date(ts * 1000);
+  return `${pmPad(d.getMonth() + 1)}-${pmPad(d.getDate())} ${pmPad(d.getHours())}:${pmPad(d.getMinutes())}`;
+}
+
+function pmAxisTime(ts, span) {
+  const d = new Date(ts * 1000);
+  if (span <= 86400) return `${pmPad(d.getHours())}:${pmPad(d.getMinutes())}`;
+  return `${pmPad(d.getMonth() + 1)}-${pmPad(d.getDate())} ${pmPad(d.getHours())}:${pmPad(d.getMinutes())}`;
+}
+
+function pmNiceCeil(value) {
+  if (!Number.isFinite(value) || value <= 0) return 1;
+  const exponent = Math.floor(Math.log10(value));
+  const base = 10 ** exponent;
+  const normalized = value / base;
+  const step = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+  return step * base;
+}
+
+function pmProfileValue(metric, value) {
+  if (metric === 'requests') return `${Math.round(value).toLocaleString()} 次`;
+  if (metric === 'cpu' || metric === 'mem') return `${value.toFixed(1)}%`;
+  return pmSpeed(value);
+}
+
+const PM_W = 660;
+const PM_H = 190;
+const PM_PL = 58;
+const PM_PR = 14;
+const PM_PT = 12;
+const PM_PB = 26;
+
+function pmDrawChart(el, opts) {
+  const { title, subtitle, times, series, formatValue, fixedMax, spanSeconds } = opts;
+  const head = `<div class="pm-chart-head"><div><div class="pm-chart-title">${title}</div>`
+    + (subtitle ? `<div class="pm-chart-sub">${subtitle}</div>` : '')
+    + `</div><div class="pm-legend">${series.map((item) => `<span class="pm-legend-item"><i style="background:${item.color}"></i>${item.label}</span>`).join('')}</div></div>`;
+  if (!times.length) {
+    el.innerHTML = head + '<div class="pm-empty">暂无数据</div>';
+    return;
+  }
+  let rawMax = 0;
+  for (const item of series) {
+    for (const value of item.values) {
+      if (value != null && Number.isFinite(value) && value > rawMax) rawMax = value;
+    }
+  }
+  const maxY = fixedMax || pmNiceCeil(rawMax);
+  const minT = times[0];
+  const maxT = times[times.length - 1];
+  const span = Math.max(1, maxT - minT);
+  const innerW = PM_W - PM_PL - PM_PR;
+  const innerH = PM_H - PM_PT - PM_PB;
+  const xOf = (ts) => PM_PL + ((ts - minT) / span) * innerW;
+  const yOf = (value) => PM_PT + innerH - (Math.min(value, maxY) / maxY) * innerH;
+
+  const parts = [];
+  for (const ratio of [0, 0.25, 0.5, 0.75, 1]) {
+    const y = PM_PT + innerH - innerH * ratio;
+    parts.push(`<line x1="${PM_PL}" x2="${PM_W - PM_PR}" y1="${y}" y2="${y}" stroke="var(--border)"${ratio === 0 ? '' : ' stroke-dasharray="3 3"'}></line>`);
+    parts.push(`<text x="${PM_PL - 8}" y="${y + 3}" text-anchor="end" class="pm-axis-text">${formatValue(maxY * ratio)}</text>`);
+  }
+  const tickCount = Math.min(4, times.length);
+  for (let i = 0; i <= tickCount; i += 1) {
+    const ts = minT + (span * i) / tickCount;
+    const x = PM_PL + (innerW * i) / tickCount;
+    const anchor = i === 0 ? 'start' : i === tickCount ? 'end' : 'middle';
+    parts.push(`<text x="${x}" y="${PM_H - 6}" text-anchor="${anchor}" class="pm-axis-text">${pmAxisTime(ts, spanSeconds || span)}</text>`);
+  }
+  for (const item of series) {
+    let d = '';
+    let pen = false;
+    item.values.forEach((value, index) => {
+      if (value == null || !Number.isFinite(value)) {
+        pen = false;
+        return;
+      }
+      d += `${pen ? ' L' : ' M'} ${xOf(times[index]).toFixed(1)} ${yOf(value).toFixed(1)}`;
+      pen = true;
+    });
+    if (d) {
+      parts.push(`<path d="${d}" fill="none" stroke="${item.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>`);
+    }
+  }
+  parts.push('<g class="pm-hover"></g>');
+
+  el.innerHTML = head + '<div class="pm-chart-wrap">'
+    + `<svg class="pm-svg" viewBox="0 0 ${PM_W} ${PM_H}">${parts.join('')}</svg>`
+    + '<div class="pm-tooltip hidden"></div></div>';
+
+  const svg = el.querySelector('svg');
+  const tip = el.querySelector('.pm-tooltip');
+  const hoverG = svg.querySelector('.pm-hover');
+  svg.addEventListener('mousemove', (event) => {
+    const rect = svg.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * PM_W;
+    const ratio = Math.min(1, Math.max(0, (x - PM_PL) / innerW));
+    const target = minT + ratio * span;
+    let best = 0;
+    let bestDelta = Infinity;
+    for (let i = 0; i < times.length; i += 1) {
+      const delta = Math.abs(times[i] - target);
+      if (delta < bestDelta) {
+        bestDelta = delta;
+        best = i;
+      }
+    }
+    const hx = xOf(times[best]);
+    hoverG.innerHTML = `<line x1="${hx}" x2="${hx}" y1="${PM_PT}" y2="${PM_PT + innerH}" stroke="var(--muted)" stroke-dasharray="3 3"></line>`
+      + series.map((item) => {
+        const value = item.values[best];
+        if (value == null || !Number.isFinite(value)) return '';
+        return `<circle cx="${hx}" cy="${yOf(value)}" r="3.2" fill="${item.color}" stroke="var(--surface)" stroke-width="1.5"></circle>`;
+      }).join('');
+    tip.innerHTML = `<div class="pm-tooltip-time">${pmFullTime(times[best])}</div>`
+      + series.map((item) => `<div class="pm-tooltip-row"><i style="background:${item.color}"></i><span>${item.label}</span><b>${item.values[best] == null ? '—' : formatValue(item.values[best])}</b></div>`).join('');
+    tip.classList.remove('hidden');
+    tip.style.left = `${Math.min(88, Math.max(12, (hx / PM_W) * 100))}%`;
+  });
+  svg.addEventListener('mouseleave', () => {
+    tip.classList.add('hidden');
+    hoverG.innerHTML = '';
+  });
+}
+
+function pmRenderCards(stats) {
+  const sample = stats && stats.current ? stats.current.sample : null;
+  const req = stats && stats.current ? stats.current.reqPerMin : null;
+  const card = (label, value, hint, extraClass = '') =>
+    `<div class="ss-card"><span class="ss-card-label">${label}</span>`
+    + `<span class="pm-card-value ${extraClass}">${value}</span>`
+    + `<span class="ss-card-hint">${hint}</span></div>`;
+  const cards = [];
+  cards.push(card('CPU 占用', sample ? `${sample.cpu.toFixed(1)}%` : '—',
+    sample ? `采样时间 ${pmFullTime(sample.ts)}` : '等待采样'));
+  cards.push(card('内存占用', sample ? `${sample.memPct.toFixed(1)}%` : '—',
+    sample ? `${pmBytes(sample.mem)} / ${pmBytes(sample.memTotal)}` : '等待采样'));
+  cards.push(card('磁盘容量',
+    sample && sample.diskTotal ? `${((sample.diskUsed / sample.diskTotal) * 100).toFixed(1)}%` : '—',
+    sample && sample.diskTotal ? `${pmBytes(sample.diskUsed)} / ${pmBytes(sample.diskTotal)}` : '等待采样'));
+  cards.push(card('磁盘读写速度', sample ? `读 ${pmSpeed(sample.diskRead)}` : '—',
+    sample ? `写 ${pmSpeed(sample.diskWrite)}` : '等待采样', 'pm-card-speed'));
+  cards.push(card('网络速度', sample ? `↓ ${pmSpeed(sample.netRecv)}` : '—',
+    sample ? `↑ ${pmSpeed(sample.netSent)}` : '等待采样', 'pm-card-speed'));
+  cards.push(card('访问请求',
+    req != null ? `${Number(req).toLocaleString()}<span class="pm-card-unit">次/分钟</span>` : '—',
+    '最近 60 秒'));
+  $('pm-cards').innerHTML = cards.join('');
+}
+
+function pmRenderPeaks(stats) {
+  const peaks = stats.peaks || {};
+  const rows = [];
+  const push = (label, value, peak) => {
+    if (!peak) return;
+    rows.push(`<tr><td class="pm-muted">${label}</td><td class="pm-strong">${value}</td><td class="pm-muted pm-nowrap">${pmFullTime(peak.ts)}</td></tr>`);
+  };
+  push('CPU 峰值', peaks.cpu ? `${peaks.cpu.value.toFixed(1)}%` : '', peaks.cpu);
+  push('内存峰值', peaks.mem ? `${(peaks.mem.pct || 0).toFixed(1)}% · ${pmBytes(peaks.mem.value)}` : '', peaks.mem);
+  push('磁盘读取峰值', pmSpeed(peaks.diskRead && peaks.diskRead.value), peaks.diskRead);
+  push('磁盘写入峰值', pmSpeed(peaks.diskWrite && peaks.diskWrite.value), peaks.diskWrite);
+  push('下行峰值', pmSpeed(peaks.netRecv && peaks.netRecv.value), peaks.netRecv);
+  push('上行峰值', pmSpeed(peaks.netSent && peaks.netSent.value), peaks.netSent);
+  push('访问请求峰值', peaks.requests ? `${peaks.requests.value.toLocaleString()} 次/分钟` : '', peaks.requests);
+  const top = peaks.topRequestMinutes || [];
+  const topRows = top.length
+    ? top.map((item, index) => `<tr><td class="pm-muted">${index + 1}</td><td class="pm-nowrap">${pmFullTime(item.ts)}</td><td class="pm-strong pm-nowrap">${item.count.toLocaleString()} 次/分钟</td></tr>`).join('')
+    : '<tr><td colspan="3" class="pm-empty">暂无数据</td></tr>';
+  $('pm-peaks').innerHTML = `<div class="pm-chart-title">峰值统计</div><div class="pm-peaks-grid">`
+    + `<table class="pm-table"><tbody>${rows.length ? rows.join('') : '<tr><td colspan="3" class="pm-empty">暂无数据</td></tr>'}</tbody></table>`
+    + `<div><div class="pm-chart-sub" style="margin-bottom:4px">访问请求最高的 5 个时段（按分钟）</div><table class="pm-table"><tbody>${topRows}</tbody></table></div>`
+    + '</div>';
+}
+
+function pmRenderStats() {
+  const errorNode = $('pm-error');
+  if (monitor.error) {
+    errorNode.textContent = `读取性能监控数据失败：${monitor.error}`;
+    errorNode.classList.remove('hidden');
+  } else {
+    errorNode.classList.add('hidden');
+  }
+  const stats = monitor.stats;
+  const emptyNode = $('pm-empty');
+  if (!stats) {
+    emptyNode.classList.toggle('hidden', Boolean(monitor.error));
+    if (!monitor.error) emptyNode.textContent = '正在读取监控数据…';
+    return;
+  }
+  const points = (stats.series && stats.series.points) || [];
+  if (!points.length) {
+    emptyNode.textContent = '暂无监控数据，采样器启动后约 10 秒会出现第一条记录';
+    emptyNode.classList.remove('hidden');
+  } else {
+    emptyNode.classList.add('hidden');
+  }
+  pmRenderCards(stats);
+  const times = points.map((p) => p.t);
+  const spanSeconds = stats.to - stats.from;
+  pmDrawChart($('pm-chart-cpu'), {
+    title: 'CPU 与内存占用', subtitle: '按时间桶取平均值', times, spanSeconds, fixedMax: 100,
+    series: [
+      { label: 'CPU 占用', color: '#3b82f6', values: points.map((p) => p.cpu) },
+      { label: '内存占用', color: '#10b981', values: points.map((p) => p.memPct) },
+    ],
+    formatValue: (v) => `${v.toFixed(0)}%`,
+  });
+  pmDrawChart($('pm-chart-disk'), {
+    title: '磁盘读写速度', times, spanSeconds,
+    series: [
+      { label: '读取', color: '#f59e0b', values: points.map((p) => p.diskRead) },
+      { label: '写入', color: '#8b5cf6', values: points.map((p) => p.diskWrite) },
+    ],
+    formatValue: (v) => pmSpeed(v),
+  });
+  pmDrawChart($('pm-chart-net'), {
+    title: '网络上下行速度', times, spanSeconds,
+    series: [
+      { label: '下行', color: '#06b6d4', values: points.map((p) => p.netRecv) },
+      { label: '上行', color: '#ec4899', values: points.map((p) => p.netSent) },
+    ],
+    formatValue: (v) => pmSpeed(v),
+  });
+  pmDrawChart($('pm-chart-req'), {
+    title: '访问请求速率', subtitle: '折算为每分钟请求数', times, spanSeconds,
+    series: [
+      { label: '访问请求', color: '#ef4444', values: points.map((p) => p.req) },
+    ],
+    formatValue: (v) => `${Math.round(v)} 次/分`,
+  });
+  pmRenderPeaks(stats);
+}
+
+function pmRenderHeat() {
+  const el = $('pm-heat');
+  const metric = monitor.metric;
+  const buttons = PM_METRICS.map(([key, label]) =>
+    `<button class="pm-heat-btn${key === metric ? ' active' : ''}" type="button" data-pm-metric="${key}">${label}</button>`).join('');
+  const profile = monitor.profile;
+  const data = profile && profile.metrics ? profile.metrics[metric] : null;
+  let subtitle = '每个格子是该小时内的峰值，颜色越深峰值越高';
+  if (data && data.peak) {
+    subtitle = `近 7 天最高：${data.peak.date} ${pmPad(data.peak.hour)}:00 · ${pmProfileValue(metric, data.peak.value)}`;
+  }
+  const head = `<div class="pm-heat-head"><div><div class="pm-chart-title">7×24 峰值</div><div class="pm-chart-sub">${subtitle}</div></div>`
+    + `<div class="pm-heat-metrics">${buttons}</div></div>`;
+  if (monitor.profileError) {
+    el.innerHTML = head + `<div class="pm-empty">加载 7×24 峰值失败：${monitor.profileError}</div>`;
+    return;
+  }
+  if (!profile || !data) {
+    el.innerHTML = head + '<div class="pm-empty">正在读取…</div>';
+    return;
+  }
+  let maxValue = 0;
+  for (const row of data.cells) {
+    for (const value of row) {
+      if (value != null && value > maxValue) maxValue = value;
+    }
+  }
+  const cells = [];
+  cells.push('<div></div>');
+  for (let hour = 0; hour < 24; hour += 1) {
+    cells.push(`<div class="pm-heat-hour">${hour}</div>`);
+  }
+  profile.dates.forEach((date, rowIndex) => {
+    cells.push(`<div class="pm-heat-date">${date.slice(5)}</div>`);
+    (data.cells[rowIndex] || []).forEach((value, hour) => {
+      const ratio = value != null && maxValue > 0 ? Math.sqrt(value / maxValue) : 0;
+      const isPeak = value != null && data.peak && data.peak.date === date && data.peak.hour === hour;
+      const style = value == null ? '' : ` style="background:rgba(22,93,255,${(0.08 + ratio * 0.82).toFixed(3)});${ratio > 0.55 ? 'color:#fff;' : ''}"`;
+      const title = value == null
+        ? `${date} ${pmPad(hour)}:00 · 无数据`
+        : `${date} ${pmPad(hour)}:00 · ${pmProfileValue(metric, value)}`;
+      cells.push(`<div class="pm-heat-cell${isPeak ? ' is-peak' : ''}"${style} title="${title}"></div>`);
+    });
+  });
+  el.innerHTML = head + `<div class="pm-heat-scroll"><div class="pm-heat-grid">${cells.join('')}</div></div>`;
+}
+
+async function pmLoadStats() {
+  const seq = ++monitor.statsSeq;
+  const span = PM_RANGES[monitor.range] || PM_RANGES['24h'];
+  const to = Math.floor(Date.now() / 1000);
+  try {
+    const data = await api(`/monitor/stats?from=${to - span}&to=${to}`);
+    if (seq !== monitor.statsSeq) return;
+    monitor.stats = data;
+    monitor.error = '';
+  } catch (err) {
+    if (seq !== monitor.statsSeq) return;
+    monitor.error = err && err.message ? err.message : String(err);
+  }
+  pmRenderStats();
+}
+
+async function pmLoadProfile() {
+  const seq = ++monitor.profileSeq;
+  monitor.profileAt = Date.now();
+  try {
+    const data = await api('/monitor/profile?days=7');
+    if (seq !== monitor.profileSeq) return;
+    monitor.profile = data;
+    monitor.profileError = '';
+  } catch (err) {
+    if (seq !== monitor.profileSeq) return;
+    monitor.profileError = err && err.message ? err.message : String(err);
+  }
+  pmRenderHeat();
+}
+
+function pmRefreshAll(forceProfile = false) {
+  void pmLoadStats();
+  if (forceProfile || Date.now() - monitor.profileAt > 55000) {
+    void pmLoadProfile();
+  }
+}
+
+function pmStartPolling() {
+  pmRenderStats();
+  pmRenderHeat();
+  if (monitor.active) return;
+  monitor.active = true;
+  pmRefreshAll(true);
+  monitor.timer = setInterval(() => {
+    if (document.hidden) return;
+    pmLoadStats();
+    if (Date.now() - monitor.profileAt > 55000) pmLoadProfile();
+  }, 10000);
+}
+
+function pmStopPolling() {
+  monitor.active = false;
+  if (monitor.timer) {
+    clearInterval(monitor.timer);
+    monitor.timer = null;
+  }
+}
+
+$('ss-section-monitor').addEventListener('click', (event) => {
+  const rangeBtn = event.target.closest('[data-pm-range]');
+  if (rangeBtn) {
+    monitor.range = rangeBtn.dataset.pmRange;
+    document.querySelectorAll('#pm-range [data-pm-range]').forEach((button) => {
+      button.classList.toggle('active', button === rangeBtn);
+    });
+    void pmLoadStats();
+    return;
+  }
+  const metricBtn = event.target.closest('[data-pm-metric]');
+  if (metricBtn) {
+    monitor.metric = metricBtn.dataset.pmMetric;
+    pmRenderHeat();
+  }
+});
+$('pm-refresh').addEventListener('click', () => pmRefreshAll(true));
 
 // ---------- boot ----------
 $('refresh').addEventListener('click', () => {

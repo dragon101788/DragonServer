@@ -603,6 +603,7 @@ const en: Record<string, string> = {
   '手机': 'Phone',
   '服务器设置': 'Server settings',
   '邮件与告警': 'Mail & alerts',
+  '性能监控': 'Performance monitor',
   '服务与任务': 'Services & tasks',
   '服务器连接设置': 'Server connection settings',
   '普通用户': 'User',

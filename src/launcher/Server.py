@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from src.supervisor.api import create_supervisor_router
 from src.supervisor.hub import SupervisorEventHub
 from src.supervisor.token import load_token
+from src.monitoring.api import create_monitor_router
 
 STATUS_PAGE = os.path.join(os.path.dirname(__file__), "status.html")
 LOGIN_PAGE = os.path.join(os.path.dirname(__file__), "login.html")
@@ -105,6 +106,7 @@ class LauncherServer:
                 task_scheduler=self.task_scheduler,
             )
         )
+        self.fastapi_app.include_router(create_monitor_router())
 
         @self.fastapi_app.middleware("http")
         async def require_supervisor_login(request: Request, call_next):

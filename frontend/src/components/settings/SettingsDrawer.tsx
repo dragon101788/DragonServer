@@ -9,6 +9,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Drawer, Menu, Segmented, Spin, Tag } from 'antd'
 import {
+  Activity,
   Bot,
   CloudCog,
   Database,
@@ -43,6 +44,7 @@ const EmailPanel = lazy(() => import('../server/EmailPanel'))
 const AliyunPanel = lazy(() => import('../server/AliyunPanel'))
 const SiteHostingPanel = lazy(() => import('../server/SiteHostingPanel'))
 const AiDefaultsPanel = lazy(() => import('../server/AiDefaultsPanel'))
+const PerformanceMonitorPanel = lazy(() => import('../server/PerformanceMonitorPanel'))
 
 export type SettingsSection =
   | 'profile'
@@ -58,6 +60,7 @@ export type SettingsSection =
   | 'aliyun'
   | 'site-hosting'
   | 'ai'
+  | 'monitor'
 
 const ADMIN_SECTIONS: SettingsSection[] = [
   'users',
@@ -66,6 +69,7 @@ const ADMIN_SECTIONS: SettingsSection[] = [
   'aliyun',
   'site-hosting',
   'ai',
+  'monitor',
 ]
 
 function PanelFallback() {
@@ -131,6 +135,7 @@ export default function SettingsDrawer({
           { key: 'aliyun', icon: <CloudCog size={15} />, label: t('阿里云与证书') },
           { key: 'site-hosting', icon: <Globe size={15} />, label: t('站点托管') },
           { key: 'ai', icon: <Bot size={15} />, label: t('AI 默认') },
+          { key: 'monitor', icon: <Activity size={15} />, label: t('性能监控') },
         ]
       : []),
   ]
@@ -247,6 +252,9 @@ export default function SettingsDrawer({
     }
     if (currentSection === 'site-hosting') {
       return <SiteHostingPanel active={open} />
+    }
+    if (currentSection === 'monitor') {
+      return <PerformanceMonitorPanel active={open} />
     }
     return <AiDefaultsPanel active={open} />
   }

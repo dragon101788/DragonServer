@@ -31,6 +31,7 @@ from src.client_release import router as client_release_router
 from src.site_api import router as site_router
 from src.vfs_api import router as vfs_router
 from src.site_hosting import SiteHostMiddleware, main_root_location
+from src.monitoring.requests import RequestCounterMiddleware, start_writer, stop_writer
 import src.ffmpeg.Server as FFMPEGServer
 
 
@@ -52,7 +53,17 @@ async def _lifespan(_app):
         (default_handler or loop.default_exception_handler)(context)
 
     loop.set_exception_handler(_ignore_connection_reset)
-    yield
+    try:
+        start_writer()
+    except Exception as exc:  # noqa: BLE001 - 监控计数失败不影响主服务
+        print(f"[monitor] 启动请求计数失败: {exc}")
+    try:
+        yield
+    finally:
+        try:
+            stop_writer()
+        except Exception:
+            pass
 
 
 app = FastAPI(lifespan=_lifespan)
@@ -93,6 +104,8 @@ app.add_middleware(
 app.add_middleware(OriginGuardMiddleware)
 # 必须最后添加：<slug>.<domain> 的请求直接由静态站点处理，不进入主应用。
 app.add_middleware(SiteHostMiddleware)
+# 访问请求计数（内存自增，10 秒批量落盘供性能监控使用）。
+app.add_middleware(RequestCounterMiddleware)
 
 
 
