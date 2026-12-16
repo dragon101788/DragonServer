@@ -131,6 +131,9 @@ textarea {
 .dragon-file-area,
 .dragon-pathbar,
 .dragon-mobile-nav,
+.dragon-selection-bar,
+.dragon-clipboard-handle,
+.dragon-clipboard-panel,
 .dragon-list-row,
 .dragon-file-card,
 .dragon-photo-card,
@@ -376,6 +379,27 @@ html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
   color: var(--dragon-border);
   font-size: 11px;
   padding: 0 1px;
+}
+
+/* 根图标后的第一个「/」可点击，回到当前来源根目录。 */
+.dragon-crumb-root-slash {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 24px;
+  min-height: 26px;
+  padding: 2px 6px;
+  color: var(--dragon-muted);
+  font-size: 13px;
+  line-height: 1;
+  touch-action: manipulation;
+}
+
+.dragon-crumb-root-slash:hover,
+.dragon-crumb-root-slash:active {
+  background: var(--dragon-hover);
+  color: var(--dragon-text);
 }
 
 .dragon-crumb-ellipsis {
@@ -1673,6 +1697,169 @@ html[data-theme='dark'] .dragon-photo-plain.folder {
   font-size: 12px;
   color: var(--dragon-muted);
   padding: 0 3px;
+}
+
+/* 移动端右侧剪贴板小把手：剪贴板非空时显示，绿色 + 数量，点击滑出操作面板。 */
+.dragon-clipboard-handle {
+  position: fixed;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 30px;
+  min-height: 62px;
+  padding: 8px 2px;
+  border: 0;
+  border-radius: 14px 0 0 14px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: -4px 0 16px var(--dragon-shadow);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dragon-clipboard-handle:hover,
+.dragon-clipboard-handle:active {
+  background: #15803d;
+}
+
+.dragon-clipboard-handle-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.dragon-clipboard-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--dragon-surface);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.dragon-clipboard-panel-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px 12px 12px 16px;
+  border-bottom: 1px solid var(--dragon-border);
+}
+
+.dragon-clipboard-panel-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.dragon-clipboard-panel-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dragon-text);
+}
+
+.dragon-clipboard-panel.cut .dragon-clipboard-panel-title {
+  color: #d97706;
+}
+
+html[data-theme='dark'] .dragon-clipboard-panel.cut .dragon-clipboard-panel-title {
+  color: #fbbf24;
+}
+
+.dragon-clipboard-panel-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--dragon-muted);
+}
+
+.dragon-clipboard-panel-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dragon-muted);
+  cursor: pointer;
+}
+
+.dragon-clipboard-panel-close:hover,
+.dragon-clipboard-panel-close:active {
+  background: var(--dragon-hover);
+  color: var(--dragon-text);
+}
+
+.dragon-clipboard-panel-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+
+.dragon-clipboard-panel-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  background: var(--dragon-bg);
+  color: var(--dragon-text);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.dragon-clipboard-panel-item svg {
+  flex: none;
+  color: var(--dragon-primary);
+}
+
+.dragon-clipboard-panel.cut .dragon-clipboard-panel-item svg {
+  color: #d97706;
+}
+
+.dragon-clipboard-panel-item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dragon-clipboard-panel-item:hover:not(:disabled),
+.dragon-clipboard-panel-item:active:not(:disabled) {
+  background: var(--dragon-hover);
+  border-color: var(--dragon-primary);
+}
+
+.dragon-clipboard-panel-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dragon-clipboard-panel-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid var(--dragon-border);
 }
 
 /* ============================================================
@@ -3232,6 +3419,12 @@ html[data-theme='dark'] .dragon-share-note {
 
   .dragon-crumb.current {
     max-width: 70vw;
+  }
+
+  .dragon-crumb-root-slash {
+    min-width: 28px;
+    min-height: 32px;
+    padding: 4px 7px;
   }
 
   .dragon-mobile-nav {

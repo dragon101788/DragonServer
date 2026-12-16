@@ -100,6 +100,7 @@ export function PathBar({
   const rootTitle = onToggleSource
     ? (deviceSource ? t('切换到云盘') : t('切换到本机存储'))
     : rootLabel
+  const rootNavTitle = deviceSource ? t('回到本机存储根目录') : t('回到云盘根目录')
   const rootIcon = deviceSource ? (
     <Smartphone size={isMobile ? 16 : 15} />
   ) : (
@@ -208,7 +209,17 @@ export function PathBar({
         >
           {rootIcon}
         </button>
-        {crumbs.length > 0 && <span className="dragon-crumb-sep">/</span>}
+        {crumbs.length > 0 && (
+          <button
+            type="button"
+            className="dragon-crumb dragon-crumb-root-slash"
+            aria-label={rootNavTitle}
+            title={rootNavTitle}
+            onClick={() => onNavigate(homePath)}
+          >
+            /
+          </button>
+        )}
         {crumbs.map((crumb, index) => {
           const last = index === crumbs.length - 1
           return (

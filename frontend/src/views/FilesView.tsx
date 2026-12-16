@@ -34,6 +34,7 @@ import type { MenuProps } from 'antd'
 import {
   Archive,
   CheckSquare,
+  ChevronLeft,
   ClipboardPaste,
   Cloud,
   Copy,
@@ -235,6 +236,7 @@ export default function FilesView() {
   const toggleSortAsc = useFilesStore((state) => state.toggleSortAsc)
   const addFiles = useUploadStore((state) => state.addFiles)
   const clipboardEntries = useClipboardStore((state) => state.entries)
+  const clipboardMode = useClipboardStore((state) => state.mode)
   const setClipboard = useClipboardStore((state) => state.setClipboard)
   const clearClipboard = useClipboardStore((state) => state.clear)
   const username = useAuthStore((state) => state.username)
@@ -413,6 +415,7 @@ export default function FilesView() {
     name: string
     percent: number
   } | null>(null)
+  const [clipboardPanelOpen, setClipboardPanelOpen] = useState(false)
 
   const deviceMode = isDevicePath(currentPath)
   const setSourcePath = useFilesStore((state) => state.setSourcePath)
@@ -605,6 +608,7 @@ export default function FilesView() {
       setSearchOpen(false)
       setSelectMode(false)
       setTreeOverlayOpen(false)
+      setClipboardPanelOpen(false)
       if (!viewerPipActive) {
         setPreviewEntry(null)
       }
@@ -854,6 +858,9 @@ export default function FilesView() {
   const canUpload = data?.self ? can('upload', data.self) : false
   const selectedEntries = entries.filter((entry) => selectedRowKeys.includes(entry.path))
   const showMobileNav = isMobile && !embed && selectedEntries.length === 0
+  // 移动端右侧剪贴板小把手：剪贴板非空时显示绿色把手和数量，点开后从左滑出面板。
+  const showMobileClipboardHandle =
+    isMobile && !embed && viewMode !== 'chat' && clipboardEntries.length > 0
   const canDeleteSelection =
     selectedEntries.length > 0 && selectedEntries.every((entry) => can('delete', entry))
 
@@ -1038,14 +1045,15 @@ export default function FilesView() {
   }
 
   // 云盘与手机之间的粘贴：逐项分块传输，剪切在全部成功后再删除源。
-  const pasteAcrossBackends = async () => {
+  const pasteAcrossBackends = async (only?: Entry[]) => {
     const clip = useClipboardStore.getState()
+    const entriesToPaste = only?.length ? only : clip.entries
     const action = clip.mode === 'cut' ? i18n.t('移动') : i18n.t('复制')
     pastingRef.current = true
     const items: { entry: Entry; target: string; mode: 'copy' | 'cut' }[] = []
     const remaining: Entry[] = []
     try {
-      for (const entry of clip.entries) {
+      for (const entry of entriesToPaste) {
         if (clip.mode === 'cut' ? !can('delete', entry) : !can('download', entry)) {
           remaining.push(entry)
           continue
@@ -1066,13 +1074,19 @@ export default function FilesView() {
           i18n.t('正在{{action}}到{{target}}', { action, target: targetLabel }),
           items,
         )
-        : { success: 0, failed: clip.entries.length, aborted: false }
+        : { success: 0, failed: entriesToPaste.length, aborted: false }
       if (clip.mode === 'cut') {
         if (result.aborted || result.failed || remaining.length) {
           // 有失败/取消时保留整个剪贴板，避免漏掉未传输成功的项。
           setClipboard('cut', clip.entries, clip.sourcePath)
-        } else {
+        } else if (entriesToPaste.length >= clip.entries.length) {
           clearClipboard()
+        } else {
+          // 逐项粘贴：只从剪切板中移除已成功粘贴的项，其余保留。
+          const donePaths = new Set(entriesToPaste.map((entry) => entry.path))
+          const left = clip.entries.filter((entry) => !donePaths.has(entry.path))
+          if (left.length) setClipboard('cut', left, clip.sourcePath)
+          else clearClipboard()
         }
       }
       refresh()
@@ -1096,30 +1110,31 @@ export default function FilesView() {
     }
   }
 
-  const pasteFromInternalClipboard = async () => {
+  const pasteFromInternalClipboard = async (only?: Entry[]) => {
     if (pastingRef.current) return
     const clip = useClipboardStore.getState()
     if (!clip.entries.length) {
       message.info(i18n.t('剪贴板为空'))
       return
     }
+    const entriesToPaste = only?.length ? only : clip.entries
     if (!canUpload) {
       message.warning(i18n.t('当前目录不允许写入'))
       return
     }
     if (isDevicePath(clip.sourcePath) !== isDevicePath(currentPath)) {
-      await pasteAcrossBackends()
+      await pasteAcrossBackends(entriesToPaste)
       return
     }
 
     pastingRef.current = true
     const action = clip.mode === 'cut' ? i18n.t('移动') : i18n.t('复制')
-    const total = clip.entries.length
+    const total = entriesToPaste.length
     const controller = new AbortController()
     transferAbortRef.current = controller
     setTransfer({
       title: i18n.t('正在{{action}} {{count}} 项…', { action, count: total }),
-      name: clip.entries[0]?.name || '',
+      name: entriesToPaste[0]?.name || '',
       percent: 5,
     })
 
@@ -1128,7 +1143,13 @@ export default function FilesView() {
     let noop = 0
     let canceled = false
     const skipped: string[] = []
-    const remaining: Entry[] = []
+    const subsetPaths = new Set(entriesToPaste.map((entry) => entry.path))
+    // 逐项粘贴时，不在本次粘贴范围内的剪贴板项先保留。
+    const remainingPaths = new Set(
+      clip.entries
+        .filter((entry) => !subsetPaths.has(entry.path))
+        .map((entry) => entry.path),
+    )
     const sourceDirs = new Set<string>()
     const updateTask = (index: number, name: string, completed = false) => {
       if (controller.signal.aborted) return
@@ -1146,14 +1167,14 @@ export default function FilesView() {
       )
     }
     const pushUnprocessed = (startIndex: number) => {
-      for (let index = startIndex; index < clip.entries.length; index += 1) {
-        remaining.push(clip.entries[index])
+      for (let index = startIndex; index < entriesToPaste.length; index += 1) {
+        remainingPaths.add(entriesToPaste[index].path)
       }
     }
 
     try {
-      for (let index = 0; index < clip.entries.length; index += 1) {
-        const entry = clip.entries[index]
+      for (let index = 0; index < entriesToPaste.length; index += 1) {
+        const entry = entriesToPaste[index]
         if (controller.signal.aborted) {
           canceled = true
           pushUnprocessed(index)
@@ -1161,20 +1182,20 @@ export default function FilesView() {
         }
         if (clip.mode === 'cut' ? !can('delete', entry) : !can('download', entry)) {
           failed += 1
-          remaining.push(entry)
+          remainingPaths.add(entry.path)
           updateTask(index, entry.name, true)
           continue
         }
         if (entry.type === 'directory' && isSameOrInside(currentPath, entry.path)) {
           skipped.push(entry.name)
-          remaining.push(entry)
+          remainingPaths.add(entry.path)
           updateTask(index, entry.name, true)
           continue
         }
         const rawTarget = joinPath(currentPath, entry.name)
         if (clip.mode === 'cut' && normalizePath(rawTarget) === normalizePath(entry.path)) {
           noop += 1
-          remaining.push(entry)
+          remainingPaths.add(entry.path)
           updateTask(index, entry.name, true)
           continue
         }
@@ -1205,7 +1226,7 @@ export default function FilesView() {
             break
           }
           failed += 1
-          remaining.push(entry)
+          remainingPaths.add(entry.path)
           updateTask(index, entry.name, true)
         }
       }
@@ -1218,7 +1239,8 @@ export default function FilesView() {
     refresh()
     if (sourceDirs.size) invalidateAllDirs()
     if (clip.mode === 'cut') {
-      if (remaining.length) setClipboard('cut', remaining, clip.sourcePath)
+      const left = clip.entries.filter((entry) => remainingPaths.has(entry.path))
+      if (left.length) setClipboard('cut', left, clip.sourcePath)
       else clearClipboard()
     }
 
@@ -1251,9 +1273,9 @@ export default function FilesView() {
     }
   }
 
-  const pasteClipboard = async () => {
+  const pasteClipboard = async (only?: Entry[]) => {
     if (pastingRef.current) return
-    if (isDesktop() && typeof window.dragonDesktop?.pasteFiles === 'function') {
+    if (!only?.length && isDesktop() && typeof window.dragonDesktop?.pasteFiles === 'function') {
       const desktop = window.dragonDesktop
       const canProgress =
         typeof desktop.onPasteFilesProgress === 'function'
@@ -1337,7 +1359,17 @@ export default function FilesView() {
       }
       if (showedLoading) message.destroy(key)
     }
-    await pasteFromInternalClipboard()
+    await pasteFromInternalClipboard(only)
+  }
+
+  const pasteClipboardItem = (entry: Entry) => {
+    setClipboardPanelOpen(false)
+    void pasteClipboard([entry])
+  }
+
+  const pasteAllClipboard = () => {
+    setClipboardPanelOpen(false)
+    void pasteClipboard()
   }
 
   const totalSize = useMemo(
@@ -2266,6 +2298,10 @@ export default function FilesView() {
         transferAbortRef.current?.abort()
         return 'handled'
       }
+      if (clipboardPanelOpen) {
+        setClipboardPanelOpen(false)
+        return 'handled'
+      }
       if (contextMenu || blankMenu) {
         setContextMenu(null)
         setBlankMenu(null)
@@ -2353,6 +2389,7 @@ export default function FilesView() {
     shareEntry,
     transfer,
     clipboardTask,
+    clipboardPanelOpen,
     destination,
     detailEntry,
     renameEntry,
@@ -2390,7 +2427,8 @@ export default function FilesView() {
         shareEntry ||
         destination ||
         transfer ||
-        clipboardTask,
+        clipboardTask ||
+        clipboardPanelOpen,
     ),
     openEntry,
     openRename,
@@ -2428,7 +2466,8 @@ export default function FilesView() {
           shareEntry ||
           destination ||
           transfer ||
-          clipboardTask,
+          clipboardTask ||
+          clipboardPanelOpen,
       ),
       openEntry,
       openRename,
@@ -3281,6 +3320,94 @@ export default function FilesView() {
         <MobileViewNav viewMode={viewMode} onChange={changeView} showChat={loggedIn} />
       )}
 
+      {showMobileClipboardHandle && (
+        <button
+          type="button"
+          className="dragon-clipboard-handle"
+          aria-label={t('剪贴板（{{count}} 项）', { count: clipboardEntries.length })}
+          title={t('剪贴板（{{count}} 项）', { count: clipboardEntries.length })}
+          onClick={() => setClipboardPanelOpen(true)}
+        >
+          <ChevronLeft size={16} aria-hidden />
+          <span className="dragon-clipboard-handle-count">{clipboardEntries.length}</span>
+        </button>
+      )}
+
+      {isMobile && (
+        <Drawer
+          open={showMobileClipboardHandle && clipboardPanelOpen}
+          onClose={() => setClipboardPanelOpen(false)}
+          placement="right"
+          width="min(320px, 86vw)"
+          closable={false}
+          rootClassName="dragon-clipboard-drawer"
+          styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}
+        >
+          <div
+            className={`dragon-clipboard-panel${clipboardMode === 'cut' ? ' cut' : ''}`}
+          >
+            <div className="dragon-clipboard-panel-head">
+              <div className="dragon-clipboard-panel-heading">
+                <div className="dragon-clipboard-panel-title">
+                  {clipboardMode === 'cut'
+                    ? t('已剪切 {{count}} 项', { count: clipboardEntries.length })
+                    : t('已复制 {{count}} 项', { count: clipboardEntries.length })}
+                </div>
+                <div className="dragon-clipboard-panel-sub">
+                  {t('选择要在当前目录粘贴的内容')}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="dragon-clipboard-panel-close"
+                aria-label={t('关闭')}
+                onClick={() => setClipboardPanelOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="dragon-clipboard-panel-list">
+              {clipboardEntries.map((entry) => (
+                <button
+                  key={entry.path}
+                  type="button"
+                  className="dragon-clipboard-panel-item"
+                  disabled={!canUpload}
+                  title={`${entry.path} → ${currentPath}`}
+                  onClick={() => pasteClipboardItem(entry)}
+                >
+                  <ClipboardPaste size={15} />
+                  <span>{t('粘贴“{{name}}”', { name: entry.name })}</span>
+                </button>
+              ))}
+            </div>
+            <div className="dragon-clipboard-panel-foot">
+              {clipboardEntries.length > 1 && (
+                <Button
+                  type="primary"
+                  block
+                  icon={<ClipboardPaste size={14} />}
+                  disabled={!canUpload}
+                  onClick={pasteAllClipboard}
+                >
+                  {t('全部粘贴（{{count}} 项）', { count: clipboardEntries.length })}
+                </Button>
+              )}
+              <Button
+                block
+                icon={<X size={14} />}
+                onClick={() => {
+                  clearClipboard()
+                  setClipboardPanelOpen(false)
+                }}
+              >
+                {t('清空剪贴板')}
+              </Button>
+            </div>
+          </div>
+        </Drawer>
+      )}
+
       {selectedEntries.length > 0 && !contextMenu && !blankMenu && (
         <div className="dragon-selection-bar">
           <span className="dragon-selection-count">
@@ -3300,14 +3427,16 @@ export default function FilesView() {
           >
             {t('剪切')}
           </Button>
-          <Button
-            size="small"
-            icon={<ClipboardPaste size={14} />}
-            disabled={!canUpload || clipboardEntries.length === 0}
-            onClick={() => void pasteClipboard()}
-          >
-            {t('粘贴')}
-          </Button>
+          {clipboardEntries.length > 0 && (
+            <Button
+              size="small"
+              icon={<ClipboardPaste size={14} />}
+              disabled={!canUpload}
+              onClick={() => void pasteClipboard()}
+            >
+              {t('粘贴')}
+            </Button>
+          )}
           {selectedEntries.every(
             (entry) => !isDevicePath(entry.path) && can('download', entry),
           ) && (

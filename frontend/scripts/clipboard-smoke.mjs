@@ -116,18 +116,38 @@ await page.goto(`${base}/files/?token=${encodeURIComponent(token)}#/${hashOf(dem
 })
 await page.waitForSelector('.dragon-list-row', { timeout: 20_000 })
 
+/** 粘贴会弹出进度弹窗；等弹窗关闭后再操作列表，避免遮罩拦截点击。 */
+async function pasteAndWait() {
+  await page.keyboard.press('Control+v')
+  await page.waitForTimeout(100)
+  await page
+    .waitForFunction(
+      () => {
+        const wraps = document.querySelectorAll('.ant-modal-wrap')
+        for (const wrap of wraps) {
+          if (getComputedStyle(wrap).display === 'none') continue
+          if (wrap.querySelector('.dragon-transfer-body')) return false
+        }
+        return true
+      },
+      null,
+      { timeout: 20_000 },
+    )
+    .catch(() => {})
+}
+
 try {
   // 1. 单文件复制
   await checkRow('a.txt')
   await page.keyboard.press('Control+c')
   await goTo(demo, 'dest')
-  await page.keyboard.press('Control+v')
+  await pasteAndWait()
   check('单文件复制', await waitForFile(pathOf(demo, 'dest', 'a.txt'), true))
 
   // 2. 同目录粘贴自动改名
   await checkRow('a.txt')
   await page.keyboard.press('Control+c')
-  await page.keyboard.press('Control+v')
+  await pasteAndWait()
   check('同名自动改名', await waitForFile(pathOf(demo, 'dest', 'a (1).txt'), true))
 
   // 3. 剪切/移动
@@ -135,7 +155,7 @@ try {
   await checkRow('b.txt')
   await page.keyboard.press('Control+x')
   await goTo(demo, 'dest')
-  await page.keyboard.press('Control+v')
+  await pasteAndWait()
   check('剪切后目标存在', await waitForFile(pathOf(demo, 'dest', 'b.txt'), true))
   check('剪切后源消失', await waitForFile(pathOf(demo, 'src', 'b.txt'), false))
 
@@ -145,7 +165,7 @@ try {
   await checkRow('m2.txt')
   await page.keyboard.press('Control+c')
   await goTo(demo, 'dest')
-  await page.keyboard.press('Control+v')
+  await pasteAndWait()
   const multi = await Promise.all([
     waitForFile(pathOf(demo, 'dest', 'm1.txt'), true),
     waitForFile(pathOf(demo, 'dest', 'm2.txt'), true),
@@ -157,7 +177,7 @@ try {
   await checkRow('sub')
   await page.keyboard.press('Control+c')
   await goTo(demo, 'dest')
-  await page.keyboard.press('Control+v')
+  await pasteAndWait()
   check('文件夹复制', await waitForFile(pathOf(demo, 'dest', 'sub', 'inner.txt'), true))
 
   // 6. 文件夹粘贴到自身应被拒绝
@@ -165,7 +185,7 @@ try {
   await checkRow('sub')
   await page.keyboard.press('Control+c')
   await goTo(demo, 'sub')
-  await page.keyboard.press('Control+v')
+  await pasteAndWait()
   await page.waitForTimeout(800)
   check('禁止粘贴到自身', (await exists(pathOf(demo, 'sub', 'sub'))) === false)
 
