@@ -1,17 +1,26 @@
+import { useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Spin } from 'antd'
 import DOMPurify from 'dompurify'
 import mammoth from 'mammoth/mammoth.browser.min.js'
 import type { Entry } from '../../api/types'
 import { fetchPreviewBytes } from '../../cache/fileCache'
+import './documentPreview.css'
 
 const MAX_DOCX_BYTES = 40 * 1024 * 1024
 
-export function DocxPreview({ entry }: { entry: Entry }) {
+export interface DocxViewerProps {
+  sourceKey: string
+  loadBytes: () => Promise<ArrayBuffer>
+}
+
+export function DocxViewer({ sourceKey, loadBytes }: DocxViewerProps) {
+  const loadRef = useRef(loadBytes)
+  loadRef.current = loadBytes
   const query = useQuery({
-    queryKey: ['preview-docx', entry.path, entry.modified, entry.size],
+    queryKey: ['preview-docx', sourceKey],
     queryFn: async () => {
-      const buffer = await fetchPreviewBytes(entry, 'docx', MAX_DOCX_BYTES)
+      const buffer = await loadRef.current()
       const result = await mammoth.convertToHtml({ arrayBuffer: buffer })
       return {
         html: DOMPurify.sanitize(result.value),
@@ -57,5 +66,14 @@ export function DocxPreview({ entry }: { entry: Entry }) {
         />
       </div>
     </div>
+  )
+}
+
+export function DocxPreview({ entry }: { entry: Entry }) {
+  return (
+    <DocxViewer
+      sourceKey={`${entry.path}|${entry.modified}|${entry.size}`}
+      loadBytes={() => fetchPreviewBytes(entry, 'docx', MAX_DOCX_BYTES)}
+    />
   )
 }

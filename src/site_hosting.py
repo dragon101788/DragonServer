@@ -53,7 +53,7 @@ DEFAULT_CONFIG = {
         "ftp", "ns", "ns1", "ns2", "dns", "mx", "autodiscover", "autoconfig",
         "apps", "app", "status", "monitor", "cdn", "static", "assets", "files",
         "chat", "webdav", "usermanager", "launcher", "supervisor", "root",
-        "localhost", "test",
+        "share", "localhost", "test",
     ],
     "default_source": "/网站",
     "allow_root": True,
@@ -1095,6 +1095,12 @@ class SiteHostMiddleware:
             return
         headers = Headers(scope=scope)
         host = headers.get("host", "")
+        from src.sharing.config import is_share_host
+
+        if is_share_host(host):
+            # 固定分享域名由 ShareHostMiddleware 管理，不能当成用户静态站点。
+            await self.app(scope, receive, send)
+            return
         is_site, label = match_site_host(host)
         if not is_site:
             await self.app(scope, receive, send)

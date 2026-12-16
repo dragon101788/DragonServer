@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Spin } from 'antd'
 import readXlsxFile from 'read-excel-file/browser'
 import type { CellValue, Sheet, SheetData } from 'read-excel-file/browser'
 import type { Entry } from '../../api/types'
 import { fetchPreviewBytes } from '../../cache/fileCache'
+import './documentPreview.css'
 
 const MAX_XLSX_BYTES = 30 * 1024 * 1024
 const MAX_ROWS = 1000
@@ -46,13 +47,20 @@ function clampSheet(data: SheetData): {
   }
 }
 
-export function XlsxPreview({ entry }: { entry: Entry }) {
+export interface XlsxViewerProps {
+  sourceKey: string
+  loadBytes: () => Promise<ArrayBuffer>
+}
+
+export function XlsxViewer({ sourceKey, loadBytes }: XlsxViewerProps) {
   const [active, setActive] = useState(0)
+  const loadRef = useRef(loadBytes)
+  loadRef.current = loadBytes
 
   const query = useQuery({
-    queryKey: ['preview-xlsx', entry.path, entry.modified, entry.size],
+    queryKey: ['preview-xlsx', sourceKey],
     queryFn: async () => {
-      const buffer = await fetchPreviewBytes(entry, 'xlsx', MAX_XLSX_BYTES)
+      const buffer = await loadRef.current()
       return (await readXlsxFile(buffer, { worker: false })) as Sheet[]
     },
     retry: false,
@@ -61,7 +69,7 @@ export function XlsxPreview({ entry }: { entry: Entry }) {
 
   useEffect(() => {
     setActive(0)
-  }, [entry.path])
+  }, [sourceKey])
 
   const sheets = query.data ?? []
   const sheet = sheets[Math.min(active, Math.max(0, sheets.length - 1))]
@@ -139,5 +147,14 @@ export function XlsxPreview({ entry }: { entry: Entry }) {
         {table.rows.length === 0 && <div className="dragon-preview-empty">空工作表</div>}
       </div>
     </div>
+  )
+}
+
+export function XlsxPreview({ entry }: { entry: Entry }) {
+  return (
+    <XlsxViewer
+      sourceKey={`${entry.path}|${entry.modified}|${entry.size}`}
+      loadBytes={() => fetchPreviewBytes(entry, 'xlsx', MAX_XLSX_BYTES)}
+    />
   )
 }

@@ -8,7 +8,6 @@ import {
   Divider,
   Form,
   Input,
-  InputNumber,
   Progress,
   Select,
   Space,
@@ -17,7 +16,7 @@ import {
   Typography,
   Upload,
 } from 'antd'
-import { KeyRound, Save, Shield } from 'lucide-react'
+import { KeyRound, Save } from 'lucide-react'
 import { ensureApiBase } from '../../api/http'
 import { saveAgentPreferences } from '../../chat/api'
 import { getStoredToken } from '../../api/token'
@@ -28,7 +27,6 @@ import { formatBytes } from '../../utils/format'
 import {
   changeMyPassword,
   getMyWebdav,
-  getUserToken,
   updateUserProfile,
   uploadAvatar,
 } from '../../userManager/api'
@@ -232,13 +230,11 @@ export function StoragePanel({
   )
 }
 
-export function SecurityPanel({ username }: { username: string }) {
+export function SecurityPanel() {
   const { t } = useTranslation()
-  const { message, modal } = AntdApp.useApp()
+  const { message } = AntdApp.useApp()
   const [form] = Form.useForm()
   const [saving, setSaving] = useState(false)
-  const [tokenDays, setTokenDays] = useState(30)
-  const [tokenBusy, setTokenBusy] = useState(false)
 
   const changePassword = async () => {
     try {
@@ -251,31 +247,6 @@ export function SecurityPanel({ username }: { username: string }) {
       if (error instanceof Error) message.error(error.message)
     } finally {
       setSaving(false)
-    }
-  }
-
-  const generateToken = async () => {
-    try {
-      setTokenBusy(true)
-      const result = await getUserToken(username, tokenDays)
-      modal.success({
-        title: t('已生成 {{days}} 天令牌', { days: tokenDays }),
-        width: 620,
-        content: (
-          <div style={{ marginTop: 12 }}>
-            <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-              {t('复制后请妥善保存；之后无法再次查看完整令牌。')}
-            </Typography.Paragraph>
-            <Typography.Paragraph copyable={{ text: result.access_token }} code style={{ wordBreak: 'break-all' }}>
-              {result.access_token}
-            </Typography.Paragraph>
-          </div>
-        ),
-      })
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : t('生成失败'))
-    } finally {
-      setTokenBusy(false)
     }
   }
 
@@ -317,25 +288,6 @@ export function SecurityPanel({ username }: { username: string }) {
           {t('修改密码')}
         </Button>
       </Form>
-
-      <Divider />
-
-      <Typography.Title level={5}>{t('生成访问令牌')}</Typography.Title>
-      <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-        {t('令牌等同于长期登录凭证，请只放在可信客户端中。')}
-      </Typography.Paragraph>
-      <Space>
-        <InputNumber
-          min={1}
-          max={3650}
-          value={tokenDays}
-          onChange={(value) => setTokenDays(Number(value) || 30)}
-          addonAfter={t('天')}
-        />
-        <Button icon={<Shield size={15} />} loading={tokenBusy} onClick={() => void generateToken()}>
-          {t('生成令牌')}
-        </Button>
-      </Space>
     </div>
   )
 }

@@ -20,6 +20,7 @@ import {
   Link,
   Mail,
   Server,
+  Share2,
   Shield,
   User,
   Users,
@@ -47,10 +48,12 @@ const AliyunPanel = lazy(() => import('../server/AliyunPanel'))
 const SiteHostingPanel = lazy(() => import('../server/SiteHostingPanel'))
 const AiDefaultsPanel = lazy(() => import('../server/AiDefaultsPanel'))
 const PerformanceMonitorPanel = lazy(() => import('../server/PerformanceMonitorPanel'))
+const ShareManagerPanel = lazy(() => import('./ShareManagerPanel'))
 
 export type SettingsSection =
   | 'profile'
   | 'storage'
+  | 'shares'
   | 'cache'
   | 'interface'
   | 'desktop'
@@ -128,6 +131,7 @@ export default function SettingsDrawer({
   const sections = [
     { key: 'profile', icon: <User size={15} />, label: t('个人资料') },
     { key: 'storage', icon: <HardDrive size={15} />, label: t('存储与目录') },
+    { key: 'shares', icon: <Share2 size={15} />, label: t('我的分享') },
     { key: 'cache', icon: <Database size={15} />, label: t('本地缓存') },
     { key: 'interface', icon: <Languages size={15} />, label: t('界面') },
     ...(desktopSettingsAvailable
@@ -212,6 +216,9 @@ export default function SettingsDrawer({
         </div>
       )
     }
+    if (currentSection === 'shares') {
+      return <ShareManagerPanel active={open} />
+    }
     if (currentSection === 'cache') {
       return (
         <div className="ss-panel">
@@ -247,7 +254,7 @@ export default function SettingsDrawer({
     if (currentSection === 'security') {
       return (
         <div className="ss-panel">
-          <SecurityPanel username={username} />
+          <SecurityPanel />
         </div>
       )
     }

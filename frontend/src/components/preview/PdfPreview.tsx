@@ -6,6 +6,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { Entry } from '../../api/types'
 import { webdavUrl } from '../../api/webdav'
 import { canCachePreview, fetchPreviewBytes } from '../../cache/fileCache'
+import './documentPreview.css'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -15,11 +16,22 @@ const MAX_PDF_CACHE_BYTES = 20 * 1024 * 1024
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 3
 
-interface PdfPreviewProps {
-  entry: Entry
+export interface PdfViewerProps {
+  cacheKey: string
+  url?: string
+  loadBytes?: () => Promise<ArrayBuffer>
+  cmapUrl?: string
+  standardFontUrl?: string
 }
 
-export function PdfPreview({ entry }: PdfPreviewProps) {
+/** 通用 PDF 阅读器：按需传入流式地址或完整字节，主站与分享页共用。 */
+export function PdfViewer({
+  cacheKey,
+  url,
+  loadBytes,
+  cmapUrl = CMAP_URL,
+  standardFontUrl = STANDARD_FONTS_URL,
+}: PdfViewerProps) {
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null)
   const [page, setPage] = useState(1)
   const [zoom, setZoom] = useState(1)
@@ -28,6 +40,8 @@ export function PdfPreview({ entry }: PdfPreviewProps) {
   const [error, setError] = useState<string | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const loadBytesRef = useRef(loadBytes)
+  loadBytesRef.current = loadBytes
 
   // 加载文档；切换文件时销毁旧的 loading task。
   useEffect(() => {
@@ -40,29 +54,27 @@ export function PdfPreview({ entry }: PdfPreviewProps) {
     let task: ReturnType<typeof getDocument> | null = null
     const load = async () => {
       try {
-        // 小 PDF 走本地缓存（离线也能打开），大文件保持原来的流式加载。
-        const cacheable =
-          canCachePreview(entry, 'pdf') &&
-          entry.size > 0 &&
-          entry.size <= MAX_PDF_CACHE_BYTES
-        if (cacheable) {
-          const buffer = await fetchPreviewBytes(entry, 'pdf', MAX_PDF_CACHE_BYTES)
+        const loader = loadBytesRef.current
+        if (loader) {
+          const buffer = await loader()
           if (cancelled) return
           // pdf.js 可能把 ArrayBuffer 转交给 worker，这里复制一份避免影响共享缓冲。
           const data = new Uint8Array(buffer).slice()
           task = getDocument({
             data,
-            cMapUrl: CMAP_URL,
+            cMapUrl: cmapUrl,
             cMapPacked: true,
-            standardFontDataUrl: STANDARD_FONTS_URL,
+            standardFontDataUrl: standardFontUrl,
+          })
+        } else if (url) {
+          task = getDocument({
+            url,
+            cMapUrl: cmapUrl,
+            cMapPacked: true,
+            standardFontDataUrl: standardFontUrl,
           })
         } else {
-          task = getDocument({
-            url: webdavUrl(entry.path),
-            cMapUrl: CMAP_URL,
-            cMapPacked: true,
-            standardFontDataUrl: STANDARD_FONTS_URL,
-          })
+          throw new Error('缺少 PDF 地址')
         }
         const loaded = await task.promise
         if (cancelled) return
@@ -81,7 +93,7 @@ export function PdfPreview({ entry }: PdfPreviewProps) {
       cancelled = true
       if (task) void task.destroy()
     }
-  }, [entry.path, entry.modified, entry.size])
+  }, [cacheKey, url, cmapUrl, standardFontUrl])
 
   // 跟随容器宽度，缩放默认铺满宽度。
   useEffect(() => {
@@ -207,5 +219,23 @@ export function PdfPreview({ entry }: PdfPreviewProps) {
         <canvas ref={canvasRef} className="dragon-pdf-canvas" />
       </div>
     </div>
+  )
+}
+
+interface PdfPreviewProps {
+  entry: Entry
+}
+
+export function PdfPreview({ entry }: PdfPreviewProps) {
+  const cacheable =
+    canCachePreview(entry, 'pdf') &&
+    entry.size > 0 &&
+    entry.size <= MAX_PDF_CACHE_BYTES
+  return (
+    <PdfViewer
+      cacheKey={`${entry.path}|${entry.modified}|${entry.size}`}
+      url={webdavUrl(entry.path)}
+      loadBytes={cacheable ? () => fetchPreviewBytes(entry, 'pdf', MAX_PDF_CACHE_BYTES) : undefined}
+    />
   )
 }

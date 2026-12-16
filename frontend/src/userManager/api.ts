@@ -86,14 +86,6 @@ export function updateUserProfile(
   })
 }
 
-export function getUserToken(username: string, days: number): Promise<{ access_token: string }> {
-  return apiJson('/api/get-user-token', {
-    method: 'POST',
-    headers: { username },
-    body: JSON.stringify({ expires: Math.max(1, days) * 24 * 60 }),
-  })
-}
-
 export function deleteUser(username: string): Promise<{ message: string }> {
   return apiJson('/api/delete_user', {
     method: 'POST',

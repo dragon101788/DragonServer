@@ -1,0 +1,7 @@
+.dragon-lightbox .yarl__toolbar {
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+
+.dragon-lightbox .yarl__thumbnails_container {
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}

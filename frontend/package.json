@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:share": "vite build --config vite.share.config.ts",
     "build:app": "tsc -b && vite build --base=/ && node scripts/write-version.mjs",
-    "deploy": "npm run build && node scripts/copy-dist.mjs && npm run publish:ui",
+    "deploy": "npm run build && npm run build:share && node scripts/copy-dist.mjs && npm run publish:ui",
     "smoke": "node scripts/smoke.mjs",
     "dir-cache-smoke": "node scripts/dir-cache-smoke.mjs",
     "thumb-cache-smoke": "node scripts/thumb-cache-smoke.mjs",
@@ -70,6 +71,7 @@
     "marked": "^18.4.1",
     "music-metadata": "^13.4.0",
     "pdfjs-dist": "^6.5.438",
+    "qrcode.react": "^4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^18.0.3",

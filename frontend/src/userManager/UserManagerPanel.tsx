@@ -43,7 +43,6 @@ import {
   deleteUser,
   getAdminUser,
   getAdminUsers,
-  getUserToken,
   parseQuota,
   quotaString,
   resetAdminPassword,
@@ -901,7 +900,6 @@ function SecurityPanel({
 }) {
   const { message, modal } = AntdApp.useApp()
   const [password, setPassword] = useState('')
-  const [tokenDays, setTokenDays] = useState(30)
   const [busy, setBusy] = useState(false)
 
   const resetPassword = async () => {
@@ -916,31 +914,6 @@ function SecurityPanel({
       message.success('密码已重置')
     } catch (error) {
       message.error(error instanceof Error ? error.message : '重置失败')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const generateToken = async () => {
-    try {
-      setBusy(true)
-      const result = await getUserToken(username, tokenDays)
-      modal.success({
-        title: `已生成 ${tokenDays} 天令牌`,
-        width: 620,
-        content: (
-          <div style={{ marginTop: 12 }}>
-            <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-              复制后请妥善保存；出于安全原因，之后无法再次查看完整令牌。
-            </Typography.Paragraph>
-            <Typography.Paragraph copyable={{ text: result.access_token }} code style={{ wordBreak: 'break-all' }}>
-              {result.access_token}
-            </Typography.Paragraph>
-          </div>
-        ),
-      })
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : '生成失败')
     } finally {
       setBusy(false)
     }
@@ -979,22 +952,6 @@ function SecurityPanel({
           重置
         </Button>
       </Space.Compact>
-
-      <Divider />
-
-      <Typography.Title level={5}>生成访问令牌</Typography.Title>
-      <Space>
-        <InputNumber
-          min={1}
-          max={3650}
-          value={tokenDays}
-          onChange={(value) => setTokenDays(Number(value) || 30)}
-          addonAfter="天"
-        />
-        <Button loading={busy} onClick={() => void generateToken()}>
-          生成令牌
-        </Button>
-      </Space>
 
       <Divider />
 

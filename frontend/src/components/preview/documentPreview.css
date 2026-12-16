@@ -1,0 +1,577 @@
+.dragon-doc-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: #0b1220;
+  color: #e5e7eb;
+}
+
+.dragon-doc-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: calc(env(safe-area-inset-top) + 10px) 16px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(11, 18, 32, 0.92);
+}
+
+.dragon-doc-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.dragon-doc-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dragon-doc-actions .ant-btn {
+  color: #e5e7eb;
+}
+
+.dragon-doc-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 12px;
+}
+
+.dragon-doc-body .dragon-preview-text {
+  max-height: none;
+  height: 100%;
+  border-radius: 6px;
+}
+
+.dragon-doc-body .dragon-preview-html,
+.dragon-doc-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+  border-radius: 6px;
+}
+
+.dragon-doc-audio {
+  width: min(520px, 100%);
+}
+
+.dragon-doc-audio audio {
+  width: 100%;
+}
+
+.dragon-doc-loading {
+  width: 100%;
+  padding: 48px;
+  display: flex;
+  justify-content: center;
+}
+
+
+.dragon-doc-body > .dragon-pdf-viewer,
+.dragon-doc-body > .dragon-text-viewer,
+.dragon-doc-body > .dragon-markdown-scroll,
+.dragon-doc-body > .dragon-xlsx-wrap {
+  align-self: stretch;
+  width: 100%;
+  height: 100%;
+}
+
+.dragon-pdf-viewer,
+.dragon-text-viewer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.dragon-pdf-toolbar,
+.dragon-preview-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.dragon-pdf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.dragon-pdf-btn:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.16);
+  color: #fff;
+}
+
+.dragon-pdf-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.dragon-pdf-pages {
+  min-width: 62px;
+  text-align: center;
+  font-size: 13px;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dragon-pdf-zoom {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12.5px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.dragon-pdf-spacer,
+.dragon-preview-spacer {
+  flex: 1;
+}
+
+.dragon-pdf-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  background: #0f172a;
+  border-radius: 6px;
+}
+
+.dragon-pdf-canvas {
+  display: block;
+  margin: 0 auto;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.dragon-pdf-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.dragon-preview-encoding {
+  font-size: 11.5px;
+  color: #7c8ba1;
+  white-space: nowrap;
+}
+
+.dragon-preview-hint {
+  font-size: 11.5px;
+  color: #94a3b8;
+  padding: 6px 10px;
+}
+
+.dragon-preview-empty {
+  padding: 48px;
+  color: #94a3b8;
+  text-align: center;
+}
+
+.dragon-preview-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.dragon-code-view {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: auto;
+  border-radius: 6px;
+  background: #0b1220;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.dragon-code-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 14px 10px 14px 14px;
+  text-align: right;
+  color: #44536b;
+  background: #0b1220;
+  border-right: 1px solid rgba(148, 163, 184, 0.1);
+  user-select: none;
+  font: inherit;
+}
+
+.dragon-code-body {
+  margin: 0;
+  padding: 14px 16px;
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  tab-size: 4;
+}
+
+.dragon-code-body code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding: 0;
+  background: transparent;
+  color: #e2e8f0;
+  font: inherit;
+  white-space: pre;
+}
+
+.dragon-code-body code.hljs {
+  padding: 0;
+  background: transparent;
+}
+
+.dragon-markdown-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.dragon-markdown {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 32px clamp(18px, 5vw, 56px) 80px;
+  color: #1e293b;
+  font-size: 15px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.dragon-markdown > :first-child {
+  margin-top: 0;
+}
+
+.dragon-markdown p,
+.dragon-markdown ul,
+.dragon-markdown ol,
+.dragon-markdown blockquote,
+.dragon-markdown table,
+.dragon-markdown pre {
+  margin: 0 0 16px;
+}
+
+.dragon-markdown h1,
+.dragon-markdown h2,
+.dragon-markdown h3,
+.dragon-markdown h4,
+.dragon-markdown h5,
+.dragon-markdown h6 {
+  margin: 26px 0 14px;
+  line-height: 1.35;
+  font-weight: 650;
+}
+
+.dragon-markdown h1 {
+  font-size: 1.85em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.dragon-markdown h2 {
+  font-size: 1.45em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.dragon-markdown h3 {
+  font-size: 1.2em;
+}
+
+.dragon-markdown a {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.dragon-markdown a:hover {
+  text-decoration: underline;
+}
+
+.dragon-markdown img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+.dragon-markdown code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef2f7;
+  color: #334155;
+  font-size: 0.9em;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+}
+
+.dragon-markdown pre {
+  padding: 14px 16px;
+  overflow: auto;
+  border-radius: 8px;
+}
+
+.dragon-markdown pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.dragon-markdown blockquote {
+  padding: 4px 16px;
+  color: #475569;
+  border-left: 4px solid #cbd5e1;
+}
+
+.dragon-markdown ul,
+.dragon-markdown ol {
+  padding-left: 1.6em;
+}
+
+.dragon-markdown table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow: auto;
+  border-collapse: collapse;
+}
+
+.dragon-markdown th,
+.dragon-markdown td {
+  padding: 6px 12px;
+  border: 1px solid #dbe2ea;
+}
+
+.dragon-markdown th {
+  background: #f1f5f9;
+  font-weight: 600;
+}
+
+.dragon-markdown hr {
+  margin: 24px 0;
+  border: 0;
+  border-top: 1px solid #e2e8f0;
+}
+
+.dragon-csv-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  border-radius: 6px;
+  background: #0b1220;
+}
+
+.dragon-csv-table {
+  min-width: 100%;
+  border-collapse: collapse;
+  color: #dbe4f0;
+  font-size: 12.5px;
+}
+
+.dragon-csv-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #16233a;
+  color: #e2e8f0;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.dragon-csv-table th,
+.dragon-csv-table td {
+  max-width: 320px;
+  padding: 6px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dragon-csv-table tbody tr:nth-child(even) {
+  background: rgba(148, 163, 184, 0.04);
+}
+
+.dragon-json-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #0b1220;
+}
+
+.dragon-json-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px;
+  background: #0b1220;
+  border-radius: 6px;
+  color: #cbd5e1;
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.dragon-json-row {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dragon-json-node > summary {
+  cursor: pointer;
+  line-height: 1.65;
+}
+
+.dragon-json-key {
+  color: #7dd3fc;
+}
+
+.dragon-json-string {
+  color: #86efac;
+}
+
+.dragon-json-number {
+  color: #fca5a5;
+}
+
+.dragon-json-boolean {
+  color: #fcd34d;
+}
+
+.dragon-json-null {
+  color: #94a3b8;
+}
+
+.dragon-json-brace {
+  color: #c4b5fd;
+}
+
+.dragon-docx {
+  min-height: 100%;
+}
+
+.dragon-docx > .dragon-preview-hint {
+  padding-top: 12px;
+  text-align: center;
+  color: #64748b;
+}
+
+.dragon-docx-paper img {
+  max-width: 100%;
+  height: auto;
+}
+
+.dragon-docx-paper table {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+}
+
+.dragon-xlsx-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #0b1220;
+}
+
+.dragon-sheet-tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 6px 8px 0;
+  background: #0f1a2e;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.dragon-sheet-tabs button {
+  flex: none;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dragon-sheet-tabs button:hover {
+  color: #e2e8f0;
+  background: rgba(148, 163, 184, 0.1);
+}
+
+.dragon-sheet-tabs button.active {
+  color: #fff;
+  background: #1b2b47;
+}
+
+.dragon-xlsx-wrap > .dragon-preview-hint {
+  flex: none;
+}
+
+.dragon-xlsx-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.dragon-xlsx-table .dragon-row-num {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 44px;
+  min-width: 44px;
+  text-align: right;
+  color: #64748b;
+  background: #0f1a2e;
+  font-variant-numeric: tabular-nums;
+}
+
+.dragon-xlsx-table th.dragon-row-num {
+  z-index: 2;
+}

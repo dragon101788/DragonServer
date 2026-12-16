@@ -9,6 +9,7 @@ import type { Entry } from '../../api/types'
 import { dirname, webdavUrl } from '../../api/webdav'
 import { fetchPreviewBytes } from '../../cache/fileCache'
 import { decodeBuffer, languageOf, type PreviewKind } from '../../utils/preview'
+import './documentPreview.css'
 
 const MAX_BYTES = 2 * 1024 * 1024
 const HIGHLIGHT_LIMIT = 512 * 1024
@@ -27,6 +28,16 @@ const ENCODING_OPTIONS = [
 interface TextPreviewProps {
   entry: Entry
   kind: PreviewKind
+}
+
+export interface TextViewerProps {
+  name: string
+  /** 用于缓存键和切换文件时重置状态。 */
+  sourceKey: string
+  kind: PreviewKind
+  loadBytes: () => Promise<ArrayBuffer>
+  /** 把 Markdown 里的相对地址转换成可访问地址；返回 null 时保持原样。 */
+  resolveLink?: (relative: string) => string | null
 }
 
 function isRelativeUrl(url: string): boolean {
@@ -225,10 +236,16 @@ function JsonNode({ name, value, depth }: { name: string | null; value: unknown;
   )
 }
 
-export function TextPreview({ entry, kind }: TextPreviewProps) {
+export function TextViewer({
+  name,
+  sourceKey,
+  kind,
+  loadBytes,
+  resolveLink,
+}: TextViewerProps) {
   const query = useQuery({
-    queryKey: ['preview-bytes', entry.path, entry.modified, entry.size],
-    queryFn: () => fetchPreviewBytes(entry, 'text', MAX_BYTES),
+    queryKey: ['preview-bytes', sourceKey],
+    queryFn: () => loadBytes(),
     retry: false,
     staleTime: 60_000,
   })
@@ -244,7 +261,7 @@ export function TextPreview({ entry, kind }: TextPreviewProps) {
     setMarkdownMode('preview')
     setCsvMode('table')
     setJsonMode('tree')
-  }, [entry.path])
+  }, [sourceKey])
 
   const decoded = useMemo(
     () => (query.data ? decodeBuffer(query.data, forcedEncoding) : null),
@@ -271,17 +288,18 @@ export function TextPreview({ entry, kind }: TextPreviewProps) {
     if (kind !== 'markdown' || markdownMode !== 'preview') return
     const container = markdownRef.current
     if (!container) return
-    const baseDir = dirname(entry.path)
     container.querySelectorAll<HTMLImageElement>('img[src]').forEach((image) => {
       const src = image.getAttribute('src') || ''
       if (isRelativeUrl(src)) {
-        image.setAttribute('src', webdavUrl(resolveRelativePath(baseDir, src)))
+        const resolved = resolveLink?.(src)
+        if (resolved) image.setAttribute('src', resolved)
       }
     })
     container.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((anchor) => {
       const href = anchor.getAttribute('href') || ''
       if (isRelativeUrl(href)) {
-        anchor.setAttribute('href', webdavUrl(resolveRelativePath(baseDir, href)))
+        const resolved = resolveLink?.(href)
+        if (resolved) anchor.setAttribute('href', resolved)
       }
       anchor.setAttribute('target', '_blank')
       anchor.setAttribute('rel', 'noopener noreferrer')
@@ -293,7 +311,7 @@ export function TextPreview({ entry, kind }: TextPreviewProps) {
         /* 未知语言保持原样 */
       }
     })
-  }, [entry.path, kind, markdownHtml, markdownMode])
+  }, [sourceKey, kind, markdownHtml, markdownMode, resolveLink])
 
   if (query.isLoading) {
     return (
@@ -319,7 +337,7 @@ export function TextPreview({ entry, kind }: TextPreviewProps) {
   if (!decoded) return null
 
   const encodingValue = forcedEncoding ?? 'auto'
-  const language = languageOf(entry.name)
+  const language = languageOf(name)
   const tooLargeForHighlight = decoded.text.length > HIGHLIGHT_LIMIT
 
   const renderContent = () => {
@@ -417,5 +435,18 @@ export function TextPreview({ entry, kind }: TextPreviewProps) {
       </div>
       <div className="dragon-preview-body">{renderContent()}</div>
     </div>
+  )
+}
+
+export function TextPreview({ entry, kind }: TextPreviewProps) {
+  const sourceKey = `${entry.path}|${entry.modified}|${entry.size}`
+  return (
+    <TextViewer
+      name={entry.name}
+      sourceKey={sourceKey}
+      kind={kind}
+      loadBytes={() => fetchPreviewBytes(entry, 'text', MAX_BYTES)}
+      resolveLink={(relative) => webdavUrl(resolveRelativePath(dirname(entry.path), relative))}
+    />
   )
 }

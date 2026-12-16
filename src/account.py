@@ -605,43 +605,6 @@ async def verify(data: dict):
 
 
     
-@account_router.post("/api/get-user-token")
-async def get_user_token(request: Request, data: dict):
-    await verfiy_by_request(request)
-
-    username = request.headers.get("username")
-    if not username:
-        raise HTTPException(status_code=400, detail="用户名不能为空")
-    try:
-        username = validate_username(username)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="用户名包含非法字符")
-
-    if username != request.username and \
-            "SuperAdmin" not in get_roles(request.username):
-        raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以获取其他用户的令牌")
-
-    # 检查用户是否存在
-    user_dir = os.path.join(ACCOUNT_DIR, username)
-    if not os.path.exists(user_dir):
-        raise HTTPException(status_code=404, detail="用户不存在")
-    
-    expires = ACCESS_TOKEN_EXPIRE_NEVER
-    if "expires" in data:
-        expires = data["expires"]
-    # 生成 JWT Token
-    access_token = create_access_token(data={
-        "username": username
-    }, expires_delta=expires)
-    
-    return {
-        "message": "获取用户令牌成功",
-        "access_token": access_token,
-        "token_type": "bearer"
-    }
-    
-
-
 @account_router.post("/api/delete_user")
 async def delete_user(request :Request, data: dict):
     await verfiy_by_request(request)
@@ -667,6 +630,12 @@ async def delete_user(request :Request, data: dict):
         # 递归删除用户目录及其所有内容
         import shutil
         shutil.rmtree(user_dir)
+        try:
+            from src.sharing import store as share_store
+            share_store.purge_owner(username)
+        except Exception:
+            # 公开接口每次也会检查账号是否存在，清理失败不会让失效分享继续可访问。
+            pass
         return {"message": "用户删除成功"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"删除用户失败: {str(e)}")

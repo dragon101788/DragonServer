@@ -35,18 +35,6 @@ export async function fetchProfile(username: string): Promise<Record<string, unk
   return apiJson<Record<string, unknown>>(`/api/profile/${encodeURIComponent(username)}`)
 }
 
-export async function createShareToken(username: string, minutes: number): Promise<string> {
-  const data = await apiJson<{ access_token?: string }>('/api/get-user-token', {
-    method: 'POST',
-    headers: { username },
-    body: JSON.stringify({ username, expires: minutes }),
-  })
-  if (!data.access_token) {
-    throw new Error('获取分享链接失败')
-  }
-  return data.access_token
-}
-
 function takeUrlToken(): string | null {
   const url = new URL(window.location.href)
   const token = url.searchParams.get('token')

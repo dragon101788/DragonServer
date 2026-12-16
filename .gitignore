@@ -79,12 +79,16 @@ log/agent/
 # 启动器 UI 设置（本机）
 config/ui_settings.json
 config/site_hosting.py
+config/sharing.py
 
 # 普通用户个人目录
 /users/
 
 # 新版文件管理器构建产物（由 frontend/ 的 npm run deploy 生成）
 /src/webapp/
+
+# 公开分享页构建产物（由 frontend/ 的 npm run build:share 生成）
+/src/shareweb/
 
 # Android 调试 APK
 /DragonFiles-*.apk

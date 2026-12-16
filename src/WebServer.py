@@ -30,6 +30,10 @@ from src.supervisor_embed import router as supervisor_embed_router
 from src.client_release import router as client_release_router
 from src.site_api import router as site_router
 from src.vfs_api import router as vfs_router
+from src.sharing.api import public_router as share_public_router
+from src.sharing.api import owner_router as share_owner_router
+from src.sharing.api import shell_router as share_shell_router
+from src.sharing.hosting import ShareHostMiddleware
 from src.site_hosting import SiteHostMiddleware, main_root_location
 from src.monitoring.requests import RequestCounterMiddleware, start_writer, stop_writer
 import src.ffmpeg.Server as FFMPEGServer
@@ -106,6 +110,8 @@ app.add_middleware(OriginGuardMiddleware)
 app.add_middleware(SiteHostMiddleware)
 # 访问请求计数（内存自增，10 秒批量落盘供性能监控使用）。
 app.add_middleware(RequestCounterMiddleware)
+# 最外层：按 Host 隔离公开分享域名，主站和分享页互不提供对方的路由。
+app.add_middleware(ShareHostMiddleware)
 
 
 
@@ -123,6 +129,10 @@ app.include_router(client_release_router)
 app.include_router(site_router)
 # 通用虚拟文件系统接口，放在 catch-all GET / WebDAV 路由之前。
 app.include_router(vfs_router)
+# 文件分享：公开接口只在分享域名放行（由 ShareHostMiddleware 限制 Host）。
+app.include_router(share_public_router)
+app.include_router(share_owner_router)
+app.include_router(share_shell_router)
 # 压缩/解压接口要在下面的 catch-all GET 和 WebDAV 路由之前注册。
 app.include_router(archive_router)
 # 文本编辑（按编码读写）同样要在静态资源 / WebDAV 之前注册。
@@ -162,6 +172,19 @@ app.mount(
     "/client_ui",
     StaticFiles(directory=_client_ui_dir, check_dir=False),
     name="client_ui",
+)
+
+# 独立公开分享页的静态资源（只由分享域名访问，见 ShareHostMiddleware）。
+_shareweb_dir = (
+    os.path.join(Resource.path.src, "shareweb")
+    if Resource.path.src
+    else os.path.join(os.path.dirname(__file__), "shareweb")
+)
+os.makedirs(_shareweb_dir, exist_ok=True)
+app.mount(
+    "/share-assets",
+    StaticFiles(directory=_shareweb_dir, check_dir=False),
+    name="share-assets",
 )
 
 # 路径化的视图入口：/list/、/file/、/albums/
