@@ -1,17 +1,15 @@
 'use strict';
 
 const fs = require('node:fs');
-const fsp = require('node:fs/promises');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
 const AdmZip = require('adm-zip');
 
 const MANIFEST_PATH = '/client_release/latest.json';
-const UPDATE_DIR_NAME = 'updates';
-const PENDING_FILE = 'pending.json';
+const LEGACY_UPDATE_DIR_NAME = 'updates';
+const LEGACY_HELPER_DIR_NAME = 'updater';
 
 function parseVersionParts(value) {
   return String(value || '')
@@ -34,15 +32,6 @@ function compareVersions(left, right) {
     if (av < bv) return -1;
   }
   return 0;
-}
-
-function readJson(file) {
-  try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return data && typeof data === 'object' ? data : null;
-  } catch {
-    return null;
-  }
 }
 
 function requestBuffer(url, redirects = 0) {
@@ -90,8 +79,18 @@ function requestBuffer(url, redirects = 0) {
   });
 }
 
-function downloadFile(url, target, onProgress, redirects = 0) {
+function abortError() {
+  const error = new Error('已取消下载');
+  error.code = 'ABORTED';
+  return error;
+}
+
+function downloadFile(url, target, onProgress, redirects = 0, signal = null) {
   return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      reject(abortError());
+      return;
+    }
     let parsed;
     try {
       parsed = new URL(url);
@@ -100,10 +99,45 @@ function downloadFile(url, target, onProgress, redirects = 0) {
       return;
     }
     const transport = parsed.protocol === 'https:' ? https : http;
-    const request = transport.get(
+    let request = null;
+    let outputStream = null;
+    let settled = false;
+
+    const cleanup = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const onAbort = () => {
+      const error = abortError();
+      try {
+        request?.destroy(error);
+      } catch {
+        /* 忽略 */
+      }
+      try {
+        outputStream?.destroy(error);
+      } catch {
+        /* 忽略 */
+      }
+      finish(error);
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+    request = transport.get(
       parsed,
       { rejectUnauthorized: false, timeout: 30_000 },
       (response) => {
+        if (signal && signal.aborted) {
+          response.resume();
+          finish(abortError());
+          return;
+        }
         if (
           response.statusCode >= 300 &&
           response.statusCode < 400 &&
@@ -111,26 +145,32 @@ function downloadFile(url, target, onProgress, redirects = 0) {
           redirects < 3
         ) {
           response.resume();
+          cleanup();
           downloadFile(
             new URL(response.headers.location, parsed).href,
             target,
             onProgress,
             redirects + 1,
-          ).then(resolve, reject);
+            signal,
+          ).then(
+            (value) => finish(null, value),
+            (error) => finish(error),
+          );
           return;
         }
         if (response.statusCode !== 200) {
           response.resume();
-          reject(new Error(`HTTP ${response.statusCode}`));
+          finish(new Error(`HTTP ${response.statusCode}`));
           return;
         }
         const total = Number(response.headers['content-length']) || 0;
         let received = 0;
         let lastPercent = -1;
         const output = fs.createWriteStream(target);
+        outputStream = output;
         output.on('error', (error) => {
           request.destroy();
-          reject(error);
+          finish(error);
         });
         response.on('data', (chunk) => {
           received += chunk.length;
@@ -144,22 +184,22 @@ function downloadFile(url, target, onProgress, redirects = 0) {
         });
         response.on('error', (error) => {
           output.destroy();
-          reject(error);
+          finish(error);
         });
         response.pipe(output);
         output.on('finish', () => {
           output.close(() => {
             if (total > 0 && received !== total) {
-              reject(new Error(`下载不完整（${received}/${total}）`));
+              finish(new Error(`下载不完整（${received}/${total}）`));
               return;
             }
-            resolve({ received, total });
+            finish(null, { received, total });
           });
         });
       },
     );
     request.on('timeout', () => request.destroy(new Error('下载超时')));
-    request.on('error', reject);
+    request.on('error', (error) => finish(error));
   });
 }
 
@@ -189,274 +229,135 @@ function validateZip(file) {
     }
     if (!entry.isDirectory) names.add(name);
   }
-  if (!names.has('DragonClient.exe') || !names.has('resources/app.asar')) {
+  const hasFlatLayout =
+    names.has('DragonClient.exe') && names.has('resources/app.asar');
+  const hasFolderLayout =
+    names.has('DragonClient/DragonClient.exe') &&
+    names.has('DragonClient/resources/app.asar');
+  if (!hasFlatLayout && !hasFolderLayout) {
     throw new Error('更新包内容不完整（缺少 DragonClient.exe 或 resources/app.asar）');
   }
 }
 
-function ensureWritableDir(dir) {
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    const probe = path.join(dir, `.dragon-write-test-${process.pid}-${Date.now()}`);
-    fs.writeFileSync(probe, 'ok');
-    fs.unlinkSync(probe);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function freeSpaceBytes(dir) {
-  try {
-    if (typeof fs.statfsSync !== 'function') return null;
-    const stats = fs.statfsSync(dir);
-    return Number(stats.bavail) * Number(stats.bsize);
-  } catch {
-    return null;
-  }
-}
-
-function upgradeScriptSource() {
-  return `param(
-  [Parameter(Mandatory=$true)][int]$OldPid,
-  [Parameter(Mandatory=$true)][string]$ZipPath,
-  [Parameter(Mandatory=$true)][string]$InstallDir,
-  [Parameter(Mandatory=$true)][string]$ExePath,
-  [Parameter(Mandatory=$true)][string]$PendingPath,
-  [Parameter(Mandatory=$true)][string]$LogPath,
-  [switch]$Restart
-)
-$ErrorActionPreference = 'Stop'
-function Write-UpdateLog([string]$Message) {
-  try {
-    $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
-    Add-Content -LiteralPath $LogPath -Value $line -Encoding UTF8
-  } catch { }
-}
-$staging = $null
-$backup = $null
-$swapped = $false
-try {
-  Write-UpdateLog "waiting for old process to exit: $OldPid"
-  $deadline = (Get-Date).AddSeconds(45)
-  while (Get-Process -Id $OldPid -ErrorAction SilentlyContinue) {
-    if ((Get-Date) -gt $deadline) { throw "timeout waiting for old process exit" }
-    Start-Sleep -Milliseconds 300
-  }
-  if (-not (Test-Path -LiteralPath $ZipPath)) { throw "update archive not found: $ZipPath" }
-  $installFull = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\\')
-  $parent = Split-Path -Parent $installFull
-  $leaf = Split-Path -Leaf $installFull
-  $stamp = Get-Date -Format 'yyyyMMddHHmmss'
-  $staging = Join-Path $parent ("{0}.update-{1}" -f $leaf, $stamp)
-  $backup = Join-Path $parent ("{0}.old-{1}" -f $leaf, $stamp)
-  if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
-  New-Item -ItemType Directory -Path $staging -Force | Out-Null
-  Write-UpdateLog "extracting update to $staging"
-  Expand-Archive -LiteralPath $ZipPath -DestinationPath $staging -Force
-  if (-not (Test-Path -LiteralPath (Join-Path $staging 'DragonClient.exe')) -or
-      -not (Test-Path -LiteralPath (Join-Path $staging 'resources\\app.asar'))) {
-    throw "update archive is incomplete"
-  }
-  if (Test-Path -LiteralPath $installFull) {
-    Write-UpdateLog "backing up current directory to $backup"
-    Rename-Item -LiteralPath $installFull -NewName (Split-Path -Leaf $backup)
-    $swapped = $true
-  }
-  try {
-    Rename-Item -LiteralPath $staging -NewName $leaf
-  } catch {
-    if ($swapped -and $backup -and (Test-Path -LiteralPath $backup)) {
-      if (Test-Path -LiteralPath $installFull) {
-        Remove-Item -LiteralPath $installFull -Recurse -Force -ErrorAction SilentlyContinue
-      }
-      Rename-Item -LiteralPath $backup -NewName $leaf -ErrorAction SilentlyContinue
-      $swapped = $false
-    }
-    throw
-  }
-  Write-UpdateLog "installation directory replaced"
-  try { Remove-Item -LiteralPath $PendingPath -Force } catch { }
-  if ($Restart -and (Test-Path -LiteralPath $ExePath)) {
-    Write-UpdateLog "restarting client: $ExePath"
-    Start-Process -FilePath $ExePath -WorkingDirectory $installFull | Out-Null
-  }
-  exit 0
-} catch {
-  Write-UpdateLog ("update failed: " + $_.Exception.Message)
-  if ($staging -and (Test-Path -LiteralPath $staging)) {
-    Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
-  }
-  exit 1
-}
-`;
-}
-
+/**
+ * 桌面客户端完整包（便携版）检查与下载。
+ * 只负责发现新版本并把 zip 下载到系统“下载”目录，不负责替换安装目录或重启。
+ */
 class ClientUpdater {
-  constructor({ userData, installDir, exePath, getServerOrigin, getAppVersion }) {
+  constructor({ userData, installDir, getServerOrigin, getAppVersion, getDownloadsDir }) {
     this.userData = userData;
     this.installDir = installDir ? path.resolve(installDir) : '';
-    this.exePath = path.resolve(exePath || process.execPath);
     this.getServerOrigin = getServerOrigin || (() => '');
     this.getAppVersion = getAppVersion || (() => '0.0.0');
-    this.updatesRoot = path.join(userData, UPDATE_DIR_NAME);
-    this.helperDir = path.join(userData, 'updater');
-    this.pendingPath = path.join(this.updatesRoot, PENDING_FILE);
-    this.logPath = path.join(this.helperDir, 'update.log');
-    this.appliedForPid = null;
+    this.getDownloadsDir = getDownloadsDir || (() => '');
   }
 
-  readPending() {
-    const data = readJson(this.pendingPath);
-    if (!data || typeof data.zipPath !== 'string' || typeof data.version !== 'string') {
-      return null;
-    }
-    return data;
-  }
-
-  clearPending(zipPath) {
-    try {
-      fs.rmSync(this.pendingPath, { force: true });
-    } catch {
-      /* 忽略 */
-    }
-    const target = zipPath || this.readPending()?.zipPath;
-    if (target) {
-      try {
-        fs.rmSync(target, { force: true });
-      } catch {
-        /* 忽略 */
-      }
-    }
-  }
-
-  cleanupOldDownloadFiles(keepPath) {
-    let names = [];
-    try {
-      names = fs.readdirSync(this.updatesRoot);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      if (name === PENDING_FILE) continue;
-      if (!/^DragonClient-.*\.zip(\.part)?$/i.test(name)) continue;
-      const full = path.join(this.updatesRoot, name);
-      if (keepPath && path.resolve(full) === path.resolve(keepPath)) continue;
-      try {
-        fs.rmSync(full, { force: true });
-      } catch {
-        /* 忽略 */
-      }
-    }
-  }
-
-  /** 启动时清理上次残留的临时/备份目录；已安装成功则清除待安装记录。 */
+  /** 清理历史自动更新遗留的临时目录、助手文件与已下载安装包。 */
   prepare() {
-    if (!this.installDir) return;
-    const parent = path.dirname(this.installDir);
-    const leaf = path.basename(this.installDir);
-    try {
-      for (const name of fs.readdirSync(parent)) {
-        if (name === leaf) continue;
-        if (!name.startsWith(`${leaf}.old-`) && !name.startsWith(`${leaf}.update-`)) continue;
-        try {
-          fs.rmSync(path.join(parent, name), { recursive: true, force: true });
-        } catch {
-          /* 可能仍有句柄占用，下次再清理 */
+    if (this.installDir) {
+      const parent = path.dirname(this.installDir);
+      const leaf = path.basename(this.installDir);
+      try {
+        for (const name of fs.readdirSync(parent)) {
+          if (name === leaf) continue;
+          if (!name.startsWith(`${leaf}.old-`) && !name.startsWith(`${leaf}.update-`)) continue;
+          try {
+            fs.rmSync(path.join(parent, name), { recursive: true, force: true });
+          } catch {
+            /* 可能仍有句柄占用，下次再清理 */
+          }
         }
+      } catch {
+        /* 目录不可读时忽略 */
       }
-    } catch {
-      /* 目录不可读时忽略 */
     }
-    const pending = this.readPending();
-    if (!pending) {
-      this.clearPending();
-      return;
-    }
-    try {
-      fs.mkdirSync(this.updatesRoot, { recursive: true });
-    } catch {
-      /* 忽略 */
-    }
-    if (compareVersions(this.getAppVersion(), pending.version) >= 0) {
-      this.clearPending();
+    for (const dirName of [LEGACY_UPDATE_DIR_NAME, LEGACY_HELPER_DIR_NAME]) {
+      try {
+        fs.rmSync(path.join(this.userData, dirName), { recursive: true, force: true });
+      } catch {
+        /* 忽略清理失败 */
+      }
     }
   }
 
-  pendingInfo() {
-    const pending = this.readPending();
-    if (!pending || !fs.existsSync(pending.zipPath)) return null;
-    if (compareVersions(this.getAppVersion(), pending.version) >= 0) return null;
-    return pending;
-  }
-
-  async check({ onProgress } = {}) {
+  async fetchRelease() {
     const origin = this.getServerOrigin();
-    if (!origin) return { status: 'error', error: '未配置服务器地址' };
-
+    if (!origin) return { error: '未配置服务器地址' };
     let manifest;
     try {
       const buffer = await requestBuffer(`${origin}${MANIFEST_PATH}`);
       manifest = JSON.parse(buffer.toString('utf8'));
     } catch (error) {
       return {
-        status: 'error',
         error: `检查客户端版本失败：${error instanceof Error ? error.message : String(error)}`,
       };
     }
     const release = manifest && manifest.desktop;
     if (!release || typeof release.version !== 'string' || typeof release.file !== 'string') {
-      return { status: 'latest', version: this.getAppVersion() };
+      return { release: null, origin };
     }
+    return { release, origin };
+  }
 
+  /** 仅检查是否存在更新的桌面端完整包，不下载、不替换。 */
+  async check() {
+    const { release, origin, error } = await this.fetchRelease();
+    if (error) return { status: 'error', error };
+    if (!release) return { status: 'latest', version: this.getAppVersion() };
     const current = this.getAppVersion();
     if (compareVersions(release.version, current) <= 0) {
-      this.clearPending();
       return { status: 'latest', version: current };
     }
-    if (!this.installDir || !fs.existsSync(this.installDir)) {
-      return { status: 'error', error: '当前运行方式不支持客户端自动更新' };
-    }
+    return {
+      status: 'available',
+      version: release.version,
+      file: release.file,
+      size: Number(release.size) > 0 ? Number(release.size) : undefined,
+    };
+  }
 
-    const existing = this.pendingInfo();
-    if (existing && existing.version === release.version && existing.sha256 === release.sha256) {
-      this.cleanupOldDownloadFiles(existing.zipPath);
-      return { status: 'downloaded', version: release.version, alreadyDownloaded: true };
+  /**
+   * 将完整包下载到系统“下载”目录，由用户手动解压替换。
+   * 不写入 pending、不调用更新助手、不重启客户端。
+   */
+  async download({ onProgress, signal } = {}) {
+    const { release, origin, error } = await this.fetchRelease();
+    if (error) return { status: 'error', error };
+    if (!release) return { status: 'latest', version: this.getAppVersion() };
+    const current = this.getAppVersion();
+    if (compareVersions(release.version, current) <= 0) {
+      return { status: 'latest', version: current };
     }
-
-    if (!ensureWritableDir(this.installDir)) {
+    const downloadsDir = this.getDownloadsDir ? this.getDownloadsDir() : '';
+    if (!downloadsDir) return { status: 'error', error: '无法定位系统下载目录' };
+    try {
+      fs.mkdirSync(downloadsDir, { recursive: true });
+    } catch (err) {
       return {
         status: 'error',
-        error: `安装目录不可写，无法自动更新：${this.installDir}`,
+        error: `无法创建下载目录：${err instanceof Error ? err.message : String(err)}`,
       };
     }
-    if (!ensureWritableDir(this.updatesRoot)) {
-      return { status: 'error', error: '无法创建更新下载目录' };
-    }
-    const requiredBytes = Number(release.size) > 0 ? Number(release.size) * 2.5 : 0;
-    if (requiredBytes > 0) {
-      for (const dir of [this.updatesRoot, path.dirname(this.installDir)]) {
-        const free = freeSpaceBytes(dir);
-        if (free !== null && free < requiredBytes) {
-          return { status: 'error', error: '磁盘空间不足，无法下载并解压更新包' };
-        }
-      }
-    }
-
     const downloadUrl = new URL(release.url || `/client_release/${release.file}`, origin).href;
-    const target = path.join(this.updatesRoot, release.file);
+    const target = path.join(downloadsDir, release.file);
     const part = `${target}.part`;
     try {
       fs.rmSync(part, { force: true });
       onProgress?.({ stage: 'download', percent: 0 });
-      await downloadFile(downloadUrl, part, (info) => {
-        onProgress?.({
-          stage: 'download',
-          percent: info.percent,
-          received: info.received,
-          total: info.total,
-        });
-      });
+      await downloadFile(
+        downloadUrl,
+        part,
+        (info) => {
+          onProgress?.({
+            stage: 'download',
+            percent: info.percent,
+            received: info.received,
+            total: info.total,
+          });
+        },
+        0,
+        signal,
+      );
       const stat = fs.statSync(part);
       if (Number(release.size) > 0 && stat.size !== Number(release.size)) {
         throw new Error(`安装包大小不一致（${stat.size}/${release.size}）`);
@@ -471,80 +372,25 @@ class ClientUpdater {
       validateZip(part);
       fs.rmSync(target, { force: true });
       fs.renameSync(part, target);
-      const pending = {
+      return {
+        status: 'downloaded',
         version: release.version,
         file: release.file,
-        zipPath: target,
-        sha256: release.sha256 || '',
-        size: stat.size,
-        downloadedAt: Date.now(),
+        path: target,
       };
-      fs.writeFileSync(this.pendingPath, `${JSON.stringify(pending, null, 2)}\n`, 'utf8');
-      this.cleanupOldDownloadFiles(target);
-      return { status: 'downloaded', version: release.version };
-    } catch (error) {
+    } catch (err) {
       try {
         fs.rmSync(part, { force: true });
       } catch {
         /* 忽略 */
       }
+      if ((err && err.code === 'ABORTED') || (signal && signal.aborted)) {
+        return { status: 'canceled' };
+      }
       return {
         status: 'error',
-        error: `下载客户端更新失败：${error instanceof Error ? error.message : String(error)}`,
+        error: `下载客户端更新失败：${err instanceof Error ? err.message : String(err)}`,
       };
-    }
-  }
-
-  /**
-   * 在进程退出后由独立助手脚本替换安装目录。
-   * @param {{restart?: boolean}} options
-   */
-  applyPending({ restart = false } = {}) {
-    if (!this.installDir) return false;
-    const pending = this.pendingInfo();
-    if (!pending) return false;
-    if (this.appliedForPid === process.pid) return true;
-    if (!fs.existsSync(pending.zipPath)) {
-      this.clearPending(pending.zipPath);
-      return false;
-    }
-    try {
-      fs.mkdirSync(this.helperDir, { recursive: true });
-      const scriptPath = path.join(this.helperDir, 'apply-update.ps1');
-      fs.writeFileSync(scriptPath, upgradeScriptSource(), 'utf8');
-      const args = [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        scriptPath,
-        '-OldPid',
-        String(process.pid),
-        '-ZipPath',
-        pending.zipPath,
-        '-InstallDir',
-        this.installDir,
-        '-ExePath',
-        this.exePath,
-        '-PendingPath',
-        this.pendingPath,
-        '-LogPath',
-        this.logPath,
-      ];
-      if (restart) args.push('-Restart');
-      const child = spawn('powershell.exe', args, {
-        cwd: this.helperDir,
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      child.unref();
-      this.appliedForPid = process.pid;
-      return true;
-    } catch (error) {
-      console.error('[client-update]', error);
-      return false;
     }
   }
 }
@@ -553,5 +399,4 @@ module.exports = {
   ClientUpdater,
   compareVersions,
   parseVersionParts,
-  upgradeScriptSource,
 };

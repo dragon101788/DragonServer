@@ -112,6 +112,7 @@ let allowedOrigins = new Set([serverOrigin, APP_ORIGIN].filter(Boolean));
 let uiUpdater = null;
 let clientUpdater = null;
 let updateCheckRunning = false;
+let activeDownloadAbort = null;
 
 const openWith = createOpenWith({
   userData: app.getPath('userData'),
@@ -674,15 +675,38 @@ ipcMain.on('dragon-client:check-updates', (event, manual) => {
   void checkAllUpdates(Boolean(manual));
 });
 
-ipcMain.handle('dragon-client:restart-and-update', (event) => {
+ipcMain.handle('dragon-client:download-update', async (event) => {
+  if (!frameAllowed(event)) return { status: 'error', error: 'forbidden' };
+  if (!clientUpdater) return { status: 'error', error: '更新模块不可用' };
+  if (activeDownloadAbort) return { status: 'error', error: '正在下载客户端更新' };
+  const controller = new AbortController();
+  activeDownloadAbort = controller;
+  try {
+    return await clientUpdater.download({
+      onProgress: sendUpdateProgress,
+      signal: controller.signal,
+    });
+  } finally {
+    if (activeDownloadAbort === controller) activeDownloadAbort = null;
+  }
+});
+
+ipcMain.on('dragon-client:cancel-download-update', (event) => {
+  if (!frameAllowed(event)) return;
+  if (activeDownloadAbort) activeDownloadAbort.abort();
+});
+
+ipcMain.handle('dragon-client:open-downloads-folder', async (event) => {
   if (!frameAllowed(event)) return { ok: false, error: 'forbidden' };
-  if (!clientUpdater) return { ok: false, error: '更新模块不可用' };
-  const started = clientUpdater.applyPending({ restart: true });
-  if (!started) return { ok: false, error: '没有已下载的客户端更新' };
-  isQuitting = true;
-  // 先让 IPC 返回结果，再退出；助手脚本会等待进程退出后替换并重启。
-  setTimeout(() => app.quit(), 150);
-  return { ok: true };
+  try {
+    const error = await shell.openPath(app.getPath('downloads'));
+    return error ? { ok: false, error } : { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 });
 
 ipcMain.on('dragon-client:sync-auth', async (event, token) => {
@@ -745,7 +769,7 @@ async function checkAllUpdates(manual) {
   try {
     let appResult = { status: 'error', error: '客户端更新模块不可用' };
     if (clientUpdater) {
-      appResult = await clientUpdater.check({ onProgress: sendUpdateProgress });
+      appResult = await clientUpdater.check();
     }
     let uiResult = 'error';
     try {
@@ -991,12 +1015,11 @@ if (!gotLock) {
     uiUpdater.prepare();
     clientUpdater = new ClientUpdater({
       userData: app.getPath('userData'),
-      installDir:
-        process.env.DRAGON_CLIENT_INSTALL_DIR ||
-        (app.isPackaged ? path.dirname(process.execPath) : ''),
-      exePath: process.env.DRAGON_CLIENT_EXE || process.execPath,
+      // 仅用于清理旧版自动更新遗留的同级 .old-*/.update-* 目录。
+      installDir: app.isPackaged ? path.dirname(process.execPath) : '',
       getServerOrigin: () => serverOrigin,
       getAppVersion: () => app.getVersion(),
+      getDownloadsDir: () => app.getPath('downloads'),
     });
     clientUpdater.prepare();
     protocol.handle(APP_SCHEME, (request) => {
@@ -1028,12 +1051,6 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
-    // 有已下载的客户端更新时，在进程退出后由独立助手脚本替换安装目录。
-    try {
-      clientUpdater?.applyPending({ restart: false });
-    } catch (error) {
-      console.error('[client-update]', error);
-    }
     if (tray) {
       tray.destroy();
       tray = null;

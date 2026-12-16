@@ -661,13 +661,20 @@ const en: Record<string, string> = {
   '检查更新': 'Check for updates',
   '已更新到最新界面': 'Interface updated to the latest version',
   '正在检查更新…': 'Checking for updates…',
+  '发现客户端新版本 {{version}}': 'New desktop client version {{version}} available',
+  '当前为便携版，可下载更新包到「下载」目录，解压替换原目录即可。':
+    'Portable build: download the update package to your Downloads folder and extract it over the existing folder.',
+  '下载更新包': 'Download update package',
+  '正在下载客户端更新…': 'Downloading client update…',
+  '取消下载': 'Cancel download',
+  '已下载完成，更新包已保存到「下载」目录：{{path}}':
+    'Download complete. Update package saved to Downloads: {{path}}',
+  '打开下载目录': 'Open Downloads folder',
+  '无法打开下载目录': 'Unable to open the Downloads folder',
+  '已取消下载': 'Download canceled',
+  '重新下载': 'Download again',
+  '下载更新包失败：{{error}}': 'Failed to download update package: {{error}}',
   '正在下载客户端更新 {{percent}}%': 'Downloading client update {{percent}}%',
-  '正在校验更新包…': 'Verifying update package…',
-  '客户端新版本已下载': 'Client update downloaded',
-  '版本 {{version}}，退出后自动更新，下次启动生效。':
-    'Version {{version}} will be installed after exit and take effect on next launch.',
-  '立即重启更新': 'Restart and update now',
-  '重启更新失败': 'Failed to restart for update',
   '新版本已下载，请允许安装未知应用后再次点击检查更新':
     'New version downloaded. Allow installing unknown apps, then check for updates again.',
   '新版本已下载并打开安装界面':

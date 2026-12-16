@@ -86,6 +86,7 @@ export interface DragonWindowState {
 
 export type DragonAppUpdateStatus =
   | 'latest'
+  | 'available'
   | 'downloaded'
   | 'installed'
   | 'error'
@@ -94,9 +95,18 @@ export type DragonAppUpdateStatus =
 export interface DragonAppUpdateResult {
   status: DragonAppUpdateStatus
   version?: string
+  file?: string
   error?: string
   alreadyDownloaded?: boolean
   permissionRequired?: boolean
+}
+
+export interface DragonDownloadUpdateResult {
+  status: 'downloaded' | 'latest' | 'canceled' | 'error'
+  version?: string
+  file?: string
+  path?: string
+  error?: string
 }
 
 export interface DragonUpdateProgress {
@@ -149,8 +159,12 @@ export interface DragonDesktopBridge {
   /** 统一检查结果。 */
   onUpdateResult?: (callback: (result: DragonUpdatesResult) => void) => void
   offUpdateResult?: () => void
-  /** 立即退出并应用已下载的客户端更新（退出后由助手脚本替换并重启）。 */
-  restartAndUpdate?: () => Promise<{ ok: boolean; error?: string }>
+  /** 下载客户端完整包到系统「下载」目录（便携版，需手动解压替换）。 */
+  downloadUpdate?: () => Promise<DragonDownloadUpdateResult>
+  /** 取消正在进行的客户端完整包下载。 */
+  cancelDownloadUpdate?: () => void
+  /** 打开系统「下载」目录。 */
+  openDownloadsFolder?: () => Promise<{ ok: boolean; error?: string }>
   /** 当前活动界面版本与 APK/内置基线版本（JSON 字符串）。 */
   getUiVersion?: () => string
   /** 订阅界面热更新结果。 */

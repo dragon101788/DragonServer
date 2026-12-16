@@ -1,12 +1,168 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { App as AntdApp, Button } from 'antd'
+import { App as AntdApp, Button, Progress } from 'antd'
 import { isAndroidDevice } from '../api/device'
 import type {
   DragonAppUpdateResult,
   DragonUpdateProgress,
   DragonUpdatesResult,
 } from '../types/desktop'
+
+type DesktopDownloadStatus = 'idle' | 'downloading' | 'done' | 'canceled' | 'error'
+
+interface DesktopDownloadState {
+  version: string
+  status: DesktopDownloadStatus
+  percent: number
+  path: string
+  error: string
+}
+
+const INITIAL_DOWNLOAD_STATE: DesktopDownloadState = {
+  version: '',
+  status: 'idle',
+  percent: 0,
+  path: '',
+  error: '',
+}
+
+let downloadState: DesktopDownloadState = INITIAL_DOWNLOAD_STATE
+const downloadListeners = new Set<() => void>()
+
+function setDownloadState(patch: Partial<DesktopDownloadState>): void {
+  downloadState = { ...downloadState, ...patch }
+  for (const listener of downloadListeners) listener()
+}
+
+function subscribeDownload(listener: () => void): () => void {
+  downloadListeners.add(listener)
+  return () => {
+    downloadListeners.delete(listener)
+  }
+}
+
+function getDownloadSnapshot(): DesktopDownloadState {
+  return downloadState
+}
+
+function prepareDownloadState(version: string): void {
+  if (downloadState.version === version) return
+  setDownloadState({ ...INITIAL_DOWNLOAD_STATE, version })
+}
+
+function DesktopUpdateDownloadContent() {
+  const { t } = useTranslation()
+  const { message } = AntdApp.useApp()
+  const state = useSyncExternalStore(
+    subscribeDownload,
+    getDownloadSnapshot,
+    () => INITIAL_DOWNLOAD_STATE,
+  )
+
+  const startDownload = async () => {
+    const desktop = window.dragonDesktop
+    if (typeof desktop?.downloadUpdate !== 'function') return
+    setDownloadState({ status: 'downloading', percent: 0, path: '', error: '' })
+    try {
+      const result = await desktop.downloadUpdate()
+      if (result?.status === 'downloaded') {
+        setDownloadState({ status: 'done', percent: 100, path: result.path || '' })
+      } else if (result?.status === 'canceled') {
+        setDownloadState({ status: 'canceled' })
+      } else if (result?.status === 'latest') {
+        setDownloadState({ status: 'idle' })
+        message.success(t('已是最新版本'))
+      } else {
+        setDownloadState({
+          status: 'error',
+          error: result?.error || t('未知错误'),
+        })
+      }
+    } catch (error) {
+      setDownloadState({
+        status: 'error',
+        error: error instanceof Error ? error.message : t('未知错误'),
+      })
+    }
+  }
+
+  const cancelDownload = () => {
+    window.dragonDesktop?.cancelDownloadUpdate?.()
+  }
+
+  const openDownloadsFolder = async () => {
+    try {
+      const result = await window.dragonDesktop?.openDownloadsFolder?.()
+      if (result && !result.ok) {
+        message.error(result.error || t('无法打开下载目录'))
+      }
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('无法打开下载目录'))
+    }
+  }
+
+  if (state.status === 'downloading') {
+    return (
+      <div>
+        <div>{t('正在下载客户端更新 {{percent}}%', { percent: state.percent })}</div>
+        <Progress percent={state.percent} status="active" />
+        <Button size="small" onClick={cancelDownload}>
+          {t('取消下载')}
+        </Button>
+      </div>
+    )
+  }
+  if (state.status === 'done') {
+    return (
+      <div>
+        <div>
+          {t('已下载完成，更新包已保存到「下载」目录：{{path}}', {
+            path: state.path,
+          })}
+        </div>
+        <div style={{ marginTop: 8 }}>
+          <Button size="small" type="primary" onClick={openDownloadsFolder}>
+            {t('打开下载目录')}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+  if (state.status === 'canceled') {
+    return (
+      <div>
+        <div>{t('已取消下载')}</div>
+        <div style={{ marginTop: 8 }}>
+          <Button size="small" type="primary" onClick={startDownload}>
+            {t('重新下载')}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+  if (state.status === 'error') {
+    return (
+      <div>
+        <div>{t('下载更新包失败：{{error}}', { error: state.error })}</div>
+        <div style={{ marginTop: 8 }}>
+          <Button size="small" type="primary" onClick={startDownload}>
+            {t('重试')}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div>
+      <div>{t('当前为便携版，可下载更新包到「下载」目录，解压替换原目录即可。')}</div>
+      <div style={{ marginTop: 8 }}>
+        <Button size="small" type="primary" onClick={startDownload}>
+          {t('下载更新包')}
+        </Button>
+      </div>
+    </div>
+  )
+}
 
 const UPDATE_FLASH_KEY = 'dragon.updateFlash'
 const UI_FLASH_KEY = 'dragon.uiUpdateFlash'
@@ -22,7 +178,8 @@ interface UpdateFlash {
 /**
  * 客户端（安卓 / DragonClient）更新提示。
  * - 启动后静默检查一次界面热更新；发现更新立即安装并刷新。
- * - 菜单「检查更新」触发统一检查：客户端本体 release + 前端界面热更新。
+ * - 菜单「检查更新」执行界面热更新，并检查桌面端是否有新的完整便携包：
+ *   有则提示，由用户点按钮下载到系统「下载」目录，不再自动替换/重启。
  */
 export default function UiUpdateNotifier() {
   const { t } = useTranslation()
@@ -35,41 +192,30 @@ export default function UiUpdateNotifier() {
         message.info(t('正在检查更新…'))
         return
       }
+      if (app.status === 'available') {
+        const desktop = window.dragonDesktop
+        const canDownload = typeof desktop?.downloadUpdate === 'function'
+        const version = app.version || ''
+        prepareDownloadState(version)
+        notification.info({
+          key: 'dragon-app-update',
+          message: t('发现客户端新版本 {{version}}', {
+            version,
+          }),
+          description: canDownload ? (
+            <DesktopUpdateDownloadContent />
+          ) : (
+            t('当前为便携版，可下载更新包到「下载」目录，解压替换原目录即可。')
+          ),
+          duration: 0,
+        })
+        return
+      }
       if (app.status === 'downloaded') {
         if (app.permissionRequired) {
           message.warning(t('新版本已下载，请允许安装未知应用后再次点击检查更新'))
           return
         }
-        const desktop = window.dragonDesktop
-        const canRestart = typeof desktop?.restartAndUpdate === 'function'
-        notification.info({
-          key: 'dragon-app-update',
-          message: t('客户端新版本已下载'),
-          description: t('版本 {{version}}，退出后自动更新，下次启动生效。', {
-            version: app.version || '',
-          }),
-          duration: 0,
-          btn: canRestart ? (
-            <Button
-              size="small"
-              type="primary"
-              onClick={async () => {
-                try {
-                  const result = await desktop?.restartAndUpdate?.()
-                  if (result && !result.ok) {
-                    message.error(result.error || t('重启更新失败'))
-                  }
-                } catch (error) {
-                  message.error(
-                    error instanceof Error ? error.message : t('重启更新失败'),
-                  )
-                }
-              }}
-            >
-              {t('立即重启更新')}
-            </Button>
-          ) : undefined,
-        })
         return
       }
       if (app.status === 'installed') {
@@ -112,17 +258,26 @@ export default function UiUpdateNotifier() {
         message.warning(t('界面更新检查失败，请确认服务器可访问'))
       } else if (manual && app?.status === 'latest' && ui === 'latest') {
         message.success(t('已是最新版本'))
+      } else if (
+        manual &&
+        app?.status === 'available' &&
+        ui === 'latest'
+      ) {
+        // 已显示新版本提示，不再额外提示“已是最新”
       }
     }
 
     const handleProgress = (info: DragonUpdateProgress) => {
-      if (!checkingRef.current) return
       const percent = Math.max(0, Math.min(100, Math.round(info?.percent || 0)))
-      const content =
-        info?.stage === 'verify'
-          ? t('正在校验更新包…')
-          : t('正在下载客户端更新 {{percent}}%', { percent })
-      message.loading({ content, key: CHECK_MESSAGE_KEY, duration: 0 })
+      if (downloadState.status === 'downloading') {
+        setDownloadState({ percent })
+      }
+      if (!checkingRef.current) return
+      message.loading({
+        content: t('正在下载客户端更新 {{percent}}%', { percent }),
+        key: CHECK_MESSAGE_KEY,
+        duration: 0,
+      })
     }
 
     const handleUiUpdate = (status: string, manual: boolean) => {
