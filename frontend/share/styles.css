@@ -1578,11 +1578,28 @@ button {
   box-shadow: var(--shadow);
 }
 
+.theater-info-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .theater-info h1 {
   margin: 0 0 8px;
   font-size: 18px;
   line-height: 1.4;
   word-break: break-word;
+  min-width: 0;
+}
+
+.theater-download-btn {
+  flex: none;
+}
+
+.theater-hint {
+  margin: 10px 0 0;
+  line-height: 1.6;
 }
 
 .theater-meta {
@@ -1942,5 +1959,363 @@ button {
   .playlist-thumb {
     width: 76px;
     height: 48px;
+  }
+}
+
+/* ============================================================
+   照片墙（复用主站 PhotoWallCore）
+   ============================================================ */
+
+:root {
+  --dragon-bg: var(--bg);
+  --dragon-surface: var(--surface);
+  --dragon-border: var(--border);
+  --dragon-text: var(--text);
+  --dragon-muted: var(--muted);
+  --dragon-primary: var(--primary);
+  --dragon-thumb-bg: #f1f5f9;
+  --dragon-shadow: rgba(15, 23, 42, 0.08);
+}
+
+.dir-page.is-photo-mode {
+  max-width: none;
+  flex: 0 0 auto;
+  height: calc(100dvh - 56px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 12px;
+}
+
+.dir-page.is-photo-mode .dir-toolbar {
+  position: static;
+  margin: 0 0 4px;
+  padding: 0;
+  background: transparent;
+}
+
+.dir-page.is-photo-mode .dir-foot {
+  display: none;
+}
+
+.dir-page.is-photo-mode .dir-card.photo-wall-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-radius: 16px;
+}
+
+@media (max-width: 720px) {
+  .dir-page.is-photo-mode {
+    height: calc(100dvh - 52px);
+    padding: 0;
+  }
+
+  .dir-page.is-photo-mode.has-batch {
+    height: calc(100vh - 52px - 55px - env(safe-area-inset-bottom));
+    height: calc(100dvh - 52px - 55px - env(safe-area-inset-bottom));
+  }
+
+  .dir-page.is-photo-mode .dir-toolbar,
+  .dir-page.is-photo-mode .dir-controls {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .dir-page.is-photo-mode .dir-card.photo-wall-card {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+  }
+}
+
+/* ============================================================
+   移动端体验优化：影音 / 照片墙 / 网格
+   ============================================================ */
+
+button,
+a,
+label {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+@media (max-width: 720px) {
+  /* 目录页顶部更紧凑：隐藏工具栏里重复的“下载所选”，选中后由底部批量栏操作 */
+  .dir-page:not(.is-photo-mode) {
+    padding: 10px 12px 28px;
+  }
+
+  .dir-page .dir-toolbar {
+    position: sticky;
+    top: 52px;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+    margin: -8px 0 2px;
+  }
+
+  .dir-page .dir-actions {
+    width: auto;
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+
+  .dir-page .toolbar-bundle-btn {
+    display: none;
+  }
+
+  .dir-page .dir-controls {
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .dir-page .gallery-head {
+    padding: 6px 10px;
+  }
+
+  /* 网格：去掉卡片上的小图标操作，扩大勾选热区，卡片更轻 */
+  .tile-actions {
+    display: none;
+  }
+
+  .tile-card:active {
+    transform: scale(0.985);
+  }
+
+  .tile-meta {
+    padding: 7px 9px 8px;
+    gap: 2px;
+  }
+
+  .tile-meta-row {
+    min-height: 16px;
+  }
+
+  .tile-check {
+    top: 4px;
+    left: 4px;
+    width: 34px;
+    height: 34px;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .tile-check .check-custom {
+    width: 20px;
+    height: 20px;
+    background: rgba(255, 255, 255, 0.94);
+    border-color: transparent;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+  }
+
+  /* 照片墙：隐藏覆盖在每张图上的快捷按钮，点击图片直接看大图 */
+  .dir-page.is-photo-mode .dir-toolbar {
+    position: static;
+    margin: 0;
+    padding: 8px 12px 0;
+  }
+
+  .dir-page.is-photo-mode .dir-controls {
+    padding: 0 12px;
+    margin-bottom: 8px;
+  }
+
+  .dir-page.is-photo-mode .dragon-photo-actions {
+    display: none;
+  }
+
+  .dir-page.is-photo-mode .dragon-photo-check {
+    top: 2px;
+    left: 2px;
+    padding: 7px;
+    border-radius: 10px;
+    background: transparent;
+  }
+
+  .dir-page.is-photo-mode .dragon-photo-check .ant-checkbox-inner {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    border-color: transparent;
+    background: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
+  }
+
+  .dir-page.is-photo-mode .dragon-photo-check .ant-checkbox-checked .ant-checkbox-inner {
+    background: var(--primary);
+    border-color: var(--primary);
+  }
+
+  .dir-page.is-photo-mode .dragon-photo-settings-btn {
+    width: 40px;
+    height: 40px;
+    right: 10px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+
+  /* 影音：移动端播放器固定在顶部，信息压缩，播放列表独立滚动 */
+  .theater-page {
+    max-width: none;
+    flex: 0 0 auto;
+    height: calc(100vh - 52px);
+    height: calc(100dvh - 52px);
+    min-height: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .theater-grid {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    align-items: stretch;
+  }
+
+  .theater-main {
+    flex: none;
+    gap: 0;
+  }
+
+  .theater-player-card {
+    border-radius: 0;
+    box-shadow: none;
+    flex: none;
+  }
+
+  .theater-unavailable {
+    min-height: 0;
+    border-radius: 0;
+  }
+
+  .theater-info {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 0;
+    box-shadow: none;
+    padding: 10px 12px 12px;
+    background: var(--surface);
+  }
+
+  .theater-info-head {
+    align-items: center;
+    gap: 10px;
+  }
+
+  .theater-info h1 {
+    margin: 0 0 4px;
+    font-size: 15.5px;
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .theater-download-btn {
+    min-height: 32px;
+    padding: 0 11px;
+    font-size: 12.5px;
+    border-radius: 8px;
+  }
+
+  .theater-meta {
+    gap: 4px 10px;
+    font-size: 12px;
+  }
+
+  .theater-meta-extra,
+  .theater-hint {
+    display: none;
+  }
+
+  .theater-playlist {
+    flex: 1;
+    min-height: 0;
+    position: static;
+    max-height: none;
+    display: flex;
+    flex-direction: column;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-top: 1px solid var(--border);
+    box-shadow: none;
+    overflow: hidden;
+  }
+
+  .playlist-head {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .playlist-title h2 {
+    font-size: 15px;
+  }
+
+  .playlist-title span {
+    font-size: 12px;
+  }
+
+  .playlist-controls {
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .playlist-controls .search-box.compact {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .playlist-controls .sort-box.compact {
+    flex: none;
+  }
+
+  .playlist-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: 4px 0 calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .playlist-item {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .playlist-thumb {
+    width: 72px;
+    height: 42px;
+  }
+
+  .playlist-name {
+    font-size: 13px;
+  }
+
+  .playlist-meta {
+    font-size: 11.5px;
+  }
+
+  .playlist-empty {
+    padding: 24px 16px;
+  }
+
+  .theater-empty {
+    margin: 12px;
+    flex: 1;
+    border-radius: 14px;
   }
 }

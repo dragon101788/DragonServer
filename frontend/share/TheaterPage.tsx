@@ -205,26 +205,28 @@ export function TheaterPage({
           </div>
 
           <div className="theater-info">
-            <h1 title={currentEntry.name}>{currentEntry.name}</h1>
+            <div className="theater-info-head">
+              <h1 title={currentEntry.name}>{currentEntry.name}</h1>
+              {info.permissions.download && (
+                <a
+                  className="btn btn-primary btn-small theater-download-btn"
+                  href={fileUrl(info, currentEntry.path, 'download')}
+                >
+                  <Download size={15} /> 下载
+                </a>
+              )}
+            </div>
             <div className="theater-meta">
               <span className="tag">{previewLabel(currentEntry.preview_kind)}</span>
               <span>{formatBytes(currentEntry.size)}</span>
-              {currentEntry.mtime > 0 && <span>修改于 {formatDate(currentEntry.mtime)}</span>}
-              <span>{formatExpiry(info.expires_at)}</span>
-            </div>
-            <div className="theater-actions">
-              {info.permissions.download && (
-                <a
-                  className="btn btn-primary btn-small"
-                  href={fileUrl(info, currentEntry.path, 'download')}
-                >
-                  <Download size={15} /> 下载当前
-                </a>
+              {currentEntry.mtime > 0 && (
+                <span className="theater-meta-extra">修改于 {formatDate(currentEntry.mtime)}</span>
               )}
-              <span className="muted small">
-                按列表顺序播放 · 播放器内可切换随机播放 · 同目录视频与音乐共 {sortedEntries.length} 项
-              </span>
+              <span className="theater-meta-extra">{formatExpiry(info.expires_at)}</span>
             </div>
+            <p className="theater-hint muted small">
+              按列表顺序播放 · 播放器内可切换随机播放 · 同目录视频与音乐共 {sortedEntries.length} 项
+            </p>
           </div>
         </section>
 
@@ -296,7 +298,7 @@ export function TheaterPage({
                       <span className="playlist-order">{orderByPath.get(entry.path)}</span>
                       <span className={`playlist-thumb${isVideo ? '' : ' is-audio'}`}>
                         {isVideo ? (
-                          <ShareThumb info={info} entry={entry} size={160} />
+                          <ShareThumb info={info} entry={entry} size={120} />
                         ) : (
                           <FileAudio size={24} />
                         )}

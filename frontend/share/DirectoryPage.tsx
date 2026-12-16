@@ -7,13 +7,13 @@ import {
   Eye,
   Folder,
   FolderOpen,
-  Images,
   LayoutGrid,
   LoaderCircle,
   Search,
   X,
 } from 'lucide-react'
 import { ImageLightbox, type ImageLightboxSlide } from '../src/components/preview/ImageLightbox'
+import { PhotoWallCore } from '../src/components/files/PhotoWallCore'
 import {
   api,
   failureMessage,
@@ -22,28 +22,85 @@ import {
   formatExpiry,
   sortEntries,
   thumbUrl,
+  thumbUrlForPath,
   type ShareEntry,
   type ShareInfo,
   type SortDir,
   type SortField,
 } from './api'
-import { EntryIcon, Loading, ShareThumb } from './ui'
+import { EntryIcon, Loading, ShareThumb, canThumbnail as canShareThumbnail } from './ui'
 import { SharePreviewModal } from './Preview'
 import { useOverlayBack } from './useOverlayBack'
 
-function formatDayLabel(date: Date): string {
-  const now = new Date()
-  const startOf = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
-  const diff = Math.round((startOf(now) - startOf(date)) / 86400000)
-  if (diff === 0) return '今天'
-  if (diff === 1) return '昨天'
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+const PHOTO_WIDTH_KEY = 'dragon.sharePhotoWidth'
+const PHOTO_GAP_KEY = 'dragon.sharePhotoGap'
+const DEFAULT_PHOTO_WIDTH =
+  typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches
+    ? 170
+    : 190
+
+function readStoredNumber(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return fallback
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return fallback
+    return Math.min(max, Math.max(min, value))
+  } catch {
+    return fallback
+  }
 }
 
-interface PhotoGroup {
-  key: string
-  label: string
-  entries: ShareEntry[]
+function storeNumber(key: string, value: number): void {
+  try {
+    localStorage.setItem(key, String(value))
+  } catch {
+    /* 隐私模式等场景忽略 */
+  }
+}
+
+function SharePhotoImage({
+  info,
+  entry,
+  thumbSize,
+  onMeasured,
+  onError,
+}: {
+  info: ShareInfo
+  entry: ShareEntry
+  thumbSize: number
+  onMeasured: (ratio: number, element?: HTMLElement | null) => void
+  onError: () => void
+}) {
+  const [loaded, setLoaded] = useState(false)
+  const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1
+  const requestSize = Math.min(640, Math.max(64, Math.round(thumbSize * dpr)))
+  const src = thumbUrlForPath(info, entry.path, requestSize)
+
+  useEffect(() => {
+    setLoaded(false)
+  }, [src])
+
+  return (
+    <span className={`thumb-shell dragon-photo-share-thumb${loaded ? ' is-loaded' : ''}`}>
+      {!loaded && <span className="thumb-skeleton" aria-hidden="true" />}
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        className={loaded ? 'is-loaded' : ''}
+        onLoad={(event) => {
+          setLoaded(true)
+          const image = event.currentTarget
+          if (image.naturalWidth && image.naturalHeight) {
+            onMeasured(image.naturalWidth / image.naturalHeight, image)
+          }
+        }}
+        onError={onError}
+      />
+    </span>
+  )
 }
 
 export function DirectoryPage({
@@ -72,6 +129,12 @@ export function DirectoryPage({
   const [bundleError, setBundleError] = useState('')
   const [bundleNotice, setBundleNotice] = useState('')
   const [bundleDone, setBundleDone] = useState(false)
+  const [photoWidth, setPhotoWidth] = useState(() =>
+    readStoredNumber(PHOTO_WIDTH_KEY, DEFAULT_PHOTO_WIDTH, 100, 420),
+  )
+  const [photoGap, setPhotoGap] = useState(() =>
+    readStoredNumber(PHOTO_GAP_KEY, 0, 0, 12),
+  )
   const [reloadKey, setReloadKey] = useState(0)
   const seq = useRef(0)
   const bundleAbortRef = useRef<AbortController | null>(null)
@@ -102,6 +165,14 @@ export function DirectoryPage({
   useEffect(() => {
     return () => bundleAbortRef.current?.abort()
   }, [])
+
+  useEffect(() => {
+    storeNumber(PHOTO_WIDTH_KEY, photoWidth)
+  }, [photoWidth])
+
+  useEffect(() => {
+    storeNumber(PHOTO_GAP_KEY, photoGap)
+  }, [photoGap])
 
   useEffect(() => {
     const current = ++seq.current
@@ -139,30 +210,6 @@ export function DirectoryPage({
     return sortEntries(base, sortField, sortDir)
   }, [entries, search, sortField, sortDir])
 
-  const photoGroups = useMemo<PhotoGroup[] | null>(() => {
-    if (viewMode !== 'photos' || sortField !== 'mtime') return null
-    const groups = new Map<string, PhotoGroup>()
-    for (const entry of filteredEntries) {
-      let key: string
-      let label: string
-      if (entry.is_dir) {
-        key = '__dirs'
-        label = '文件夹'
-      } else {
-        const date = new Date(entry.mtime * 1000)
-        key = `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`
-        label = formatDayLabel(date)
-      }
-      let group = groups.get(key)
-      if (!group) {
-        group = { key, label, entries: [] }
-        groups.set(key, group)
-      }
-      group.entries.push(entry)
-    }
-    return Array.from(groups.values())
-  }, [viewMode, sortField, filteredEntries])
-
   const videoEntries = useMemo(
     () => filteredEntries.filter((entry) => !entry.is_dir && entry.preview_kind === 'video'),
     [filteredEntries],
@@ -175,6 +222,12 @@ export function DirectoryPage({
     () => filteredEntries.filter((entry) => !entry.is_dir && entry.preview_kind === 'image'),
     [filteredEntries],
   )
+
+  const photoCoverSrc = useMemo(() => {
+    if (viewMode !== 'photos') return ''
+    const cover = filteredEntries.find((entry) => canShareThumbnail(info, entry))
+    return cover ? thumbUrlForPath(info, cover.path, 128) : ''
+  }, [filteredEntries, info, viewMode])
 
   const lightboxSlides = useMemo<ImageLightboxSlide[]>(
     () =>
@@ -331,10 +384,9 @@ export function DirectoryPage({
 
   const renderTile = (entry: ShareEntry) => {
     const checked = selected.has(entry.path)
-    const showPreview = !entry.is_dir && info.permissions.preview && Boolean(entry.preview_kind)
     return (
       <article
-        className={`tile-card ${checked ? 'selected' : ''} ${viewMode === 'photos' ? 'is-photos' : ''}`}
+        className={`tile-card ${checked ? 'selected' : ''}`}
         key={entry.path}
       >
         <label className="check-cell tile-check">
@@ -348,52 +400,28 @@ export function DirectoryPage({
         </label>
         <button className="tile-open" onClick={() => openEntry(entry)} title={entry.name}>
           <span className={`tile-thumb ${entry.is_dir ? 'is-dir' : ''}`}>
-            <ShareThumb info={info} entry={entry} size={viewMode === 'photos' ? 480 : 320} />
-            {viewMode === 'photos' && <span className="tile-caption">{entry.name}</span>}
+            <ShareThumb info={info} entry={entry} size={180} />
           </span>
         </button>
-        {viewMode === 'photos' ? (
-          <div className="tile-quick">
-            {showPreview && (
-              <button
-                className="tile-quick-btn"
-                onClick={() => openPreviewButton(entry)}
-                title="预览"
-                aria-label={`预览 ${entry.name}`}
-              >
-                <Eye size={15} />
-              </button>
-            )}
-            {!entry.is_dir && info.permissions.download && (
-              <a
-                className="tile-quick-btn"
-                href={fileUrl(info, entry.path, 'download')}
-                title="下载"
-                aria-label={`下载 ${entry.name}`}
-              >
-                <Download size={15} />
-              </a>
-            )}
-          </div>
-        ) : (
-          <div className="tile-meta">
-            <span className="tile-name" title={entry.name}>
-              {entry.name}
+        <div className="tile-meta">
+          <span className="tile-name" title={entry.name}>
+            {entry.name}
+          </span>
+          <div className="tile-meta-row">
+            <span className="muted small">
+              {entry.is_dir ? '目录' : formatBytes(entry.size)}
             </span>
-            <div className="tile-meta-row">
-              <span className="muted small">
-                {entry.is_dir ? '目录' : formatBytes(entry.size)}
-              </span>
-              {renderEntryActions(entry, true)}
-            </div>
+            {renderEntryActions(entry, true)}
           </div>
-        )}
+        </div>
       </article>
     )
   }
 
   return (
-    <main className={`dir-page${selected.size > 0 ? ' has-batch' : ''}`}>
+    <main
+      className={`dir-page${selected.size > 0 ? ' has-batch' : ''}${viewMode === 'photos' ? ' is-photo-mode' : ''}`}
+    >
       <div className="dir-toolbar">
         <div className="crumbs" aria-label="当前位置">
           <button className="crumb" onClick={() => navigate('')} disabled={!path}>
@@ -424,7 +452,7 @@ export function DirectoryPage({
           )}
           {info.permissions.download && info.permissions.bundle && (
             <button
-              className="btn btn-primary btn-small"
+              className="btn btn-primary btn-small toolbar-bundle-btn"
               onClick={() => void downloadSelected()}
               disabled={selected.size === 0 || bundleBusy}
             >
@@ -470,6 +498,11 @@ export function DirectoryPage({
             <option value="size:asc">大小 小 → 大</option>
           </select>
         </div>
+        {viewMode === 'photos' && (
+          <button className="btn btn-ghost btn-small" onClick={toggleAll}>
+            {allSelected ? '取消全选' : '全选'}
+          </button>
+        )}
       </div>
 
       {(bundleBusy || bundleNotice || bundleError) && (
@@ -515,7 +548,7 @@ export function DirectoryPage({
         </div>
       )}
 
-      <section className="dir-card">
+      <section className={`dir-card${viewMode === 'photos' ? ' photo-wall-card' : ''}`}>
         {loading ? (
           <Loading />
         ) : error ? (
@@ -584,18 +617,68 @@ export function DirectoryPage({
               })}
             </ul>
           </>
-        ) : viewMode === 'photos' && photoGroups ? (
-          <div className="photo-wall">
-            {photoGroups.map((group) => (
-              <section className="photo-group" key={group.key}>
-                <div className="photo-group-head">
-                  <span>{group.label}</span>
-                  <span className="muted small">{group.entries.length} 项</span>
-                </div>
-                <div className="tile-grid is-photos">{group.entries.map(renderTile)}</div>
-              </section>
-            ))}
-          </div>
+        ) : viewMode === 'photos' ? (
+          <PhotoWallCore
+              items={filteredEntries}
+              getKey={(entry) => entry.path}
+              getName={(entry) => entry.name}
+              getDefaultRatio={(entry) => {
+                if (entry.is_dir) return 1
+                if (entry.preview_kind === 'video') return 16 / 9
+                if (entry.preview_kind === 'image') return 4 / 3
+                return 1
+              }}
+              canThumbnail={(entry) => canShareThumbnail(info, entry)}
+              isFolder={(entry) => entry.is_dir}
+              renderThumbnail={(entry, { thumbSize, onMeasured, onError }) => (
+                <SharePhotoImage
+                  info={info}
+                  entry={entry}
+                  thumbSize={thumbSize}
+                  onMeasured={onMeasured}
+                  onError={onError}
+                />
+              )}
+              renderPlainIcon={(entry) => <EntryIcon entry={entry} />}
+              renderCardActions={(entry) => (
+                <>
+                  {!entry.is_dir && info.permissions.preview && entry.preview_kind && (
+                    <button
+                      className="dragon-photo-share-action"
+                      onClick={() => openPreviewButton(entry)}
+                      title={entry.preview_kind === 'image' ? '查看图片' : '预览'}
+                      aria-label={`预览 ${entry.name}`}
+                    >
+                      <Eye size={15} />
+                    </button>
+                  )}
+                  {!entry.is_dir && info.permissions.download && (
+                    <a
+                      className="dragon-photo-share-action"
+                      href={fileUrl(info, entry.path, 'download')}
+                      title="下载"
+                      aria-label={`下载 ${entry.name}`}
+                    >
+                      <Download size={15} />
+                    </a>
+                  )}
+                </>
+              )}
+              coverSrc={photoCoverSrc}
+              selectedKeys={selected}
+              showCheckbox
+              onToggleSelect={(entry) => toggle(entry.path)}
+              onOpen={openEntry}
+              gap={photoGap}
+              photoWidth={photoWidth}
+              onGapChange={setPhotoGap}
+              onPhotoWidthChange={setPhotoWidth}
+              onResetSettings={() => {
+                setPhotoWidth(DEFAULT_PHOTO_WIDTH)
+                setPhotoGap(0)
+              }}
+              ratioStorageKey={`dragon.sharePhotoRatios.${info.id}`}
+            />
         ) : (
           <>
             <div className="gallery-head">
@@ -610,13 +693,11 @@ export function DirectoryPage({
                 <span className="muted small">全选</span>
               </label>
               <span className="view-badge muted small">
-                {viewMode === 'photos' ? <Images size={14} /> : <LayoutGrid size={14} />}
-                {viewMode === 'photos' ? '照片墙' : '网格'}
+                <LayoutGrid size={14} />
+                网格
               </span>
             </div>
-            <div className={`tile-grid ${viewMode === 'photos' ? 'is-photos' : 'is-grid'}`}>
-              {filteredEntries.map(renderTile)}
-            </div>
+            <div className="tile-grid is-grid">{filteredEntries.map(renderTile)}</div>
           </>
         )}
         {truncated && <div className="note">目录内容较多，只显示了前面一部分。</div>}

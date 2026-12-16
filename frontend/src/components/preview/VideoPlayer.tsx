@@ -520,7 +520,7 @@ export function VideoPlayer({
       pip: !IS_MOBILE_DEVICE,
       mutex: true,
       backdrop: true,
-      fullscreen: !IS_MOBILE_DEVICE,
+      fullscreen: embedded || !IS_MOBILE_DEVICE,
       fullscreenWeb: false,
       miniProgressBar: true,
       autoPlayback: true,
@@ -1041,7 +1041,7 @@ export function VideoPlayer({
         </div>
       )}
       <div ref={gestureHintRef} className="dragon-video-gesture-hint" aria-hidden="true" />
-      {IS_MOBILE_DEVICE && (
+      {IS_MOBILE_DEVICE && !embedded && (
         <div
           className={`dragon-video-quick-actions${quickActionsVisible ? ' visible' : ''}`}
           aria-hidden={!quickActionsVisible}

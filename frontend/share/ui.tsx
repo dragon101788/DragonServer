@@ -59,7 +59,7 @@ export function ShareThumb({
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1
-  const requestSize = Math.min(1024, Math.max(64, Math.round(size * dpr)))
+  const requestSize = Math.min(640, Math.max(64, Math.round(size * dpr)))
 
   useEffect(() => {
     setLoaded(false)

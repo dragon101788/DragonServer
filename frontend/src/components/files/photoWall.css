@@ -1,0 +1,279 @@
+/* ============================================================
+   照片墙
+   ============================================================ */
+.dragon-photo-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 20% 8%, rgba(22, 93, 255, 0.07), transparent 42%),
+    radial-gradient(circle at 85% 90%, rgba(54, 207, 201, 0.07), transparent 42%),
+    var(--dragon-bg);
+}
+
+.dragon-photo-backdrop {
+  position: absolute;
+  inset: -60px;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  filter: blur(56px) saturate(1.15);
+  transform: scale(1.1);
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+html[data-theme='dark'] .dragon-photo-backdrop {
+  opacity: 0.32;
+  filter: blur(60px) saturate(1.1) brightness(0.8);
+}
+
+.dragon-photo-wall {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  /* 下拉刷新由脚本接管，避免浏览器自带的整页回弹。 */
+  overscroll-behavior-y: contain;
+}
+
+.dragon-photo-card {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: var(--dragon-thumb-bg);
+  cursor: pointer;
+  transition: box-shadow 0.15s ease;
+}
+
+/* 照片墙的文件夹缩略图失败时走透明图标，卡片本身不要留底色 */
+.dragon-photo-card.folder {
+  background: transparent;
+}
+
+.dragon-photo-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dragon-photo-plain {
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--dragon-surface);
+  color: var(--dragon-muted);
+}
+
+.dragon-photo-plain.folder {
+  background: transparent;
+  color: var(--dragon-primary);
+}
+
+html[data-theme='dark'] .dragon-photo-plain.folder {
+  color: #60a5fa;
+}
+
+.dragon-photo-plain > svg {
+  width: min(30%, 56px);
+  height: auto;
+  flex: none;
+}
+
+.dragon-photo-plain-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dragon-text);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.dragon-photo-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 22px 8px 6px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.7));
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.dragon-photo-overlay span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.dragon-photo-card.active {
+  box-shadow: inset 0 0 0 2px var(--dragon-primary);
+}
+
+.dragon-photo-settings-btn {
+  position: absolute;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 5;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--dragon-border);
+  background: var(--dragon-surface);
+  color: var(--dragon-muted);
+  box-shadow: 0 4px 14px var(--dragon-shadow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.dragon-photo-settings-btn:hover {
+  color: var(--dragon-text);
+}
+
+.dragon-photo-settings {
+  width: 190px;
+}
+
+.dragon-photo-settings-title {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.dragon-photo-settings-hint {
+  margin-bottom: 7px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--dragon-muted);
+}
+
+.dragon-photo-setting {
+  display: block;
+  font-size: 11.5px;
+  color: var(--dragon-muted);
+}
+
+.dragon-photo-setting > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.dragon-photo-setting em {
+  font-style: normal;
+  color: var(--dragon-text);
+}
+
+.dragon-photo-reset {
+  margin-top: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--dragon-primary);
+  font-size: 11.5px;
+  padding: 0;
+  cursor: pointer;
+}
+
+
+/* 照片墙卡片上的快捷操作（分享页等复用方使用） */
+.dragon-photo-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.dragon-photo-card:hover .dragon-photo-actions,
+.dragon-photo-card:focus-within .dragon-photo-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dragon-photo-actions {
+    opacity: 1;
+  }
+}
+
+.dragon-photo-card {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.dragon-photo-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dragon-photo-card.selected {
+  box-shadow: inset 0 0 0 2px var(--dragon-primary);
+}
+
+.dragon-photo-wall::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dragon-photo-wall::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dragon-photo-wall::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.dragon-photo-share-action {
+  width: 30px;
+  height: 30px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.62);
+  color: #fff;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+.dragon-photo-share-action:hover {
+  background: rgba(15, 23, 42, 0.82);
+}
+
+.dragon-photo-share-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}

@@ -34,6 +34,53 @@
   flex: none;
 }
 
+/* 嵌入播放时使用紧凑的单行控制条，不再套用全屏移动端的浮动按钮。 */
+.dragon-video-viewer.is-inline .dragon-video-quick-actions {
+  display: none !important;
+}
+
+.dragon-video-viewer.is-inline .dragon-video-player .art-layer-lock {
+  display: none !important;
+}
+
+.dragon-video-viewer.is-inline .dragon-video-player .art-video-player {
+  --art-control-height: 36px;
+  --art-control-icon-size: 22px;
+  --art-control-icon-scale: 1;
+}
+
+.dragon-video-viewer.is-inline .dragon-video-player .art-video-player .art-bottom {
+  padding-bottom: 4px !important;
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+}
+
+.dragon-video-viewer.is-inline .dragon-video-player .art-video-player .art-bottom .art-controls {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  height: var(--art-control-height) !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+.dragon-video-viewer.is-inline .dragon-video-player .art-video-player .art-controls-left,
+.dragon-video-viewer.is-inline .dragon-video-player .art-video-player .art-controls-right {
+  flex: 0 1 auto !important;
+  height: var(--art-control-height) !important;
+}
+
+.dragon-video-viewer.is-inline .dragon-video-player .art-video-player .art-control {
+  min-width: var(--art-control-height);
+  min-height: var(--art-control-height);
+}
+
+.dragon-video-viewer.is-inline .dragon-video-player .art-video-player .art-control-time {
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
 /* 播放进度记忆：进度条上标记上次看到的位置。 */
 .dragon-resume-marker {
   position: absolute;
@@ -361,18 +408,18 @@
 
 /* 竖屏一行放不下全部按钮：左侧播放控制一行，右侧操作按钮一行。 */
 @media (orientation: portrait) {
-  .dragon-video-viewer:not(.rotated) .dragon-video-player .art-controls {
+  .dragon-video-viewer:not(.rotated):not(.is-inline) .dragon-video-player .art-controls {
     flex-wrap: wrap;
     height: auto;
     row-gap: 2px;
   }
 
-  .dragon-video-viewer:not(.rotated) .dragon-video-player .art-controls-left {
+  .dragon-video-viewer:not(.rotated):not(.is-inline) .dragon-video-player .art-controls-left {
     flex: 1 0 100%;
     height: var(--art-control-height);
   }
 
-  .dragon-video-viewer:not(.rotated) .dragon-video-player .art-controls-right {
+  .dragon-video-viewer:not(.rotated):not(.is-inline) .dragon-video-player .art-controls-right {
     flex: 1 0 100%;
     height: var(--art-control-height);
     justify-content: flex-end;
