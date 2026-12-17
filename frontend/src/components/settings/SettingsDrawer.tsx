@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Drawer, Menu, Segmented, Spin, Tag } from 'antd'
 import {
   Activity,
+  Keyboard,
   Bot,
   CloudCog,
   Database,
@@ -38,6 +39,7 @@ import {
 import SiteSettingsPanel from './SiteSettingsPanel'
 import CacheSettingsPanel from './CacheSettingsPanel'
 import DesktopClientPanel from './DesktopClientPanel'
+import ShortcutsPanel from './ShortcutsPanel'
 import ServerConnectionPanel from '../server/ServerConnectionPanel'
 import '../server/serverSettings.css'
 
@@ -56,6 +58,7 @@ export type SettingsSection =
   | 'shares'
   | 'cache'
   | 'interface'
+  | 'shortcuts'
   | 'desktop'
   | 'site'
   | 'security'
@@ -134,6 +137,9 @@ export default function SettingsDrawer({
     { key: 'shares', icon: <Share2 size={15} />, label: t('我的分享') },
     { key: 'cache', icon: <Database size={15} />, label: t('本地缓存') },
     { key: 'interface', icon: <Languages size={15} />, label: t('界面') },
+    ...(!isMobile
+      ? [{ key: 'shortcuts', icon: <Keyboard size={15} />, label: t('快捷键') }]
+      : []),
     ...(desktopSettingsAvailable
       ? [{ key: 'desktop', icon: <Laptop size={15} />, label: t('桌面客户端') }]
       : []),
@@ -230,6 +236,13 @@ export default function SettingsDrawer({
       return (
         <div className="ss-panel">
           <InterfacePanel />
+        </div>
+      )
+    }
+    if (currentSection === 'shortcuts') {
+      return (
+        <div className="ss-panel">
+          <ShortcutsPanel />
         </div>
       )
     }

@@ -856,6 +856,8 @@ const en: Record<string, string> = {
   '播放 / 暂停': 'Play / pause',
   '快退 / 快进 5 秒': 'Seek back / forward 5 seconds',
   '关闭播放列表或最小化播放器': 'Close playlist or minimize player',
+  '快捷键': 'Shortcuts',
+  '全局快捷键可在桌面客户端的「桌面客户端」设置中修改。': 'The global shortcut can be changed in Desktop client settings.',
 }
 
 export default en
