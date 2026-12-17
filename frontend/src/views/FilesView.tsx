@@ -3368,7 +3368,8 @@ export default function FilesView() {
       onNavigate={goTo}
       isMobile={isMobile}
       homePath={deviceMode ? DEVICE_ROOT : '/'}
-      onToggleSource={isLocalDevice() ? switchSource : undefined}
+      // 移动端右上角「更多」里已提供本机/云盘切换，左上角来源图标只负责回根目录。
+      onToggleSource={isLocalDevice() && !isMobile ? switchSource : undefined}
       resolvePathInput={isDesktopLocalDevice() ? localVirtualPathFromInput : undefined}
       searchOpen={searchOpen}
       onSearchOpenChange={setSearchOpen}
