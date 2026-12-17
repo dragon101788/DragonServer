@@ -31,7 +31,7 @@ interface PathBarProps {
   isMobile: boolean
   /** 根目录按钮目标；离线本机模式指向 /_device。 */
   homePath?: string
-  /** 桌面端点击来源图标时在本地/云盘之间切换（移动端统一走右上角菜单）。 */
+  /** 安卓端点击来源图标时在本地/云盘之间切换。 */
   onToggleSource?: () => void
   /** Windows 地址栏：把用户输入的路径转成可导航路径。 */
   resolvePathInput?: (raw: string) => string | null
@@ -110,7 +110,7 @@ export function PathBar({
   const deviceSource = isDevicePath(currentPath)
   const desktopLocal = isDesktopLocalDevice()
   const rootLabel = deviceSource ? (desktopLocal ? t('此电脑') : t('本机存储')) : t('云盘')
-  // 桌面端图标兼作来源切换；移动端不传 onToggleSource，点击只回根目录。
+  // 安卓端图标兼作来源切换：点本机图标去云盘，点云盘图标去本机存储。
   const rootTitle = onToggleSource
     ? (deviceSource
         ? t('切换到云盘')
