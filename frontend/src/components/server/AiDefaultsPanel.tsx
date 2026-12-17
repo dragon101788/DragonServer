@@ -31,6 +31,7 @@ export default function AiDefaultsPanel({ active = true }: { active?: boolean })
   const [effort, setEffort] = useState('')
   const [maxConcurrent, setMaxConcurrent] = useState<number | null>(2)
   const [approvalTimeout, setApprovalTimeout] = useState<number | null>(300)
+  const [questionTimeout, setQuestionTimeout] = useState<number | null>(0)
   const [idleTimeout, setIdleTimeout] = useState<number | null>(30)
   const [imageBlocks, setImageBlocks] = useState(true)
   const [bashReadonly, setBashReadonly] = useState(true)
@@ -49,6 +50,7 @@ export default function AiDefaultsPanel({ active = true }: { active?: boolean })
     setEffort(data.effort || '')
     setMaxConcurrent(data.max_concurrent_turns)
     setApprovalTimeout(data.approval_timeout_sec)
+    setQuestionTimeout(data.question_timeout_sec)
     setIdleTimeout(data.idle_timeout_min)
     setImageBlocks(data.image_blocks)
     setBashReadonly(data.bash_readonly_auto)
@@ -62,6 +64,7 @@ export default function AiDefaultsPanel({ active = true }: { active?: boolean })
         effort,
         max_concurrent_turns: Number(maxConcurrent ?? 2),
         approval_timeout_sec: Number(approvalTimeout ?? 300),
+        question_timeout_sec: Number(questionTimeout ?? 0),
         idle_timeout_min: Number(idleTimeout ?? 30),
         image_blocks: imageBlocks,
         bash_readonly_auto: bashReadonly,
@@ -114,6 +117,9 @@ export default function AiDefaultsPanel({ active = true }: { active?: boolean })
           <span className="ss-card-label">并发与超时</span>
           <span className="ss-card-hint">最大并发对话：{data?.max_concurrent_turns ?? 2}</span>
           <span className="ss-card-hint">审批超时：{data?.approval_timeout_sec ?? 300} 秒</span>
+          <span className="ss-card-hint">
+            提问超时：{data?.question_timeout_sec ? `${data.question_timeout_sec} 秒` : '不超时'}
+          </span>
           <span className="ss-card-hint">会话空闲超时：{data?.idle_timeout_min ?? 30} 分钟</span>
         </div>
         <div className="ss-card">
@@ -159,6 +165,14 @@ export default function AiDefaultsPanel({ active = true }: { active?: boolean })
               max={3600}
               value={approvalTimeout}
               onChange={setApprovalTimeout}
+            />
+          </Form.Item>
+          <Form.Item label="提问超时（秒，0 表示不超时）">
+            <InputNumber
+              min={0}
+              max={86400}
+              value={questionTimeout}
+              onChange={setQuestionTimeout}
             />
           </Form.Item>
           <Form.Item label="会话空闲超时（分钟）">

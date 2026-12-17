@@ -569,13 +569,15 @@ async def update_site_hosting_settings(request: Request):
 
 _AI_FIELDS = (
     "model", "effort", "max_concurrent_turns", "approval_timeout_sec",
-    "idle_timeout_min", "image_blocks", "bash_readonly_auto",
+    "question_timeout_sec", "idle_timeout_min", "image_blocks",
+    "bash_readonly_auto",
 )
 _AI_DEFAULTS = {
     "model": "",
     "effort": "",
     "max_concurrent_turns": 2,
     "approval_timeout_sec": 300,
+    "question_timeout_sec": 0,
     "idle_timeout_min": 30,
     "image_blocks": True,
     "bash_readonly_auto": True,
@@ -633,6 +635,10 @@ async def update_ai_defaults(request: Request):
     if "approval_timeout_sec" in body and body.get("approval_timeout_sec") not in (None, ""):
         updates["approval_timeout_sec"] = _site_int(
             body.get("approval_timeout_sec"), "审批超时", 30, 3600
+        )
+    if "question_timeout_sec" in body and body.get("question_timeout_sec") not in (None, ""):
+        updates["question_timeout_sec"] = _site_int(
+            body.get("question_timeout_sec"), "提问超时", 0, 86400
         )
     if "idle_timeout_min" in body and body.get("idle_timeout_min") not in (None, ""):
         updates["idle_timeout_min"] = _site_int(

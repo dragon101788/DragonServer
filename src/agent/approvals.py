@@ -159,6 +159,10 @@ class ApprovalBroker:
         future = asyncio.get_running_loop().create_future()
         self.pending[approval_id] = future
 
+        timeout_sec = (
+            self.config.question_timeout_sec if is_question
+            else self.config.approval_timeout_sec
+        )
         payload = {
             "approval_id": approval_id,
             "tool_use_id": tool_use_id,
@@ -175,8 +179,9 @@ class ApprovalBroker:
             "grant_minutes": max(1, grant_sec // 60) if grant_sec else 0,
             "mode": mode,
             "kind": "question" if is_question else ("plan" if is_plan else "approval"),
-            "expires_at": events.now_ms() + self.config.approval_timeout_sec * 1000,
         }
+        if timeout_sec > 0:
+            payload["expires_at"] = events.now_ms() + timeout_sec * 1000
         if is_question:
             payload["questions"] = questions
         if is_plan:
@@ -185,9 +190,13 @@ class ApprovalBroker:
         self.broker.publish(conversation_id, events.EV_APPROVAL_REQUEST, payload)
 
         try:
-            decision, username, note, answers, annotations = await asyncio.wait_for(
-                future, timeout=self.config.approval_timeout_sec
-            )
+            if timeout_sec > 0:
+                decision, username, note, answers, annotations = await asyncio.wait_for(
+                    future, timeout=timeout_sec
+                )
+            else:
+                # 0 表示不自动超时：一直等用户回答，或由取消/停止会话结束等待。
+                decision, username, note, answers, annotations = await future
         except asyncio.TimeoutError:
             storage.resolve_approval(
                 approval_id, "expired", note="timeout", decision="timeout"

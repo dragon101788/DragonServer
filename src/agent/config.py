@@ -28,6 +28,8 @@ DEFAULT_CONFIG = {
     "max_concurrent_turns": 2,
     "idle_timeout_min": 30,
     "approval_timeout_sec": 300,
+    # AskUserQuestion 单独计时；0 表示不自动超时，等用户回答或主动取消。
+    "question_timeout_sec": 0,
     "max_tool_output": 8192,
     "reserved_ports": [8001, 8443, 8800, 8801, 8804, 8805, 8866, 8900, 8901, 8980],
     "host_port_start": 9000,
@@ -308,6 +310,13 @@ class AgentConfig:
     @property
     def approval_timeout_sec(self):
         return int(self.cfg.get("approval_timeout_sec", 300))
+
+    @property
+    def question_timeout_sec(self):
+        try:
+            return max(0, int(self.cfg.get("question_timeout_sec", 0)))
+        except (TypeError, ValueError):
+            return 0
 
     @property
     def max_tool_output(self):

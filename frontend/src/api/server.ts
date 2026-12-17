@@ -178,6 +178,7 @@ export interface AiDefaultsSettings {
   effort: string
   max_concurrent_turns: number
   approval_timeout_sec: number
+  question_timeout_sec: number
   idle_timeout_min: number
   image_blocks: boolean
   bash_readonly_auto: boolean
