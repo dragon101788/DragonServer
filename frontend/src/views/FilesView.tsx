@@ -496,27 +496,8 @@ export default function FilesView() {
   const entries = useMemo(() => {
     const source = searchActive ? (searchQuery.data ?? []) : (data?.entries ?? [])
     const list = searchActive ? [...source].slice(0, 500) : [...source]
-    // 本机根目录里提供「云盘」入口，和云盘根里的「本机存储」对称。
-    if (!searchActive && currentPath === DEVICE_ROOT && isLocalDevice()) {
-      list.unshift({
-        path: CLOUD_SOURCE_PATH,
-        name: loggedIn ? i18n.t('云盘') : i18n.t('云盘（未登录）'),
-        type: 'directory',
-        readonly: true,
-        contentType: 'httpd/unix-directory',
-        size: 0,
-        created: '',
-        modified: '',
-        limits: [],
-      })
-    }
     const sign = sortAsc ? 1 : -1
     list.sort((a, b) => {
-      // 来源入口固定排在最前面
-      if (a.path === CLOUD_SOURCE_PATH && b.path !== CLOUD_SOURCE_PATH) return -1
-      if (b.path === CLOUD_SOURCE_PATH && a.path !== CLOUD_SOURCE_PATH) return 1
-      if (a.path === DEVICE_ROOT && b.path !== DEVICE_ROOT) return -1
-      if (b.path === DEVICE_ROOT && a.path !== DEVICE_ROOT) return 1
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
       if (sortKey === 'size') return (a.size - b.size) * sign
       if (sortKey === 'modified') {

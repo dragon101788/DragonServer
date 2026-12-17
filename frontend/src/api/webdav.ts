@@ -9,11 +9,11 @@ import {
   devicePut,
   deviceRawUrl,
   deviceRemove,
-  deviceRootEntry,
   deviceSearch,
   deviceStat,
   deviceThumbUrl,
   isDevicePath,
+  isLocalDevice,
 } from './device'
 import type { Capability, DirectoryListing, Entry, Quota } from './types'
 
@@ -276,19 +276,19 @@ export async function listDirectory(
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceList(normalized, signal)
 
-  // 云盘根目录顶部提供「本机存储」入口；桌面端/浏览器没有原生桥，不会出现。
-  const deviceEntry = normalized === '/' ? deviceRootEntry() : null
+  // 云盘根目录不再插入「本机存储」虚拟入口，来源切换统一走顶部来源图标 / 更多菜单。
+  const localRoot = normalized === '/' && isLocalDevice()
   const conditional =
     options.ifNoneMatch && options.cachedListing ? options.ifNoneMatch : undefined
 
   try {
-    // 安卓客户端离线时不要让根目录等待 30s；超时后直接回退到「本机存储」入口。
+    // 安卓客户端离线时不要让根目录等待 30s。
     const result = await propfind(
       normalized,
       '1',
       signal,
       LIST_PROPFIND_BODY,
-      deviceEntry ? 5_000 : undefined,
+      localRoot ? 5_000 : undefined,
       conditional,
       true,
     )
@@ -300,16 +300,16 @@ export async function listDirectory(
     const self = entries.find((entry) => entry.path === normalized) ?? null
     const children = entries.filter((entry) => entry.path !== normalized)
     return {
-      entries: deviceEntry ? [deviceEntry, ...children] : children,
+      entries: children,
       self,
       quota,
       etag: result.etag ?? undefined,
     }
   } catch (error) {
-    // 安卓客户端离线/服务器不可达时，根目录仍然保留本机入口。
-    if (deviceEntry) {
+    // 本机客户端离线/服务器不可达时，根目录仍返回离线占位，界面显示离线提示。
+    if (localRoot) {
       return {
-        entries: [deviceEntry],
+        entries: [],
         self: null,
         quota: null,
         serverOffline: true,
