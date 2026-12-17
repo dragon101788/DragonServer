@@ -3850,3 +3850,81 @@ html[data-theme='dark'] .dragon-cache-pie {
   color: var(--dragon-muted);
   font-size: 13px;
 }
+
+/* 桌面客户端设置：快捷键一览 */
+.dragon-shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dragon-shortcut-group-title {
+  margin-bottom: 6px;
+  color: var(--dragon-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dragon-shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px dashed var(--dragon-border);
+  font-size: 13px;
+}
+
+.dragon-shortcut-row:last-child {
+  border-bottom: 0;
+}
+
+.dragon-shortcut-keys {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 190px;
+}
+
+.dragon-shortcut-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.dragon-shortcut-keywrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.dragon-shortcut-plus,
+.dragon-shortcut-slash {
+  color: var(--dragon-muted);
+  font-size: 11px;
+}
+
+.dragon-shortcut-slash {
+  margin: 0 3px;
+}
+
+.dragon-shortcut-kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--dragon-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--dragon-surface);
+  color: var(--dragon-text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.dragon-shortcut-desc {
+  color: var(--dragon-text);
+  min-width: 0;
+  line-height: 1.5;
+}
