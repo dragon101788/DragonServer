@@ -13,7 +13,7 @@ import {
   Smartphone,
   Video,
 } from 'lucide-react'
-import { CLOUD_SOURCE_PATH, isDeviceRoot } from '../../api/device'
+import { CLOUD_SOURCE_PATH, isDesktopLocalDevice, isDeviceRoot } from '../../api/device'
 import type { Entry } from '../../api/types'
 
 function Glyph({ entry, size }: { entry: Entry; size: number }) {
@@ -21,6 +21,7 @@ function Glyph({ entry, size }: { entry: Entry; size: number }) {
     return <Cloud size={size} strokeWidth={1.8} />
   }
   if (isDeviceRoot(entry.path)) {
+    if (isDesktopLocalDevice()) return <HardDrive size={size} strokeWidth={1.8} />
     return entry.path.startsWith('/_sdcard')
       ? <HardDrive size={size} strokeWidth={1.8} />
       : <Smartphone size={size} strokeWidth={1.8} />

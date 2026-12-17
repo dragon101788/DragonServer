@@ -148,6 +148,47 @@ export interface DragonClientSettingsPatch {
   globalShortcut?: string
 }
 
+export interface DragonLocalEntry {
+  name: string
+  path: string
+  dir: boolean
+  size: number
+  mtime: number
+  mime: string
+  restricted?: boolean
+}
+
+export interface DragonLocalRoots {
+  quick: { key: string; path: string }[]
+  drives: { id: string; label: string; kind: 'fixed' | 'removable' | 'network'; size: number; free: number }[]
+  network: { path: string; label: string }[]
+}
+
+/** 桌面端本机文件访问（仅 Windows 可用）。真实读写都在 Electron 主进程。 */
+export interface DragonLocalFs {
+  roots: () => Promise<DragonLocalRoots>
+  list: (nativePath: string) => Promise<{ entries: DragonLocalEntry[] }>
+  stat: (nativePath: string) => Promise<DragonLocalEntry>
+  search: (nativePath: string, query: string) => Promise<{ entries: DragonLocalEntry[] }>
+  mkdir: (nativePath: string) => Promise<void>
+  /** 按偏移写入分块；offset 为 0 时创建/截断文件。 */
+  read: (nativePath: string, offset: number, length: number) => Promise<Uint8Array>
+  write: (nativePath: string, offset: number, data: Uint8Array) => Promise<void>
+  rename: (nativePath: string, newName: string) => Promise<{ path: string }>
+  remove: (nativePath: string, permanent?: boolean) => Promise<{ permanent: boolean }>
+  move: (nativePath: string, target: string) => Promise<void>
+  copy: (nativePath: string, target: string, overwrite?: boolean) => Promise<void>
+  open: (nativePath: string) => Promise<void>
+  /** 弹出系统目录选择框，返回本机绝对路径；取消时为空字符串。 */
+  chooseDirectory: () => Promise<string>
+  /** 把本机文件直接拖到资源管理器等系统窗口。 */
+  startDrag: (nativePaths: string[]) => Promise<{ ok: boolean; error?: string; released?: boolean }>
+  reveal: (nativePath: string) => void
+  listNetwork: () => Promise<{ path: string; label: string }[]>
+  addNetwork: (networkPath: string, label: string) => Promise<{ path: string; label: string }[]>
+  removeNetwork: (networkPath: string) => Promise<{ path: string; label: string }[]>
+}
+
 export interface DragonDesktopBridge {
   isDesktop: true
   copyFiles: (
@@ -173,6 +214,8 @@ export interface DragonDesktopBridge {
   toggleMaximizeWindow?: () => void
   closeWindow?: () => void
   isWindowMaximized?: () => boolean
+  /** 本机目录能力；旧版外壳没有该字段。 */
+  localFs?: DragonLocalFs
   onWindowState?: (callback: (state: DragonWindowState) => void) => void
   offWindowState?: () => void
   /** 云盘 API 根地址（协议 + 主机 + 端口）。 */

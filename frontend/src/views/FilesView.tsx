@@ -81,11 +81,17 @@ import {
 import {
   CLOUD_SOURCE_PATH,
   DEVICE_ROOT,
+  chooseLocalDirectory,
   deviceOpen,
   hasStorageAccess,
   isAndroidDevice,
+  isDesktopLocalDevice,
   isDevicePath,
+  isLocalDevice,
+  isNetworkLocalPath,
+  localVirtualPathFromInput,
   requestStorageAccess,
+  toNativePath,
 } from '../api/device'
 import { transferEntry } from '../api/transfer'
 import { useAuthStore } from '../stores/auth'
@@ -130,6 +136,7 @@ import { buildFileMenu, type OpenWithChoice } from '../components/files/fileMenu
 import { buildSelectionMenu } from '../components/files/selectionMenu'
 import { PhotoWall } from '../components/files/PhotoWall'
 import { VirtualFileGrid } from '../components/files/VirtualFileGrid'
+import { LocalRootPanel } from '../components/files/LocalRootPanel'
 import { DesktopFileList } from '../components/files/DesktopFileList'
 import { MobileFileList } from '../components/files/MobileFileList'
 import { MobileFileGrid } from '../components/files/MobileFileGrid'
@@ -484,7 +491,7 @@ export default function FilesView() {
     const source = searchActive ? (searchQuery.data ?? []) : (data?.entries ?? [])
     const list = searchActive ? [...source].slice(0, 500) : [...source]
     // 本机根目录里提供「云盘」入口，和云盘根里的「本机存储」对称。
-    if (!searchActive && currentPath === DEVICE_ROOT && isAndroidDevice()) {
+    if (!searchActive && currentPath === DEVICE_ROOT && isLocalDevice()) {
       list.unshift({
         path: CLOUD_SOURCE_PATH,
         name: loggedIn ? i18n.t('云盘') : i18n.t('云盘（未登录）'),
@@ -579,7 +586,8 @@ export default function FilesView() {
 
   const ensureDeviceAccess = useCallback(
     (path: string): boolean => {
-      if (!isDevicePath(path) || hasStorageAccess()) return true
+      // Windows 本机磁盘使用当前系统账户权限，不需要安卓的存储授权流程。
+      if (!isDevicePath(path) || !isAndroidDevice() || hasStorageAccess()) return true
       modal.confirm({
         title: i18n.t('需要文件访问权限'),
         content: i18n.t(
@@ -796,8 +804,11 @@ export default function FilesView() {
     }
     if (entry.type === 'directory' && !ensureDeviceAccess(entry.path)) return
     const isVolumeRoot =
-      entry.path === DEVICE_ROOT || /^\/_sdcard\/[^/]+$/.test(entry.path)
+      entry.path === DEVICE_ROOT ||
+      /^\/_sdcard\/[^/]+$/.test(entry.path) ||
+      (isDesktopLocalDevice() && Boolean(entry.localKind))
     if (
+      isAndroidDevice() &&
       entry.type === 'directory' &&
       isDevicePath(entry.path) &&
       entry.limits.length === 0 &&
@@ -818,13 +829,26 @@ export default function FilesView() {
     } else if (isApk && window.DragonAndroid?.downloadAndInstallApk) {
       // 云盘 APK：下载到 Download 后安装
       installApkFromCloud(entry)
-    } else if (isDesktopOpenWithAvailable() && preferredAppFor(entry.name)) {
+    } else if (
+      isDesktopLocalDevice() &&
+      isDevicePath(entry.path) &&
+      ['docx', 'xlsx', 'none'].includes(previewKind(entry)) &&
+      Boolean(extensionOf(entry.name))
+    ) {
+      // Office 等需要服务端转换或客户端无法预览的格式，本机文件直接交给系统程序打开。
+      deviceOpen(entry.path)
+    } else if (
+      !isDevicePath(entry.path) &&
+      isDesktopOpenWithAvailable() &&
+      preferredAppFor(entry.name)
+    ) {
       // 记住了「打开方式」的类型，双击直接交给系统应用。
       void openPreferredEntry(entry)
     } else if (
-      previewKind(entry) === 'none'
-      && extensionOf(entry.name)
-      && isDesktopOpenWithAvailable()
+      !isDevicePath(entry.path) &&
+      previewKind(entry) === 'none' &&
+      extensionOf(entry.name) &&
+      isDesktopOpenWithAvailable()
     ) {
       // 客户端预览不了的类型，默认用系统应用打开（下载阶段可取消）。
       void openSystemDefault(entry)
@@ -1049,6 +1073,30 @@ export default function FilesView() {
     return { success, failed, aborted }
   }
 
+  // 桌面端：云盘文件/文件夹保存到用户选择的本机目录。
+  const saveEntryToLocal = async (entry: Entry) => {
+    const directory = await chooseLocalDirectory()
+    if (!directory) return
+    try {
+      const target = await uniquePath(
+        joinPath(directory, entry.name),
+        entry.type === 'directory',
+      )
+      const result = await runTransfers(i18n.t('正在保存到本机'), [
+        { entry, target, mode: 'copy' },
+      ])
+      if (result.aborted) {
+        message.info(i18n.t('已取消保存'))
+      } else if (result.failed) {
+        message.error(i18n.t('保存失败，请检查目标目录是否可写'))
+      } else {
+        message.success(i18n.t('已保存到本机'))
+      }
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : i18n.t('保存失败'))
+    }
+  }
+
   // 云盘与手机之间的粘贴：逐项分块传输，剪切在全部成功后再删除源。
   const pasteAcrossBackends = async (only?: Entry[]) => {
     const clip = useClipboardStore.getState()
@@ -1073,7 +1121,9 @@ export default function FilesView() {
           remaining.push(entry)
         }
       }
-      const targetLabel = isDevicePath(currentPath) ? i18n.t('手机') : i18n.t('云盘')
+      const targetLabel = isDevicePath(currentPath)
+        ? (isAndroidDevice() ? i18n.t('手机') : i18n.t('此电脑'))
+        : i18n.t('云盘')
       const result = items.length
         ? await runTransfers(
           i18n.t('正在{{action}}到{{target}}', { action, target: targetLabel }),
@@ -1280,7 +1330,7 @@ export default function FilesView() {
 
   const pasteClipboard = async (only?: Entry[]) => {
     if (pastingRef.current) return
-    if (!only?.length && isDesktop() && typeof window.dragonDesktop?.pasteFiles === 'function') {
+    if (!only?.length && isDesktop() && !deviceMode && typeof window.dragonDesktop?.pasteFiles === 'function') {
       const desktop = window.dragonDesktop
       const canProgress =
         typeof desktop.onPasteFilesProgress === 'function'
@@ -1599,7 +1649,7 @@ export default function FilesView() {
   const openCompress = (items: Entry[]) => {
     const cloudItems = items.filter((entry) => !isDevicePath(entry.path))
     if (!cloudItems.length) {
-      message.warning(i18n.t('手机本机文件暂不支持压缩'))
+      message.warning(i18n.t('本机文件暂不支持在界面内压缩'))
       return
     }
     if (cloudItems.length !== items.length) {
@@ -1683,15 +1733,22 @@ export default function FilesView() {
       return
     }
     const single = targets.length === 1 ? targets[0] : null
+    const desktopLocal = isDesktopLocalDevice()
+    const permanentDelete = desktopLocal && targets.every((entry) => isNetworkLocalPath(entry.path))
+    const localMessage = permanentDelete
+      ? i18n.t('网络位置不支持回收站，删除后无法恢复。')
+      : i18n.t('将移到 Windows 回收站，可从回收站还原。')
     modal.confirm({
       title: single
         ? i18n.t('删除「{{name}}」？', { name: single.name })
         : i18n.t('删除选中的 {{count}} 项？', { count: targets.length }),
-      content: single
-        ? single.type === 'directory'
-          ? i18n.t('文件夹及其内容将被删除，且不可恢复。')
-          : i18n.t('文件将被删除，且不可恢复。')
-        : i18n.t('选中的文件和文件夹将被删除，且不可恢复。'),
+      content: desktopLocal
+        ? localMessage
+        : single
+          ? single.type === 'directory'
+            ? i18n.t('文件夹及其内容将被删除，且不可恢复。')
+            : i18n.t('文件将被删除，且不可恢复。')
+          : i18n.t('选中的文件和文件夹将被删除，且不可恢复。'),
       okText: i18n.t('删除'),
       cancelText: i18n.t('取消'),
       okButtonProps: { danger: true },
@@ -1702,7 +1759,7 @@ export default function FilesView() {
         const removedEntries: Entry[] = []
         for (const entry of targets) {
           try {
-            await remove(entry.path)
+            await remove(entry.path, permanentDelete)
             removedPaths.add(entry.path)
             removedEntries.push(entry)
           } catch (error) {
@@ -1862,7 +1919,9 @@ export default function FilesView() {
           )
           rows.push({ entry, target, mode: mode === 'move' ? 'cut' : 'copy' })
         }
-        const targetLabel = isDevicePath(targetPath) ? i18n.t('手机') : i18n.t('云盘')
+        const targetLabel = isDevicePath(targetPath)
+          ? (isAndroidDevice() ? i18n.t('手机') : i18n.t('此电脑'))
+          : i18n.t('云盘')
         const result = await runTransfers(
           i18n.t('正在{{action}}到{{target}}', { action, target: targetLabel }),
           rows,
@@ -2061,7 +2120,30 @@ export default function FilesView() {
   // 在 dragstart 里 preventDefault 后可能收到合成的 mouseup，不能作为依据。
   const beginDragOut = (items: Entry[]): boolean => {
     if (!isDesktopDragOutAvailable() || !items.length) return false
-    if (items.some((entry) => entry.type !== 'file' || isDevicePath(entry.path))) return false
+    if (items.some((entry) => entry.type !== 'file')) return false
+    // Windows 本机文件直接以真实路径拖出，不需要像云盘那样先下载到缓存。
+    if (isDesktopLocalDevice() && items.every((entry) => isDevicePath(entry.path))) {
+      const nativePaths = items.map((entry) => toNativePath(entry.path))
+      const session = dragOutSessionRef.current + 1
+      dragOutSessionRef.current = session
+      nativeDragRef.current = true
+      void window.dragonDesktop?.localFs
+        ?.startDrag(nativePaths)
+        .then((result) => {
+          if (dragOutSessionRef.current !== session) return
+          if (!result.ok && !result.released) {
+            message.error(result.error || i18n.t('拖出文件失败'))
+          }
+        })
+        .catch((error: unknown) => {
+          message.error(error instanceof Error ? error.message : i18n.t('拖出文件失败'))
+        })
+        .finally(() => {
+          if (dragOutSessionRef.current === session) nativeDragRef.current = false
+        })
+      return true
+    }
+    if (items.some((entry) => isDevicePath(entry.path))) return false
     const session = dragOutSessionRef.current + 1
     dragOutSessionRef.current = session
     nativeDragRef.current = true
@@ -2229,6 +2311,7 @@ export default function FilesView() {
     onOpenWith: handleOpenWith,
     onEdit: openEditor,
     onDownload: handleDownload,
+    onSaveLocal: saveEntryToLocal,
     onRename: openRename,
     onMove: openMove,
     onCopy: openCopy,
@@ -2835,12 +2918,14 @@ export default function FilesView() {
             },
           ]
         : []),
-      ...(isAndroidDevice()
+      ...(isLocalDevice()
         ? [
             {
               key: 'source-device',
-              icon: <Smartphone size={14} />,
-              label: deviceMode ? t('本机存储（当前）') : t('本机存储'),
+              icon: isDesktopLocalDevice() ? <HardDrive size={14} /> : <Smartphone size={14} />,
+              label: isDesktopLocalDevice()
+                ? (deviceMode ? t('此电脑（当前）') : t('此电脑'))
+                : (deviceMode ? t('本机存储（当前）') : t('本机存储')),
               disabled: deviceMode,
             },
             {
@@ -3002,6 +3087,16 @@ export default function FilesView() {
       )
     }
 
+    // Windows「此电脑」：磁盘卡片、常用文件夹和网络位置。
+    if (
+      isDesktopLocalDevice() &&
+      currentPath === DEVICE_ROOT &&
+      !searchActive &&
+      viewMode !== 'photos'
+    ) {
+      return <LocalRootPanel entries={entries} onOpen={openEntry} onRefresh={contentRefetch} />
+    }
+
     if (!entries.length) {
       return (
         <div className="dragon-state">
@@ -3147,8 +3242,14 @@ export default function FilesView() {
   const treeSidebar = (
     <aside className="dragon-tree">
       <div className="dragon-tree-head">
-        <span className="dragon-brand-mark">D</span>
-        <span className="dragon-tree-brand">{t('Dragon 云盘')}</span>
+        <span className="dragon-brand-mark">
+          {deviceMode ? <HardDrive size={14} /> : 'D'}
+        </span>
+        <span className="dragon-tree-brand">
+          {deviceMode
+            ? (isDesktopLocalDevice() ? t('此电脑') : t('本机存储'))
+            : t('Dragon 云盘')}
+        </span>
         {isMobile && (
           <button
             type="button"
@@ -3174,19 +3275,21 @@ export default function FilesView() {
         onContextMenu={openTreeContextMenu}
       />
       <div className="dragon-tree-foot">
-        <div className="dragon-tree-quota">
-          <div className="dragon-tree-quota-line">
-            <HardDrive size={13} />
-            <span>
-              {quota
-                ? `${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
-                : t('正在读取配额…')}
-            </span>
+        {!deviceMode && (
+          <div className="dragon-tree-quota">
+            <div className="dragon-tree-quota-line">
+              <HardDrive size={13} />
+              <span>
+                {quota
+                  ? `${formatBytes(quota.used)} / ${formatBytes(quota.total)}`
+                  : t('正在读取配额…')}
+              </span>
+            </div>
+            <div className="dragon-tree-quota-bar">
+              <span style={{ width: `${quotaPercent}%` }} />
+            </div>
           </div>
-          <div className="dragon-tree-quota-bar">
-            <span style={{ width: `${quotaPercent}%` }} />
-          </div>
-        </div>
+        )}
         <div className="dragon-tree-actions">
           <button
             type="button"
@@ -3232,7 +3335,8 @@ export default function FilesView() {
       onNavigate={goTo}
       isMobile={isMobile}
       homePath={deviceMode ? DEVICE_ROOT : '/'}
-      onToggleSource={isAndroidDevice() ? switchSource : undefined}
+      onToggleSource={isLocalDevice() ? switchSource : undefined}
+      resolvePathInput={isDesktopLocalDevice() ? localVirtualPathFromInput : undefined}
       searchOpen={searchOpen}
       onSearchOpenChange={setSearchOpen}
       searchInput={searchInput}
@@ -3250,7 +3354,7 @@ export default function FilesView() {
       showSelectToggle={viewMode !== 'grid'}
       moreMenu={moreMenu}
       onMoreClick={() => setMobileMoreOpen(true)}
-      treeAvailable={viewMode === 'grid' && !isMobile && embed && !deviceMode}
+      treeAvailable={viewMode === 'grid' && !isMobile && embed}
       onToggleTree={() => setTreeOverlayOpen(true)}
       statusText={statusText}
     />

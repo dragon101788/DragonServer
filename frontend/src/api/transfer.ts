@@ -1,4 +1,14 @@
-import { deviceBaseUrl, deviceRawUrl, isDevicePath, toNativePath } from './device'
+import {
+  deviceBaseUrl,
+  deviceRawUrl,
+  deviceMove,
+  deviceReadChunk,
+  deviceRemove,
+  deviceWriteChunk,
+  isDesktopLocalDevice,
+  isDevicePath,
+  toNativePath,
+} from './device'
 import { getStoredToken } from './token'
 import { joinPath, listDirectory, mkdir, remove, webdavUrl } from './webdav'
 
@@ -80,6 +90,13 @@ async function fetchDeviceRange(
   end: number,
   signal?: AbortSignal,
 ): Promise<Blob> {
+  if (isDesktopLocalDevice()) {
+    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+    const bytes = await deviceReadChunk(source, start, end - start + 1)
+    const buffer = new ArrayBuffer(bytes.byteLength)
+    new Uint8Array(buffer).set(bytes)
+    return new Blob([buffer])
+  }
   const response = await fetch(deviceRawUrl(source), {
     headers: { Range: `bytes=${start}-${end}` },
     signal,
@@ -122,6 +139,12 @@ async function putDeviceChunk(
   start: number,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (isDesktopLocalDevice()) {
+    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    await deviceWriteChunk(target, start, bytes)
+    return
+  }
   const base = deviceBaseUrl()
   if (!base) throw new Error('本机存储不可用')
   const response = await fetch(
@@ -145,25 +168,40 @@ async function copyFile(
   signal?: AbortSignal,
 ): Promise<void> {
   const toDevice = isDevicePath(file.target)
-  if (file.size === 0) {
-    if (toDevice) await putDeviceChunk(file.target, new Blob([]), 0, signal)
-    else await putServerChunk(file.target, new Blob([]), 0, 0, signal)
-    return
-  }
-
-  let loaded = 0
-  for (let start = 0; start < file.size; start += CHUNK) {
-    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
-    const end = Math.min(start + CHUNK, file.size)
-    if (toDevice) {
-      const blob = await fetchServerRange(file.source, start, end - 1, signal)
-      await putDeviceChunk(file.target, blob, start, signal)
+  // 写入 Windows 本机时先写同目录临时文件，全部完成后再改名；取消或失败不留半成品。
+  const atomicLocal = toDevice && isDesktopLocalDevice()
+  const partPath = atomicLocal
+    ? `${file.target}.dragon-part-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    : file.target
+  const writeTarget = partPath
+  try {
+    if (file.size === 0) {
+      if (toDevice) await putDeviceChunk(writeTarget, new Blob([]), 0, signal)
+      else await putServerChunk(file.target, new Blob([]), 0, 0, signal)
     } else {
-      const blob = await fetchDeviceRange(file.source, start, end - 1, signal)
-      await putServerChunk(file.target, blob, start, file.size, signal)
+      let loaded = 0
+      for (let start = 0; start < file.size; start += CHUNK) {
+        if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+        const end = Math.min(start + CHUNK, file.size)
+        if (toDevice) {
+          const blob = await fetchServerRange(file.source, start, end - 1, signal)
+          await putDeviceChunk(writeTarget, blob, start, signal)
+        } else {
+          const blob = await fetchDeviceRange(file.source, start, end - 1, signal)
+          await putServerChunk(file.target, blob, start, file.size, signal)
+        }
+        loaded += end - start
+        onProgress(loaded)
+      }
     }
-    loaded += end - start
-    onProgress(loaded)
+    if (atomicLocal) {
+      await deviceMove(writeTarget, file.target)
+    }
+  } catch (error) {
+    if (atomicLocal) {
+      await deviceRemove(writeTarget, true).catch(() => {})
+    }
+    throw error
   }
 }
 
@@ -177,6 +215,8 @@ export async function transferEntry(
 ): Promise<void> {
   const dirs: string[] = []
   const files: FileTask[] = []
+  const atomicDir =
+    input.type === 'directory' && isDevicePath(input.target) && isDesktopLocalDevice()
 
   if (input.type === 'directory') {
     await collect(input.source, input.target, signal, dirs, files)
@@ -185,27 +225,35 @@ export async function transferEntry(
   }
 
   const total = files.reduce((sum, file) => sum + file.size, 0)
-  for (const dir of dirs) {
-    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
-    await mkdir(dir)
-  }
+  let createdRoot = false
+  try {
+    for (const dir of dirs) {
+      if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+      await mkdir(dir)
+      if (dir === input.target) createdRoot = true
+    }
 
-  let done = 0
-  for (const file of files) {
-    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
-    await copyFile(
-      file,
-      (loaded) => {
-        const current = done + loaded
-        onProgress({
-          done: current,
-          total,
-          percent: total > 0 ? Math.min(99, Math.round((current / total) * 100)) : 0,
-        })
-      },
-      signal,
-    )
-    done += file.size
+    let done = 0
+    for (const file of files) {
+      if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+      await copyFile(
+        file,
+        (loaded) => {
+          const current = done + loaded
+          onProgress({
+            done: current,
+            total,
+            percent: total > 0 ? Math.min(99, Math.round((current / total) * 100)) : 0,
+          })
+        },
+        signal,
+      )
+      done += file.size
+    }
+  } catch (error) {
+    // 只有本次新建了目标目录才清理，避免误删已存在的目录。
+    if (atomicDir && createdRoot) await deviceRemove(input.target, true).catch(() => {})
+    throw error
   }
 
   onProgress({ done: total, total, percent: 100 })

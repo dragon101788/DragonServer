@@ -25,6 +25,7 @@ const client = require('./clipboard');
 const settingsStore = require('./settings');
 const { createOpenWith } = require('./open-with');
 const { createDragOut } = require('./drag-out');
+const { createLocalFs, SCHEME: LOCAL_SCHEME } = require('./local-fs');
 const windowState = require('./window-state');
 const { UiUpdater } = require('./ui-updater');
 const { ClientUpdater } = require('./client-updater');
@@ -49,7 +50,19 @@ protocol.registerSchemesAsPrivileged([
       stream: true,
     },
   },
+  {
+    scheme: LOCAL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
 ]);
+
+let localFs = null;
 
 // 测试/便携场景可以把设置放到独立目录；必须在读取 userData 之前设置。
 if (process.env.DRAGON_CLIENT_USER_DATA) {
@@ -575,6 +588,21 @@ ipcMain.handle('dragon-client:drag-out:start', async (event) => {
     dragOut.disarmSoon();
     // 极快返回通常说明拖拽没有真正开始。
     return { ok: true, dragged: Date.now() - started > 300 };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+ipcMain.handle('dragon-client:local:drag:start', async (event, paths) => {
+  const win = mainWindowForEvent(event);
+  if (!win || !localFs) return { ok: false, error: '当前页面不允许拖出文件' };
+  try {
+    const files = await localFs.dragPaths(paths);
+    if (!(await leftMouseButtonDown())) return { ok: false, released: true, error: '已松开鼠标' };
+    let icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.ico'));
+    if (!icon.isEmpty()) icon = icon.resize({ width: 32, height: 32 });
+    event.sender.startDrag({ files, icon });
+    return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
@@ -1297,6 +1325,11 @@ if (!gotLock) {
         return new Response('not found', { status: 404 });
       }
       return uiUpdater.serve(url.pathname);
+    });
+
+    localFs = createLocalFs({
+      getWindow: () => mainWindow,
+      userData: app.getPath('userData'),
     });
 
     void client.cleanupOldClipboardRoots();

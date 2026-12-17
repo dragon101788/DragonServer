@@ -12,6 +12,11 @@ export interface Entry {
   created: string
   modified: string
   limits: Capability[]
+  /** 本机「此电脑」里的合成入口（磁盘卡片、常用文件夹），没有对应的普通条目。 */
+  localKind?: 'drive' | 'quick' | 'network'
+  driveKind?: 'fixed' | 'removable' | 'network'
+  total?: number
+  free?: number
 }
 
 export interface Quota {

@@ -424,9 +424,9 @@ export async function mkdir(path: string): Promise<void> {
   await apiFetch(`/WEBDAV${webdavPath(path)}`, { method: 'MKCOL' })
 }
 
-export async function remove(path: string): Promise<void> {
+export async function remove(path: string, permanent = false): Promise<void> {
   if (isDevicePath(path)) {
-    await deviceRemove(path)
+    await deviceRemove(path, permanent)
     return
   }
   await apiFetch(`/WEBDAV${webdavPath(path)}`, { method: 'DELETE' })

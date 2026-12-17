@@ -8,7 +8,12 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
-import { isDevicePath } from '../../api/device'
+import {
+  DEVICE_ROOT,
+  SDCARD_ROOT,
+  isDesktopLocalDevice,
+  isDevicePath,
+} from '../../api/device'
 import { dirname } from '../../api/webdav'
 import type { Entry } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
@@ -39,7 +44,7 @@ interface DirectoryTreeProps {
 
 // 展开状态按用户隔离，避免切换账号后看到上一个用户的目录展开项。
 const STORAGE_PREFIX = 'dragon.treeExpanded'
-const ROOT: Entry = {
+const CLOUD_ROOT: Entry = {
   path: '/',
   name: '我的文件',
   type: 'directory',
@@ -49,6 +54,29 @@ const ROOT: Entry = {
   created: '',
   modified: '',
   limits: [],
+}
+
+// 桌面端本机/网络位置模式下，目录树根节点切换到「此电脑」，与本机文件资源管理器一致。
+const DEVICE_TREE_ROOT: Entry = {
+  path: DEVICE_ROOT,
+  name: '此电脑',
+  type: 'directory',
+  readonly: true,
+  contentType: 'httpd/unix-directory',
+  size: 0,
+  created: '',
+  modified: '',
+  limits: [],
+}
+
+function treeRootEntry(currentPath: string): Entry {
+  if (!isDevicePath(currentPath)) return CLOUD_ROOT
+  if (!isDesktopLocalDevice()) {
+    return currentPath === SDCARD_ROOT || currentPath.startsWith(`${SDCARD_ROOT}/`)
+      ? { ...DEVICE_TREE_ROOT, path: SDCARD_ROOT, name: 'SD 卡' }
+      : { ...DEVICE_TREE_ROOT, name: '本机存储' }
+  }
+  return DEVICE_TREE_ROOT
 }
 
 function storageKey(username: string | null): string {
@@ -70,6 +98,24 @@ function readExpanded(username: string | null): Set<string> {
 }
 
 function ancestorsOf(path: string): string[] {
+  if (isDevicePath(path)) {
+    const root =
+      path === SDCARD_ROOT || path.startsWith(`${SDCARD_ROOT}/`)
+        ? SDCARD_ROOT
+        : DEVICE_ROOT
+    const result = [root]
+    if (path === root) return result
+    let accumulated = root
+    for (const part of path.slice(root.length).split('/').filter(Boolean)) {
+      accumulated += `/${part}`
+      // UNC 路径中间层（\server）不是可列目录，跳过避免展开时报错。
+      if (accumulated === `${DEVICE_ROOT}/UNC` || /^\/_device\/UNC\/[^/]+$/.test(accumulated)) {
+        continue
+      }
+      result.push(accumulated)
+    }
+    return result
+  }
   const parts = path.split('/').filter(Boolean)
   const result = ['/']
   let accumulated = ''
@@ -122,7 +168,9 @@ function TreeNode({
     rowRef.current?.setAttribute('data-drop-hint', hint)
   }
 
-  const allowsWrites = entry.path === '/' || can('upload', entry)
+  const allowsWrites = isDevicePath(entry.path)
+    ? entry.path !== DEVICE_ROOT && entry.path !== SDCARD_ROOT
+    : entry.path === '/' || can('upload', entry)
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     const types = Array.from(event.dataTransfer.types)
@@ -196,13 +244,14 @@ function TreeNode({
     queryKey: ['tree', entry.path],
     enabled: isOpen,
   })
-  const children = useMemo(
-    () =>
-      (data?.entries ?? []).filter(
-        (child) => child.type === 'directory' && !isDevicePath(child.path),
-      ),
-    [data?.entries],
-  )
+  const children = useMemo(() => {
+    const deviceNode = isDevicePath(entry.path)
+    return (data?.entries ?? []).filter(
+      (child) =>
+        child.type === 'directory'
+        && (deviceNode ? isDevicePath(child.path) : !isDevicePath(child.path)),
+    )
+  }, [data?.entries, entry.path])
 
   return (
     <div className="dragon-tree-node">
@@ -336,7 +385,7 @@ export function DirectoryTree({
   return (
     <div className="dragon-tree-scroll" role="tree" aria-label={t('目录树')}>
       <TreeNode
-        entry={ROOT}
+        entry={treeRootEntry(currentPath)}
         depth={0}
         currentPath={currentPath}
         expanded={expanded}

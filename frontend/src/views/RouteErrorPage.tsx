@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Button, Result, Typography } from 'antd'
 import { isRouteErrorResponse, useRouteError } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -15,6 +16,11 @@ export default function RouteErrorPage() {
     : error instanceof Error
       ? error.message
       : String(error ?? t('未知错误'))
+
+  useEffect(() => {
+    // 方便在开发者工具控制台里看到完整堆栈定位渲染异常。
+    console.error('[Dragon] 界面异常:', error)
+  }, [error])
 
   return (
     <div className="dragon-route-error" style={{ padding: '48px 16px' }}>

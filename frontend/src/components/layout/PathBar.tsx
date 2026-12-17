@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Dropdown, Input, Spin } from 'antd'
 import type { InputRef, MenuProps } from 'antd'
 import { useTranslation } from 'react-i18next'
@@ -6,12 +6,20 @@ import {
   ArrowLeft,
   CheckSquare,
   Cloud,
+  HardDrive,
   MoreHorizontal,
   PanelLeft,
+  Pencil,
   Search,
   Smartphone,
 } from 'lucide-react'
-import { DEVICE_ROOT, SDCARD_ROOT, deviceVolumeLabel, isDevicePath } from '../../api/device'
+import {
+  DEVICE_ROOT,
+  SDCARD_ROOT,
+  deviceVolumeLabel,
+  isDesktopLocalDevice,
+  isDevicePath,
+} from '../../api/device'
 import type { ViewMode } from '../../stores/files'
 import { VIEW_META, VIEW_ORDER } from './viewMeta'
 
@@ -25,6 +33,8 @@ interface PathBarProps {
   homePath?: string
   /** 安卓端点击来源图标时在本地/云盘之间切换。 */
   onToggleSource?: () => void
+  /** Windows 地址栏：把用户输入的路径转成可导航路径。 */
+  resolvePathInput?: (raw: string) => string | null
 
   searchOpen: boolean
   onSearchOpenChange: (open: boolean) => void
@@ -57,6 +67,7 @@ export function PathBar({
   isMobile,
   homePath = '/',
   onToggleSource,
+  resolvePathInput,
   searchOpen,
   onSearchOpenChange,
   searchInput,
@@ -78,6 +89,8 @@ export function PathBar({
   const { t } = useTranslation()
   const inputRef = useRef<InputRef>(null)
   const crumbsRef = useRef<HTMLElement>(null)
+  const [editingPath, setEditingPath] = useState(false)
+  const [pathDraft, setPathDraft] = useState('')
 
   useEffect(() => {
     if (!searchOpen) return
@@ -95,14 +108,21 @@ export function PathBar({
 
   // 根入口按来源显示：本机存储 / 云盘，切换来源时 header 能一眼看出当前在哪。
   const deviceSource = isDevicePath(currentPath)
-  const rootLabel = deviceSource ? t('本机存储') : t('云盘')
+  const desktopLocal = isDesktopLocalDevice()
+  const rootLabel = deviceSource ? (desktopLocal ? t('此电脑') : t('本机存储')) : t('云盘')
   // 安卓端图标兼作来源切换：点本机图标去云盘，点云盘图标去本机存储。
   const rootTitle = onToggleSource
-    ? (deviceSource ? t('切换到云盘') : t('切换到本机存储'))
+    ? (deviceSource
+        ? t('切换到云盘')
+        : desktopLocal
+          ? t('切换到本机')
+          : t('切换到本机存储'))
     : rootLabel
-  const rootNavTitle = deviceSource ? t('回到本机存储根目录') : t('回到云盘根目录')
+  const rootNavTitle = deviceSource
+    ? (desktopLocal ? t('回到此电脑') : t('回到本机存储根目录'))
+    : t('回到云盘根目录')
   const rootIcon = deviceSource ? (
-    <Smartphone size={isMobile ? 16 : 15} />
+    desktopLocal ? <HardDrive size={isMobile ? 16 : 15} /> : <Smartphone size={isMobile ? 16 : 15} />
   ) : (
     <Cloud size={isMobile ? 16 : 15} />
   )
@@ -139,6 +159,23 @@ export function PathBar({
       accumulated += `/${segment}`
       crumbs.push({ name: segment, path: accumulated })
     }
+  }
+
+  const startEditPath = () => {
+    let draft = currentPath === DEVICE_ROOT ? '' : currentPath.slice(DEVICE_ROOT.length + 1)
+    if (draft.startsWith('UNC/')) {
+      draft = `\\\\${draft.slice(4).replace(/\//g, '\\')}`
+    } else {
+      draft = draft.replace(/\//g, '\\')
+    }
+    setPathDraft(draft)
+    setEditingPath(true)
+  }
+
+  const submitPath = () => {
+    const target = resolvePathInput?.(pathDraft)
+    setEditingPath(false)
+    if (target) onNavigate(target)
   }
 
   const closeSearch = () => {
@@ -199,6 +236,24 @@ export function PathBar({
         <ArrowLeft size={isMobile ? 19 : 17} />
       </button>
 
+      {editingPath && !isMobile ? (
+        <Input
+          className="dragon-pathbar-input"
+          style={{ flex: 1, minWidth: 120 }}
+          value={pathDraft}
+          placeholder={t('输入路径，例如 D:\\work')}
+          autoFocus
+          onChange={(event) => setPathDraft(event.target.value)}
+          onPressEnter={submitPath}
+          onBlur={() => setEditingPath(false)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              setEditingPath(false)
+            }
+          }}
+        />
+      ) : (
       <nav className="dragon-crumbs" aria-label={t('当前路径')} ref={crumbsRef}>
         <button
           type="button"
@@ -243,6 +298,7 @@ export function PathBar({
           )
         })}
       </nav>
+      )}
 
       <div className="dragon-pathbar-spacer" />
 
@@ -258,6 +314,18 @@ export function PathBar({
           onClick={onToggleTree}
         >
           <PanelLeft size={17} />
+        </button>
+      )}
+
+      {!isMobile && deviceSource && desktopLocal && resolvePathInput && !editingPath && (
+        <button
+          type="button"
+          className="dragon-icon-btn"
+          aria-label={t('输入路径')}
+          title={t('输入路径')}
+          onClick={startEditPath}
+        >
+          <Pencil size={15} />
         </button>
       )}
 

@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Folder } from 'lucide-react'
-import { CLOUD_SOURCE_PATH, isDevicePath, isDeviceRoot } from '../../api/device'
+import {
+  CLOUD_SOURCE_PATH,
+  isDevicePath,
+  isDeviceRoot,
+} from '../../api/device'
 import { thumbUrl } from '../../api/webdav'
 import { thumbCacheKey } from '../../cache/contentCache'
 import type { Entry } from '../../api/types'
@@ -33,16 +37,21 @@ export function FolderThumb({
   const [failed, setFailed] = useState(false)
   const thumbSize = size && size <= 64 ? 128 : 512
   const version = entry.modified || String(entry.size)
-  const src = thumbUrl(entry.path, thumbSize, version, true)
-  const cacheKey = thumbCacheKey(entry.path, thumbSize, version, true)
+  // 必须在计算缩略图地址前排除「此电脑 / 本机存储 / 云盘」入口：
+  // 这些入口不是具体路径，thumbUrl → winToNative 会抛错击穿整个界面。
+  const isRootEntry = isDeviceRoot(entry.path) || entry.path === CLOUD_SOURCE_PATH
+  const src = isRootEntry ? '' : thumbUrl(entry.path, thumbSize, version, true)
+  const cacheKey = isRootEntry ? '' : thumbCacheKey(entry.path, thumbSize, version, true)
 
   // 目录内容变化（版本号变化）后重新尝试，而不是一直停留在失败态。
   useEffect(() => {
     setFailed(false)
   }, [src])
 
-  // 「本机存储」/SD 卡根目录用设备图标，不请求文件夹缩略图。
-  if (isDeviceRoot(entry.path) || entry.path === CLOUD_SOURCE_PATH) {
+  // 「此电脑」/「本机存储」/SD 卡等设备根入口用设备图标，不能去取本机缩略图
+  // （DEVICE_ROOT 不是具体路径，转成原生路径会抛错，直接击穿整个界面）。
+  // Windows 本机普通文件夹走和云盘/网络位置一致的文件夹轮廓缩略图（内容为系统文件夹图标）。
+  if (isRootEntry) {
     return <FileIcon entry={entry} size={size ? Math.max(16, size * 0.52) : undefined} />
   }
 

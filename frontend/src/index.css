@@ -1098,6 +1098,18 @@ html[data-theme='dark'] .dragon-folder-fallback {
   border-radius: 0;
 }
 
+/* 本机文件没有真实缩略图时主进程只返回 32px 类型图标，居中展示不铺满。 */
+.dragon-card-visual .dragon-thumb.dragon-thumb-icon {
+  width: 46%;
+  height: 46%;
+  object-fit: contain;
+  background: transparent;
+}
+
+.dragon-card-visual:has(.dragon-thumb-icon) {
+  background: transparent;
+}
+
 .dragon-card-visual .dragon-file-icon {
   width: 54px;
   height: 54px;

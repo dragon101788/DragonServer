@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   FileArchive,
+  HardDrive,
   FolderOpen,
   Globe,
   Info,
@@ -19,7 +20,11 @@ import {
   Trash2,
 } from 'lucide-react'
 import { archiveFormatOf } from '../../api/archive'
-import { isDevicePath } from '../../api/device'
+import {
+  deviceReveal,
+  isDesktopLocalDevice,
+  isDevicePath,
+} from '../../api/device'
 import type { Entry } from '../../api/types'
 import type { DragonOpenWithApp } from '../../types/desktop'
 import { can } from '../../utils/permissions'
@@ -48,6 +53,7 @@ export interface FileMenuHandlers {
   onOpenWith?: (entry: Entry, choice: OpenWithChoice) => void
   onEdit?: (entry: Entry) => void
   onDownload?: (entry: Entry) => void
+  onSaveLocal?: (entry: Entry) => void
   onRename?: (entry: Entry) => void
   onMove?: (entry: Entry) => void
   onCopy?: (entry: Entry) => void
@@ -137,6 +143,11 @@ export function buildFileMenu(
     }
   }
 
+  // 桌面端：把云盘文件/文件夹流式保存到所选的 Windows 目录。
+  if (isDesktopLocalDevice() && !isDevicePath(entry.path) && can('download', entry)) {
+    items.push({ key: 'save-local', icon: <HardDrive size={14} />, label: i18n.t('保存到本机…') })
+  }
+
   if (items.length) items.push({ type: 'divider' })
   if (can('delete', entry)) {
     items.push({ key: 'rename', icon: <Pencil size={14} />, label: i18n.t('重命名') })
@@ -161,6 +172,13 @@ export function buildFileMenu(
   items.push({ type: 'divider' })
   if (entry.type === 'directory' && !isDevicePath(entry.path)) {
     items.push({ key: 'deploy', icon: <Globe size={14} />, label: i18n.t('部署为网站') })
+  }
+  if (isDesktopLocalDevice() && isDevicePath(entry.path)) {
+    items.push({
+      key: 'reveal',
+      icon: <FolderOpen size={14} />,
+      label: i18n.t('在资源管理器中显示'),
+    })
   }
   items.push({ key: 'properties', icon: <Info size={14} />, label: i18n.t('属性') })
 
@@ -196,6 +214,9 @@ export function buildFileMenu(
       case 'download':
         handlers.onDownload?.(entry)
         break
+      case 'save-local':
+        handlers.onSaveLocal?.(entry)
+        break
       case 'rename':
         handlers.onRename?.(entry)
         break
@@ -225,6 +246,9 @@ export function buildFileMenu(
         break
       case 'deploy':
         handlers.onDeploy?.(entry)
+        break
+      case 'reveal':
+        deviceReveal(entry.path)
         break
       case 'properties':
         handlers.onProperties?.(entry)

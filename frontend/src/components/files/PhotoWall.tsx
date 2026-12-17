@@ -2,7 +2,7 @@ import { useMemo, type Key, type MouseEvent } from 'react'
 import { Folder } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { thumbUrl } from '../../api/webdav'
-import { isDevicePath } from '../../api/device'
+import { CLOUD_SOURCE_PATH, isDevicePath, isDeviceRoot } from '../../api/device'
 import { thumbCacheKey } from '../../cache/contentCache'
 import { useCachedBlobUrl } from '../../cache/useCachedBlobUrl'
 import { useFilesStore } from '../../stores/files'
@@ -53,8 +53,14 @@ export function PhotoWall({
   const setPhotoWidth = useFilesStore((state) => state.setPhotoWidth)
   const selected = useMemo(() => new Set(selectedKeys.map(String)), [selectedKeys])
 
+  // 「此电脑 / 本机存储 / 云盘」这类入口不是具体路径，不能用它生成缩略图地址。
+  const canThumbnailEntry = (entry: Entry) =>
+    !isDeviceRoot(entry.path) && entry.path !== CLOUD_SOURCE_PATH
+
   const cover =
-    entries.find((entry) => isMedia(entry) || entry.type === 'directory') ?? null
+    entries.find(
+      (entry) => isMedia(entry) || (entry.type === 'directory' && canThumbnailEntry(entry)),
+    ) ?? null
   const coverVersion = cover ? cover.modified || String(cover.size) : ''
   const coverFolder = cover?.type === 'directory'
   const rawCoverSrc = cover ? thumbUrl(cover.path, 128, coverVersion, coverFolder) : ''
@@ -72,7 +78,9 @@ export function PhotoWall({
       getKey={(entry) => entry.path}
       getName={(entry) => entry.name}
       getDefaultRatio={defaultRatio}
-      canThumbnail={(entry) => entry.type === 'directory' || isMedia(entry)}
+      canThumbnail={(entry) =>
+        (entry.type === 'directory' || isMedia(entry)) && canThumbnailEntry(entry)
+      }
       isFolder={(entry) => entry.type === 'directory'}
       renderThumbnail={(entry, { thumbSize, onMeasured, onError }) => {
         const folder = entry.type === 'directory'

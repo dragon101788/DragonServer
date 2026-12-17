@@ -60,6 +60,70 @@ export function isAndroidDevice(): boolean {
   return typeof window !== 'undefined' && typeof window.DragonAndroid?.getLocalServerUrl === 'function'
 }
 
+/** 桌面端（Windows）是否具备本机文件能力。旧版外壳没有 localFs 字段。 */
+export function isDesktopLocalDevice(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.dragonDesktop?.localFs)
+}
+
+/** 当前平台是否支持访问本机目录（安卓手机存储 / Windows 磁盘）。 */
+export function isLocalDevice(): boolean {
+  return isAndroidDevice() || isDesktopLocalDevice()
+}
+
+function localFs() {
+  return window.dragonDesktop?.localFs
+}
+
+function winToNative(virtualPath: string): string {
+  const normalized = normalize(virtualPath)
+  const rest = normalized.slice(DEVICE_ROOT.length + 1)
+  if (rest.startsWith('UNC/')) {
+    return `\\\\${rest.slice(4).replace(/\//g, '\\')}`
+  }
+  if (rest === '') throw new Error('不是具体的本机位置')
+  // "C:" -> "C:\"；"C:/work" -> "C:\work"
+  if (/^[A-Za-z]:$/.test(rest)) return `${rest}\\`
+  return rest.replace(/\//g, '\\')
+}
+
+function winToVirtual(nativePath: string): string {
+  const slashed = nativePath.replace(/\\/g, '/')
+  if (/^[A-Za-z]:\//.test(slashed)) {
+    return `${DEVICE_ROOT}/${slashed}`.replace(/\/$/, '')
+  }
+  if (slashed.startsWith('//')) {
+    return `${DEVICE_ROOT}/UNC/${slashed.slice(2)}`.replace(/\/$/, '')
+  }
+  return slashed
+}
+
+const QUICK_LABELS: Record<string, string> = {
+  desktop: '桌面',
+  documents: '文档',
+  downloads: '下载',
+  pictures: '图片',
+  music: '音乐',
+  videos: '视频',
+}
+
+const DRIVE_KIND_LABELS: Record<string, string> = {
+  fixed: '本地磁盘',
+  removable: '可移动磁盘',
+  network: '网络驱动器',
+}
+
+let desktopRootsCache: {
+  at: number
+  value: Awaited<ReturnType<NonNullable<ReturnType<typeof localFs>>['roots']>>
+} | null = null
+
+async function loadDesktopRoots() {
+  if (desktopRootsCache && Date.now() - desktopRootsCache.at < 10_000) return desktopRootsCache.value
+  const value = await localFs()!.roots()
+  desktopRootsCache = { at: Date.now(), value }
+  return value
+}
+
 export function deviceBaseUrl(): string {
   if (!isAndroidDevice()) return ''
   if (!cachedBase) {
@@ -123,11 +187,18 @@ export async function deviceVolumes(
 
 export function isDeviceRoot(value: string): boolean {
   const path = normalize(value)
-  return path === DEVICE_ROOT || path === SDCARD_ROOT || /^\/_sdcard\/[^/]+$/.test(path)
+  return (
+    path === DEVICE_ROOT ||
+    path === SDCARD_ROOT ||
+    /^\/_sdcard\/[^/]+$/.test(path) ||
+    /^\/_device\/[A-Za-z]:$/.test(path) ||
+    /^\/_device\/UNC\/[^/]+\/[^/]+$/.test(path)
+  )
 }
 
 export function toNativePath(value: string): string {
   const path = normalize(value)
+  if (isDesktopLocalDevice()) return winToNative(path)
   if (path === DEVICE_ROOT) return primaryRoot
   if (path.startsWith(`${DEVICE_ROOT}/`)) {
     return primaryRoot + path.slice(DEVICE_ROOT.length)
@@ -143,6 +214,7 @@ export function toNativePath(value: string): string {
 }
 
 export function fromNativePath(path: string): string {
+  if (isDesktopLocalDevice()) return winToVirtual(path)
   if (path === primaryRoot) return DEVICE_ROOT
   if (path.startsWith(`${primaryRoot}/`)) return DEVICE_ROOT + path.slice(primaryRoot.length)
   const primaryMatch = /^\/storage\/emulated\/\d+(\/.*)?$/.exec(path)
@@ -163,7 +235,8 @@ export function deviceVolumeLabel(id: string): string {
 }
 
 export function deviceCrumbLabel(segment: string, path: string): string {
-  if (segment === '_device') return '本机存储'
+  if (segment === '_device') return isDesktopLocalDevice() ? '此电脑' : '本机存储'
+  if (segment === 'UNC') return '网络位置'
   if (segment === '_sdcard') return 'SD 卡'
   if (path.startsWith(`${SDCARD_ROOT}/`) && !path.slice(SDCARD_ROOT.length + 1).includes('/')) {
     return `SD 卡 · ${deviceVolumeLabel(segment)}`
@@ -266,10 +339,94 @@ function volumeEntries(roots: RawRoots): Entry[] {
 
 /* ------------------------------------------------------------------ 查询 */
 
+function desktopLocationEntry(
+  virtualPath: string,
+  name: string,
+  extra: Partial<Entry> = {},
+): Entry {
+  return {
+    path: virtualPath,
+    name,
+    type: 'directory',
+    readonly: true,
+    contentType: 'httpd/unix-directory',
+    size: 0,
+    created: '',
+    modified: '',
+    // 位置入口本身不能整体复制、移动或删除，进入后再操作里面的内容。
+    limits: [],
+    ...extra,
+  }
+}
+
+function desktopRootEntries(
+  roots: NonNullable<typeof desktopRootsCache>['value'],
+): Entry[] {
+  const entries: Entry[] = []
+  for (const folder of roots.quick) {
+    const virtual = winToVirtual(folder.path)
+    entries.push(
+      desktopLocationEntry(virtual, QUICK_LABELS[folder.key] || folder.key, {
+        localKind: 'quick',
+      }),
+    )
+  }
+  for (const drive of roots.drives) {
+    const virtual = winToVirtual(`${drive.id}\\`)
+    const kind = DRIVE_KIND_LABELS[drive.kind] || DRIVE_KIND_LABELS.fixed
+    entries.push(
+      desktopLocationEntry(virtual, drive.label ? `${drive.label} (${drive.id})` : `${kind} (${drive.id})`, {
+        localKind: 'drive',
+        driveKind: drive.kind,
+        total: drive.size || undefined,
+        free: drive.free || undefined,
+        readonly: drive.kind === 'network' && !drive.size,
+      }),
+    )
+  }
+  for (const item of roots.network) {
+    const virtual = winToVirtual(item.path)
+    const name = item.label || item.path
+    entries.push(
+      desktopLocationEntry(virtual, name, {
+        localKind: 'network',
+        driveKind: 'network',
+      }),
+    )
+  }
+  return entries
+}
+
+async function desktopDeviceList(
+  virtualPath: string,
+  signal?: AbortSignal,
+): Promise<DirectoryListing> {
+  const path = normalize(virtualPath)
+  if (path === DEVICE_ROOT) {
+    const roots = await loadDesktopRoots()
+    if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+    return {
+      entries: desktopRootEntries(roots),
+      // 「此电脑」是合成位置，不能直接往里写文件。
+      self: desktopLocationEntry(path, '此电脑'),
+      quota: null,
+    }
+  }
+  const native = winToNative(path)
+  const listing = await localFs()!.list(native)
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  return {
+    entries: listing.entries.map((item) => toEntry(path, item)),
+    self: selfEntry(path),
+    quota: null,
+  }
+}
+
 export async function deviceList(
   virtualPath: string,
   signal?: AbortSignal,
 ): Promise<DirectoryListing> {
+  if (isDesktopLocalDevice()) return desktopDeviceList(virtualPath, signal)
   const path = normalize(virtualPath)
 
   if (path === DEVICE_ROOT || path === SDCARD_ROOT) {
@@ -307,6 +464,10 @@ export async function deviceStat(virtualPath: string): Promise<Entry | null> {
     return selfEntry(path)
   }
   const native = toNativePath(path)
+  if (isDesktopLocalDevice()) {
+    const raw = await localFs()!.stat(native)
+    return toEntry(path, raw)
+  }
   const raw = await deviceJson<RawEntry>(`/stat?path=${encodeURIComponent(native)}`)
   return toEntry(path, raw)
 }
@@ -317,6 +478,13 @@ export async function deviceSearch(
   signal?: AbortSignal,
 ): Promise<Entry[]> {
   const path = normalize(virtualPath)
+  if (isDesktopLocalDevice()) {
+    // 「此电脑」根没有单一真实目录，不在入口处递归搜索所有磁盘。
+    if (path === DEVICE_ROOT) return []
+    const result = await localFs()!.search(winToNative(path), query)
+    if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+    return result.entries.map((item) => toEntry(path, item))
+  }
   const native = path === DEVICE_ROOT ? primaryRoot : toNativePath(path)
   const result = await deviceJson<{ entries: RawEntry[] }>(
     `/search?path=${encodeURIComponent(native)}&q=${encodeURIComponent(query)}`,
@@ -328,24 +496,114 @@ export async function deviceSearch(
 /* ------------------------------------------------------------------ 写操作 */
 
 export async function deviceMkdir(path: string): Promise<void> {
+  if (isDesktopLocalDevice()) {
+    await localFs()!.mkdir(winToNative(path))
+    return
+  }
   await postJson('/mkdir', { path: toNativePath(path) })
 }
 
-export async function deviceRemove(path: string): Promise<void> {
+/** 给界面判断错误类型用：Electron 传来的消息以 [CODE] 开头。 */
+export function localErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
+    return error.code
+  }
+  const message = error instanceof Error ? error.message : String(error || '')
+  return /^\[([A-Z_]+)\]/.exec(message)?.[1] || ''
+}
+
+export function localErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error || '')
+  return message.replace(/^\[[A-Z_]+\]\s*/, '')
+}
+
+export async function deviceRemove(path: string, permanent = false): Promise<void> {
+  if (isDesktopLocalDevice()) {
+    try {
+      await localFs()!.remove(winToNative(path), permanent)
+    } catch (error) {
+      const wrapped = new Error(localErrorMessage(error)) as Error & { code?: string }
+      wrapped.code = localErrorCode(error)
+      throw wrapped
+    }
+    return
+  }
   await postJson('/delete', { path: toNativePath(path) })
 }
 
+/** 桌面端本机路径是否位于网络位置（UNC 或映射的网络驱动器）。 */
+export function isNetworkLocalPath(virtualPath: string): boolean {
+  const path = normalize(virtualPath)
+  if (path.startsWith(`${DEVICE_ROOT}/UNC/`)) return true
+  const drive = /^\/_device\/([A-Za-z]:)/.exec(path)?.[1]?.toUpperCase()
+  if (!drive) return false
+  return Boolean(
+    desktopRootsCache?.value.drives.some((item) => item.id === drive && item.kind === 'network'),
+  )
+}
+
+export async function deviceRename(path: string, newName: string): Promise<Entry> {
+  if (!isDesktopLocalDevice()) throw new Error('当前环境不支持重命名本机文件')
+  const renamed = await localFs()!.rename(winToNative(path), newName).catch((error) => {
+    throw new Error(localErrorMessage(error))
+  })
+  const virtual = winToVirtual(renamed.path)
+  const stat = await deviceStat(virtual)
+  return (
+    stat || {
+      path: virtual,
+      name: newName,
+      type: 'file',
+      readonly: false,
+      contentType: 'application/octet-stream',
+      size: 0,
+      created: '',
+      modified: '',
+      limits: ['download', 'delete'],
+    }
+  )
+}
+
 export async function deviceMove(source: string, target: string): Promise<void> {
+  if (isDesktopLocalDevice()) {
+    await localFs()!.move(winToNative(source), winToNative(target)).catch((error) => {
+      throw new Error(localErrorMessage(error))
+    })
+    return
+  }
   await postJson('/move', { path: toNativePath(source), target: toNativePath(target) })
 }
 
 export async function deviceCopy(source: string, target: string): Promise<void> {
+  if (isDesktopLocalDevice()) {
+    await localFs()!.copy(winToNative(source), winToNative(target), false).catch((error) => {
+      throw new Error(localErrorMessage(error))
+    })
+    return
+  }
   await postJson('/copy', { path: toNativePath(source), target: toNativePath(target) })
 }
 
 export function deviceOpen(path: string): void {
+  if (isDesktopLocalDevice()) {
+    void localFs()!
+      .open(winToNative(path))
+      .catch(() => {
+        /* 打开失败由界面在调用前校验；这里不抛未处理的 Promise */
+      })
+    return
+  }
   try {
     window.DragonAndroid?.openLocalFile?.(toNativePath(path))
+  } catch {
+    /* 忽略 */
+  }
+}
+
+export function deviceReveal(path: string): void {
+  if (!isDesktopLocalDevice()) return
+  try {
+    localFs()!.reveal(winToNative(path))
   } catch {
     /* 忽略 */
   }
@@ -373,6 +631,30 @@ export function devicePut(
   onProgress?: (progress: DeviceProgress) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (isDesktopLocalDevice()) {
+    const native = winToNative(path)
+    const total = file.size
+    const chunkSize = Math.min(LOCAL_CHUNK, Math.max(1, total))
+    const chunks = total === 0 ? 1 : Math.ceil(total / chunkSize)
+    return (async () => {
+      for (let index = 0; index < chunks; index += 1) {
+        if (signal?.aborted) throw new DOMException('写入已取消', 'AbortError')
+        const start = index * chunkSize
+        const end = Math.min(start + chunkSize, total)
+        const blob = total === 0 ? new Blob([]) : file.slice(start, end)
+        const bytes = new Uint8Array(await blob.arrayBuffer())
+        await localFs()!.write(native, start, bytes).catch((error) => {
+          throw new Error(localErrorMessage(error))
+        })
+        onProgress?.({
+          loaded: total === 0 ? 0 : end,
+          total,
+          percent: total > 0 ? Math.round((end / total) * 100) : 100,
+        })
+      }
+      onProgress?.({ loaded: total, total, percent: 100 })
+    })()
+  }
   const base = deviceBaseUrl()
   if (!base) return Promise.reject(new Error('本机存储不可用'))
   const native = toNativePath(path)
@@ -412,6 +694,12 @@ export function devicePut(
 }
 
 export function deviceRawUrl(path: string): string {
+  const normalized = normalize(path)
+  if (normalized === DEVICE_ROOT || normalized === SDCARD_ROOT) return ''
+  if (isDesktopLocalDevice()) {
+    const params = new URLSearchParams({ path: winToNative(path) })
+    return `dragon-local://file/?${params.toString()}`
+  }
   const base = deviceBaseUrl()
   if (!base) return ''
   return `${base}/raw/${encodeNative(toNativePath(path))}`
@@ -422,6 +710,15 @@ export function deviceThumbUrl(
   size = 256,
   version?: string,
 ): string {
+  const normalized = normalize(path)
+  // 根入口没有对应的原生路径，返回空地址交给调用方回退到图标，不要抛错击穿渲染。
+  if (normalized === DEVICE_ROOT || normalized === SDCARD_ROOT) return ''
+  if (isDesktopLocalDevice()) {
+    // 由系统生成缩略图；无法生成时主进程退回文件类型图标。
+    const params = new URLSearchParams({ path: winToNative(path), size: String(size) })
+    if (version) params.set('v', version)
+    return `dragon-local://thumb/?${params.toString()}`
+  }
   const base = deviceBaseUrl()
   if (!base) return ''
   const params = new URLSearchParams({ path: toNativePath(path), size: String(size) })
@@ -430,10 +727,10 @@ export function deviceThumbUrl(
 }
 
 export function deviceRootEntry(): Entry | null {
-  if (!isAndroidDevice()) return null
+  if (!isLocalDevice()) return null
   return {
     path: DEVICE_ROOT,
-    name: '本机存储',
+    name: isDesktopLocalDevice() ? '此电脑' : '本机存储',
     type: 'directory',
     readonly: true,
     contentType: 'httpd/unix-directory',
@@ -443,4 +740,64 @@ export function deviceRootEntry(): Entry | null {
     // 入口本身不参与复制/删除，点进去后再操作卷内的文件。
     limits: [],
   }
+}
+
+/** 供跨端传输模块按偏移写入本机文件（桌面端）。空分块也会创建空文件。 */
+export async function deviceWriteChunk(path: string, offset: number, bytes: Uint8Array): Promise<void> {
+  await localFs()!.write(winToNative(path), offset, bytes).catch((error) => {
+    throw new Error(localErrorMessage(error))
+  })
+}
+
+/** 添加/移除用户配置的网络位置；完成后清掉根目录缓存，界面刷新即可看到。 */
+export async function addLocalNetworkLocation(networkPath: string, label: string): Promise<void> {
+  if (!isDesktopLocalDevice()) return
+  await localFs()!.addNetwork(networkPath, label).catch((error) => {
+    throw new Error(localErrorMessage(error))
+  })
+  desktopRootsCache = null
+}
+
+export async function removeLocalNetworkLocation(networkPath: string): Promise<void> {
+  if (!isDesktopLocalDevice()) return
+  await localFs()!.removeNetwork(networkPath).catch((error) => {
+    throw new Error(localErrorMessage(error))
+  })
+  desktopRootsCache = null
+}
+
+/** 供跨端传输模块按偏移读取本机文件（桌面端）。 */
+export async function deviceReadChunk(
+  path: string,
+  offset: number,
+  length: number,
+): Promise<Uint8Array> {
+  return localFs()!
+    .read(winToNative(path), offset, length)
+    .catch((error) => {
+      throw new Error(localErrorMessage(error))
+    })
+}
+
+/** 弹出系统目录选择框，返回可访问的虚拟路径；取消时为 null。 */
+export async function chooseLocalDirectory(): Promise<string | null> {
+  if (!isDesktopLocalDevice()) return null
+  const native = await localFs()!.chooseDirectory()
+  if (!native) return null
+  return winToVirtual(native)
+}
+
+/** 把地址栏里输入的 Windows 路径（D:\work、D:/work、\\nas\share）转成本机虚拟路径。 */
+export function localVirtualPathFromInput(raw: string): string | null {
+  if (!isDesktopLocalDevice()) return null
+  let value = raw.trim()
+  if (!value) return null
+  if (value.startsWith('\\\\') || value.startsWith('//')) {
+    value = `\\\\${value.slice(2).replace(/[\\/]+/g, '\\')}`
+  } else {
+    value = value.replace(/\//g, '\\')
+  }
+  if (/^[A-Za-z]:$/.test(value)) value += '\\'
+  if (!/^[A-Za-z]:\\/.test(value) && !/^\\\\[^\\]+\\[^\\]+/.test(value)) return null
+  return winToVirtual(value)
 }

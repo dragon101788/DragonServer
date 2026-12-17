@@ -140,6 +140,39 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
     });
   },
   offDragOutProgress: () => ipcRenderer.removeAllListeners('dragon-client:drag-out-progress'),
+  // 本机目录：只在本机文件模块可用的平台暴露，前端据此决定是否显示“此电脑”。
+  localFs: process.platform === 'win32'
+    ? {
+        roots: () => ipcRenderer.invoke('dragon-client:local:roots'),
+        list: (nativePath) => ipcRenderer.invoke('dragon-client:local:list', nativePath),
+        stat: (nativePath) => ipcRenderer.invoke('dragon-client:local:stat', nativePath),
+        search: (nativePath, query) =>
+          ipcRenderer.invoke('dragon-client:local:search', nativePath, query),
+        mkdir: (nativePath) => ipcRenderer.invoke('dragon-client:local:mkdir', nativePath),
+        read: (nativePath, offset, length) =>
+          ipcRenderer.invoke('dragon-client:local:read', nativePath, offset, length),
+        write: (nativePath, offset, data) =>
+          ipcRenderer.invoke('dragon-client:local:write', nativePath, offset, data),
+        rename: (nativePath, newName) =>
+          ipcRenderer.invoke('dragon-client:local:rename', nativePath, newName),
+        remove: (nativePath, permanent) =>
+          ipcRenderer.invoke('dragon-client:local:delete', nativePath, Boolean(permanent)),
+        move: (nativePath, target) =>
+          ipcRenderer.invoke('dragon-client:local:move', nativePath, target),
+        copy: (nativePath, target, overwrite) =>
+          ipcRenderer.invoke('dragon-client:local:copy', nativePath, target, Boolean(overwrite)),
+        open: (nativePath) => ipcRenderer.invoke('dragon-client:local:open', nativePath),
+        chooseDirectory: () => ipcRenderer.invoke('dragon-client:local:choose-directory'),
+        startDrag: (nativePaths) =>
+          ipcRenderer.invoke('dragon-client:local:drag:start', nativePaths),
+        reveal: (nativePath) => ipcRenderer.invoke('dragon-client:local:reveal', nativePath),
+        listNetwork: () => ipcRenderer.invoke('dragon-client:local:network:list'),
+        addNetwork: (networkPath, label) =>
+          ipcRenderer.invoke('dragon-client:local:network:add', networkPath, label),
+        removeNetwork: (networkPath) =>
+          ipcRenderer.invoke('dragon-client:local:network:remove', networkPath),
+      }
+    : undefined,
 });
 
 contextBridge.exposeInMainWorld('dragonClientError', {

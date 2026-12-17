@@ -1,7 +1,7 @@
 {
   "name": "dragon-client",
   "productName": "DragonClient",
-  "version": "1.3.20",
+  "version": "1.3.26",
   "description": "DragonServer 8900 桌面客户端",
   "main": "main.js",
   "private": true,
@@ -34,6 +34,7 @@
       "client-updater.js",
       "open-with.js",
       "drag-out.js",
+      "local-fs.js",
       "window-state.js",
       "media-proxy.js",
       "ui/**/*",
