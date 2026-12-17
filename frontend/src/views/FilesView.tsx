@@ -145,6 +145,7 @@ import { DirectoryTree } from '../components/layout/DirectoryTree'
 import { PathBar } from '../components/layout/PathBar'
 import { MobileMoreSheet } from '../components/layout/MobileMoreSheet'
 import { MobileViewNav } from '../components/layout/MobileViewNav'
+import { FILE_VIEW_ORDER, VIEW_META } from '../components/layout/viewMeta'
 import ChatApp from '../chat/ChatApp'
 import type { SettingsSection } from '../components/settings/SettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
@@ -236,7 +237,10 @@ export default function FilesView() {
   const previewName = searchParams.get('preview')
   const embed = searchParams.get('embed') === '1'
 
-  const storedView = useFilesStore((state) => state.viewMode)
+  // 桌面端与移动端分别记住各自偏好的文件布局。
+  const desktopView = useFilesStore((state) => state.viewMode)
+  const mobileView = useFilesStore((state) => state.mobileViewMode)
+  const storedView = isMobile ? mobileView : desktopView
   const storeSetView = useFilesStore((state) => state.setViewMode)
   const sortKey = useFilesStore((state) => state.sortKey)
   const sortAsc = useFilesStore((state) => state.sortAsc)
@@ -262,9 +266,10 @@ export default function FilesView() {
   useEffect(() => {
     if (loggedIn || requestedView !== 'chat') return
     // 同步掉持久化的 chat，避免下次登录后直接落到聊天视图。
-    storeSetView('list')
-    setRouteMode('list')
-  }, [loggedIn, requestedView, storeSetView])
+    const fallback = isMobile ? 'grid' : 'list'
+    storeSetView(fallback, isMobile ? 'mobile' : 'desktop')
+    setRouteMode(fallback)
+  }, [loggedIn, requestedView, storeSetView, isMobile])
 
   // 聊天视图首次打开后保持挂载，切到其他视图只是隐藏：
   // 避免每次进入都重新订阅、拉取历史，消息和滚动位置也能保留。
@@ -353,7 +358,7 @@ export default function FilesView() {
   // 移动端网格文件视图：从屏幕左边缘向右滑动打开目录树侧栏（抽屉）。
   useEffect(() => {
     const root = appRootRef.current
-    if (!root || !isMobile || viewMode !== 'grid' || treeOverlayOpen) return
+    if (!root || !isMobile || viewMode === 'chat' || treeOverlayOpen) return
     const EDGE_ZONE = 48
     const OPEN_DISTANCE = 56
     let tracking = false
@@ -558,7 +563,7 @@ export default function FilesView() {
   )
 
   const changeView = (mode: ViewMode) => {
-    storeSetView(mode)
+    storeSetView(mode, isMobile ? 'mobile' : 'desktop')
     setSelectMode(false)
     setTreeOverlayOpen(false)
     const currentRoute = pathView()
@@ -3036,6 +3041,18 @@ export default function FilesView() {
     onClick: ({ key }) => handleMoreAction(key),
   }
 
+  // 桌面端右键「查看」子菜单：列表 / 网格 / 照片墙。
+  const viewSubmenu: NonNullable<MenuProps['items']>[number] = {
+    key: 'view',
+    label: t('查看'),
+    popupClassName: 'dragon-view-submenu',
+    children: FILE_VIEW_ORDER.map((mode) => ({
+      key: `view-${mode}`,
+      icon: VIEW_META[mode].icon,
+      label: `${t(VIEW_META[mode].label)}${viewMode === mode ? ' ✓' : ''}`,
+    })),
+  }
+
   const blankMenuItems: MenuProps['items'] = [
     { key: 'upload', icon: <Upload size={14} />, label: t('上传文件'), disabled: !canUpload },
     {
@@ -3059,6 +3076,7 @@ export default function FilesView() {
       disabled: !canUpload || clipboardEntries.length === 0,
     },
     { type: 'divider' },
+    viewSubmenu,
     { key: 'refresh', icon: <RefreshCw size={14} />, label: t('刷新') },
   ]
 
@@ -3069,6 +3087,7 @@ export default function FilesView() {
     else if (key === 'new-folder') openNewFolder()
     else if (key === 'paste') void pasteClipboard()
     else if (key === 'refresh') contentRefetch()
+    else if (key.startsWith('view-')) changeView(key.slice(5) as ViewMode)
   }
 
   const renderContent = () => {
@@ -3106,7 +3125,7 @@ export default function FilesView() {
       isDesktopLocalDevice() &&
       currentPath === DEVICE_ROOT &&
       !searchActive &&
-      viewMode !== 'photos'
+      viewMode !== 'chat'
     ) {
       return <LocalRootPanel entries={entries} onOpen={openEntry} />
     }
@@ -3340,7 +3359,7 @@ export default function FilesView() {
     </aside>
   )
 
-  const showTree = viewMode === 'grid' && !isMobile && !embed
+  const showTree = viewMode !== 'chat' && !isMobile && !embed
   const pathBar = (
     <PathBar
       currentPath={currentPath}
@@ -3368,7 +3387,7 @@ export default function FilesView() {
       showSelectToggle={viewMode !== 'grid'}
       moreMenu={moreMenu}
       onMoreClick={() => setMobileMoreOpen(true)}
-      treeAvailable={viewMode === 'grid' && !isMobile && embed}
+      treeAvailable={viewMode !== 'chat' && !isMobile && embed}
       onToggleTree={() => setTreeOverlayOpen(true)}
       statusText={statusText}
     />
@@ -3440,7 +3459,12 @@ export default function FilesView() {
       </div>
 
       {showMobileNav && (
-        <MobileViewNav viewMode={viewMode} onChange={changeView} showChat={loggedIn} />
+        <MobileViewNav
+          viewMode={viewMode}
+          fileView={mobileView}
+          onChange={changeView}
+          showChat={loggedIn}
+        />
       )}
 
       {showMobileClipboardHandle && (
@@ -3772,6 +3796,7 @@ export default function FilesView() {
           : buildFileMenu(contextMenu.entry, fileMenuHandlers, {
             openWith: contextOpenWith,
           })
+        const menuItems = [...menu.items, { type: 'divider' as const }, viewSubmenu]
         return (
           <>
             <div
@@ -3787,9 +3812,10 @@ export default function FilesView() {
               <Menu
                 autoFocus
                 selectable={false}
-                items={menu.items}
+                items={menuItems}
                 onClick={(info) => {
-                  menu.onClick(info)
+                  if (info.key.startsWith('view-')) changeView(info.key.slice(5) as ViewMode)
+                  else menu.onClick(info)
                   setContextMenu(null)
                 }}
               />

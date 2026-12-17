@@ -148,6 +148,7 @@ const en: Record<string, string> = {
   '退出多选': 'Exit selection',
   '列表': 'List',
   '网格': 'Grid',
+  '查看': 'View',
   '照片墙': 'Photos',
   '影音': 'Media',
   '影音视图只展示当前目录里的视频和音乐，其他文件不会出现在分享页，适合做播单式分享。': 'Media view only shows videos and music in this folder; other files are hidden. Great for playlist-style sharing.',

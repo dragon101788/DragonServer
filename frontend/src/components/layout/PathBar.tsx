@@ -21,7 +21,7 @@ import {
   isDevicePath,
 } from '../../api/device'
 import type { ViewMode } from '../../stores/files'
-import { VIEW_META, VIEW_ORDER } from './viewMeta'
+import { FILE_VIEW_ORDER, VIEW_META, VIEW_ORDER } from './viewMeta'
 
 interface PathBarProps {
   currentPath: string
@@ -328,6 +328,32 @@ export function PathBar({
           <Pencil size={15} />
         </button>
       )}
+
+      {isMobile && viewMode !== 'chat' ? (
+        <Dropdown
+          trigger={['click']}
+          placement="bottomRight"
+          menu={{
+            selectable: true,
+            selectedKeys: [viewMode],
+            items: FILE_VIEW_ORDER.map((mode) => ({
+              key: mode,
+              icon: VIEW_META[mode].icon,
+              label: t(VIEW_META[mode].label),
+            })),
+            onClick: ({ key }) => onViewMode(key as ViewMode),
+          }}
+        >
+          <button
+            type="button"
+            className="dragon-icon-btn"
+            aria-label={t('切换视图')}
+            title={t('切换视图')}
+          >
+            {VIEW_META[viewMode].icon}
+          </button>
+        </Dropdown>
+      ) : null}
 
       {isMobile ? (
         <button

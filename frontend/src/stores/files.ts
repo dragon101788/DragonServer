@@ -5,8 +5,14 @@ import { DEVICE_ROOT } from '../api/device'
 export type ViewMode = 'list' | 'grid' | 'photos' | 'chat'
 export type SortKey = 'name' | 'modified' | 'size'
 
+export type FileLayout = 'list' | 'grid' | 'photos'
+export type FilePlatform = 'desktop' | 'mobile'
+
 interface FilesState {
+  /** 桌面端当前视图（兼容旧字段）。 */
   viewMode: ViewMode
+  /** 移动端当前视图，与桌面端偏好分开保存。 */
+  mobileViewMode: ViewMode
   sortKey: SortKey
   sortAsc: boolean
   photoGap: number
@@ -14,7 +20,7 @@ interface FilesState {
   /** 最近一次浏览本机/云盘的位置，切换来源时回到原目录。 */
   lastDevicePath: string
   lastCloudPath: string
-  setViewMode: (mode: ViewMode) => void
+  setViewMode: (mode: ViewMode, platform?: FilePlatform) => void
   setSortKey: (key: SortKey) => void
   toggleSortAsc: () => void
   setPhotoGap: (gap: number) => void
@@ -26,13 +32,15 @@ export const useFilesStore = create<FilesState>()(
   persist(
     (set) => ({
       viewMode: 'list',
+      mobileViewMode: 'grid',
       sortKey: 'name',
       sortAsc: true,
       photoGap: 0,
       photoWidth: 190,
       lastDevicePath: DEVICE_ROOT,
       lastCloudPath: '/',
-      setViewMode: (viewMode) => set({ viewMode }),
+      setViewMode: (viewMode, platform = 'desktop') =>
+        set(platform === 'mobile' ? { mobileViewMode: viewMode } : { viewMode }),
       setSortKey: (sortKey) => set({ sortKey }),
       toggleSortAsc: () => set((state) => ({ sortAsc: !state.sortAsc })),
       setPhotoGap: (photoGap) => set({ photoGap }),
@@ -44,6 +52,7 @@ export const useFilesStore = create<FilesState>()(
       name: 'dragon.files',
       partialize: (state) => ({
         viewMode: state.viewMode,
+        mobileViewMode: state.mobileViewMode,
         sortKey: state.sortKey,
         sortAsc: state.sortAsc,
         photoGap: state.photoGap,

@@ -317,13 +317,14 @@ await mobile.waitForFunction(
 const deepCrumb = await mobile.locator('.dragon-crumb.current').innerText()
 check('移动端深层目录面包屑', deepCrumb.includes('相册'), deepCrumb)
 
-// 移动端视图切换（底部导航）
-await mobile.locator('.dragon-mobile-nav').getByRole('button', { name: '网格', exact: true }).click()
+// 移动端视图切换（顶部栏视图按钮）
+await mobile.locator('.dragon-pathbar').getByRole('button', { name: '切换视图', exact: true }).click()
+await mobile.getByRole('menuitem', { name: '网格' }).click()
 await mobile.waitForSelector('.dragon-m-grid-card')
 check('移动端独立网格', (await mobile.locator('.dragon-m-grid-card').count()) > 0)
 check(
-  '移动端底部导航 active 状态',
-  (await mobile.locator('.dragon-mobile-nav button.active').getAttribute('aria-label')) === '网格',
+  '移动端底部导航仍停留在文件模块',
+  (await mobile.locator('.dragon-mobile-nav button.active').getAttribute('aria-label')) === '文件',
 )
 
 // 移动端网格多选
