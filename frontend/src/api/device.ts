@@ -97,15 +97,6 @@ function winToVirtual(nativePath: string): string {
   return slashed
 }
 
-const QUICK_LABELS: Record<string, string> = {
-  desktop: '桌面',
-  documents: '文档',
-  downloads: '下载',
-  pictures: '图片',
-  music: '音乐',
-  videos: '视频',
-}
-
 const DRIVE_KIND_LABELS: Record<string, string> = {
   fixed: '本地磁盘',
   removable: '可移动磁盘',
@@ -362,16 +353,10 @@ function desktopLocationEntry(
 function desktopRootEntries(
   roots: NonNullable<typeof desktopRootsCache>['value'],
 ): Entry[] {
+  // 桌面端本机首页只展示本地磁盘：不再列出常用文件夹、网络位置和映射的网络驱动器。
   const entries: Entry[] = []
-  for (const folder of roots.quick) {
-    const virtual = winToVirtual(folder.path)
-    entries.push(
-      desktopLocationEntry(virtual, QUICK_LABELS[folder.key] || folder.key, {
-        localKind: 'quick',
-      }),
-    )
-  }
   for (const drive of roots.drives) {
+    if (drive.kind === 'network') continue
     const virtual = winToVirtual(`${drive.id}\\`)
     const kind = DRIVE_KIND_LABELS[drive.kind] || DRIVE_KIND_LABELS.fixed
     entries.push(
@@ -380,17 +365,6 @@ function desktopRootEntries(
         driveKind: drive.kind,
         total: drive.size || undefined,
         free: drive.free || undefined,
-        readonly: drive.kind === 'network' && !drive.size,
-      }),
-    )
-  }
-  for (const item of roots.network) {
-    const virtual = winToVirtual(item.path)
-    const name = item.label || item.path
-    entries.push(
-      desktopLocationEntry(virtual, name, {
-        localKind: 'network',
-        driveKind: 'network',
       }),
     )
   }

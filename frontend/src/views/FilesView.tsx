@@ -3087,14 +3087,14 @@ export default function FilesView() {
       )
     }
 
-    // Windows「此电脑」：磁盘卡片、常用文件夹和网络位置。
+    // Windows「此电脑」：只展示本地磁盘卡片。
     if (
       isDesktopLocalDevice() &&
       currentPath === DEVICE_ROOT &&
       !searchActive &&
       viewMode !== 'photos'
     ) {
-      return <LocalRootPanel entries={entries} onOpen={openEntry} onRefresh={contentRefetch} />
+      return <LocalRootPanel entries={entries} onOpen={openEntry} />
     }
 
     if (!entries.length) {
