@@ -83,6 +83,7 @@ import {
   DEVICE_ROOT,
   chooseLocalDirectory,
   deviceOpen,
+  fromNativePath,
   hasStorageAccess,
   isAndroidDevice,
   isDesktopLocalDevice,
@@ -2084,7 +2085,20 @@ export default function FilesView() {
     if (!files.length) return
     // 桌面客户端拖出的文件在窗口内松手时，dataTransfer 里是本地缓存文件；
     // 先反查它属于哪个云盘条目，走站内移动/复制，而不是再上传一份。
-    const draggedPaths = await resolveDragOutPaths(files)
+    let draggedPaths = await resolveDragOutPaths(files)
+    // 桌面端本机文件拖拽走原生拖出，拖回窗口时 dataTransfer 里是原始本机路径，
+    // 反查成当前列表里的条目，避免被当成外部文件上传（复制）一份。
+    if (!draggedPaths.length && isDesktopLocalDevice()) {
+      const nativePaths = window.dragonDesktop?.pathsForFiles?.(files) ?? []
+      if (nativePaths.length) {
+        const wanted = new Set(
+          nativePaths.map((native) => fromNativePath(native).toLowerCase()),
+        )
+        draggedPaths = entries
+          .filter((entry) => wanted.has(entry.path.toLowerCase()))
+          .map((entry) => entry.path)
+      }
+    }
     if (draggedPaths.length) {
       const sources = draggedPaths
         .map((path) => entries.find((entry) => entry.path === path))
