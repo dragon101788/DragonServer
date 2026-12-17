@@ -317,9 +317,8 @@ await mobile.waitForFunction(
 const deepCrumb = await mobile.locator('.dragon-crumb.current').innerText()
 check('移动端深层目录面包屑', deepCrumb.includes('相册'), deepCrumb)
 
-// 移动端视图切换（顶部栏视图按钮）
+// 移动端视图切换（顶部栏单按钮轮询：列表 -> 网格 -> 照片墙）
 await mobile.locator('.dragon-pathbar').getByRole('button', { name: '切换视图', exact: true }).click()
-await mobile.getByRole('menuitem', { name: '网格' }).click()
 await mobile.waitForSelector('.dragon-m-grid-card')
 check('移动端独立网格', (await mobile.locator('.dragon-m-grid-card').count()) > 0)
 check(

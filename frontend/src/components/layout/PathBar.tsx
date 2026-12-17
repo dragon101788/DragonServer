@@ -330,29 +330,18 @@ export function PathBar({
       )}
 
       {isMobile && viewMode !== 'chat' ? (
-        <Dropdown
-          trigger={['click']}
-          placement="bottomRight"
-          menu={{
-            selectable: true,
-            selectedKeys: [viewMode],
-            items: FILE_VIEW_ORDER.map((mode) => ({
-              key: mode,
-              icon: VIEW_META[mode].icon,
-              label: t(VIEW_META[mode].label),
-            })),
-            onClick: ({ key }) => onViewMode(key as ViewMode),
+        <button
+          type="button"
+          className="dragon-icon-btn"
+          aria-label={t('切换视图')}
+          title={`${t('切换视图')}：${t(VIEW_META[viewMode].label)}`}
+          onClick={() => {
+            const index = FILE_VIEW_ORDER.indexOf(viewMode)
+            onViewMode(FILE_VIEW_ORDER[(index + 1) % FILE_VIEW_ORDER.length])
           }}
         >
-          <button
-            type="button"
-            className="dragon-icon-btn"
-            aria-label={t('切换视图')}
-            title={t('切换视图')}
-          >
-            {VIEW_META[viewMode].icon}
-          </button>
-        </Dropdown>
+          {VIEW_META[viewMode].icon}
+        </button>
       ) : null}
 
       {isMobile ? (
