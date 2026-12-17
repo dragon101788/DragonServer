@@ -55,6 +55,8 @@ interface PathBarProps {
   /** 移动端点击「更多」时交给底部面板，避免二级菜单在窄屏上溢出。 */
   onMoreClick?: () => void
   treeAvailable: boolean
+  /** 桌面端目录树当前是否展开；用于按钮选中态与提示文案。 */
+  treeVisible?: boolean
   onToggleTree: () => void
   statusText?: string
 }
@@ -83,6 +85,7 @@ export function PathBar({
   moreMenu,
   onMoreClick,
   treeAvailable,
+  treeVisible = false,
   onToggleTree,
   statusText,
 }: PathBarProps) {
@@ -309,8 +312,10 @@ export function PathBar({
       {treeAvailable && (
         <button
           type="button"
-          className="dragon-icon-btn"
-          aria-label={t('目录树')}
+          className={`dragon-icon-btn${treeVisible ? ' active' : ''}`}
+          aria-label={treeVisible ? t('隐藏目录树') : t('显示目录树')}
+          aria-pressed={treeVisible}
+          title={treeVisible ? t('隐藏目录树（Ctrl+B）') : t('显示目录树（Ctrl+B）')}
           onClick={onToggleTree}
         >
           <PanelLeft size={17} />

@@ -13,6 +13,8 @@ interface FilesState {
   viewMode: ViewMode
   /** 移动端当前视图，与桌面端偏好分开保存。 */
   mobileViewMode: ViewMode
+  /** 桌面端是否显示目录树侧栏。 */
+  treeVisible: boolean
   sortKey: SortKey
   sortAsc: boolean
   photoGap: number
@@ -21,6 +23,8 @@ interface FilesState {
   lastDevicePath: string
   lastCloudPath: string
   setViewMode: (mode: ViewMode, platform?: FilePlatform) => void
+  setTreeVisible: (visible: boolean) => void
+  toggleTreeVisible: () => void
   setSortKey: (key: SortKey) => void
   toggleSortAsc: () => void
   setPhotoGap: (gap: number) => void
@@ -33,6 +37,7 @@ export const useFilesStore = create<FilesState>()(
     (set) => ({
       viewMode: 'list',
       mobileViewMode: 'grid',
+      treeVisible: true,
       sortKey: 'name',
       sortAsc: true,
       photoGap: 0,
@@ -41,6 +46,8 @@ export const useFilesStore = create<FilesState>()(
       lastCloudPath: '/',
       setViewMode: (viewMode, platform = 'desktop') =>
         set(platform === 'mobile' ? { mobileViewMode: viewMode } : { viewMode }),
+      setTreeVisible: (treeVisible) => set({ treeVisible }),
+      toggleTreeVisible: () => set((state) => ({ treeVisible: !state.treeVisible })),
       setSortKey: (sortKey) => set({ sortKey }),
       toggleSortAsc: () => set((state) => ({ sortAsc: !state.sortAsc })),
       setPhotoGap: (photoGap) => set({ photoGap }),
@@ -53,6 +60,7 @@ export const useFilesStore = create<FilesState>()(
       partialize: (state) => ({
         viewMode: state.viewMode,
         mobileViewMode: state.mobileViewMode,
+        treeVisible: state.treeVisible,
         sortKey: state.sortKey,
         sortAsc: state.sortAsc,
         photoGap: state.photoGap,

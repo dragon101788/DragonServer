@@ -44,6 +44,7 @@ import {
   LogOut,
   MoreHorizontal,
   Moon,
+  PanelLeft,
   Music,
   Smartphone,
   RefreshCw,
@@ -242,6 +243,8 @@ export default function FilesView() {
   const mobileView = useFilesStore((state) => state.mobileViewMode)
   const storedView = isMobile ? mobileView : desktopView
   const storeSetView = useFilesStore((state) => state.setViewMode)
+  const treeVisible = useFilesStore((state) => state.treeVisible)
+  const toggleTreeVisible = useFilesStore((state) => state.toggleTreeVisible)
   const sortKey = useFilesStore((state) => state.sortKey)
   const sortAsc = useFilesStore((state) => state.sortAsc)
   const setSortKey = useFilesStore((state) => state.setSortKey)
@@ -2526,6 +2529,7 @@ export default function FilesView() {
     paste: pasteClipboard,
     goTo,
     changeView,
+    toggleTreeVisible,
     selectEntry: selectSingleEntry,
     selectRange: selectRangeTo,
     refresh,
@@ -2565,6 +2569,7 @@ export default function FilesView() {
       paste: pasteClipboard,
       goTo,
       changeView,
+      toggleTreeVisible,
       selectEntry: selectSingleEntry,
       selectRange: selectRangeTo,
       refresh,
@@ -2651,6 +2656,13 @@ export default function FilesView() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault()
         setSearchOpen(true)
+        return
+      }
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b') {
+        if (context.viewMode === 'chat' || isMobile || isTypingTarget(event.target)) return
+        event.preventDefault()
+        context.toggleTreeVisible()
         return
       }
 
@@ -3027,11 +3039,23 @@ export default function FilesView() {
     key: 'view',
     label: t('查看'),
     popupClassName: 'dragon-view-submenu',
-    children: FILE_VIEW_ORDER.map((mode) => ({
-      key: `view-${mode}`,
-      icon: VIEW_META[mode].icon,
-      label: `${t(VIEW_META[mode].label)}${viewMode === mode ? ' ✓' : ''}`,
-    })),
+    children: [
+      ...FILE_VIEW_ORDER.map((mode) => ({
+        key: `view-${mode}`,
+        icon: VIEW_META[mode].icon,
+        label: `${t(VIEW_META[mode].label)}${viewMode === mode ? ' ✓' : ''}`,
+      })),
+      ...(!isMobile && !embed
+        ? [
+            { type: 'divider' as const },
+            {
+              key: 'toggle-tree',
+              icon: <PanelLeft size={16} />,
+              label: `${t('显示目录树')}${treeVisible ? ' ✓' : ''}`,
+            },
+          ]
+        : []),
+    ],
   }
 
   const blankMenuItems: MenuProps['items'] = [
@@ -3068,6 +3092,7 @@ export default function FilesView() {
     else if (key === 'new-folder') openNewFolder()
     else if (key === 'paste') void pasteClipboard()
     else if (key === 'refresh') contentRefetch()
+    else if (key === 'toggle-tree') toggleTreeVisible()
     else if (key.startsWith('view-')) changeView(key.slice(5) as ViewMode)
   }
 
@@ -3340,7 +3365,7 @@ export default function FilesView() {
     </aside>
   )
 
-  const showTree = viewMode !== 'chat' && !isMobile && !embed
+  const showTree = viewMode !== 'chat' && !isMobile && !embed && treeVisible
   const pathBar = (
     <PathBar
       currentPath={currentPath}
@@ -3368,8 +3393,12 @@ export default function FilesView() {
       showSelectToggle={viewMode !== 'grid'}
       moreMenu={moreMenu}
       onMoreClick={() => setMobileMoreOpen(true)}
-      treeAvailable={viewMode !== 'chat' && !isMobile && embed}
-      onToggleTree={() => setTreeOverlayOpen(true)}
+      treeAvailable={viewMode !== 'chat' && !isMobile}
+      treeVisible={embed ? treeOverlayOpen : showTree}
+      onToggleTree={() => {
+        if (embed) setTreeOverlayOpen(true)
+        else toggleTreeVisible()
+      }}
       statusText={statusText}
     />
   )
@@ -3795,7 +3824,8 @@ export default function FilesView() {
                 selectable={false}
                 items={menuItems}
                 onClick={(info) => {
-                  if (info.key.startsWith('view-')) changeView(info.key.slice(5) as ViewMode)
+                  if (info.key === 'toggle-tree') toggleTreeVisible()
+                  else if (info.key.startsWith('view-')) changeView(info.key.slice(5) as ViewMode)
                   else menu.onClick(info)
                   setContextMenu(null)
                 }}
