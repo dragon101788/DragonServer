@@ -6,6 +6,7 @@ import {
   isDeviceRoot,
 } from '../../api/device'
 import { thumbUrl } from '../../api/webdav'
+import { isRemotePath } from '../../api/remote'
 import { thumbCacheKey } from '../../cache/contentCache'
 import type { Entry } from '../../api/types'
 import { FileIcon } from './FileIcon'
@@ -50,9 +51,10 @@ export function FileThumb({ entry, size = 256, iconSize, className }: FileThumbP
   }
 
   const canThumbnail =
-    entry.type === 'directory' ||
-    (entry.type === 'file' &&
-      (entry.contentType.startsWith('image/') || entry.contentType.startsWith('video/')))
+    !isRemotePath(entry.path) &&
+    (entry.type === 'directory' ||
+      (entry.type === 'file' &&
+        (entry.contentType.startsWith('image/') || entry.contentType.startsWith('video/'))))
 
   if (!canThumbnail || failed || isDeviceRoot(entry.path)) {
     return <FileIcon entry={entry} size={iconSize ?? (size >= 128 ? 34 : 18)} />

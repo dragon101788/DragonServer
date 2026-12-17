@@ -1,4 +1,5 @@
 import { isDevicePath } from '../api/device'
+import { ensureRemoteBlobUrl, isRemotePath } from '../api/remote'
 import { apiFetch } from '../api/http'
 import { download, fetchFileBytes, webdavPath, webdavUrl } from '../api/webdav'
 import type { Entry } from '../api/types'
@@ -67,6 +68,7 @@ export function cacheGroupForEntry(entry: Entry): CacheFileType | null {
 export function canCachePreview(entry: CacheEntryLike, group: CacheFileType): boolean {
   if (entry.type && entry.type !== 'file') return false
   if (isDevicePath(entry.path)) return false
+  if (isRemotePath(entry.path)) return false
   const size = Number(entry.size)
   if (!Number.isFinite(size) || size <= 0) return false
   const preferences = getCachePreferences()
@@ -239,6 +241,17 @@ export async function downloadEntry(entry: Entry): Promise<void> {
     } catch {
       /* 取缓存/下载失败时回退到原来的直链下载 */
     }
+  }
+  if (isRemotePath(entry.path)) {
+    const url = await ensureRemoteBlobUrl(entry.path)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = entry.name
+    anchor.rel = 'noopener'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    return
   }
   download(entry.path)
 }

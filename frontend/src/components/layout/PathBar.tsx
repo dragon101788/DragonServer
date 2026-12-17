@@ -11,6 +11,7 @@ import {
   PanelLeft,
   Pencil,
   Search,
+  Share2,
   Smartphone,
 } from 'lucide-react'
 import {
@@ -20,6 +21,7 @@ import {
   isDesktopLocalDevice,
   isDevicePath,
 } from '../../api/device'
+import { REMOTE_ROOT, isRemotePath, remoteCrumbLabel } from '../../api/remote'
 import type { ViewMode } from '../../stores/files'
 import { FILE_VIEW_ORDER, VIEW_META, VIEW_ORDER } from './viewMeta'
 
@@ -109,10 +111,15 @@ export function PathBar({
     element.scrollLeft = element.scrollWidth
   }, [currentPath, isMobile])
 
-  // 根入口按来源显示：本机存储 / 云盘，切换来源时 header 能一眼看出当前在哪。
+  // 根入口按来源显示：本机存储 / 云盘 / 远程设备，切换来源时 header 能一眼看出当前在哪。
   const deviceSource = isDevicePath(currentPath)
+  const remoteSource = isRemotePath(currentPath)
   const desktopLocal = isDesktopLocalDevice()
-  const rootLabel = deviceSource ? (desktopLocal ? t('此电脑') : t('本机存储')) : t('云盘')
+  const rootLabel = remoteSource
+    ? t('远程设备')
+    : deviceSource
+      ? (desktopLocal ? t('此电脑') : t('本机存储'))
+      : t('云盘')
   // 安卓端图标兼作来源切换：点本机图标去云盘，点云盘图标去本机存储。
   const rootTitle = onToggleSource
     ? (deviceSource
@@ -121,10 +128,14 @@ export function PathBar({
           ? t('切换到本机')
           : t('切换到本机存储'))
     : rootLabel
-  const rootNavTitle = deviceSource
-    ? (desktopLocal ? t('回到此电脑') : t('回到本机存储根目录'))
-    : t('回到云盘根目录')
-  const rootIcon = deviceSource ? (
+  const rootNavTitle = remoteSource
+    ? t('回到远程设备列表')
+    : deviceSource
+      ? (desktopLocal ? t('回到此电脑') : t('回到本机存储根目录'))
+      : t('回到云盘根目录')
+  const rootIcon = remoteSource ? (
+    <Share2 size={isMobile ? 16 : 15} />
+  ) : deviceSource ? (
     desktopLocal ? <HardDrive size={isMobile ? 16 : 15} /> : <Smartphone size={isMobile ? 16 : 15} />
   ) : (
     <Cloud size={isMobile ? 16 : 15} />
@@ -132,7 +143,13 @@ export function PathBar({
 
   const segments = currentPath.split('/').filter(Boolean)
   const crumbs: { name: string; path: string }[] = []
-  if (deviceSource) {
+  if (remoteSource) {
+    let accumulated = REMOTE_ROOT
+    for (const segment of segments.slice(1)) {
+      accumulated += `/${segment}`
+      crumbs.push({ name: remoteCrumbLabel(segment), path: accumulated })
+    }
+  } else if (deviceSource) {
     if (segments[0] === '_sdcard') {
       const volume = segments[1]
       if (volume) {

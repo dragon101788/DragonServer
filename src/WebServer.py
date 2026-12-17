@@ -38,6 +38,8 @@ from src.sharing.api import shell_router as share_shell_router
 from src.sharing.hosting import ShareHostMiddleware
 from src.site_hosting import SiteHostMiddleware, main_root_location
 from src.monitoring.requests import RequestCounterMiddleware, start_writer, stop_writer
+from src.p2p.api import router as p2p_router
+from src.p2p.stun import start_stun_server, stop_stun_server
 import src.ffmpeg.Server as FFMPEGServer
 
 
@@ -67,9 +69,18 @@ async def _lifespan(_app):
         start_disk_audit_writer()
     except Exception as exc:  # noqa: BLE001 - 磁盘日志失败不影响主服务
         print(f"[disk-audit] 启动日志写入失败: {exc}")
+    stun_transport = None
+    try:
+        stun_transport = await start_stun_server()
+    except Exception as exc:  # noqa: BLE001 - STUN 仅用于 P2P 打洞，失败时降级中继
+        print(f"[p2p-stun] 启动失败: {exc}")
     try:
         yield
     finally:
+        try:
+            stop_stun_server(stun_transport)
+        except Exception:
+            pass
         try:
             stop_disk_audit_writer()
         except Exception:
@@ -138,6 +149,8 @@ app.include_router(disk_audit_router)
 app.include_router(supervisor_embed_router)
 app.include_router(client_release_router)
 app.include_router(site_router)
+# 多客户端互联：设备注册、授权、信令/中继（需在 catch-all GET / WebDAV 路由之前）。
+app.include_router(p2p_router)
 # 通用虚拟文件系统接口，放在 catch-all GET / WebDAV 路由之前。
 app.include_router(vfs_router)
 # 文件分享：公开接口只在分享域名放行（由 ShareHostMiddleware 限制 Host）。

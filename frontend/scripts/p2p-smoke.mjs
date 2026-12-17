@@ -1,0 +1,459 @@
+/**
+ * 多客户端互联冒烟测试（浏览器 + 模拟 Windows 桌面端 localFs）：
+ * 1. 两台“设备”（模拟桌面端被访问方 + 浏览器访问方）同账号上线
+ * 2. 桌面端在设置里添加共享目录
+ * 3. 浏览器端从文件管理器「远程设备」进入：浏览目录、文本预览、上传、新建文件夹、删除
+ * 4. 第三台模拟桌面端设备通过 WebRTC P2P 直连访问并验证设置面板显示「P2P 直连」
+ */
+
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chromium } from 'playwright'
+
+const base = process.env.APP_BASE || 'http://127.0.0.1:8800'
+const username = process.env.TEST_USER || 'guest'
+const password = process.env.TEST_PASS || 'guest'
+const chromePath =
+  process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+const suffix = Date.now()
+const readmeText = `hello from mock pc ${suffix}`
+const uploadName = `p2p-upload-${suffix}.txt`
+const uploadContent = `uploaded through p2p ${suffix}`
+const folderName = `p2p-dir-${suffix}`
+
+function mockDesktopScript(readmeText) {
+  const dirs = new Map()
+  const files = new Map()
+  const norm = (value) => {
+    const text = String(value ?? '').replace(/\//g, '\\')
+    if (/^[A-Za-z]:\\?$/.test(text)) return `${text.slice(0, 2)}\\`
+    return text.replace(/\\+$/, '')
+  }
+  const keyOf = (value) => norm(value).toLowerCase()
+  const mimeOf = (file) => {
+    const ext = file.toLowerCase().split('.').pop()
+    if (ext === 'txt') return 'text/plain; charset=utf-8'
+    if (ext === 'md') return 'text/markdown; charset=utf-8'
+    if (ext === 'png') return 'image/png'
+    if (ext === 'json') return 'application/json'
+    return 'application/octet-stream'
+  }
+  const addDir = (path) => {
+    dirs.set(keyOf(path), norm(path))
+  }
+  const addFile = (path, content) => {
+    const bytes = new TextEncoder().encode(content)
+    files.set(keyOf(path), { path: norm(path), data: bytes, mtime: Date.now() })
+  }
+  const stat = async (input) => {
+    const path = norm(input)
+    const key = keyOf(path)
+    if (dirs.has(key)) {
+      return { name: path.split('\\').pop() || path, path, dir: true, size: 0, mtime: Date.now(), mime: 'httpd/unix-directory' }
+    }
+    const file = files.get(key)
+    if (file) {
+      return { name: file.path.split('\\').pop(), path: file.path, dir: false, size: file.data.length, mtime: file.mtime, mime: mimeOf(file.path) }
+    }
+    throw new Error(`[ENOENT] 文件或文件夹不存在: ${path}`)
+  }
+  const list = async (input) => {
+    const path = norm(input)
+    const key = keyOf(path)
+    if (!dirs.has(key)) throw new Error(`[ENOENT] 目录不存在: ${path}`)
+    const prefix = `${key}\\`
+    const out = []
+    for (const [dirKey, dirPath] of dirs) {
+      if (!dirKey.startsWith(prefix)) continue
+      const rest = dirKey.slice(prefix.length)
+      if (!rest || rest.includes('\\')) continue
+      out.push({ name: dirPath.split('\\').pop(), path: dirPath, dir: true, size: 0, mtime: Date.now(), mime: 'httpd/unix-directory' })
+    }
+    for (const [fileKey, file] of files) {
+      if (!fileKey.startsWith(prefix)) continue
+      const rest = fileKey.slice(prefix.length)
+      if (!rest || rest.includes('\\')) continue
+      out.push({ name: file.path.split('\\').pop(), path: file.path, dir: false, size: file.data.length, mtime: file.mtime, mime: mimeOf(file.path) })
+    }
+    return { entries: out }
+  }
+  const write = async (input, offset, data) => {
+    const path = norm(input)
+    const key = keyOf(path)
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+    let file = files.get(key)
+    if (!file) {
+      file = { path, data: new Uint8Array(0), mtime: Date.now() }
+      files.set(key, file)
+    }
+    if (offset === 0) {
+      const copy = new Uint8Array(bytes.length)
+      copy.set(bytes)
+      file.data = copy
+    } else {
+      if (offset > file.data.length + 1) throw new Error('[EINVAL] 写入位置超出文件范围')
+      const next = new Uint8Array(Math.max(file.data.length, offset + bytes.length))
+      next.set(file.data)
+      next.set(bytes, offset)
+      file.data = next
+    }
+    file.mtime = Date.now()
+  }
+  const remove = async (input) => {
+    const key = keyOf(input)
+    if (dirs.has(key)) {
+      const prefix = `${key}\\`
+      for (const fileKey of [...files.keys()]) {
+        if (fileKey.startsWith(prefix)) files.delete(fileKey)
+      }
+      for (const dirKey of [...dirs.keys()]) {
+        if (dirKey.startsWith(prefix)) dirs.delete(dirKey)
+      }
+      dirs.delete(key)
+      return { permanent: true }
+    }
+    if (files.has(key)) {
+      files.delete(key)
+      return { permanent: true }
+    }
+    throw new Error(`[ENOENT] 文件不存在: ${input}`)
+  }
+  const noop = async () => {}
+  const localFs = {
+    roots: async () => ({ quick: [], drives: [{ id: 'C:', label: '系统', kind: 'fixed', size: 0, free: 0 }], network: [] }),
+    list,
+    stat,
+    search: async () => ({ entries: [] }),
+    mkdir: async (input) => {
+      addDir(input)
+    },
+    read: async (input, offset, length) => {
+      const file = files.get(keyOf(input))
+      if (!file) throw new Error(`[ENOENT] 文件不存在: ${input}`)
+      return file.data.slice(Number(offset), Number(offset) + Number(length))
+    },
+    write,
+    rename: async (input, newName) => {
+      const file = files.get(keyOf(input))
+      if (!file) throw new Error('[ENOENT] 文件不存在')
+      const target = `${norm(input).slice(0, norm(input).lastIndexOf('\\') + 1)}${newName}`
+      files.delete(keyOf(input))
+      files.set(keyOf(target), { ...file, path: target })
+      return { path: target }
+    },
+    remove,
+    move: noop,
+    copy: noop,
+    open: noop,
+    chooseDirectory: async () => 'C:\\Shared',
+    startDrag: async () => ({ ok: false }),
+    reveal: () => {},
+    listNetwork: async () => [],
+    addNetwork: async () => [],
+    removeNetwork: async () => [],
+  }
+  addDir('C:\\Shared')
+  addDir('C:\\Shared\\docs')
+  addDir('C:\\Shared\\docs\\sub')
+  addDir('C:\\Shared\\upload')
+  addFile('C:\\Shared\\docs\\readme.txt', readmeText)
+  addFile('C:\\Shared\\docs\\sub\\note.md', '# note')
+  Object.defineProperty(window, 'dragonDesktop', {
+    value: { isDesktop: true, localFs },
+    configurable: true,
+  })
+  window.__mockFs = {
+    listFiles: () =>
+      Array.from(files.values()).map((file) => ({
+        path: file.path,
+        content: new TextDecoder().decode(file.data),
+      })),
+    dirs: () => Array.from(dirs.values()),
+  }
+}
+
+const loginResponse = await fetch(`${base}/api/verify`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ username, password }),
+})
+if (!loginResponse.ok) {
+  throw new Error(`登录失败：HTTP ${loginResponse.status}`)
+}
+const { access_token: token } = await loginResponse.json()
+const authHeaders = { Authorization: `Bearer ${token}` }
+
+async function api(path) {
+  const response = await fetch(`${base}${path}`, { headers: authHeaders })
+  if (!response.ok) throw new Error(`API ${path} 失败：HTTP ${response.status}`)
+  return response.json()
+}
+
+async function waitFor(check, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs
+  let lastError = null
+  while (Date.now() < deadline) {
+    try {
+      const value = await check()
+      if (value) return value
+    } catch (error) {
+      lastError = error
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  throw new Error(`等待超时：${label}${lastError ? `（${lastError.message}）` : ''}`)
+}
+
+const tableRow = (page, text) => page.locator('.dragon-list-row', { hasText: text }).first()
+const openMore = async (page) => {
+  await page.getByRole('button', { name: '更多', exact: true }).first().click()
+  await page.waitForSelector('.ant-dropdown:visible')
+}
+const menuItem = (page, text) =>
+  page.locator('.ant-dropdown:visible').getByText(text, { exact: true }).last()
+
+const browser = await chromium.launch({ headless: true, executablePath: chromePath })
+const pageErrors = []
+const tmp = mkdtempSync(join(tmpdir(), 'dragon-p2p-smoke-'))
+let contextProvider
+let contextAccessor
+let contextP2P
+const createdDeviceIds = []
+try {
+  // 被访问方：模拟 Windows 桌面客户端
+  contextProvider = await browser.newContext({ viewport: { width: 1360, height: 900 } })
+  await contextProvider.addInitScript(mockDesktopScript, readmeText)
+  const providerPage = await contextProvider.newPage()
+  providerPage.on('pageerror', (error) => pageErrors.push(`provider: ${error}`))
+
+  // 访问方：普通浏览器（强制走主服务器中继）
+  contextAccessor = await browser.newContext({ viewport: { width: 1360, height: 900 } })
+  const accessorPage = await contextAccessor.newPage()
+  accessorPage.on('pageerror', (error) => pageErrors.push(`accessor: ${error}`))
+
+  const openFiles = async (page, label) => {
+    await page.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
+      waitUntil: 'domcontentloaded',
+    })
+    await page.waitForSelector('.dragon-list', { timeout: 20_000 })
+    console.log(`✓ ${label} 已登录并加载文件管理器`)
+  }
+  await openFiles(providerPage, '模拟桌面端')
+  await openFiles(accessorPage, '浏览器访问端')
+
+  // 1. 模拟桌面端在设置中配置共享目录
+  const readIdentity = (page) =>
+    page.evaluate(() => {
+      const raw = Object.entries(localStorage).find(([key]) => key.startsWith('dragon.p2p.identity:'))
+      return raw ? JSON.parse(raw[1]) : null
+    })
+  await waitFor(
+    async () => {
+      const me = await readIdentity(providerPage)
+      return Boolean(me?.deviceId)
+    },
+    8000,
+    '桌面端注册设备',
+  )
+  const providerDeviceId = (await readIdentity(providerPage)).deviceId
+  const accessorDeviceId = await waitFor(
+    async () => {
+      const me = await readIdentity(accessorPage)
+      return me?.deviceId || null
+    },
+    8000,
+    '浏览器端注册设备',
+  )
+  createdDeviceIds.push(providerDeviceId, accessorDeviceId)
+  await openMore(providerPage)
+  await menuItem(providerPage, '设备互联').click()
+  await providerPage.getByRole('button', { name: '添加共享文件夹' }).waitFor({ timeout: 10_000 })
+  await providerPage.getByRole('button', { name: '添加共享文件夹' }).click()
+  await providerPage.getByText('C:\\Shared', { exact: false }).first().waitFor({ timeout: 10_000 })
+  console.log('✓ 模拟桌面端添加共享目录 C:\\Shared')
+
+  // 关闭设置抽屉
+  await providerPage.locator('.ant-drawer-close').first().click().catch(() => {})
+  await providerPage.keyboard.press('Escape')
+  await providerPage.waitForTimeout(300)
+
+  // 2. 等两台设备都上线，且共享目录已生效
+  const peers = await waitFor(
+    async () => {
+      const devices = (await api('/api/p2p/devices')).devices || []
+      const desktop = devices.find((item) => item.id === providerDeviceId)
+      const web = devices.find((item) => item.id === accessorDeviceId)
+      if (!desktop || !web || !desktop.online || !web.online) return null
+      const peerData = await api('/api/p2p/peers')
+      const target = (peerData.devices || []).find((item) => item.id === desktop.id)
+      if (!target || !target.online || !(target.access || []).length) return null
+      return { desktop, web, target }
+    },
+    15_000,
+    '设备上线与共享目录同步',
+  )
+  console.log(`✓ 设备上线：桌面端 ${peers.desktop.id} / 访问端 ${peers.web.id}`)
+
+  // 3. 浏览器访问端：目录树「远程设备」→ 桌面端 → Shared → docs → 文本预览
+  await accessorPage.locator('.dragon-tree-row', { hasText: '远程设备' }).first().click()
+  await tableRow(accessorPage, '我的电脑').waitFor({ timeout: 15_000 })
+  await tableRow(accessorPage, '我的电脑').locator('.dragon-file-name').click()
+  await tableRow(accessorPage, 'Shared').waitFor({ timeout: 15_000 })
+  await tableRow(accessorPage, 'Shared').locator('.dragon-file-name').click()
+  await tableRow(accessorPage, 'docs').waitFor({ timeout: 15_000 })
+  await tableRow(accessorPage, 'upload').waitFor({ timeout: 15_000 })
+  console.log('✓ 远程设备目录浏览')
+
+  await tableRow(accessorPage, 'docs').locator('.dragon-file-name').click()
+  await tableRow(accessorPage, 'readme.txt').waitFor({ timeout: 15_000 })
+  await tableRow(accessorPage, 'readme.txt').locator('.dragon-file-name').click()
+  await accessorPage.waitForFunction(
+    (text) => document.querySelector('.dragon-text-viewer')?.textContent?.includes(text),
+    readmeText,
+    { timeout: 20_000 },
+  )
+  console.log('✓ 远程文本预览（经主服务器中继）')
+  await accessorPage.keyboard.press('Escape')
+  await accessorPage.waitForTimeout(300)
+
+  // 4. 上传 / 新建文件夹 / 删除（在共享目录 upload 下）
+  const accessId = peers.target.access[0].id
+  await accessorPage.evaluate(
+    (hash) => {
+      window.location.hash = hash
+    },
+    `#/_remote/${peers.desktop.id}/${accessId}/upload`,
+  )
+  await accessorPage.waitForFunction(
+    () => window.location.hash.includes('/upload'),
+    null,
+    { timeout: 5000 },
+  )
+  await accessorPage.waitForTimeout(600)
+
+  const uploadPath = join(tmp, uploadName)
+  writeFileSync(uploadPath, uploadContent, 'utf8')
+  await accessorPage.locator('input[type=file]').nth(0).setInputFiles(uploadPath)
+  await tableRow(accessorPage, uploadName).waitFor({ timeout: 20_000 })
+
+  const written = await waitFor(
+    async () => {
+      const filesInMock = await providerPage.evaluate(() => window.__mockFs.listFiles())
+      return filesInMock.find((item) => item.path === `C:\\Shared\\upload\\${uploadName}`)
+    },
+    10_000,
+    '上传文件写入被访问端',
+  )
+  if (written.content !== uploadContent) throw new Error('上传内容不一致')
+  console.log('✓ 远程上传写入被访问端')
+
+  await openMore(accessorPage)
+  await accessorPage
+    .locator('.ant-dropdown:visible')
+    .getByText('新建文件夹', { exact: true })
+    .click()
+  await accessorPage.getByPlaceholder('文件夹名称').fill(folderName)
+  await accessorPage
+    .locator('.ant-modal-footer')
+    .getByRole('button', { name: /创\s*建/ })
+    .click()
+  await tableRow(accessorPage, folderName).waitFor({ timeout: 15_000 })
+  const folderCreated = await waitFor(
+    async () => {
+      const dirList = await providerPage.evaluate(() => window.__mockFs.dirs())
+      return dirList.some((item) => item.toLowerCase() === `c:\\shared\\upload\\${folderName}`.toLowerCase())
+    },
+    8000,
+    '远程新建文件夹',
+  )
+  if (!folderCreated) throw new Error('远程新建文件夹未写入')
+  console.log('✓ 远程新建文件夹')
+
+  const uploadRow = tableRow(accessorPage, uploadName)
+  await uploadRow.getByRole('button', { name: '更多操作' }).click()
+  await menuItem(accessorPage, '删除').click()
+  await accessorPage
+    .locator('.ant-modal-confirm-btns')
+    .getByRole('button', { name: /删\s*除/ })
+    .click()
+  await uploadRow.waitFor({ state: 'detached', timeout: 15_000 })
+  await waitFor(
+    async () => {
+      const filesInMock = await providerPage.evaluate(() => window.__mockFs.listFiles())
+      return !filesInMock.some((item) => item.path === `C:\\Shared\\upload\\${uploadName}`)
+    },
+    8000,
+    '远程删除文件',
+  )
+  console.log('✓ 远程删除文件')
+
+  // 5. 浏览器端设置面板：显示可访问设备与中继传输标记
+  await openMore(accessorPage)
+  await menuItem(accessorPage, '设备互联').click()
+  await accessorPage.getByText('可访问的设备', { exact: true }).waitFor({ timeout: 10_000 })
+  await accessorPage.getByText('Shared', { exact: false }).first().waitFor({ timeout: 10_000 })
+  await accessorPage.getByText('主服务器中继', { exact: true }).first().waitFor({ timeout: 10_000 })
+  console.log('✓ 浏览器端经主服务器中继')
+  await accessorPage.locator('.ant-drawer-close').first().click().catch(() => {})
+  await accessorPage.keyboard.press('Escape')
+  await accessorPage.waitForTimeout(300)
+
+  // 6. 第三台“桌面端”访问方：应优先 WebRTC P2P 直连
+  contextP2P = await browser.newContext({ viewport: { width: 1360, height: 900 } })
+  await contextP2P.addInitScript(mockDesktopScript, readmeText)
+  const p2pPage = await contextP2P.newPage()
+  p2pPage.on('pageerror', (error) => pageErrors.push(`p2p: ${error}`))
+  await p2pPage.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await p2pPage.waitForSelector('.dragon-list', { timeout: 20_000 })
+
+  const p2pDeviceId = await waitFor(
+    async () => {
+      const me = await readIdentity(p2pPage)
+      return me?.deviceId || null
+    },
+    10_000,
+    'P2P 访问端设备注册',
+  )
+  createdDeviceIds.push(p2pDeviceId)
+  const p2pDevice = await waitFor(
+    async () => {
+      const devices = (await api('/api/p2p/devices')).devices || []
+      const device = devices.find((item) => item.id === p2pDeviceId)
+      return device && device.online ? device : null
+    },
+    10_000,
+    'P2P 访问端设备上线',
+  )
+  await p2pPage.evaluate((hash) => {
+    window.location.hash = hash
+  }, `#/_remote/${peers.desktop.id}/${accessId}/docs`)
+  await tableRow(p2pPage, 'readme.txt').waitFor({ timeout: 20_000 })
+  await tableRow(p2pPage, 'readme.txt').locator('.dragon-file-name').dblclick()
+  await p2pPage.waitForFunction(
+    (text) => document.querySelector('.dragon-text-viewer')?.textContent?.includes(text),
+    readmeText,
+    { timeout: 20_000 },
+  )
+  await p2pPage.keyboard.press('Escape')
+  await openMore(p2pPage)
+  await menuItem(p2pPage, '设备互联').click()
+  await p2pPage.getByText('P2P 直连', { exact: true }).first().waitFor({ timeout: 10_000 })
+  console.log(`✓ WebRTC P2P 直连（访问端 ${p2pDevice.id}）`)
+
+  if (pageErrors.length) {
+    throw new Error(`页面运行时错误：\n${pageErrors.join('\n')}`)
+  }
+  console.log('P2P 冒烟测试全部通过')
+} finally {
+  await contextProvider?.close().catch(() => {})
+  await contextAccessor?.close().catch(() => {})
+  await contextP2P?.close().catch(() => {})
+  await browser.close().catch(() => {})
+  for (const deviceId of createdDeviceIds) {
+    await fetch(`${base}/api/p2p/devices/${deviceId}`, { method: 'DELETE', headers: authHeaders }).catch(() => {})
+  }
+  rmSync(tmp, { recursive: true, force: true })
+}

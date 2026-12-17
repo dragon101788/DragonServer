@@ -1,0 +1,487 @@
+/** 远程设备文件访问：把其他客户端共享目录映射为 /_remote/<deviceId>/<accessId>/<rel...> 虚拟路径。 */
+
+import { listP2PPeers, type P2PDevice } from './p2p'
+import { p2pClient } from '../p2p/client'
+import {
+  base64ToBytes,
+  bytesToBase64,
+  CHUNK_BYTES,
+  type AccessEntry,
+} from '../p2p/protocol'
+import type { DirectoryListing, Entry } from './types'
+
+export const REMOTE_ROOT = '/_remote'
+
+interface ParsedRemotePath {
+  deviceId: string
+  accessId: string
+  rel: string
+}
+
+const MAX_BLOB_CACHE = 6
+
+let peersCache: { at: number; devices: P2PDevice[] } | null = null
+let peersPromise: Promise<P2PDevice[]> | null = null
+let lastPeers: P2PDevice[] = []
+const blobUrls = new Map<string, string>()
+const blobPending = new Map<string, Promise<string>>()
+
+export function normalizeRemotePath(value: string | null | undefined): string {
+  if (!value) return '/'
+  const parts = value
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((part) => part && part !== '.')
+  return parts.length ? `/${parts.join('/')}` : '/'
+}
+
+export function isRemotePath(value: string | null | undefined): boolean {
+  if (!value) return false
+  const normalized = normalizeRemotePath(value)
+  return normalized === REMOTE_ROOT || normalized.startsWith(`${REMOTE_ROOT}/`)
+}
+
+export function parseRemotePath(value: string): ParsedRemotePath | null {
+  const normalized = normalizeRemotePath(value)
+  if (!normalized.startsWith(`${REMOTE_ROOT}/`)) return null
+  const parts = normalized.slice(REMOTE_ROOT.length + 1).split('/').filter(Boolean)
+  return {
+    deviceId: parts[0] || '',
+    accessId: parts[1] || '',
+    rel: parts.slice(2).join('/'),
+  }
+}
+
+export function buildRemotePath(deviceId: string, accessId?: string, rel?: string): string {
+  let path = `${REMOTE_ROOT}/${deviceId}`
+  if (accessId) path += `/${accessId}`
+  if (rel) path += `/${rel}`
+  return path
+}
+
+export function invalidateRemotePeers(): void {
+  peersCache = null
+}
+
+export async function loadRemotePeers(force = false): Promise<P2PDevice[]> {
+  if (!force && peersCache && Date.now() - peersCache.at < 2000) return peersCache.devices
+  if (peersPromise) return peersPromise
+  peersPromise = listP2PPeers()
+    .then((data) => {
+      const devices = Array.isArray(data.devices) ? data.devices : []
+      peersCache = { at: Date.now(), devices }
+      lastPeers = devices
+      return devices
+    })
+    .finally(() => {
+      peersPromise = null
+    })
+  return peersPromise
+}
+
+function findDevice(devices: P2PDevice[], deviceId: string): P2PDevice | null {
+  return devices.find((device) => device.id === deviceId) || null
+}
+
+function findAccess(device: P2PDevice, accessId: string): AccessEntry | null {
+  return (device.access || []).find((item) => item.id === accessId) || null
+}
+
+function errorMessage(error: unknown): Error {
+  if (error instanceof Error) return error
+  return new Error(String(error))
+}
+
+async function remoteRequest<T>(
+  deviceId: string,
+  method: string,
+  params: Record<string, unknown>,
+  timeoutMs = 30000,
+): Promise<T> {
+  const devices = await loadRemotePeers()
+  const device = findDevice(devices, deviceId)
+  if (!device) throw new Error('设备不存在或无权访问')
+  if (!device.online) throw new Error('目标设备离线')
+  return p2pClient.request<T>(deviceId, method, params, timeoutMs)
+}
+
+function directoryLimits(readwrite: boolean): Entry['limits'] {
+  return readwrite ? ['download', 'upload', 'delete'] : ['download']
+}
+
+function fileLimits(readwrite: boolean): Entry['limits'] {
+  return readwrite ? ['download', 'delete'] : ['download']
+}
+
+function baseEntry(path: string, name: string, dir: boolean, readwrite: boolean): Entry {
+  return {
+    path,
+    name,
+    type: dir ? 'directory' : 'file',
+    readonly: !readwrite,
+    contentType: dir ? 'httpd/unix-directory' : 'application/octet-stream',
+    size: 0,
+    created: '',
+    modified: '',
+    limits: dir ? directoryLimits(readwrite) : fileLimits(readwrite),
+  }
+}
+
+function selfDirectory(path: string, name: string, limits: Entry['limits']): Entry {
+  return {
+    path,
+    name,
+    type: 'directory',
+    readonly: true,
+    contentType: 'httpd/unix-directory',
+    size: 0,
+    created: '',
+    modified: '',
+    limits,
+  }
+}
+
+interface ProviderRawEntry {
+  name: string
+  rel: string
+  dir: boolean
+  size: number
+  mtime: number
+  mime: string
+  restricted?: boolean
+}
+
+function providerEntry(
+  device: P2PDevice,
+  access: AccessEntry,
+  raw: ProviderRawEntry,
+  requestedRel?: string,
+): Entry {
+  const readwrite = access.access === 'readwrite' && !raw.restricted
+  const rel = requestedRel !== undefined ? requestedRel : String(raw.rel || '')
+  const path = buildRemotePath(device.id, access.id, rel)
+  const name = requestedRel !== undefined ? raw.name || rel.split('/').pop() || access.label : raw.name
+  return {
+    path,
+    name,
+    type: raw.dir ? 'directory' : 'file',
+    readonly: !readwrite,
+    contentType: raw.mime || (raw.dir ? 'httpd/unix-directory' : 'application/octet-stream'),
+    size: Number(raw.size) || 0,
+    created: '',
+    modified: raw.mtime ? new Date(Number(raw.mtime)).toISOString() : '',
+    limits: raw.dir ? directoryLimits(readwrite) : fileLimits(readwrite),
+  }
+}
+
+export async function remoteList(
+  virtualPath: string,
+  signal?: AbortSignal,
+): Promise<DirectoryListing> {
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  const normalized = normalizeRemotePath(virtualPath)
+
+  if (normalized === REMOTE_ROOT) {
+    const devices = await loadRemotePeers(true)
+    const entries: Entry[] = devices
+      .map((device) => {
+        const label = `${device.name}${device.is_own ? '' : ` · ${device.username}`}${device.online ? '' : '（离线）'}`
+        const entry = baseEntry(buildRemotePath(device.id), label, true, false)
+        entry.readonly = true
+        entry.limits = []
+        return entry
+      })
+      .sort((a, b) => {
+        const aOffline = a.name.includes('（离线）') ? 1 : 0
+        const bOffline = b.name.includes('（离线）') ? 1 : 0
+        return aOffline - bOffline || a.name.localeCompare(b.name, 'zh-CN')
+      })
+    return {
+      entries,
+      self: { ...selfDirectory(REMOTE_ROOT, '远程设备', []), readonly: true },
+      quota: null,
+      etag: `remote:${Date.now()}`,
+    }
+  }
+
+  const parsed = parseRemotePath(normalized)
+  if (!parsed || !parsed.deviceId) throw new Error('远程路径无效')
+  const devices = await loadRemotePeers()
+  const device = findDevice(devices, parsed.deviceId)
+  if (!device) throw new Error('设备不存在或无权访问')
+
+  if (!parsed.accessId) {
+    if (!device.online) throw new Error('目标设备离线')
+    const accessList = device.access || []
+    const entries = accessList.map((access) => {
+      const readwrite = access.access === 'readwrite'
+      const suffix = access.prefix ? ` / ${access.prefix}` : ''
+      const readonlyTag = readwrite ? '' : '（只读）'
+      return {
+        ...baseEntry(
+          buildRemotePath(device.id, access.id),
+          `${access.label}${suffix}${readonlyTag}`,
+          true,
+          readwrite,
+        ),
+      }
+    })
+    return {
+      entries,
+      self: selfDirectory(buildRemotePath(device.id), device.name, []),
+      quota: null,
+      etag: `remote:${device.id}:${accessList.length}:${Date.now()}`,
+    }
+  }
+
+  const access = findAccess(device, parsed.accessId)
+  if (!access) throw new Error('无权访问该目录或授权已撤销')
+  if (!device.online) throw new Error('目标设备离线')
+  const result = await remoteRequest<{ entries: ProviderRawEntry[] }>(device.id, 'list', {
+    accessId: access.id,
+    rel: parsed.rel,
+  })
+  const entries = (result.entries || []).map((raw) => providerEntry(device, access, raw))
+  const readwrite = access.access === 'readwrite'
+  const self = {
+    ...selfDirectory(normalized, parsed.rel.split('/').pop() || access.label, directoryLimits(readwrite)),
+    readonly: !readwrite,
+  }
+  return {
+    entries,
+    self,
+    quota: null,
+    etag: `remote:${device.id}:${access.id}:${parsed.rel}:${Date.now()}`,
+  }
+}
+
+export async function remoteGetEntry(virtualPath: string): Promise<Entry | null> {
+  const normalized = normalizeRemotePath(virtualPath)
+  if (normalized === REMOTE_ROOT) {
+    return { ...selfDirectory(REMOTE_ROOT, '远程设备', []), readonly: true }
+  }
+  const parsed = parseRemotePath(normalized)
+  if (!parsed || !parsed.deviceId) return null
+  const devices = await loadRemotePeers()
+  const device = findDevice(devices, parsed.deviceId)
+  if (!device) return null
+  if (!parsed.accessId) {
+    return selfDirectory(buildRemotePath(device.id), device.name, [])
+  }
+  const access = findAccess(device, parsed.accessId)
+  if (!access) return null
+  if (!parsed.rel) {
+    const readwrite = access.access === 'readwrite'
+    return {
+      ...selfDirectory(normalized, access.label, directoryLimits(readwrite)),
+      readonly: !readwrite,
+    }
+  }
+  const raw = await remoteRequest<ProviderRawEntry>(
+    device.id,
+    'stat',
+    { accessId: access.id, rel: parsed.rel },
+    15000,
+  ).catch((error) => {
+    throw errorMessage(error)
+  })
+  return providerEntry(device, access, raw, parsed.rel)
+}
+
+interface ReadResult {
+  data: string
+  length: number
+}
+
+export interface RemoteReadOptions {
+  maxBytes?: number
+  onProgress?: (loaded: number, total: number) => void
+  signal?: AbortSignal
+}
+
+export async function remoteReadAll(
+  virtualPath: string,
+  options: RemoteReadOptions = {},
+): Promise<{ bytes: Uint8Array; mime: string; size: number }> {
+  const parsed = parseRemotePath(virtualPath)
+  if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
+    throw new Error('不是可读取的远程文件')
+  }
+  const devices = await loadRemotePeers()
+  const device = findDevice(devices, parsed.deviceId)
+  if (!device) throw new Error('设备不存在或无权访问')
+  const access = findAccess(device, parsed.accessId)
+  if (!access) throw new Error('无权访问该文件或授权已撤销')
+  if (!device.online) throw new Error('目标设备离线')
+  const stat = await remoteRequest<ProviderRawEntry>(
+    device.id,
+    'stat',
+    { accessId: access.id, rel: parsed.rel },
+    15000,
+  )
+  if (stat.dir) throw new Error('不能读取目录')
+  const size = Number(stat.size) || 0
+  if (options.maxBytes !== undefined && size > options.maxBytes) {
+    throw new Error('文件过大，无法在线预览，请下载后查看')
+  }
+  if (size === 0) {
+    return { bytes: new Uint8Array(0), mime: stat.mime || 'application/octet-stream', size: 0 }
+  }
+  const chunks: Uint8Array[] = []
+  let offset = 0
+  let guard = 0
+  while (offset < size) {
+    if (options.signal?.aborted) throw new DOMException('已取消', 'AbortError')
+    if (++guard > 100000) throw new Error('文件传输次数过多')
+    const length = Math.min(CHUNK_BYTES, size - offset)
+    const result = await remoteRequest<ReadResult>(
+      device.id,
+      'read',
+      { accessId: access.id, rel: parsed.rel, offset, length },
+      60000,
+    )
+    const bytes = base64ToBytes(result.data || '')
+    if (!bytes.length) break
+    chunks.push(bytes)
+    offset += bytes.length
+    options.onProgress?.(Math.min(offset, size), size)
+    if (bytes.length < length) break
+  }
+  const total = chunks.reduce((sum, item) => sum + item.length, 0)
+  const merged = new Uint8Array(total)
+  let cursor = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, cursor)
+    cursor += chunk.length
+  }
+  return {
+    bytes: merged,
+    mime: stat.mime || 'application/octet-stream',
+    size,
+  }
+}
+
+export async function remoteReadArrayBuffer(virtualPath: string, maxBytes: number): Promise<ArrayBuffer> {
+  const { bytes } = await remoteReadAll(virtualPath, { maxBytes })
+  const copy = new Uint8Array(bytes.length)
+  copy.set(bytes)
+  return copy.buffer
+}
+
+export interface RemoteUploadProgress {
+  loaded: number
+  total: number
+  percent: number
+}
+
+export async function remotePut(
+  virtualPath: string,
+  file: Blob,
+  onProgress?: (progress: RemoteUploadProgress) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const parsed = parseRemotePath(virtualPath)
+  if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
+    throw new Error('不是可写入的远程路径')
+  }
+  const devices = await loadRemotePeers()
+  const device = findDevice(devices, parsed.deviceId)
+  if (!device) throw new Error('设备不存在或无权访问')
+  const access = findAccess(device, parsed.accessId)
+  if (!access) throw new Error('无权访问该目录或授权已撤销')
+  if (access.access !== 'readwrite') throw new Error('当前授权为只读，不能上传文件')
+  if (!device.online) throw new Error('目标设备离线')
+  const total = file.size
+  const chunkSize = Math.min(CHUNK_BYTES, Math.max(1, total))
+  const chunks = total === 0 ? 1 : Math.ceil(total / chunkSize)
+  for (let index = 0; index < chunks; index += 1) {
+    if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+    const offset = index * chunkSize
+    const end = Math.min(offset + chunkSize, total)
+    const blob = total === 0 ? new Blob([]) : file.slice(offset, end)
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    await remoteRequest(
+      device.id,
+      'write',
+      { accessId: access.id, rel: parsed.rel, offset, data: bytesToBase64(bytes) },
+      60000,
+    )
+    onProgress?.({
+      loaded: total === 0 ? 0 : end,
+      total,
+      percent: total > 0 ? Math.round((end / total) * 100) : 100,
+    })
+  }
+  onProgress?.({ loaded: total, total, percent: 100 })
+}
+
+export async function remoteMkdir(virtualPath: string): Promise<void> {
+  const parsed = parseRemotePath(virtualPath)
+  if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
+    throw new Error('不是可创建的远程路径')
+  }
+  await remoteRequest(parsed.deviceId, 'mkdir', { accessId: parsed.accessId, rel: parsed.rel })
+}
+
+export async function remoteRemove(virtualPath: string, permanent = false): Promise<void> {
+  const parsed = parseRemotePath(virtualPath)
+  if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
+    throw new Error('不是可删除的远程路径')
+  }
+  await remoteRequest(parsed.deviceId, 'delete', {
+    accessId: parsed.accessId,
+    rel: parsed.rel,
+    permanent,
+  })
+}
+
+// ---------------- 预览/下载用 Blob URL ----------------
+
+export function getRemoteBlobUrl(path: string): string {
+  return blobUrls.get(path) || ''
+}
+
+export async function ensureRemoteBlobUrl(path: string): Promise<string> {
+  const existing = blobUrls.get(path)
+  if (existing) return existing
+  const pending = blobPending.get(path)
+  if (pending) return pending
+  const task = remoteReadAll(path)
+    .then(({ bytes, mime }) => {
+      const copy = new Uint8Array(bytes.length)
+      copy.set(bytes)
+      const blob = new Blob([copy.buffer], { type: mime || 'application/octet-stream' })
+      const url = URL.createObjectURL(blob)
+      if (blobUrls.size >= MAX_BLOB_CACHE) {
+        const oldest = blobUrls.keys().next().value as string | undefined
+        if (oldest) {
+          const oldUrl = blobUrls.get(oldest)
+          blobUrls.delete(oldest)
+          if (oldUrl) URL.revokeObjectURL(oldUrl)
+        }
+      }
+      blobUrls.set(path, url)
+      return url
+    })
+    .finally(() => {
+      blobPending.delete(path)
+    })
+  blobPending.set(path, task)
+  return task
+}
+
+export function revokeRemoteBlobUrls(): void {
+  for (const url of blobUrls.values()) URL.revokeObjectURL(url)
+  blobUrls.clear()
+}
+
+export function remoteCrumbLabel(segment: string): string {
+  if (segment === '_remote') return '远程设备'
+  const device = lastPeers.find((item) => item.id === segment)
+  if (device) return device.name
+  for (const item of lastPeers) {
+    const access = (item.access || []).find((entry) => entry.id === segment)
+    if (access) return access.label
+  }
+  return segment
+}

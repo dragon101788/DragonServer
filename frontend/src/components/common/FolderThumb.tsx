@@ -6,6 +6,7 @@ import {
   isDeviceRoot,
 } from '../../api/device'
 import { thumbUrl } from '../../api/webdav'
+import { isRemotePath } from '../../api/remote'
 import { thumbCacheKey } from '../../cache/contentCache'
 import type { Entry } from '../../api/types'
 import { FileIcon } from './FileIcon'
@@ -39,7 +40,8 @@ export function FolderThumb({
   const version = entry.modified || String(entry.size)
   // 必须在计算缩略图地址前排除「此电脑 / 本机存储 / 云盘」入口：
   // 这些入口不是具体路径，thumbUrl → winToNative 会抛错击穿整个界面。
-  const isRootEntry = isDeviceRoot(entry.path) || entry.path === CLOUD_SOURCE_PATH
+  const isRootEntry =
+    isDeviceRoot(entry.path) || entry.path === CLOUD_SOURCE_PATH || isRemotePath(entry.path)
   const src = isRootEntry ? '' : thumbUrl(entry.path, thumbSize, version, true)
   const cacheKey = isRootEntry ? '' : thumbCacheKey(entry.path, thumbSize, version, true)
 

@@ -8,6 +8,7 @@ import LoginView from './views/LoginView'
 import DesktopWindowControls from './components/layout/DesktopWindowControls'
 import { MusicHost } from './components/music/MusicHost'
 import { AppRouter } from './router'
+import { p2pClient } from './p2p/client'
 
 export default function App() {
   const ready = useAuthStore((state) => state.ready)
@@ -21,6 +22,18 @@ export default function App() {
   useEffect(() => {
     hydrate()
   }, [hydrate])
+
+  // 登录后自动注册本机为互联节点（在线状态 / 隧道 / 被访问端服务）。
+  useEffect(() => {
+    if (!ready) return
+    if (!token) {
+      p2pClient.stop()
+      return
+    }
+    void p2pClient.start().catch(() => {
+      /* 失败状态保存在 p2pClient，设置面板可查看并重试 */
+    })
+  }, [ready, token])
 
   useEffect(() => {
     if (!android || !ready) return

@@ -53,11 +53,13 @@ const AiDefaultsPanel = lazy(() => import('../server/AiDefaultsPanel'))
 const PerformanceMonitorPanel = lazy(() => import('../server/PerformanceMonitorPanel'))
 const DiskLogPanel = lazy(() => import('../server/DiskLogPanel'))
 const ShareManagerPanel = lazy(() => import('./ShareManagerPanel'))
+const P2PDevicesPanel = lazy(() => import('./P2PDevicesPanel'))
 
 export type SettingsSection =
   | 'profile'
   | 'storage'
   | 'shares'
+  | 'p2p'
   | 'cache'
   | 'interface'
   | 'shortcuts'
@@ -139,6 +141,7 @@ export default function SettingsDrawer({
     { key: 'profile', icon: <User size={15} />, label: t('个人资料') },
     { key: 'storage', icon: <HardDrive size={15} />, label: t('存储与目录') },
     { key: 'shares', icon: <Share2 size={15} />, label: t('我的分享') },
+    { key: 'p2p', icon: <Share2 size={15} />, label: t('设备互联') },
     { key: 'cache', icon: <Database size={15} />, label: t('本地缓存') },
     { key: 'interface', icon: <Languages size={15} />, label: t('界面') },
     ...(!isMobile
@@ -229,6 +232,13 @@ export default function SettingsDrawer({
     }
     if (currentSection === 'shares') {
       return <ShareManagerPanel active={open} />
+    }
+    if (currentSection === 'p2p') {
+      return (
+        <div className="ss-panel">
+          <P2PDevicesPanel active={open} />
+        </div>
+      )
     }
     if (currentSection === 'cache') {
       return (

@@ -14,6 +14,7 @@ import {
   isDesktopLocalDevice,
   isDevicePath,
 } from '../../api/device'
+import { REMOTE_ROOT, isRemotePath } from '../../api/remote'
 import { dirname } from '../../api/webdav'
 import type { Entry } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
@@ -69,7 +70,20 @@ const DEVICE_TREE_ROOT: Entry = {
   limits: [],
 }
 
+const REMOTE_TREE_ROOT: Entry = {
+  path: REMOTE_ROOT,
+  name: '远程设备',
+  type: 'directory',
+  readonly: true,
+  contentType: 'httpd/unix-directory',
+  size: 0,
+  created: '',
+  modified: '',
+  limits: [],
+}
+
 function treeRootEntry(currentPath: string): Entry {
+  if (isRemotePath(currentPath)) return REMOTE_TREE_ROOT
   if (!isDevicePath(currentPath)) return CLOUD_ROOT
   if (!isDesktopLocalDevice()) {
     return currentPath === SDCARD_ROOT || currentPath.startsWith(`${SDCARD_ROOT}/`)
@@ -98,6 +112,16 @@ function readExpanded(username: string | null): Set<string> {
 }
 
 function ancestorsOf(path: string): string[] {
+  if (isRemotePath(path)) {
+    const result = [REMOTE_ROOT]
+    if (path === REMOTE_ROOT) return result
+    let accumulated = REMOTE_ROOT
+    for (const part of path.slice(REMOTE_ROOT.length).split('/').filter(Boolean)) {
+      accumulated += `/${part}`
+      result.push(accumulated)
+    }
+    return result
+  }
   if (isDevicePath(path)) {
     const root =
       path === SDCARD_ROOT || path.startsWith(`${SDCARD_ROOT}/`)
@@ -246,10 +270,15 @@ function TreeNode({
   })
   const children = useMemo(() => {
     const deviceNode = isDevicePath(entry.path)
+    const remoteNode = isRemotePath(entry.path)
     return (data?.entries ?? []).filter(
       (child) =>
         child.type === 'directory'
-        && (deviceNode ? isDevicePath(child.path) : !isDevicePath(child.path)),
+        && (deviceNode
+          ? isDevicePath(child.path)
+          : remoteNode
+            ? isRemotePath(child.path)
+            : !isDevicePath(child.path) && !isRemotePath(child.path)),
     )
   }, [data?.entries, entry.path])
 
@@ -329,6 +358,7 @@ export function DirectoryTree({
 }: DirectoryTreeProps) {
   const { t } = useTranslation()
   const username = useAuthStore((state) => state.username)
+  const loggedIn = useAuthStore((state) => Boolean(state.token))
   const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded(username))
 
   // 拖拽结束/取消/窗口失焦时统一清理高亮，避免残留。
@@ -397,6 +427,21 @@ export function DirectoryTree({
         isNativeDrag={isNativeDrag}
         onContextMenu={onContextMenu}
       />
+      {loggedIn && !isRemotePath(currentPath) && (
+        <TreeNode
+          entry={REMOTE_TREE_ROOT}
+          depth={0}
+          currentPath={currentPath}
+          expanded={expanded}
+          onToggle={onToggle}
+          onNavigate={onNavigate}
+          onDropEntries={onDropEntries}
+          onDropFiles={onDropFiles}
+          onTreeDragOver={onTreeDragOver}
+          isNativeDrag={isNativeDrag}
+          onContextMenu={onContextMenu}
+        />
+      )}
     </div>
   )
 }

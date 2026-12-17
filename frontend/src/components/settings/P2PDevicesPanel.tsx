@@ -1,0 +1,560 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Alert,
+  App as AntdApp,
+  Button,
+  Divider,
+  Empty,
+  Input,
+  List,
+  Modal,
+  Select,
+  Space,
+  Spin,
+  Switch,
+  Tag,
+  Typography,
+} from 'antd'
+import { useTranslation } from 'react-i18next'
+import {
+  createP2PGrant,
+  deleteP2PGrant,
+  listP2PAudit,
+  listP2PDevices,
+  listP2PGrants,
+  listP2PPeers,
+  updateP2PDevice,
+  type P2PAuditEvent,
+  type P2PDevice,
+  type P2PGrant,
+} from '../../api/p2p'
+import { p2pClient, type P2PState } from '../../p2p/client'
+import { invalidateRemotePeers } from '../../api/remote'
+
+const PLATFORM_LABELS: Record<string, string> = {
+  desktop: 'Windows 电脑',
+  android: 'Android 手机',
+  web: '浏览器',
+  other: '其他设备',
+}
+
+function platformLabel(platform: string): string {
+  return PLATFORM_LABELS[platform] || platform
+}
+
+function formatTime(ts: number): string {
+  if (!ts) return ''
+  try {
+    return new Date(ts * 1000).toLocaleString()
+  } catch {
+    return ''
+  }
+}
+
+export default function P2PDevicesPanel({ active }: { active: boolean }) {
+  const { t } = useTranslation()
+  const { message } = AntdApp.useApp()
+  const [p2pState, setP2pState] = useState<P2PState>(() => p2pClient.getState())
+  const [me, setMe] = useState<P2PDevice | null>(() => p2pClient.getMe())
+  const [devices, setDevices] = useState<P2PDevice[]>([])
+  const [peers, setPeers] = useState<P2PDevice[]>([])
+  const [audit, setAudit] = useState<P2PAuditEvent[]>([])
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [grantDevice, setGrantDevice] = useState<P2PDevice | null>(null)
+  const [grants, setGrants] = useState<P2PGrant[]>([])
+  const [grantGrantee, setGrantGrantee] = useState('')
+  const [grantShare, setGrantShare] = useState('')
+  const [grantPrefix, setGrantPrefix] = useState('')
+  const [grantAccess, setGrantAccess] = useState<'readonly' | 'readwrite'>('readonly')
+
+  const isDesktopProvider = typeof window !== 'undefined' && Boolean(window.dragonDesktop?.localFs)
+  const shares = me?.shares || []
+
+  useEffect(() => p2pClient.subscribe(setP2pState), [])
+
+  const load = useCallback(async () => {
+    try {
+      if (p2pState.status !== 'online') {
+        void p2pClient.start().catch(() => undefined)
+      }
+      const [currentMe, deviceData, peerData, auditData] = await Promise.all([
+        p2pClient.refreshMe(),
+        listP2PDevices(),
+        listP2PPeers(),
+        listP2PAudit(undefined, 20),
+      ])
+      setMe(currentMe)
+      setDevices(deviceData.devices || [])
+      setPeers(peerData.devices || [])
+      setAudit(auditData.events || [])
+      setError('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
+    }
+  }, [p2pState.status])
+
+  useEffect(() => {
+    if (!active) return
+    void load()
+    const timer = window.setInterval(() => {
+      void load()
+    }, 6000)
+    return () => window.clearInterval(timer)
+  }, [active, load])
+
+  const updateCurrentDevice = async (patch: { allow_remote?: boolean; name?: string }) => {
+    setBusy(true)
+    try {
+      const updated = await p2pClient.updateMe(patch)
+      setMe(updated)
+      invalidateRemotePeers()
+      await load()
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const addShare = async () => {
+    const fs = window.dragonDesktop?.localFs
+    if (!fs) {
+      message.warning(t('仅 Windows 桌面客户端支持共享本机目录'))
+      return
+    }
+    setBusy(true)
+    try {
+      const selected = await fs.chooseDirectory()
+      if (!selected) return
+      if (shares.some((item) => item.path.toLowerCase() === selected.toLowerCase())) {
+        message.info(t('该目录已在共享列表中'))
+        return
+      }
+      const next = [...shares.map((item) => ({ path: item.path, label: item.label })), { path: selected }]
+      await p2pClient.setShares(next)
+      await p2pClient.refreshMe()
+      invalidateRemotePeers()
+      await load()
+      message.success(t('已添加共享目录'))
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const removeShare = async (shareId: string) => {
+    const target = shares.find((item) => item.id === shareId)
+    if (!target) return
+    setBusy(true)
+    try {
+      const next = shares
+        .filter((item) => item.id !== shareId)
+        .map((item) => ({ path: item.path, label: item.label }))
+      await p2pClient.setShares(next)
+      await p2pClient.refreshMe()
+      invalidateRemotePeers()
+      await load()
+      message.success(t('已移除共享目录'))
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggleDeviceRemote = async (device: P2PDevice, value: boolean) => {
+    if (device.id === me?.id) {
+      await updateCurrentDevice({ allow_remote: value })
+      return
+    }
+    setBusy(true)
+    try {
+      await updateP2PDevice(device.id, { allow_remote: value })
+      invalidateRemotePeers()
+      await load()
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openGrants = async (device: P2PDevice) => {
+    setGrantDevice(device)
+    setGrantGrantee('')
+    setGrantShare(device.shares?.[0]?.id || '')
+    setGrantPrefix('')
+    setGrantAccess('readonly')
+    try {
+      const data = await listP2PGrants(device.id)
+      setGrants(data.grants || [])
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const refreshGrants = async (device: P2PDevice) => {
+    try {
+      const data = await listP2PGrants(device.id)
+      setGrants(data.grants || [])
+    } catch {
+      /* 忽略刷新失败 */
+    }
+  }
+
+  const submitGrant = async () => {
+    if (!grantDevice) return
+    const grantee = grantGrantee.trim()
+    if (!grantee) {
+      message.warning(t('请输入被授权用户名'))
+      return
+    }
+    if (!grantShare) {
+      message.warning(t('请先选择要授权的共享目录'))
+      return
+    }
+    setBusy(true)
+    try {
+      await createP2PGrant(grantDevice.id, {
+        grantee,
+        share_id: grantShare,
+        prefix: grantPrefix.trim(),
+        access: grantAccess,
+      })
+      await refreshGrants(grantDevice)
+      setGrantGrantee('')
+      setGrantPrefix('')
+      invalidateRemotePeers()
+      message.success(t('已保存授权'))
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const removeGrant = async (grantId: string) => {
+    if (!grantDevice) return
+    setBusy(true)
+    try {
+      await deleteP2PGrant(grantId)
+      await refreshGrants(grantDevice)
+      invalidateRemotePeers()
+      message.success(t('已撤销授权'))
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const statusTag = useMemo(() => {
+    if (p2pState.status === 'online') return <Tag color="green">{t('已上线')}</Tag>
+    if (p2pState.status === 'connecting') return <Tag color="blue">{t('连接中…')}</Tag>
+    if (p2pState.status === 'error') return <Tag color="red">{t('连接失败')}</Tag>
+    return <Tag>{t('离线')}</Tag>
+  }, [p2pState.status, t])
+
+  if (loading && !me) {
+    return (
+      <div className="ss-center">
+        <Spin />
+      </div>
+    )
+  }
+
+  return (
+    <div className="ss-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Typography.Title level={5} style={{ margin: 0 }}>
+        {t('设备互联')}
+      </Typography.Title>
+      <Typography.Text type="secondary">
+        {t('登录后本客户端会自动加入互联网络；同一账号的设备默认可互访，其他用户需要按目录授权后访问。')}
+      </Typography.Text>
+
+      {p2pState.status === 'error' && (
+        <Alert type="error" showIcon message={p2pState.error || t('互联服务连接失败')} />
+      )}
+      {error && <Alert type="warning" showIcon message={error} />}
+
+      <div className="ss-card" style={{ padding: 12, border: '1px solid var(--dragon-border, #e5e5e5)', borderRadius: 8 }}>
+        <Space direction="vertical" style={{ width: '100%' }} size={6}>
+          <Space wrap>
+            <Typography.Text strong>{t('本机')}</Typography.Text>
+            {statusTag}
+            {p2pState.transport && (
+              <Tag color={p2pState.transport === 'p2p' ? 'cyan' : 'default'}>
+                {p2pState.transport === 'p2p' ? 'P2P 直连' : t('主服务器中继')}
+              </Tag>
+            )}
+          </Space>
+          <Typography.Text>
+            {me?.name || p2pState.name || '—'} · {platformLabel(me?.platform || p2pState.platform)}
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t('设备 ID')}: {me?.id || p2pState.deviceId || '—'}
+          </Typography.Text>
+          <Space>
+            <Switch
+              checked={Boolean(me?.allow_remote)}
+              loading={busy}
+              onChange={(value) => void updateCurrentDevice({ allow_remote: value })}
+            />
+            <Typography.Text>{t('允许被其他设备访问')}</Typography.Text>
+          </Space>
+        </Space>
+      </div>
+
+      <div>
+        <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+          <Typography.Text strong>{t('共享目录（被访问）')}</Typography.Text>
+          {isDesktopProvider && (
+            <Button size="small" type="primary" loading={busy} onClick={() => void addShare()}>
+              {t('添加共享文件夹')}
+            </Button>
+          )}
+        </Space>
+        {!isDesktopProvider && (
+          <Typography.Paragraph type="secondary" style={{ marginTop: 6 }}>
+            {t('当前平台仅作为访问方；共享本机目录需要在 Windows 桌面客户端中设置。')}
+          </Typography.Paragraph>
+        )}
+        {isDesktopProvider && shares.length === 0 && (
+          <Typography.Paragraph type="secondary" style={{ marginTop: 6 }}>
+            {t('默认不暴露任何目录，请手动选择要共享的文件夹。')}
+          </Typography.Paragraph>
+        )}
+        <List
+          size="small"
+          dataSource={shares}
+          locale={{ emptyText: null }}
+          renderItem={(share) => (
+            <List.Item
+              actions={[
+                <Button
+                  key="remove"
+                  size="small"
+                  type="text"
+                  danger
+                  disabled={busy}
+                  onClick={() => void removeShare(share.id)}
+                >
+                  {t('移除')}
+                </Button>,
+              ]}
+            >
+              <List.Item.Meta
+                title={share.label}
+                description={<span style={{ wordBreak: 'break-all' }}>{share.path}</span>}
+              />
+            </List.Item>
+          )}
+        />
+      </div>
+
+      <Divider style={{ margin: '4px 0' }} />
+
+      <div>
+        <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+          <Typography.Text strong>{t('我的设备')}</Typography.Text>
+          <Button size="small" onClick={() => void load()} loading={loading}>
+            {t('刷新')}
+          </Button>
+        </Space>
+        <List
+          size="small"
+          dataSource={devices}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('暂无设备')} /> }}
+          renderItem={(device) => (
+            <List.Item
+              actions={[
+                <Button
+                  key="grants"
+                  size="small"
+                  onClick={() => void openGrants(device)}
+                  disabled={!device.shares?.length}
+                >
+                  {t('跨用户授权')}
+                </Button>,
+              ]}
+            >
+              <List.Item.Meta
+                title={
+                  <Space wrap>
+                    <span>{device.name}</span>
+                    {device.id === me?.id && <Tag color="blue">{t('本机')}</Tag>}
+                    {device.online ? <Tag color="green">{t('在线')}</Tag> : <Tag>{t('离线')}</Tag>}
+                    <Tag>{platformLabel(device.platform)}</Tag>
+                  </Space>
+                }
+                description={`${t('共享目录')}: ${device.shares?.length ?? 0} · ${t('允许被访问')}: ${
+                  device.allow_remote ? t('开启') : t('关闭')
+                }`}
+              />
+              <Switch
+                size="small"
+                checked={Boolean(device.allow_remote)}
+                disabled={busy}
+                onChange={(value) => void toggleDeviceRemote(device, value)}
+              />
+            </List.Item>
+          )}
+        />
+      </div>
+
+      <Divider style={{ margin: '4px 0' }} />
+
+      <div>
+        <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+          <Typography.Text strong>{t('可访问的设备')}</Typography.Text>
+          <Button
+            size="small"
+            type="link"
+            onClick={() => {
+              window.location.hash = '#/_remote'
+            }}
+          >
+            {t('打开远程文件')}
+          </Button>
+        </Space>
+        <List
+          size="small"
+          dataSource={peers}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={t('暂无可访问的设备（先在被访问设备上添加共享目录）')}
+              />
+            ),
+          }}
+          renderItem={(device) => (
+            <List.Item>
+              <List.Item.Meta
+                title={
+                  <Space wrap>
+                    <span>{device.name}</span>
+                    {device.username !== me?.username && <Tag color="purple">{device.username}</Tag>}
+                    {device.online ? <Tag color="green">{t('在线')}</Tag> : <Tag>{t('离线')}</Tag>}
+                    {!device.is_own && <Tag>{t('他人授权')}</Tag>}
+                  </Space>
+                }
+                description={
+                  <Space direction="vertical" size={2}>
+                    {(device.access || []).map((access) => (
+                      <span key={access.id}>
+                        {access.label}
+                        {access.prefix ? ` / ${access.prefix}` : ''} ·{' '}
+                        {access.access === 'readwrite' ? t('读写') : t('只读')}
+                      </span>
+                    ))}
+                  </Space>
+                }
+              />
+            </List.Item>
+          )}
+        />
+      </div>
+
+      {audit.length > 0 && (
+        <>
+          <Divider style={{ margin: '4px 0' }} />
+          <div>
+            <Typography.Text strong>{t('最近远程访问')}</Typography.Text>
+            <List
+              size="small"
+              dataSource={audit.slice(0, 8)}
+              renderItem={(event) => (
+                <List.Item>
+                  <Typography.Text style={{ fontSize: 12 }} type="secondary">
+                    {formatTime(event.ts)} · {event.actor_username} · {event.action}
+                    {event.path ? ` · ${event.path}` : ''}
+                  </Typography.Text>
+                </List.Item>
+              )}
+            />
+          </div>
+        </>
+      )}
+
+      <Modal
+        open={Boolean(grantDevice)}
+        title={grantDevice ? t('跨用户授权 · {{name}}', { name: grantDevice.name }) : ''}
+        onCancel={() => setGrantDevice(null)}
+        footer={null}
+        destroyOnHidden
+      >
+        <Space direction="vertical" style={{ width: '100%' }} size={10}>
+          <Typography.Text type="secondary">
+            {t('被授权用户登录后可在远程设备里访问指定目录；可随时撤销。')}
+          </Typography.Text>
+          <Input
+            placeholder={t('被授权用户名')}
+            value={grantGrantee}
+            onChange={(event) => setGrantGrantee(event.target.value)}
+          />
+          <Select
+            style={{ width: '100%' }}
+            value={grantShare || undefined}
+            placeholder={t('选择共享目录')}
+            options={(grantDevice?.shares || []).map((share) => ({
+              value: share.id,
+              label: `${share.label}（${share.path}）`,
+            }))}
+            onChange={(value) => setGrantShare(value)}
+          />
+          <Input
+            placeholder={t('子目录前缀（可选），例如 docs/public')}
+            value={grantPrefix}
+            onChange={(event) => setGrantPrefix(event.target.value)}
+          />
+          <Select
+            style={{ width: '100%' }}
+            value={grantAccess}
+            options={[
+              { value: 'readonly', label: t('只读') },
+              { value: 'readwrite', label: t('读写') },
+            ]}
+            onChange={(value) => setGrantAccess(value as 'readonly' | 'readwrite')}
+          />
+          <Button type="primary" loading={busy} onClick={() => void submitGrant()}>
+            {t('添加授权')}
+          </Button>
+          <Divider style={{ margin: '6px 0' }} />
+          <List
+            size="small"
+            dataSource={grants}
+            locale={{ emptyText: t('暂无授权') }}
+            renderItem={(grant) => (
+              <List.Item
+                actions={[
+                  <Button
+                    key="delete"
+                    size="small"
+                    type="text"
+                    danger
+                    loading={busy}
+                    onClick={() => void removeGrant(grant.id)}
+                  >
+                    {t('撤销')}
+                  </Button>,
+                ]}
+              >
+                <span>
+                  {grant.grantee} · {grant.share_label || grant.share_id}
+                  {grant.prefix ? ` / ${grant.prefix}` : ''} ·{' '}
+                  {grant.access === 'readwrite' ? t('读写') : t('只读')}
+                </span>
+              </List.Item>
+            )}
+          />
+        </Space>
+      </Modal>
+    </div>
+  )
+}

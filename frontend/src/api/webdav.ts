@@ -16,6 +16,18 @@ import {
   isLocalDevice,
 } from './device'
 import type { Capability, DirectoryListing, Entry, Quota } from './types'
+import {
+  ensureRemoteBlobUrl,
+  getRemoteBlobUrl,
+  isRemotePath,
+  remoteGetEntry,
+  remoteList,
+  remoteMkdir,
+  remotePut,
+  remoteReadAll,
+  remoteReadArrayBuffer,
+  remoteRemove,
+} from './remote'
 
 const DAV_NS = 'DAV:'
 
@@ -90,6 +102,7 @@ function withAuthQuery(url: string): string {
 
 export function webdavUrl(value: string): string {
   if (isDevicePath(value)) return deviceRawUrl(value)
+  if (isRemotePath(value)) return getRemoteBlobUrl(value)
   return withAuthQuery(serverFileUrl(value))
 }
 
@@ -100,6 +113,7 @@ export function thumbUrl(
   folderShallow = false,
 ): string {
   if (isDevicePath(value)) return deviceThumbUrl(value, size, version)
+  if (isRemotePath(value)) return getRemoteBlobUrl(value)
   const params = new URLSearchParams({ thumb: String(size) })
   if (version) params.set('v', version)
   if (folderShallow) {
@@ -275,6 +289,7 @@ export async function listDirectory(
 ): Promise<DirectoryListing> {
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceList(normalized, signal)
+  if (isRemotePath(normalized)) return remoteList(normalized, signal)
 
   // 云盘根目录不再插入「本机存储」虚拟入口，来源切换统一走顶部来源图标 / 更多菜单。
   const localRoot = normalized === '/' && isLocalDevice()
@@ -323,6 +338,7 @@ export async function getEntry(path: string, signal?: AbortSignal): Promise<Entr
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceStat(normalized)
+  if (isRemotePath(normalized)) return remoteGetEntry(normalized)
 
   const result = await propfind(normalized, '0', signal)
   if (!result.doc) return null
@@ -343,6 +359,7 @@ export async function searchFiles(
 ): Promise<Entry[]> {
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceSearch(normalized, query, signal)
+  if (isRemotePath(normalized)) return []
   const response = await apiFetch(
     `/WEBDAV${webdavPath(normalized)}`,
     {
@@ -371,6 +388,7 @@ export async function fetchFileBytes(
   path: string,
   maxBytes = 2 * 1024 * 1024,
 ): Promise<ArrayBuffer> {
+  if (isRemotePath(path)) return remoteReadArrayBuffer(path, maxBytes)
   const response = isDevicePath(path)
     ? await fetch(webdavUrl(path))
     : await apiFetch(`/WEBDAV${webdavPath(path)}`)
@@ -389,6 +407,14 @@ export async function fetchFileBytes(
 }
 
 export async function fetchText(path: string, maxBytes = 2 * 1024 * 1024): Promise<string> {
+  if (isRemotePath(path)) {
+    const { bytes } = await remoteReadAll(path, { maxBytes })
+    const text = new TextDecoder('utf-8').decode(bytes)
+    if (text.length > maxBytes) {
+      throw new Error('文件过大，无法在线预览，请下载后查看')
+    }
+    return text
+  }
   const response = isDevicePath(path)
     ? await fetch(webdavUrl(path))
     : await apiFetch(`/WEBDAV${webdavPath(path)}`)
@@ -421,12 +447,20 @@ export async function mkdir(path: string): Promise<void> {
     await deviceMkdir(path)
     return
   }
+  if (isRemotePath(path)) {
+    await remoteMkdir(path)
+    return
+  }
   await apiFetch(`/WEBDAV${webdavPath(path)}`, { method: 'MKCOL' })
 }
 
 export async function remove(path: string, permanent = false): Promise<void> {
   if (isDevicePath(path)) {
     await deviceRemove(path, permanent)
+    return
+  }
+  if (isRemotePath(path)) {
+    await remoteRemove(path, permanent)
     return
   }
   await apiFetch(`/WEBDAV${webdavPath(path)}`, { method: 'DELETE' })
@@ -444,6 +478,9 @@ export async function move(
   signal?: AbortSignal,
 ): Promise<void> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (isRemotePath(source) || isRemotePath(destination)) {
+    throw new Error('远程文件暂不支持移动操作')
+  }
   const sourceDevice = isDevicePath(source)
   const targetDevice = isDevicePath(destination)
   if (sourceDevice || targetDevice) {
@@ -473,6 +510,9 @@ export async function copy(
   signal?: AbortSignal,
 ): Promise<void> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (isRemotePath(source) || isRemotePath(destination)) {
+    throw new Error('远程文件暂不支持复制操作')
+  }
   const sourceDevice = isDevicePath(source)
   const targetDevice = isDevicePath(destination)
   if (sourceDevice || targetDevice) {
@@ -507,6 +547,7 @@ export function putFile(
   signal?: AbortSignal,
 ): Promise<void> {
   if (isDevicePath(path)) return devicePut(path, file, onProgress, signal)
+  if (isRemotePath(path)) return remotePut(path, file, onProgress, signal)
   const url = webdavUrl(path)
   const token = getStoredToken()
   const total = file.size
@@ -588,6 +629,22 @@ export function putFile(
 export function download(path: string): void {
   if (isDevicePath(path)) {
     deviceOpen(path)
+    return
+  }
+  if (isRemotePath(path)) {
+    void ensureRemoteBlobUrl(path)
+      .then((url) => {
+        const anchor = document.createElement('a')
+        anchor.href = url
+        anchor.download = basename(path)
+        anchor.rel = 'noopener'
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+      })
+      .catch((error) => {
+        console.error('远程下载失败', error)
+      })
     return
   }
   const anchor = document.createElement('a')

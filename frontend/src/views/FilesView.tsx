@@ -50,6 +50,7 @@ import {
   RefreshCw,
   Scissors,
   Settings,
+  Share2,
   Sun,
   Trash2,
   Upload,
@@ -95,6 +96,11 @@ import {
   requestStorageAccess,
   toNativePath,
 } from '../api/device'
+import {
+  REMOTE_ROOT,
+  ensureRemoteBlobUrl,
+  isRemotePath,
+} from '../api/remote'
 import { transferEntry } from '../api/transfer'
 import { useAuthStore } from '../stores/auth'
 import { useClipboardStore, type ClipboardMode } from '../stores/clipboard'
@@ -223,8 +229,8 @@ function clampMenu(x: number, y: number, width: number, height: number) {
 
 // 云盘根、本机根都回到「位置」首页；SD 卡根回到本机存储。
 function parentPath(path: string): string {
-  // 本机根、云盘根都停留在自身；SD 卡根回到本机根。
-  if (path === '/' || path === DEVICE_ROOT) return path
+  // 本机根、云盘根、远程设备根都停留在自身；SD 卡根回到本机根。
+  if (path === '/' || path === DEVICE_ROOT || path === REMOTE_ROOT) return path
   if (/^\/_sdcard\/[^/]+$/.test(path)) return DEVICE_ROOT
   return dirname(path)
 }
@@ -446,12 +452,14 @@ export default function FilesView() {
   const [clipboardPanelOpen, setClipboardPanelOpen] = useState(false)
 
   const deviceMode = isDevicePath(currentPath)
+  const remoteMode = isRemotePath(currentPath)
   const setSourcePath = useFilesStore((state) => state.setSourcePath)
 
   // 记住每个来源最后浏览的目录，切换来源时回到原路径。
   useEffect(() => {
+    if (remoteMode) return
     setSourcePath(deviceMode ? 'device' : 'cloud', currentPath)
-  }, [currentPath, deviceMode, setSourcePath])
+  }, [currentPath, deviceMode, remoteMode, setSourcePath])
 
   useEffect(
     () =>
@@ -491,7 +499,7 @@ export default function FilesView() {
     queryKey: ['quota'],
     queryFn: getQuota,
     staleTime: 60_000,
-    enabled: !deviceMode,
+    enabled: !deviceMode && !remoteMode,
   })
 
   const effectiveSearch =
@@ -833,7 +841,7 @@ export default function FilesView() {
     }
   }
 
-  const openEntry = (entry: Entry) => {
+  const openEntryNow = (entry: Entry) => {
     if (entry.path === CLOUD_SOURCE_PATH) {
       if (loggedIn) goTo('/')
       else navigate('/_login')
@@ -895,6 +903,28 @@ export default function FilesView() {
     } else {
       setPreviewEntry(entry)
     }
+  }
+
+  const openEntry = (entry: Entry) => {
+    if (entry.type === 'file' && isRemotePath(entry.path)) {
+      const kind = previewKind(entry)
+      if (kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf') {
+        void (async () => {
+          try {
+            await ensureRemoteBlobUrl(entry.path)
+            openEntryNow(entry)
+          } catch (error) {
+            message.error(
+              i18n.t('无法打开文件：{{error}}', {
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            )
+          }
+        })()
+        return
+      }
+    }
+    openEntryNow(entry)
   }
 
   const closePreview = () => {
@@ -1477,7 +1507,7 @@ export default function FilesView() {
     () => entries.reduce((sum, entry) => (entry.type === 'file' ? sum + entry.size : sum), 0),
     [entries],
   )
-  const quota = deviceMode ? null : quotaQuery.data
+  const quota = deviceMode || remoteMode ? null : quotaQuery.data
   const quotaPercent =
     quota && quota.total > 0 ? Math.min(100, Math.round((quota.used / quota.total) * 100)) : 0
   const statusText =
@@ -1855,7 +1885,13 @@ export default function FilesView() {
       installApkFromCloud(entry)
       return
     }
-    void downloadEntry(entry)
+    void downloadEntry(entry).catch((error) => {
+      message.error(
+        i18n.t('无法打开文件：{{error}}', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    })
   }
 
   const handleOpenWith = async (entry: Entry, choice: OpenWithChoice) => {
@@ -2908,6 +2944,15 @@ export default function FilesView() {
         if (loggedIn) goTo(useFilesStore.getState().lastCloudPath)
         else navigate('/_login')
         break
+      case 'remote':
+        goTo(REMOTE_ROOT)
+        break
+      case 'remote-cloud':
+        goTo(loggedIn ? useFilesStore.getState().lastCloudPath : '/')
+        break
+      case 'p2p':
+        openSettings('p2p')
+        break
       case 'ui-update':
         window.dispatchEvent(new Event('dragon:check-updates'))
         break
@@ -2951,6 +2996,24 @@ export default function FilesView() {
               icon: <Music size={14} />,
               label: t('播放全部音乐（{{count}}）', { count: audioEntries.length }),
             },
+          ]
+        : []),
+      ...(loggedIn
+        ? [
+            {
+              key: 'remote',
+              icon: <Share2 size={14} />,
+              label: remoteMode ? t('远程设备（当前）') : t('远程设备'),
+            },
+            ...(remoteMode
+              ? [
+                  {
+                    key: 'remote-cloud',
+                    icon: <Cloud size={14} />,
+                    label: t('返回云盘'),
+                  },
+                ]
+              : []),
           ]
         : []),
       ...(isLocalDevice()
@@ -3040,6 +3103,11 @@ export default function FilesView() {
               icon: <User size={14} />,
               label: username ? t('账号：{{name}}', { name: username }) : t('账号'),
               disabled: true,
+            },
+            {
+              key: 'p2p',
+              icon: <Share2 size={14} />,
+              label: t('设备互联'),
             },
             {
               key: 'settings',
@@ -3393,12 +3461,12 @@ export default function FilesView() {
   const pathBar = (
     <PathBar
       currentPath={currentPath}
-      canGoBack={currentPath !== '/' && currentPath !== DEVICE_ROOT}
+      canGoBack={currentPath !== '/' && currentPath !== DEVICE_ROOT && currentPath !== REMOTE_ROOT}
       onBack={() => goTo(parentPath(currentPath))}
       onNavigate={goTo}
       isMobile={isMobile}
-      homePath={deviceMode ? DEVICE_ROOT : '/'}
-      onToggleSource={isLocalDevice() ? switchSource : undefined}
+      homePath={remoteMode ? REMOTE_ROOT : deviceMode ? DEVICE_ROOT : '/'}
+      onToggleSource={isLocalDevice() && !remoteMode ? switchSource : undefined}
       resolvePathInput={isDesktopLocalDevice() ? localVirtualPathFromInput : undefined}
       searchOpen={searchOpen}
       onSearchOpenChange={setSearchOpen}

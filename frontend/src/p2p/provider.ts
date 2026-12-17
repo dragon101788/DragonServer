@@ -1,0 +1,225 @@
+/** 被访问端（桌面端）：在渲染进程里通过 preload 暴露的 localFs 读写本机共享目录。 */
+
+import type { P2PDevice } from '../api/p2p'
+import {
+  bytesFromUnknown,
+  bytesToBase64,
+  base64ToBytes,
+  isInsideRoot,
+  joinRel,
+  nativeJoin,
+  sanitizeRel,
+  type AccessEntry,
+  type RpcRequest,
+} from './protocol'
+import { CHUNK_BYTES } from './protocol'
+
+export interface ProviderContext {
+  baseUrl(): string
+  deviceHeaders(): Record<string, string>
+  getMe(): P2PDevice | null
+}
+
+interface AccessCacheEntry {
+  at: number
+  access: AccessEntry[]
+}
+
+const ACCESS_TTL = 1500
+const accessCache = new Map<string, AccessCacheEntry>()
+
+export function clearProviderAccessCache(): void {
+  accessCache.clear()
+}
+
+function localFs() {
+  return typeof window !== 'undefined' ? window.dragonDesktop?.localFs : undefined
+}
+
+function friendlyError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? '操作失败')
+  return raw.replace(/^Error invoking remote method '[^']+':\s*/, '').replace(/^Error:\s*/, '')
+}
+
+interface ProviderEntry {
+  name: string
+  rel: string
+  dir: boolean
+  size: number
+  mtime: number
+  mime: string
+  restricted?: boolean
+}
+
+function mapEntry(rel: string, entry: {
+  name: string
+  dir: boolean
+  size: number
+  mtime: number
+  mime: string
+  restricted?: boolean
+}): ProviderEntry {
+  return {
+    name: entry.name,
+    rel: joinRel(rel, entry.name),
+    dir: Boolean(entry.dir),
+    size: Number(entry.size) || 0,
+    mtime: Number(entry.mtime) || 0,
+    mime: entry.mime || (entry.dir ? 'httpd/unix-directory' : 'application/octet-stream'),
+    restricted: Boolean(entry.restricted),
+  }
+}
+
+async function fetchAccess(ctx: ProviderContext, peerId: string): Promise<AccessEntry[]> {
+  const cached = accessCache.get(peerId)
+  if (cached && Date.now() - cached.at < ACCESS_TTL) return cached.access
+  const response = await fetch(
+    `${ctx.baseUrl()}/api/p2p/peer-access?peer=${encodeURIComponent(peerId)}`,
+    { headers: ctx.deviceHeaders(), cache: 'no-store' },
+  )
+  if (!response.ok) throw new Error('无法校验访问权限')
+  const data = (await response.json()) as { access?: AccessEntry[] }
+  const access = Array.isArray(data.access) ? data.access : []
+  accessCache.set(peerId, { at: Date.now(), access })
+  return access
+}
+
+function reportAudit(
+  ctx: ProviderContext,
+  peerId: string,
+  method: string,
+  shareId: string,
+  rel: string,
+): void {
+  try {
+    void fetch(`${ctx.baseUrl()}/api/p2p/audit`, {
+      method: 'POST',
+      headers: { ...ctx.deviceHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        peer_device: peerId,
+        action: `remote.${method}`,
+        share_id: shareId,
+        path: rel,
+      }),
+    }).catch(() => {
+      /* 审计上报失败不影响文件访问 */
+    })
+  } catch {
+    /* 忽略 */
+  }
+}
+
+function requireField(params: Record<string, unknown>, key: string): string {
+  const value = String(params[key] ?? '').trim()
+  if (!value) throw new Error(`缺少参数 ${key}`)
+  return value
+}
+
+/** 逐级检查路径组件，拒绝通过符号链接/受限目录跳出共享根目录。 */
+async function assertNoSymlink(
+  fs: NonNullable<ReturnType<typeof localFs>>,
+  accessRoot: string,
+  rel: string,
+): Promise<void> {
+  let current = accessRoot
+  for (const part of rel ? rel.split('/') : []) {
+    current = nativeJoin(current, part)
+    try {
+      const info = await fs.stat(current)
+      if (info?.restricted) throw new Error('SECURITY:不能访问链接或受限目录')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (message.startsWith('SECURITY:')) {
+        throw new Error(message.slice('SECURITY:'.length))
+      }
+      // 目标或尚未创建的路径不存在：后续操作会自行报错或创建。
+      break
+    }
+  }
+}
+
+export async function handleProviderRequest(
+  ctx: ProviderContext,
+  peerId: string,
+  request: RpcRequest,
+): Promise<unknown> {
+  const method = String(request.method || '')
+  const params = (request.params || {}) as Record<string, unknown>
+  if (method === 'ping') {
+    return { deviceId: ctx.getMe()?.id || '', ts: Date.now() }
+  }
+  const accessId = requireField(params, 'accessId')
+  const access = (await fetchAccess(ctx, peerId)).find((item) => item.id === accessId)
+  if (!access) throw new Error('无权访问该目录或授权已撤销')
+  const me = ctx.getMe()
+  const share = (me?.shares || []).find((item) => item.id === access.share_id)
+  if (!share) throw new Error('共享目录不存在')
+  const fs = localFs()
+  if (!fs) throw new Error('当前设备不支持被远程访问')
+
+  const rel = sanitizeRel(params.rel)
+  const accessRoot = nativeJoin(share.path, access.prefix || '')
+  const target = nativeJoin(accessRoot, rel)
+  if (!isInsideRoot(accessRoot, target)) throw new Error('路径超出共享目录范围')
+  await assertNoSymlink(fs, accessRoot, rel)
+
+  const canWrite = access.access === 'readwrite'
+  const needWrite = method === 'write' || method === 'mkdir' || method === 'delete'
+  if (needWrite && !canWrite) throw new Error('当前授权为只读，不能修改文件')
+
+  switch (method) {
+    case 'list': {
+      const result = await fs.list(target)
+      const entries = (result?.entries || []).map((item) => mapEntry(rel, item))
+      return { entries }
+    }
+    case 'stat': {
+      const item = await fs.stat(target)
+      return {
+        name: item.name,
+        rel,
+        dir: Boolean(item.dir),
+        size: Number(item.size) || 0,
+        mtime: Number(item.mtime) || 0,
+        mime: item.mime || (item.dir ? 'httpd/unix-directory' : 'application/octet-stream'),
+        restricted: Boolean(item.restricted),
+      }
+    }
+    case 'read': {
+      const offset = Number(params.offset ?? 0)
+      const length = Math.max(0, Math.min(Number(params.length ?? CHUNK_BYTES), CHUNK_BYTES))
+      if (!Number.isFinite(offset) || offset < 0 || !Number.isFinite(length)) {
+        throw new Error('读取范围无效')
+      }
+      const raw = await fs.read(target, offset, length)
+      const bytes = bytesFromUnknown(raw)
+      if (offset === 0) reportAudit(ctx, peerId, 'read', share.id, rel)
+      return { data: bytesToBase64(bytes), length: bytes.length }
+    }
+    case 'write': {
+      const offset = Number(params.offset ?? 0)
+      if (!Number.isFinite(offset) || offset < 0) throw new Error('写入位置无效')
+      const data = base64ToBytes(String(params.data ?? ''))
+      if (data.length > 2 * 1024 * 1024) throw new Error('写入分块过大')
+      await fs.write(target, offset, data)
+      if (offset === 0) reportAudit(ctx, peerId, 'write', share.id, rel)
+      return { written: data.length }
+    }
+    case 'mkdir': {
+      await fs.mkdir(target)
+      reportAudit(ctx, peerId, 'mkdir', share.id, rel)
+      return { ok: true }
+    }
+    case 'delete': {
+      const result = await fs.remove(target, Boolean(params.permanent))
+      reportAudit(ctx, peerId, 'delete', share.id, rel)
+      return { ok: true, permanent: Boolean(result?.permanent) }
+    }
+    default:
+      throw new Error(`不支持的操作：${method}`)
+  }
+}
+
+export function providerErrorMessage(error: unknown): string {
+  return friendlyError(error)
+}
