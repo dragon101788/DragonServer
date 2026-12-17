@@ -11,7 +11,7 @@ interface DestinationModalProps {
   entries: Entry[]
   mode: 'move' | 'copy'
   onCancel: () => void
-  onConfirm: (destinationDir: string) => Promise<void>
+  onConfirm: (destinationDir: string) => Promise<void> | void
   /** 限制可浏览的根目录；仅本机模式传入 /_device。 */
   rootPath?: string
   rootLabel?: string

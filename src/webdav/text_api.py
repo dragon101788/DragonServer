@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 import src.account as account
+from src.disk_audit import record_disk_event
 from src.webdav import WebdavService
 
 router = APIRouter(prefix="/api/text", tags=["text"])
@@ -151,6 +152,7 @@ async def write_text(request: Request, body: TextWriteRequest):
     if len(data) > MAX_TEXT_BYTES:
         raise HTTPException(status_code=413, detail="内容超过 2MB，无法保存")
 
+    existed = os.path.exists(full)
     fd, tmp = tempfile.mkstemp(prefix=".dragon-text-", suffix=".tmp", dir=parent)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -163,6 +165,17 @@ async def write_text(request: Request, body: TextWriteRequest):
             pass
         raise HTTPException(status_code=500, detail=f"保存失败：{e}")
 
+    record_disk_event(
+        action="edit",
+        path=webpath,
+        username=request.username,
+        source="text",
+        request=request,
+        real_path=full,
+        size=len(data),
+        overwritten=existed,
+        detail={"encoding": encoding},
+    )
     return {
         "path": webpath,
         "size": len(data),

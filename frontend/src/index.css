@@ -1986,21 +1986,35 @@ html[data-theme='dark'] .dragon-drop-overlay-box {
 }
 
 /* ============================================================
-   上传队列
+   右下角后台任务 / 上传队列
    ============================================================ */
-.dragon-upload-panel {
+.dragon-task-dock {
   position: fixed;
   right: 20px;
   bottom: 20px;
+  z-index: 60;
   width: 360px;
-  max-height: 46vh;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.dragon-task-dock > * {
+  pointer-events: auto;
+}
+
+.dragon-upload-panel,
+.dragon-background-task-panel {
+  width: 100%;
+  max-height: 40vh;
   display: flex;
   flex-direction: column;
   background: var(--dragon-surface);
   border: 1px solid var(--dragon-border);
   border-radius: 12px;
   box-shadow: 0 18px 50px var(--dragon-shadow);
-  z-index: 60;
   overflow: hidden;
 }
 
@@ -3336,7 +3350,7 @@ html[data-theme='dark'] .dragon-share-note {
     bottom: 12px;
   }
 
-  .dragon-app.with-mobile-nav .dragon-upload-panel {
+  .dragon-app.with-mobile-nav .dragon-task-dock {
     bottom: calc(52px + env(safe-area-inset-bottom) + 10px);
   }
 
@@ -3369,11 +3383,15 @@ html[data-theme='dark'] .dragon-share-note {
     white-space: normal;
   }
 
-  .dragon-upload-panel {
+  .dragon-task-dock {
     left: 10px;
     right: 10px;
     bottom: calc(10px + env(safe-area-inset-bottom));
     width: auto;
+  }
+
+  .dragon-upload-panel,
+  .dragon-background-task-panel {
     max-height: 42vh;
   }
 

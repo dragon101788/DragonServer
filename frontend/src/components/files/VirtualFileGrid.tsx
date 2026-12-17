@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { Checkbox } from 'antd'
 import { useTranslation } from 'react-i18next'
 import type { Entry } from '../../api/types'
 import { dirname } from '../../api/webdav'
@@ -39,6 +40,7 @@ export interface DragDropHandlers {
 interface VirtualFileGridProps extends DragDropHandlers {
   entries: Entry[]
   activePath?: string | null
+  selectMode?: boolean
   selectedKeys: Key[]
   onToggleSelect: (entry: Entry) => void
   /** 框选时直接设置选中项（空白处拖拽，支持 Ctrl/⌘ 追加）。 */
@@ -60,6 +62,7 @@ interface CardProps {
   entry: Entry
   active: boolean
   selected: boolean
+  selectMode: boolean
   openOnDoubleClick: boolean
   onToggleSelect: (entry: Entry) => void
   onActivate: (entry: Entry) => void
@@ -83,6 +86,7 @@ function Card({
   entry,
   active,
   selected,
+  selectMode,
   openOnDoubleClick,
   onToggleSelect,
   onActivate,
@@ -115,7 +119,7 @@ function Card({
           onRangeSelect(entry)
           return
         }
-        if (event.ctrlKey || event.metaKey) {
+        if (selectMode || event.ctrlKey || event.metaKey) {
           event.preventDefault()
           onToggleSelect(entry)
           return
@@ -124,7 +128,7 @@ function Card({
         else onOpen(entry)
       }}
       onDoubleClick={() => {
-        if (openOnDoubleClick) onOpen(entry)
+        if (!selectMode && openOnDoubleClick) onOpen(entry)
       }}
       onContextMenu={(event) => {
         event.preventDefault()
@@ -133,11 +137,25 @@ function Card({
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
-          onOpen(entry)
+          if (selectMode) onToggleSelect(entry)
+          else onOpen(entry)
         }
       }}
     >
       <div className="dragon-card-visual">
+        {selectMode && (
+          <span
+            className="dragon-card-check"
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            <Checkbox
+              aria-label={t('选择 {{name}}', { name: entry.name })}
+              checked={selected}
+              onChange={() => onToggleSelect(entry)}
+            />
+          </span>
+        )}
         {entry.type === 'directory' ? (
           <FolderThumb entry={entry} className="dragon-card-folder" outlined />
         ) : (
@@ -159,6 +177,7 @@ function Card({
 export function VirtualFileGrid({
   entries,
   activePath,
+  selectMode = false,
   selectedKeys,
   onToggleSelect,
   onSelectKeys,
@@ -578,6 +597,7 @@ export function VirtualFileGrid({
                   entry={entry}
                   active={entry.path === activePath}
                   selected={selected.has(entry.path)}
+                  selectMode={selectMode}
                   openOnDoubleClick={openOnDoubleClick}
                   onToggleSelect={onToggleSelect}
                   onActivate={onActivate ?? fallbackSelect}

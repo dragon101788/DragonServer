@@ -17,6 +17,7 @@ import time
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
+from src.disk_audit import record_disk_event
 from .service_dev import UserServiceDev
 
 READ_PROXY_TOOLS = [
@@ -362,8 +363,19 @@ class FileProxy:
             except OSError:
                 pass
             raise ValueError(f"写入失败: {e}")
+        display = self._display(logical)
+        record_disk_event(
+            action="upload",
+            path=display,
+            username=self.username,
+            source="agent",
+            real_path=target,
+            size=len(data),
+            overwritten=exists,
+            detail={"overwrite": bool(overwrite)},
+        )
         return {
-            "path": self._display(logical),
+            "path": display,
             "size": len(data),
             "created": not exists,
         }
@@ -405,8 +417,22 @@ class FileProxy:
             except OSError:
                 pass
             raise ValueError(f"写入失败: {e}")
+        display = self._display(logical)
+        record_disk_event(
+            action="edit",
+            path=display,
+            username=self.username,
+            source="agent",
+            real_path=target,
+            size=len(payload),
+            overwritten=True,
+            detail={
+                "replacements": count if replace_all else 1,
+                "encoding": encoding,
+            },
+        )
         return {
-            "path": self._display(logical),
+            "path": display,
             "replacements": count if replace_all else 1,
             "encoding": encoding,
         }
@@ -418,6 +444,14 @@ class FileProxy:
         existed = os.path.isdir(target)
         if not existed:
             os.makedirs(target, exist_ok=True)
+            record_disk_event(
+                action="mkdir",
+                path=self._display(logical),
+                username=self.username,
+                source="agent",
+                real_path=target,
+                is_dir=True,
+            )
         return {"path": self._display(logical), "created": not existed}
 
     def move_file(self, source, target):
@@ -429,8 +463,21 @@ class FileProxy:
             raise ValueError("目标已存在，不能覆盖")
         if not os.path.isdir(os.path.dirname(dst)):
             raise ValueError("目标父目录不存在，请先用 make_dir 创建")
+        src_is_dir = os.path.isdir(src)
         os.rename(src, dst)
-        return {"source": self._display(source), "target": self._display(target)}
+        source_display = self._display(source)
+        target_display = self._display(target)
+        record_disk_event(
+            action="move",
+            path=source_display,
+            username=self.username,
+            source="agent",
+            real_path=src,
+            target_path=target_display,
+            target_real_path=dst,
+            is_dir=src_is_dir,
+        )
+        return {"source": source_display, "target": target_display}
 
     def delete_file(self, logical, recursive=False, confirm=False):
         if not confirm:
@@ -438,17 +485,48 @@ class FileProxy:
         target = self.resolve_for_write(logical)
         if not self._parts(logical):
             raise ValueError("不能删除 WebDAV 根目录")
-        if os.path.islink(target):
-            os.remove(target)
-        elif os.path.isdir(target):
-            if recursive:
-                shutil.rmtree(target)
+        is_dir = os.path.isdir(target) and not os.path.islink(target)
+        size = None
+        if os.path.isfile(target) and not os.path.islink(target):
+            try:
+                size = os.path.getsize(target)
+            except OSError:
+                size = None
+        try:
+            if os.path.islink(target):
+                os.remove(target)
+            elif os.path.isdir(target):
+                if recursive:
+                    shutil.rmtree(target)
+                else:
+                    os.rmdir(target)  # 非空目录会报错，避免误删
+            elif os.path.exists(target):
+                os.remove(target)
             else:
-                os.rmdir(target)  # 非空目录会报错，避免误删
-        elif os.path.exists(target):
-            os.remove(target)
-        else:
-            raise ValueError("文件不存在")
+                raise ValueError("文件不存在")
+        except Exception as exc:
+            record_disk_event(
+                action="delete",
+                path=self._display(logical),
+                username=self.username,
+                source="agent",
+                real_path=target,
+                result="failed",
+                is_dir=is_dir,
+                size=size,
+                detail={"recursive": bool(recursive), "error": str(exc)[:300]},
+            )
+            raise
+        record_disk_event(
+            action="delete",
+            path=self._display(logical),
+            username=self.username,
+            source="agent",
+            real_path=target,
+            is_dir=is_dir,
+            size=size,
+            detail={"recursive": bool(recursive)},
+        )
         return {"path": self._display(logical), "deleted": True, "recursive": bool(recursive)}
 
 

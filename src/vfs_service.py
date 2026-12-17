@@ -239,6 +239,11 @@ def _resolve(principal: Principal, raw_path: Any) -> tuple[str, str]:
     return webpath, full
 
 
+def resolve_audit_path(principal: Principal, raw_path: Any) -> tuple[str, str]:
+    """返回 (虚拟路径, 主机路径)，供审计日志定位真实文件。"""
+    return _resolve(principal, raw_path)
+
+
 def _content_type(name: str) -> str:
     ext = os.path.splitext(str(name or ""))[1].lower()
     if ext in VIDEO_MIME:
@@ -596,8 +601,15 @@ def delete_path(principal: Principal, path: str, recursive: bool = False) -> dic
     _ensure_write_allowed(principal, req, webpath, "delete")
     if not os.path.exists(full):
         raise HTTPException(status_code=404, detail="Not Found")
+    is_dir = os.path.isdir(full)
+    size = None
+    if not is_dir:
+        try:
+            size = os.path.getsize(full)
+        except OSError:
+            size = None
     try:
-        if os.path.isdir(full):
+        if is_dir:
             try:
                 empty = not any(True for _ in os.scandir(full))
             except OSError:
@@ -616,7 +628,7 @@ def delete_path(principal: Principal, path: str, recursive: bool = False) -> dic
     except Exception:
         pass
     WebdavService.invalidate_size_cache()
-    return {"deleted": webpath}
+    return {"deleted": webpath, "is_dir": is_dir, "size": size}
 
 
 def _within(base: str, target: str) -> bool:
@@ -644,10 +656,12 @@ async def move_path(
     if not os.path.exists(src_full):
         raise HTTPException(status_code=404, detail="源路径不存在")
     if os.path.normcase(os.path.abspath(src_full)) == os.path.normcase(os.path.abspath(dst_full)):
-        return {"from": src_web, "to": dst_web}
-    if os.path.exists(dst_full) and not overwrite:
+        return {"from": src_web, "to": dst_web, "is_dir": os.path.isdir(src_full), "overwritten": False}
+    dest_existed = os.path.exists(dst_full)
+    if dest_existed and not overwrite:
         raise HTTPException(status_code=409, detail="目标已存在")
-    if os.path.isdir(src_full):
+    src_is_dir = os.path.isdir(src_full)
+    if src_is_dir:
         if _within(src_full, dst_full) or _within(os.path.realpath(src_full), os.path.realpath(dst_full)):
             raise HTTPException(status_code=409, detail="不能把目录移动到自身或其子目录")
     parent = os.path.dirname(dst_full)
@@ -676,4 +690,4 @@ async def move_path(
     except Exception:
         pass
     WebdavService.invalidate_size_cache()
-    return {"from": src_web, "to": dst_web}
+    return {"from": src_web, "to": dst_web, "is_dir": src_is_dir, "overwritten": dest_existed}

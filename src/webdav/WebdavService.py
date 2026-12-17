@@ -8,7 +8,8 @@ from fastapi import Depends
 from urllib.parse import quote ,unquote
 import mimetypes
 import hashlib
-import src.account as account 
+import src.account as account
+from src.disk_audit import record_disk_event, record_download
 from src.config import PythonConfig
 import shutil
 import time
@@ -188,6 +189,18 @@ def _safe_webpath(webpath):
             raise HTTPException(status_code=403, detail="Forbidden")
         parts.append(part)
     return "/".join(parts)
+
+
+def _audit_virtual_path(value):
+    try:
+        safe = _safe_webpath(value)
+    except HTTPException:
+        safe = str(value or "").replace("\\", "/").strip("/")
+    return "/" + safe if safe else "/"
+
+
+def _audit_error(exc) -> str:
+    return str(exc)[:300]
 
 
 def _split_webpath(request: Request, webpath: str):
@@ -422,6 +435,16 @@ async def do_GET(request: Request, path: str):
     if etag_matches(request.headers.get("If-None-Match"), etag):
         return Response(status_code=304, headers=base_headers)
 
+    if os.path.isfile(full_path):
+        record_download(
+            username=request.username,
+            path=_audit_virtual_path(path),
+            real_path=full_path,
+            source="webdav",
+            request=request,
+            size=file_size,
+        )
+
     # 增加连接超时设置
     CHUNK_SIZE = 1024*1024*2  # 增加块大小以减少IO操作次数，提高大文件传输效率
 
@@ -561,6 +584,11 @@ async def do_MOVE(request: Request, path: str):
             await asyncio.to_thread(_path_size, src_path), 0,
         )
 
+    src_is_dir = os.path.isdir(src_path)
+    src_size = 0 if src_is_dir else os.path.getsize(src_path)
+    dest_existed = os.path.exists(dest_path)
+    audit_path = _audit_virtual_path(path)
+    audit_target = _audit_virtual_path(web_dest_path)
     try:
         log(5, f"{request.username} move {src_path} to {dest_path}")
         if os.path.exists(dest_path):
@@ -574,8 +602,36 @@ async def do_MOVE(request: Request, path: str):
         else:
             shutil.move(src_path, dest_path)
         invalidate_size_cache()
+        record_disk_event(
+            action="move",
+            path=audit_path,
+            username=request.username,
+            source="webdav",
+            request=request,
+            real_path=src_path,
+            target_path=audit_target,
+            target_real_path=dest_path,
+            is_dir=src_is_dir,
+            size=None if src_is_dir else src_size,
+            overwritten=dest_existed,
+        )
         return Response(status_code=201 if os.path.isdir(src_path) else 204)
     except Exception as e:
+        record_disk_event(
+            action="move",
+            path=audit_path,
+            username=request.username,
+            source="webdav",
+            request=request,
+            real_path=src_path,
+            target_path=audit_target,
+            target_real_path=dest_path,
+            result="failed",
+            is_dir=src_is_dir,
+            size=None if src_is_dir else src_size,
+            overwritten=dest_existed,
+            detail={"error": _audit_error(e)},
+        )
         raise HTTPException(status_code=500, detail=str(e))
 
 # 处理 COPY 请求
@@ -620,18 +676,51 @@ async def do_COPY(request: Request, path: str):
         request, dest_web, dest_path,
         await asyncio.to_thread(_path_size, src_path), replacing,
     )
+    src_is_dir = os.path.isdir(src_path)
+    src_size = 0 if src_is_dir else os.path.getsize(src_path)
+    dest_existed = os.path.exists(dest_path)
+    audit_path = _audit_virtual_path(path)
+    audit_target = _audit_virtual_path(dest_web)
     try:
-        if os.path.isdir(src_path):
+        if src_is_dir:
             if os.path.exists(dest_path):
                 shutil.rmtree(dest_path)
             shutil.copytree(src_path, dest_path)
-            invalidate_size_cache()
-            return Response(status_code=201)
+            status_code = 201
         else:
             shutil.copy2(src_path, dest_path)
-            invalidate_size_cache()
-            return Response(status_code=204)
+            status_code = 204
+        invalidate_size_cache()
+        record_disk_event(
+            action="copy",
+            path=audit_path,
+            username=request.username,
+            source="webdav",
+            request=request,
+            real_path=src_path,
+            target_path=audit_target,
+            target_real_path=dest_path,
+            is_dir=src_is_dir,
+            size=None if src_is_dir else src_size,
+            overwritten=dest_existed,
+        )
+        return Response(status_code=status_code)
     except Exception as e:
+        record_disk_event(
+            action="copy",
+            path=audit_path,
+            username=request.username,
+            source="webdav",
+            request=request,
+            real_path=src_path,
+            target_path=audit_target,
+            target_real_path=dest_path,
+            result="failed",
+            is_dir=src_is_dir,
+            size=None if src_is_dir else src_size,
+            overwritten=dest_existed,
+            detail={"error": _audit_error(e)},
+        )
         raise HTTPException(status_code=500, detail=str(e))
 
 def get_directory_size(directory):
@@ -1042,9 +1131,18 @@ async def do_MKCOL(request: Request, path: str):
     if os.path.exists(full_path):
         raise HTTPException(status_code=409, detail="Directory already exists")
     try:
-        
+
         log(5,f"{request.username} 新建目录 {path} ");
         os.makedirs(full_path)
+        record_disk_event(
+            action="mkdir",
+            path=_audit_virtual_path(path),
+            username=request.username,
+            source="webdav",
+            request=request,
+            real_path=full_path,
+            is_dir=True,
+        )
         return Response(status_code=201)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -1065,7 +1163,9 @@ async def do_PUT(request: Request, path: str):
     if not path_has_limit(request, path, "upload"):
         raise HTTPException(status_code=405, detail="该目录不允许上传")
 
-    existing_size = os.path.getsize(full_path) if os.path.isfile(full_path) else 0
+    existed_before = os.path.isfile(full_path)
+    existing_size = os.path.getsize(full_path) if existed_before else 0
+    audit_path = _audit_virtual_path(path)
     content_range = request.headers.get('Content-Range')
     if content_range:
         # 解析 Content-Range 头
@@ -1082,6 +1182,9 @@ async def do_PUT(request: Request, path: str):
         # 确保文件所在目录存在
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
 
+        # start=0 视为一次新上传（覆盖同名文件）；start>0 是同一文件的分段续传。
+        is_resume = start > 0
+        overwritten = existed_before and start == 0
         log(5,f"{request.username} 上传文件 {path}");
         # 以追加模式打开文件
         try:
@@ -1089,13 +1192,48 @@ async def do_PUT(request: Request, path: str):
                 f.seek(start)
                 async for chunk in request.stream():
                     f.write(chunk)
-        except HTTPException:
+        except HTTPException as e:
+            record_disk_event(
+                action="upload",
+                path=audit_path,
+                username=request.username,
+                source="webdav",
+                request=request,
+                real_path=full_path,
+                result="failed",
+                size=total,
+                overwritten=overwritten,
+                detail={"resume": is_resume, "error": _audit_error(e)},
+            )
             raise
         except Exception as e:
+            record_disk_event(
+                action="upload",
+                path=audit_path,
+                username=request.username,
+                source="webdav",
+                request=request,
+                real_path=full_path,
+                result="failed",
+                size=total,
+                overwritten=overwritten,
+                detail={"resume": is_resume, "error": _audit_error(e)},
+            )
             raise HTTPException(status_code=500, detail=str(e))
         invalidate_size_cache()
 
         if end + 1 == total:
+            record_disk_event(
+                action="upload",
+                path=audit_path,
+                username=request.username,
+                source="webdav",
+                request=request,
+                real_path=full_path,
+                size=total,
+                overwritten=overwritten,
+                detail={"resume": is_resume},
+            )
             return Response(status_code=200)  # 上传完成
         else:
             return Response(status_code=206)  # 部分上传
@@ -1122,14 +1260,48 @@ async def do_PUT(request: Request, path: str):
                         next_check += 32 * 1024 * 1024
                     f.write(chunk)
             invalidate_size_cache()
+            record_disk_event(
+                action="upload",
+                path=audit_path,
+                username=request.username,
+                source="webdav",
+                request=request,
+                real_path=full_path,
+                size=written,
+                overwritten=existed_before,
+            )
             return Response(status_code=201)
-        except HTTPException:
+        except HTTPException as e:
+            record_disk_event(
+                action="upload",
+                path=audit_path,
+                username=request.username,
+                source="webdav",
+                request=request,
+                real_path=full_path,
+                result="failed",
+                size=existing_size if existed_before else None,
+                overwritten=existed_before,
+                detail={"error": _audit_error(e)},
+            )
             try:
                 os.remove(full_path)
             except OSError:
                 pass
             raise
         except Exception as e:
+            record_disk_event(
+                action="upload",
+                path=audit_path,
+                username=request.username,
+                source="webdav",
+                request=request,
+                real_path=full_path,
+                result="failed",
+                size=existing_size if existed_before else None,
+                overwritten=existed_before,
+                detail={"error": _audit_error(e)},
+            )
             try:
                 os.remove(full_path)
             except OSError:
@@ -1170,17 +1342,49 @@ async def do_DELETE(request: Request, path: str):
         raise HTTPException(status_code=405, detail="该目录不允许删除")
     if not os.path.exists(full_path):
         raise HTTPException(status_code=404, detail="Not Found")
+    is_dir = os.path.isdir(full_path)
+    size = None
+    if not is_dir:
+        try:
+            size = os.path.getsize(full_path)
+        except OSError:
+            size = None
+    audit_path = _audit_virtual_path(path)
+    deleted = False
     try:
-
-        if os.path.isdir(full_path):
+        if is_dir:
             shutil.rmtree(full_path)
         else:
             os.remove(full_path)
-        remove_cache(full_path)
+        deleted = True
         invalidate_size_cache()
-
+        record_disk_event(
+            action="delete",
+            path=audit_path,
+            username=request.username,
+            source="webdav",
+            request=request,
+            real_path=full_path,
+            is_dir=is_dir,
+            size=size,
+            detail={"recursive": is_dir},
+        )
+        remove_cache(full_path)
         return Response(status_code=204)
     except Exception as e:
+        if not deleted:
+            record_disk_event(
+                action="delete",
+                path=audit_path,
+                username=request.username,
+                source="webdav",
+                request=request,
+                real_path=full_path,
+                result="failed",
+                is_dir=is_dir,
+                size=size,
+                detail={"recursive": is_dir, "error": _audit_error(e)},
+            )
         raise HTTPException(status_code=500, detail=str(e))
 
 # 处理 PROPPATCH 请求

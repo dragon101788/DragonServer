@@ -48,7 +48,7 @@ interface PathBarProps {
   onViewMode: (mode: ViewMode) => void
   selectMode: boolean
   onToggleSelectMode: () => void
-  /** 网格视图用框选/Ctrl/右键多选，不再显示旧的多选按钮。 */
+  /** 是否显示 header 左侧的多选切换按钮（默认显示）。 */
   showSelectToggle?: boolean
 
   moreMenu: MenuProps

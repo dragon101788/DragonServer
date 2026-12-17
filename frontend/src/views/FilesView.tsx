@@ -150,6 +150,10 @@ import { FILE_VIEW_ORDER, VIEW_META } from '../components/layout/viewMeta'
 import ChatApp from '../chat/ChatApp'
 import type { SettingsSection } from '../components/settings/SettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
+import {
+  BackgroundTaskPanel,
+  type BackgroundTask,
+} from '../components/files/BackgroundTaskPanel'
 
 const SettingsDrawer = lazy(() => import('../components/settings/SettingsDrawer'))
 
@@ -312,7 +316,6 @@ export default function FilesView() {
   const [compressName, setCompressName] = useState('')
   const [compressFormat, setCompressFormat] = useState<ArchiveFormat>('zip')
   const [compressPassword, setCompressPassword] = useState('')
-  const [archiveBusy, setArchiveBusy] = useState(false)
   const [detailEntry, setDetailEntry] = useState<Entry | null>(null)
   const [previewEntry, setPreviewEntry] = useState<Entry | null>(null)
   const [editEntry, setEditEntry] = useState<Entry | null>(null)
@@ -418,19 +421,28 @@ export default function FilesView() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
   const pastingRef = useRef(false)
-  const transferAbortRef = useRef<AbortController | null>(null)
   const skipAuthRedirectRef = useRef(false)
-  const [transfer, setTransfer] = useState<{
-    title: string
-    name: string
-    percent: number
-  } | null>(null)
-  const [clipboardTask, setClipboardTask] = useState<{
-    kind: 'copy' | 'paste'
-    title: string
-    name: string
-    percent: number
-  } | null>(null)
+  const backgroundTaskSeqRef = useRef(0)
+  const backgroundCancelersRef = useRef(new Map<string, () => void>())
+  const [backgroundTasks, setBackgroundTasks] = useState<BackgroundTask[]>([])
+  const createBackgroundTask = (title: string, name = '', percent = 5): string => {
+    backgroundTaskSeqRef.current += 1
+    const id = `bg-${Date.now()}-${backgroundTaskSeqRef.current}`
+    setBackgroundTasks((tasks) => [...tasks, { id, title, name, percent }])
+    return id
+  }
+  const updateBackgroundTask = (id: string, patch: Partial<BackgroundTask>) => {
+    setBackgroundTasks((tasks) =>
+      tasks.map((task) => (task.id === id ? { ...task, ...patch } : task)),
+    )
+  }
+  const removeBackgroundTask = (id: string) => {
+    backgroundCancelersRef.current.delete(id)
+    setBackgroundTasks((tasks) => tasks.filter((task) => task.id !== id))
+  }
+  const cancelBackgroundTask = (id: string) => {
+    backgroundCancelersRef.current.get(id)?.()
+  }
   const [clipboardPanelOpen, setClipboardPanelOpen] = useState(false)
 
   const deviceMode = isDevicePath(currentPath)
@@ -1008,32 +1020,32 @@ export default function FilesView() {
       }
       if (canProgress) {
         let active = true
-        setClipboardTask({
-          kind: 'copy',
-          title: i18n.t('正在准备系统剪贴板…'),
-          name:
-            allowed.length === 1
-              ? allowed[0].name
-              : i18n.t('{{count}} 项', { count: allowed.length }),
-          percent: 1,
-        })
+        const initialName =
+          allowed.length === 1
+            ? allowed[0].name
+            : i18n.t('{{count}} 项', { count: allowed.length })
+        const taskId = createBackgroundTask(
+          i18n.t('正在准备系统剪贴板…'),
+          initialName,
+          1,
+        )
+        backgroundCancelersRef.current.set(taskId, () => cancelCopyToSystemClipboard())
         void copyToSystemClipboard(allowed, (info) => {
           if (!active) return
           const percent = Math.max(0, Math.min(99, Math.round(Number(info?.percent) || 0)))
-          setClipboardTask((current) =>
-            current && current.kind === 'copy'
-              ? { ...current, percent, name: info?.name || current.name }
-              : current,
-          )
+          updateBackgroundTask(taskId, {
+            percent,
+            ...(info?.name ? { name: info.name } : {}),
+          })
         })
           .then((result) => {
             active = false
-            setClipboardTask(null)
+            removeBackgroundTask(taskId)
             report(result)
           })
           .catch((error: unknown) => {
             active = false
-            setClipboardTask(null)
+            removeBackgroundTask(taskId)
             message.warning({
               content: i18n.t('已复制到站内剪贴板；系统剪贴板写入失败{{detail}}', {
                 detail: error ? `：${error instanceof Error ? error.message : String(error)}` : '',
@@ -1056,14 +1068,24 @@ export default function FilesView() {
     title: string,
     items: { entry: Entry; target: string; mode: 'copy' | 'cut' }[],
   ): Promise<{ success: number; failed: number; aborted: boolean }> => {
+    const taskId = createBackgroundTask(title, items[0]?.entry.name ?? '', 5)
     const controller = new AbortController()
-    transferAbortRef.current = controller
+    backgroundCancelersRef.current.set(taskId, () => controller.abort())
     let success = 0
     let failed = 0
     let aborted = false
     try {
-      for (const item of items) {
-        setTransfer({ title, name: item.entry.name, percent: 5 })
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index]
+        if (controller.signal.aborted) {
+          aborted = true
+          break
+        }
+        const basePercent = (index / items.length) * 100
+        updateBackgroundTask(taskId, {
+          name: item.entry.name,
+          percent: Math.max(5, Math.round(basePercent)),
+        })
         try {
           await transferEntry(
             {
@@ -1073,12 +1095,17 @@ export default function FilesView() {
               type: item.entry.type,
               size: item.entry.size,
             },
-            (progress) =>
-              setTransfer({
-                title,
+            (progress) => {
+              if (controller.signal.aborted) return
+              const withinItem = Math.max(0, Math.min(100, Number(progress.percent) || 0))
+              updateBackgroundTask(taskId, {
                 name: item.entry.name,
-                percent: Math.max(5, progress.percent),
-              }),
+                percent: Math.max(
+                  5,
+                  Math.min(99, Math.round(basePercent + (withinItem / 100) * (100 / items.length))),
+                ),
+              })
+            },
             controller.signal,
           )
           success += 1
@@ -1091,8 +1118,7 @@ export default function FilesView() {
         }
       }
     } finally {
-      transferAbortRef.current = null
-      setTransfer(null)
+      removeBackgroundTask(taskId)
       invalidateAllDirs()
     }
     return { success, failed, aborted }
@@ -1191,7 +1217,10 @@ export default function FilesView() {
   }
 
   const pasteFromInternalClipboard = async (only?: Entry[]) => {
-    if (pastingRef.current) return
+    if (pastingRef.current) {
+      message.info(i18n.t('已有粘贴任务正在进行'))
+      return
+    }
     const clip = useClipboardStore.getState()
     if (!clip.entries.length) {
       message.info(i18n.t('剪贴板为空'))
@@ -1211,12 +1240,12 @@ export default function FilesView() {
     const action = clip.mode === 'cut' ? i18n.t('移动') : i18n.t('复制')
     const total = entriesToPaste.length
     const controller = new AbortController()
-    transferAbortRef.current = controller
-    setTransfer({
-      title: i18n.t('正在{{action}} {{count}} 项…', { action, count: total }),
-      name: entriesToPaste[0]?.name || '',
-      percent: 5,
-    })
+    const taskId = createBackgroundTask(
+      i18n.t('正在{{action}} {{count}} 项…', { action, count: total }),
+      entriesToPaste[0]?.name || '',
+      5,
+    )
+    backgroundCancelersRef.current.set(taskId, () => controller.abort())
 
     let success = 0
     let failed = 0
@@ -1233,18 +1262,13 @@ export default function FilesView() {
     const sourceDirs = new Set<string>()
     const updateTask = (index: number, name: string, completed = false) => {
       if (controller.signal.aborted) return
-      setTransfer((current) =>
-        current
-          ? {
-            ...current,
-            name,
-            percent: Math.min(
-              99,
-              Math.max(5, Math.round((((completed ? index + 1 : index) / total) * 100))),
-            ),
-          }
-          : current,
-      )
+      updateBackgroundTask(taskId, {
+        name,
+        percent: Math.min(
+          99,
+          Math.max(5, Math.round((((completed ? index + 1 : index) / total) * 100))),
+        ),
+      })
     }
     const pushUnprocessed = (startIndex: number) => {
       for (let index = startIndex; index < entriesToPaste.length; index += 1) {
@@ -1311,8 +1335,7 @@ export default function FilesView() {
         }
       }
     } finally {
-      if (transferAbortRef.current === controller) transferAbortRef.current = null
-      setTransfer(null)
+      removeBackgroundTask(taskId)
       pastingRef.current = false
     }
 
@@ -1354,7 +1377,10 @@ export default function FilesView() {
   }
 
   const pasteClipboard = async (only?: Entry[]) => {
-    if (pastingRef.current) return
+    if (pastingRef.current) {
+      message.info(i18n.t('已有粘贴任务正在进行'))
+      return
+    }
     if (!only?.length && isDesktop() && !deviceMode && typeof window.dragonDesktop?.pasteFiles === 'function') {
       const desktop = window.dragonDesktop
       const canProgress =
@@ -1366,21 +1392,16 @@ export default function FilesView() {
       if (canProgress) {
         pastingRef.current = true
         let active = true
-        setClipboardTask({
-          kind: 'paste',
-          title: i18n.t('正在处理系统剪贴板…'),
-          name: '',
-          percent: 1,
-        })
+        const taskId = createBackgroundTask(i18n.t('正在处理系统剪贴板…'), '', 1)
+        backgroundCancelersRef.current.set(taskId, () => cancelImportFromSystemClipboard())
         try {
           system = await importFromSystemClipboard(currentPath, (info) => {
             if (!active) return
             const percent = Math.max(0, Math.min(99, Math.round(Number(info?.percent) || 0)))
-            setClipboardTask((current) =>
-              current && current.kind === 'paste'
-                ? { ...current, percent, name: info?.name || current.name }
-                : current,
-            )
+            updateBackgroundTask(taskId, {
+              percent,
+              ...(info?.name ? { name: info.name } : {}),
+            })
           }).catch((error: unknown) => ({
             status: 'error' as const,
             error: error instanceof Error ? error.message : String(error),
@@ -1388,7 +1409,7 @@ export default function FilesView() {
         } finally {
           active = false
           pastingRef.current = false
-          setClipboardTask(null)
+          removeBackgroundTask(taskId)
         }
       } else {
         pastingRef.current = true
@@ -1634,19 +1655,18 @@ export default function FilesView() {
       message.warning(i18n.t('名称不能包含斜杠'))
       return
     }
-    setArchiveBusy(true)
+    const targetEntry = extractEntry
+    const targetPath = joinPath(currentPath, folder)
+    const password = extractPassword.trim() || undefined
     const controller = new AbortController()
-    transferAbortRef.current = controller
-    setTransfer({
-      title: i18n.t('正在解压…'),
-      name: extractEntry.name,
-      percent: 5,
-    })
+    const taskId = createBackgroundTask(i18n.t('正在解压…'), targetEntry.name, 5)
+    backgroundCancelersRef.current.set(taskId, () => controller.abort())
+    setExtractEntry(null)
     try {
       const result = await extractArchive(
-        extractEntry.path,
-        joinPath(currentPath, folder),
-        extractPassword.trim() || undefined,
+        targetEntry.path,
+        targetPath,
+        password,
         false,
         controller.signal,
       )
@@ -1656,7 +1676,6 @@ export default function FilesView() {
           name: basename(result.path),
         }),
       })
-      setExtractEntry(null)
       refresh()
     } catch (error) {
       if (controller.signal.aborted) {
@@ -1665,9 +1684,7 @@ export default function FilesView() {
         message.error(error instanceof Error ? error.message : i18n.t('解压失败'))
       }
     } finally {
-      if (transferAbortRef.current === controller) transferAbortRef.current = null
-      setTransfer(null)
-      setArchiveBusy(false)
+      removeBackgroundTask(taskId)
     }
   }
 
@@ -1718,25 +1735,24 @@ export default function FilesView() {
     const extension = `.${compressFormat}`
     if (!name.toLowerCase().endsWith(extension)) name += extension
 
-    setArchiveBusy(true)
     const controller = new AbortController()
-    transferAbortRef.current = controller
-    setTransfer({
-      title: i18n.t('正在压缩…'),
-      name,
-      percent: 5,
-    })
+    const taskId = createBackgroundTask(i18n.t('正在压缩…'), name, 5)
+    backgroundCancelersRef.current.set(taskId, () => controller.abort())
+    const sources = compressTargets.map((entry) => entry.path)
+    const targetPath = joinPath(currentPath, name)
+    const format = compressFormat
+    const password = format === '7z' ? compressPassword.trim() || undefined : undefined
+    setCompressTargets(null)
     try {
       const result = await compressEntries(
-        compressTargets.map((entry) => entry.path),
-        joinPath(currentPath, name),
-        compressFormat,
-        compressFormat === '7z' ? compressPassword.trim() || undefined : undefined,
+        sources,
+        targetPath,
+        format,
+        password,
         undefined,
         controller.signal,
       )
       message.success(i18n.t('已创建「{{name}}」', { name: basename(result.path) }))
-      setCompressTargets(null)
       refresh()
     } catch (error) {
       if (controller.signal.aborted) {
@@ -1745,9 +1761,7 @@ export default function FilesView() {
         message.error(error instanceof Error ? error.message : i18n.t('压缩失败'))
       }
     } finally {
-      if (transferAbortRef.current === controller) transferAbortRef.current = null
-      setTransfer(null)
-      setArchiveBusy(false)
+      removeBackgroundTask(taskId)
     }
   }
 
@@ -1978,12 +1992,12 @@ export default function FilesView() {
       } else {
         const total = valid.length
         const controller = new AbortController()
-        transferAbortRef.current = controller
-        setTransfer({
-          title: i18n.t('正在{{action}} {{count}} 项…', { action, count: total }),
-          name: valid[0]?.name || '',
-          percent: 5,
-        })
+        const taskId = createBackgroundTask(
+          i18n.t('正在{{action}} {{count}} 项…', { action, count: total }),
+          valid[0]?.name || '',
+          5,
+        )
+        backgroundCancelersRef.current.set(taskId, () => controller.abort())
         let success = 0
         let failed = 0
         let canceled = false
@@ -1994,15 +2008,10 @@ export default function FilesView() {
               canceled = true
               break
             }
-            setTransfer((current) =>
-              current
-                ? {
-                  ...current,
-                  name: entry.name,
-                  percent: Math.min(99, Math.max(5, Math.round((index / total) * 100))),
-                }
-                : current,
-            )
+            updateBackgroundTask(taskId, {
+              name: entry.name,
+              percent: Math.min(99, Math.max(5, Math.round((index / total) * 100))),
+            })
             try {
               const target = await uniquePath(
                 joinPath(targetPath, entry.name),
@@ -2018,14 +2027,9 @@ export default function FilesView() {
               if (mode === 'move') movedPairs.push({ entry, target })
               completedEntries.push(entry)
               success += 1
-              setTransfer((current) =>
-                current
-                  ? {
-                    ...current,
-                    percent: Math.min(99, Math.max(5, Math.round(((index + 1) / total) * 100))),
-                  }
-                  : current,
-              )
+              updateBackgroundTask(taskId, {
+                percent: Math.min(99, Math.max(5, Math.round(((index + 1) / total) * 100))),
+              })
             } catch (error) {
               if (controller.signal.aborted) {
                 canceled = true
@@ -2035,8 +2039,7 @@ export default function FilesView() {
             }
           }
         } finally {
-          if (transferAbortRef.current === controller) transferAbortRef.current = null
-          setTransfer(null)
+          removeBackgroundTask(taskId)
         }
         if (canceled) {
           const cancelParts = [
@@ -2094,11 +2097,11 @@ export default function FilesView() {
     }
   }
 
-  const handleDestination = async (destinationDir: string) => {
+  const handleDestination = (destinationDir: string) => {
     if (!destination) return
     const { entries: items, mode } = destination
-    await transferEntriesTo(items, destinationDir, mode)
     setDestination(null)
+    void transferEntriesTo(items, destinationDir, mode)
   }
 
   const handleDroppedFiles = async (
@@ -2415,15 +2418,6 @@ export default function FilesView() {
         }
         return 'handled'
       }
-      if (clipboardTask) {
-        if (clipboardTask.kind === 'copy') cancelCopyToSystemClipboard()
-        else cancelImportFromSystemClipboard()
-        return 'handled'
-      }
-      if (transfer) {
-        transferAbortRef.current?.abort()
-        return 'handled'
-      }
       if (clipboardPanelOpen) {
         setClipboardPanelOpen(false)
         return 'handled'
@@ -2513,8 +2507,6 @@ export default function FilesView() {
     editEntry,
     previewTarget,
     shareEntry,
-    transfer,
-    clipboardTask,
     clipboardPanelOpen,
     destination,
     detailEntry,
@@ -2552,8 +2544,6 @@ export default function FilesView() {
         previewTarget ||
         shareEntry ||
         destination ||
-        transfer ||
-        clipboardTask ||
         clipboardPanelOpen,
     ),
     openEntry,
@@ -2592,8 +2582,6 @@ export default function FilesView() {
           previewTarget ||
           shareEntry ||
           destination ||
-          transfer ||
-          clipboardTask ||
           clipboardPanelOpen,
       ),
       openEntry,
@@ -3253,6 +3241,7 @@ export default function FilesView() {
         <VirtualFileGrid
           entries={entries}
           activePath={activeEntry?.path}
+          selectMode={selectMode}
           selectedKeys={selectedRowKeys}
           onToggleSelect={toggleGridSelection}
           onSelectKeys={setSelectedRowKeys}
@@ -3425,7 +3414,6 @@ export default function FilesView() {
       onViewMode={changeView}
       selectMode={selectMode}
       onToggleSelectMode={toggleSelectMode}
-      showSelectToggle={viewMode !== 'grid'}
       moreMenu={moreMenu}
       onMoreClick={() => setMobileMoreOpen(true)}
       treeAvailable={viewMode !== 'chat' && !isMobile}
@@ -3689,7 +3677,6 @@ export default function FilesView() {
         title={t('解压「{{name}}」', { name: extractEntry?.name ?? '' })}
         okText={t('解压')}
         cancelText={t('取消')}
-        confirmLoading={archiveBusy}
         onOk={handleExtract}
         onCancel={() => setExtractEntry(null)}
       >
@@ -3717,7 +3704,6 @@ export default function FilesView() {
         title={t('压缩 {{count}} 项', { count: compressTargets?.length ?? 0 })}
         okText={t('压缩')}
         cancelText={t('取消')}
-        confirmLoading={archiveBusy}
         onOk={handleCompress}
         onCancel={() => setCompressTargets(null)}
       >
@@ -3982,54 +3968,6 @@ export default function FilesView() {
       )}
 
       <Modal
-        open={Boolean(transfer)}
-        title={transfer?.title}
-        footer={null}
-        closable={false}
-        maskClosable={false}
-        keyboard={false}
-      >
-        <div className="dragon-transfer-body">
-          <div className="dragon-transfer-name" title={transfer?.name}>
-            {transfer?.name}
-          </div>
-          <Progress percent={transfer?.percent ?? 0} status="active" />
-          <div className="dragon-transfer-actions">
-            <Button size="small" onClick={() => transferAbortRef.current?.abort()}>
-              {t('取消')}
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal
-        open={Boolean(clipboardTask)}
-        title={clipboardTask?.title}
-        footer={null}
-        closable={false}
-        maskClosable={false}
-        keyboard={false}
-      >
-        <div className="dragon-transfer-body">
-          <div className="dragon-transfer-name" title={clipboardTask?.name}>
-            {clipboardTask?.name}
-          </div>
-          <Progress percent={clipboardTask?.percent ?? 0} status="active" />
-          <div className="dragon-transfer-actions">
-            <Button
-              size="small"
-              onClick={() => {
-                if (clipboardTask?.kind === 'copy') cancelCopyToSystemClipboard()
-                else cancelImportFromSystemClipboard()
-              }}
-            >
-              {t('取消')}
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal
         open={Boolean(apkTask)}
         title={t('下载安装包')}
         footer={null}
@@ -4128,7 +4066,10 @@ export default function FilesView() {
           />
         </Suspense>
       )}
-      <UploadPanel />
+      <div className="dragon-task-dock">
+        <BackgroundTaskPanel tasks={backgroundTasks} onCancel={cancelBackgroundTask} />
+        <UploadPanel />
+      </div>
     </div>
   )
 }

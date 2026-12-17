@@ -26,6 +26,8 @@ from src.webdav.archive_api import router as archive_router
 from src.webdav.text_api import router as text_router
 from src.user_manager import router as user_manager_router
 from src.server_settings import router as server_settings_router
+from src.disk_audit.api import router as disk_audit_router
+from src.disk_audit import start_writer as start_disk_audit_writer, stop_writer as stop_disk_audit_writer
 from src.supervisor_embed import router as supervisor_embed_router
 from src.client_release import router as client_release_router
 from src.site_api import router as site_router
@@ -62,8 +64,16 @@ async def _lifespan(_app):
     except Exception as exc:  # noqa: BLE001 - 监控计数失败不影响主服务
         print(f"[monitor] 启动请求计数失败: {exc}")
     try:
+        start_disk_audit_writer()
+    except Exception as exc:  # noqa: BLE001 - 磁盘日志失败不影响主服务
+        print(f"[disk-audit] 启动日志写入失败: {exc}")
+    try:
         yield
     finally:
+        try:
+            stop_disk_audit_writer()
+        except Exception:
+            pass
         try:
             stop_writer()
         except Exception:
@@ -124,6 +134,7 @@ templates = Jinja2Templates(Resource.path.templates)
 app.include_router(account_router)
 app.include_router(user_manager_router)
 app.include_router(server_settings_router)
+app.include_router(disk_audit_router)
 app.include_router(supervisor_embed_router)
 app.include_router(client_release_router)
 app.include_router(site_router)

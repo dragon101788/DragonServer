@@ -20,6 +20,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 import src.account as account
+from src.disk_audit import record_disk_event
 from src.webdav import WebdavService
 
 router = APIRouter(prefix="/api/archive", tags=["archive"])
@@ -591,13 +592,47 @@ async def extract_archive(request: Request, payload: ExtractRequest):
             files, size = await asyncio.to_thread(
                 _extract_7z, source_host, target_host, payload.password, payload.overwrite
             )
-    except Exception:
+    except Exception as exc:
+        record_disk_event(
+            action="extract",
+            path=target_web,
+            username=request.username,
+            source="archive",
+            request=request,
+            real_path=target_host,
+            result="failed",
+            is_dir=True,
+            overwritten=bool(target_existed and payload.overwrite),
+            detail={
+                "archive": source_web,
+                "format": archive_format,
+                "overwrite": bool(payload.overwrite),
+                "error": str(exc)[:300],
+            },
+        )
         # 只清理本次新建的目录；用户指定的已有目录不能整体删除。
         if not target_existed:
             _remove_quietly(target_host)
         raise
 
     WebdavService.invalidate_size_cache()
+    record_disk_event(
+        action="extract",
+        path=target_web,
+        username=request.username,
+        source="archive",
+        request=request,
+        real_path=target_host,
+        is_dir=True,
+        size=size,
+        overwritten=bool(target_existed and payload.overwrite),
+        detail={
+            "archive": source_web,
+            "format": archive_format,
+            "files": files,
+            "overwrite": bool(payload.overwrite),
+        },
+    )
     return {
         "path": target_web,
         "files": files,
@@ -701,6 +736,7 @@ async def compress_entries(request: Request, payload: CompressRequest):
     destination_host = WebdavService.get_full_path(request, destination_web)
 
     host_paths: list[tuple[str, str]] = []
+    source_names: list[str] = []
     total_bytes = 0
     for source in payload.sources:
         source_web = _web_abs(source)
@@ -713,6 +749,7 @@ async def compress_entries(request: Request, payload: CompressRequest):
             raise HTTPException(status_code=409, detail="不能把压缩包放进被压缩的文件夹内")
         arcname = _basename(source_web)
         host_paths.append((source_host, arcname))
+        source_names.append(source_web)
         total_bytes += _dir_size(source_host) if os.path.isdir(source_host) else os.path.getsize(
             source_host
         )
@@ -728,6 +765,26 @@ async def compress_entries(request: Request, payload: CompressRequest):
         request, destination_web, destination_host, total_bytes
     )
 
+    destination_existed = os.path.exists(destination_host)
+
+    def log_failed(error) -> None:
+        record_disk_event(
+            action="compress",
+            path=destination_web,
+            username=request.username,
+            source="archive",
+            request=request,
+            real_path=destination_host,
+            result="failed",
+            size=None,
+            overwritten=destination_existed,
+            detail={
+                "sources": source_names,
+                "format": destination_format,
+                "error": str(error)[:300],
+            },
+        )
+
     try:
         if destination_format == "zip":
             await asyncio.to_thread(
@@ -741,19 +798,38 @@ async def compress_entries(request: Request, payload: CompressRequest):
                 payload.password,
                 payload.level,
             )
-    except HTTPException:
+    except HTTPException as error:
+        log_failed(error)
         _remove_quietly(destination_host)
         raise
-    except zipfile.BadZipFile:
+    except zipfile.BadZipFile as error:
+        log_failed(error)
         _remove_quietly(destination_host)
         raise HTTPException(status_code=400, detail="创建 zip 压缩包失败")
     except Exception as error:
+        log_failed(error)
         _remove_quietly(destination_host)
         raise HTTPException(status_code=400, detail=f"压缩失败：{error}")
 
     WebdavService.invalidate_size_cache()
+    archive_bytes = os.path.getsize(destination_host)
+    record_disk_event(
+        action="compress",
+        path=destination_web,
+        username=request.username,
+        source="archive",
+        request=request,
+        real_path=destination_host,
+        size=archive_bytes,
+        overwritten=destination_existed,
+        detail={
+            "sources": source_names,
+            "format": destination_format,
+            "count": len(host_paths),
+        },
+    )
     return {
         "path": destination_web,
-        "bytes": os.path.getsize(destination_host),
+        "bytes": archive_bytes,
         "format": destination_format,
     }

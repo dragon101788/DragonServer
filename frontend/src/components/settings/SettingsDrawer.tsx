@@ -20,6 +20,7 @@ import {
   Laptop,
   Link,
   Mail,
+  ScrollText,
   Server,
   Share2,
   Shield,
@@ -50,6 +51,7 @@ const AliyunPanel = lazy(() => import('../server/AliyunPanel'))
 const SiteHostingPanel = lazy(() => import('../server/SiteHostingPanel'))
 const AiDefaultsPanel = lazy(() => import('../server/AiDefaultsPanel'))
 const PerformanceMonitorPanel = lazy(() => import('../server/PerformanceMonitorPanel'))
+const DiskLogPanel = lazy(() => import('../server/DiskLogPanel'))
 const ShareManagerPanel = lazy(() => import('./ShareManagerPanel'))
 
 export type SettingsSection =
@@ -70,6 +72,7 @@ export type SettingsSection =
   | 'site-hosting'
   | 'ai'
   | 'monitor'
+  | 'disk-log'
 
 const ADMIN_SECTIONS: SettingsSection[] = [
   'users',
@@ -79,6 +82,7 @@ const ADMIN_SECTIONS: SettingsSection[] = [
   'site-hosting',
   'ai',
   'monitor',
+  'disk-log',
 ]
 
 function PanelFallback() {
@@ -155,6 +159,7 @@ export default function SettingsDrawer({
           { key: 'site-hosting', icon: <Globe size={15} />, label: t('站点托管') },
           { key: 'ai', icon: <Bot size={15} />, label: t('AI 默认') },
           { key: 'monitor', icon: <Activity size={15} />, label: t('性能监控') },
+          { key: 'disk-log', icon: <ScrollText size={15} />, label: t('磁盘操作日志') },
         ]
       : []),
   ]
@@ -291,6 +296,9 @@ export default function SettingsDrawer({
     }
     if (currentSection === 'monitor') {
       return <PerformanceMonitorPanel active={open} />
+    }
+    if (currentSection === 'disk-log') {
+      return <DiskLogPanel active={open} />
     }
     return <AiDefaultsPanel active={open} />
   }

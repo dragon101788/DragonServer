@@ -17,6 +17,7 @@
 | 阿里云与证书 | `config/aliyun.py` | AccessKey/Region、DNS 记录、证书状态与续期检查、证书续期策略（ACME 邮箱、提前续期天数、密钥类型、通知开关）、DDNS（开关、解析记录、IP 查询源、通知与超时） |
 | 站点托管 | `config/site_hosting.py` | 站点托管总开关、主域名、协议/端口、强制 HTTPS、默认站点目录、根目录允许开关、保留子域、测试域名、缓存与子域长度；「主站入口」主站根路径跳转目标（默认 `/files/`，可设为站内路径或完整 http/https 地址） |
 | AI 默认 | `config/agent.py` | 默认模型/推理深度、最大并发对话数、审批超时、会话空闲超时、图片输入、只读 Bash 自动放行 |
+| 磁盘操作日志 | `data/audit/disk_ops.db` + `config/disk_audit.py` | 所有用户通过 WebDAV 与文件接口对服务器磁盘的操作记录：按级别（重点/高危/普通/提示）筛选、按用户/动作/结果/路径查询、游标加载、展开查看真实路径与客户端信息、CSV 导出；设置各级别保留天数与是否记录下载/读取 |
 
 ## 约定
 
@@ -26,6 +27,7 @@
 - **密码/密钥不回显**：SMTP 密码与 AccessKey Secret 只允许写入；响应、日志、审计只记录字段名，不记录值。SMTP 密码留空表示保持原值；设置 `DRAGON_SMTP_PASSWORD` 环境变量时优先使用环境变量。
 - **原子写配置**：`src/config_io.py` 只替换 `config = {...}` 中变化的字段值，保留文件其余内容与注释，写入前编译校验、原子替换并清理 `.pyc`。
 - **AI 默认值**：大部分字段由 8805 运行时热读取；`max_concurrent_turns` 在服务启动时创建信号量，修改后需重启 `DragonAgent8805` 生效。
+- **磁盘操作日志**：记录增删改移、上传、压缩/解压、在线保存、AI 写入等磁盘变更以及合并后的下载/读取；目录浏览（PROPFIND/列目录）、缩略图、属性查询不记录。请求线程只入内存队列，后台线程批量写独立 SQLite（WAL），不阻塞文件操作；删除和覆盖已有文件为「重点」级别，移动为「高危」，新增/上传/复制/压缩解压为「普通」，下载/读取为「提示」。递归删除目录只记一条，不额外遍历子文件。日志只存虚拟路径、真实路径和操作摘要，不保存密码、令牌、Cookie 或文件内容。
 
 ## API（均需 SuperAdmin 登录）
 
@@ -38,6 +40,10 @@
 | GET/PUT | `/api/admin/server/aliyun` | 阿里云 AccessKey、证书续期、DDNS 设置 |
 | GET/PUT | `/api/admin/server/site-hosting` | 站点托管全局设置 |
 | GET/PUT | `/api/admin/server/ai` | AI 全局默认设置 |
+| GET | `/api/admin/server/disk-log` | 磁盘操作日志条件查询（时间范围、用户、级别、动作、结果、路径关键词、游标） |
+| GET | `/api/admin/server/disk-log/meta` | 可筛选用户、动作与当前日志设置 |
+| GET/PUT | `/api/admin/server/disk-log/config` | 各级别保留天数、是否记录下载/读取 |
+| GET | `/api/admin/server/disk-log/export` | 按当前筛选导出 CSV |
 
 8804 监管页（`x-supervisor-token` 或本机免 token 页面）：
 
