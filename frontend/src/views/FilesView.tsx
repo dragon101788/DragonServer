@@ -574,6 +574,41 @@ export default function FilesView() {
     updateQuery((next) => next.set('view', mode))
   }
 
+  // 桌面端 Ctrl + 滚轮循环切换文件视图（列表 / 网格 / 照片墙），并阻止页面缩放。
+  useEffect(() => {
+    const root = appRootRef.current
+    if (!root || isMobile) return
+    let accumulated = 0
+    let lastSwitch = 0
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || viewMode === 'chat') return
+      const target = event.target
+      if (
+        target instanceof Element
+        && target.closest('.dragon-chat, input, textarea, [contenteditable="true"]')
+      ) {
+        return
+      }
+      event.preventDefault()
+      if (Math.abs(event.deltaY) < 1) return
+      accumulated += event.deltaY
+      const now = Date.now()
+      if (Math.abs(accumulated) < 40 || now - lastSwitch < 260) return
+      const direction = accumulated > 0 ? 1 : -1
+      accumulated = 0
+      lastSwitch = now
+      const index = FILE_VIEW_ORDER.indexOf(viewMode)
+      if (index < 0) return
+      const next =
+        FILE_VIEW_ORDER[
+          (index + direction + FILE_VIEW_ORDER.length) % FILE_VIEW_ORDER.length
+        ]
+      changeView(next)
+    }
+    root.addEventListener('wheel', onWheel, { passive: false })
+    return () => root.removeEventListener('wheel', onWheel)
+  }, [isMobile, viewMode, changeView])
+
   const ensureDeviceAccess = useCallback(
     (path: string): boolean => {
       // Windows 本机磁盘使用当前系统账户权限，不需要安卓的存储授权流程。
