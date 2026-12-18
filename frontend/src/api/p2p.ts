@@ -6,6 +6,7 @@ export interface P2PShare {
   device_id?: string
   label: string
   path: string
+  access?: 'readonly' | 'readwrite'
   created_at?: number
 }
 

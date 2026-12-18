@@ -345,6 +345,19 @@ export interface AndroidBridge {
   requestStorageAccess?: () => void
   openLocalFile?: (absolutePath: string) => void
   shareLocalFile?: (absolutePath: string) => void
+  /** 后台保活：状态 JSON（running/idleTimeoutMs/batteryIgnored/notificationGranted/storageGranted）。 */
+  getKeepAliveState?: () => string
+  startKeepAlive?: () => boolean
+  stopKeepAlive?: () => void
+  /** 远程访问/传输发生时上报，重置保活空闲计时。 */
+  p2pActivity?: () => void
+  hasNotificationPermission?: () => boolean
+  requestNotificationPermission?: () => boolean
+  openNotificationSettings?: () => void
+  openAppDetailsSettings?: () => void
+  /** 是否已忽略电池优化。 */
+  ignoresBatteryOptimizations?: () => boolean
+  requestIgnoreBatteryOptimizations?: () => boolean
   /** 下载云盘 APK 到 Download 目录并打开安装器；进度回调 window.__dragonApkProgress。 */
   downloadAndInstallApk?: (url: string, fileName: string) => boolean
   /** 下载云盘直链文件到系统 Download 目录；结果回调 window.__dragonDownloadResult。 */
@@ -399,6 +412,14 @@ declare global {
     __dragonHandleBack?: () => string
     /** 从系统设置返回后，原生通知权限状态可能已变化。 */
     __dragonStorageChanged?: () => void
+    /** Android 回到前台/权限弹窗结束后触发，用于刷新权限状态并快速恢复通道。 */
+    __dragonAndroidResume?: () => void
+    /** 后台保活服务被原生端停止（如空闲超时）时通知页面。 */
+    __dragonKeepAliveChanged?: (reason: string) => void
+    /** 原生保活服务定时触发 P2P 心跳/重连。 */
+    __dragonP2pTick?: () => void
+    /** Android 网络切换回调，触发 P2P 探测或重连。 */
+    __dragonP2pNetworkChanged?: () => void
     /** 界面热更新检查结果。 */
     __dragonUiUpdateResult?: (status: 'updated' | 'latest' | 'error', manual: boolean) => void
     /** Android 客户端更新下载进度（0~100）。 */

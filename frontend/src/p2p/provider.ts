@@ -131,6 +131,7 @@ function reportAudit(
   method: string,
   shareId: string,
   rel: string,
+  result = 'ok',
 ): void {
   try {
     void fetch(`${ctx.baseUrl()}/api/p2p/audit`, {
@@ -141,6 +142,7 @@ function reportAudit(
         action: `remote.${method}`,
         share_id: shareId,
         path: rel,
+        result,
       }),
     }).catch(() => {
       /* 审计上报失败不影响文件访问 */
@@ -212,9 +214,16 @@ export async function handleProviderRequest(
     || method === 'rename'
     || method === 'move'
     || method === 'copy'
-  if (needWrite && !canWrite) throw new Error('当前授权为只读，不能修改文件')
-  if (method === 'delete' && !rel) throw new Error('不能删除共享目录本身')
+  if (needWrite && !canWrite) {
+    reportAudit(ctx, peerId, method, access.share_id, rel, 'denied')
+    throw new Error('当前授权为只读，不能修改文件')
+  }
+  if (method === 'delete' && !rel) {
+    reportAudit(ctx, peerId, method, access.share_id, rel, 'denied')
+    throw new Error('不能删除共享目录本身')
+  }
   if ((method === 'rename' || method === 'move') && !rel) {
+    reportAudit(ctx, peerId, method, access.share_id, rel, 'denied')
     throw new Error('不能修改共享目录本身')
   }
 

@@ -743,6 +743,82 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
 
+        /** 后台保活状态与权限汇总（JSON 字符串）。 */
+        @JavascriptInterface
+        public String getKeepAliveState() {
+            return KeepAliveService.stateJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean startKeepAlive() {
+            try {
+                KeepAliveService.start(MainActivity.this);
+                return true;
+            } catch (Exception error) {
+                Log.w("DragonKeepAlive", "start keepalive failed", error);
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void stopKeepAlive() {
+            KeepAliveService.stop(MainActivity.this);
+        }
+
+        /** 页面有远程访问/传输时上报，用于重置保活空闲计时。 */
+        @JavascriptInterface
+        public void p2pActivity() {
+            KeepAliveService.touch();
+        }
+
+        @JavascriptInterface
+        public boolean hasNotificationPermission() {
+            if (Build.VERSION.SDK_INT < 33) return true;
+            return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+
+        /** 用户主动点击授权时调用，即使之前拒绝过也重新请求系统弹窗。 */
+        @JavascriptInterface
+        public boolean requestNotificationPermission() {
+            if (Build.VERSION.SDK_INT < 33) return true;
+            if (hasNotificationPermission()) return true;
+            runOnUiThread(() -> {
+                notificationAsked = true;
+                requestPermissions(
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        REQUEST_NOTIFICATIONS);
+            });
+            return false;
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                    intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    startActivity(intent);
+                } catch (Exception error) {
+                    openAppDetailsSettings();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openAppDetailsSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                    // 系统没有对应设置页时保持静默
+                }
+            });
+        }
+
         /** 通过系统分享面板发送本地文件。 */
         @JavascriptInterface
         public void shareLocalFile(String path) {
@@ -907,6 +983,7 @@ public class MainActivity extends BridgeActivity {
             int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_STORAGE) notifyStorageChanged();
+        notifyAndroidResume();
     }
 
     /**
@@ -990,10 +1067,35 @@ public class MainActivity extends BridgeActivity {
             lastStorageAccess = access;
             notifyStorageChanged();
         }
+        notifyAndroidResume();
+    }
+
+    private void notifyAndroidResume() {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        evalJs(webView, "window.__dragonAndroidResume&&window.__dragonAndroidResume()");
+    }
+
+    /** 供保活服务在原生定时器/网络回调里驱动页面 P2P 心跳。 */
+    static boolean hasActivePage() {
+        return activeInstance != null && !activeInstance.isDestroyed();
+    }
+
+    static void evalInPage(final String script) {
+        final MainActivity activity = activeInstance;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isDestroyed()) return;
+            WebView webView = activity.getBridge() != null ? activity.getBridge().getWebView() : null;
+            activity.evalJs(webView, script);
+        });
     }
 
     @Override
     public void onDestroy() {
+        // Activity 销毁后 WebView 里的 P2P 链路随之结束，保活服务没有意义，避免留下僵尸通知。
+        if (!isChangingConfigurations()) {
+            KeepAliveService.stop(getApplicationContext());
+        }
         NotificationSoundPlayer.stop();
         musicHandler.removeCallbacks(musicTick);
         if (musicController != null) {

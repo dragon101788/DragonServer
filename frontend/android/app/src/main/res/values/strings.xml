@@ -24,7 +24,7 @@
     <string name="install_denied">未允许。开启后可在文件浏览器里直接安装 APK，客户端自更新也需要它。</string>
     <string name="install_grant">允许安装未知应用</string>
     <string name="battery_title">后台运行</string>
-    <string name="battery_granted">已忽略电池优化，后台音乐播放和大文件传输更稳定。</string>
-    <string name="battery_denied">未加入白名单。部分系统会在后台冻结应用，导致播放或传输中断。</string>
+    <string name="battery_granted">已忽略电池优化，后台音乐播放、文件传输和设备互联保活更稳定。</string>
+    <string name="battery_denied">未加入白名单。部分系统会在后台冻结应用，导致播放、传输或设备互联中断。</string>
     <string name="battery_grant">忽略电池优化</string>
 </resources>

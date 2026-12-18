@@ -27,7 +27,21 @@ import {
   type P2PAuditEvent,
   type P2PDevice,
   type P2PGrant,
+  type P2PShare,
 } from '../../api/p2p'
+import {
+  getKeepAliveState,
+  isAndroidKeepAliveSupported,
+  onAndroidResume,
+  onKeepAliveChanged,
+  openAndroidAppDetailsSettings,
+  openAndroidNotificationSettings,
+  requestAndroidIgnoreBatteryOptimizations,
+  requestAndroidNotificationPermission,
+  startAndroidKeepAlive,
+  stopAndroidKeepAlive,
+  type KeepAliveState,
+} from '../../api/androidKeepAlive'
 import { p2pClient, type P2PState } from '../../p2p/client'
 import { buildRemotePath, invalidateRemotePeers } from '../../api/remote'
 import {
@@ -85,6 +99,8 @@ export default function P2PDevicesPanel({
   const [grantAccess, setGrantAccess] = useState<'readonly' | 'readwrite'>('readonly')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [storageGranted, setStorageGranted] = useState(true)
+  const [keepAlive, setKeepAlive] = useState<KeepAliveState>(() => getKeepAliveState())
+  const [bgGuideOpen, setBgGuideOpen] = useState(false)
   const [transports, setTransports] = useState<Record<string, 'p2p' | 'relay'>>({})
   const probedRef = useRef<Set<string>>(new Set())
 
@@ -131,7 +147,10 @@ export default function P2PDevicesPanel({
           else probedRef.current.delete(id)
         })
       }
-      if (isAndroidDevice()) setStorageGranted(hasStorageAccess())
+      if (isAndroidDevice()) {
+        setStorageGranted(hasStorageAccess())
+        if (isAndroidKeepAliveSupported()) setKeepAlive(getKeepAliveState())
+      }
       setError('')
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -148,6 +167,27 @@ export default function P2PDevicesPanel({
     }, 6000)
     return () => window.clearInterval(timer)
   }, [active, load])
+
+  // Android 从系统设置/权限弹窗返回，或保活服务自动停止时刷新状态。
+  useEffect(() => {
+    if (!isAndroidDevice()) return
+    const refresh = () => {
+      clearStorageAccessCache()
+      setStorageGranted(hasStorageAccess())
+      setKeepAlive(getKeepAliveState())
+    }
+    const offResume = onAndroidResume(refresh)
+    const offKeepAlive = onKeepAliveChanged((reason) => {
+      setKeepAlive(getKeepAliveState())
+      if (reason === 'idle') {
+        message.info(t('约 30 分钟无远程访问，后台保活已自动结束'))
+      }
+    })
+    return () => {
+      offResume()
+      offKeepAlive()
+    }
+  }, [message, t])
 
   const updateCurrentDevice = async (patch: { allow_remote?: boolean; name?: string }) => {
     setBusy(true)
@@ -170,11 +210,18 @@ export default function P2PDevicesPanel({
     }
     setBusy(true)
     try {
-      const next: { path: string; label?: string }[] = shares.map((item) => ({
-        path: item.path,
-        label: item.label,
-      }))
-      next.push(label ? { path: nativePath, label } : { path: nativePath })
+      const next: { path: string; label?: string; access?: 'readonly' | 'readwrite' }[] = shares.map(
+        (item) => ({
+          path: item.path,
+          label: item.label,
+          access: item.access || 'readwrite',
+        }),
+      )
+      next.push(
+        label
+          ? { path: nativePath, label, access: 'readwrite' }
+          : { path: nativePath, access: 'readwrite' },
+      )
       await p2pClient.setShares(next)
       await p2pClient.refreshMe()
       invalidateRemotePeers()
@@ -230,7 +277,11 @@ export default function P2PDevicesPanel({
     try {
       const next = shares
         .filter((item) => item.id !== shareId)
-        .map((item) => ({ path: item.path, label: item.label }))
+        .map((item) => ({
+          path: item.path,
+          label: item.label,
+          access: item.access || 'readwrite',
+        }))
       await p2pClient.setShares(next)
       await p2pClient.refreshMe()
       invalidateRemotePeers()
@@ -241,6 +292,52 @@ export default function P2PDevicesPanel({
     } finally {
       setBusy(false)
     }
+  }
+
+  const changeShareAccess = async (share: P2PShare, access: 'readonly' | 'readwrite') => {
+    if ((share.access || 'readwrite') === access) return
+    setBusy(true)
+    try {
+      const next = shares.map((item) => ({
+        path: item.path,
+        label: item.label,
+        access: item.id === share.id ? access : (item.access || 'readwrite'),
+      }))
+      await p2pClient.setShares(next)
+      await p2pClient.refreshMe()
+      invalidateRemotePeers()
+      await load()
+      message.success(access === 'readonly' ? t('已设为只读') : t('已设为可读写'))
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggleKeepAlive = (next: boolean) => {
+    if (next) {
+      const state = getKeepAliveState()
+      if (!state.notificationGranted) requestAndroidNotificationPermission()
+      const ok = startAndroidKeepAlive()
+      if (!ok) {
+        message.error(t('启动后台保活失败，请稍后重试'))
+        return
+      }
+      setKeepAlive({ ...state, running: true })
+      message.success(t('已开启后台保活'))
+    } else {
+      stopAndroidKeepAlive()
+      setKeepAlive((prev) => ({ ...prev, running: false }))
+      message.info(t('已关闭后台保活'))
+    }
+    window.setTimeout(() => {
+      const latest = getKeepAliveState()
+      setKeepAlive(latest)
+      if (next && !latest.running) {
+        message.error(t('后台保活启动失败，请检查系统限制后重试'))
+      }
+    }, 500)
   }
 
   const toggleDeviceRemote = async (device: P2PDevice, value: boolean) => {
@@ -296,11 +393,13 @@ export default function P2PDevicesPanel({
     }
     setBusy(true)
     try {
+      const share = (grantDevice.shares || []).find((item) => item.id === grantShare)
+      const access = share?.access === 'readonly' ? 'readonly' : grantAccess
       await createP2PGrant(grantDevice.id, {
         grantee,
         share_id: grantShare,
         prefix: grantPrefix.trim(),
-        access: grantAccess,
+        access,
       })
       await refreshGrants(grantDevice)
       setGrantGrantee('')
@@ -400,6 +499,82 @@ export default function P2PDevicesPanel({
         </Space>
       </div>
 
+      {isAndroidDevice() && isAndroidKeepAliveSupported() && (
+        <div
+          className="ss-card"
+          style={{ padding: 12, border: '1px solid var(--dragon-border, #e5e5e5)', borderRadius: 8 }}
+        >
+          <Space direction="vertical" style={{ width: '100%' }} size={8}>
+            <Space wrap>
+              <Typography.Text strong>{t('后台保活')}</Typography.Text>
+              {keepAlive.running ? <Tag color="green">{t('运行中')}</Tag> : <Tag>{t('未开启')}</Tag>}
+              <Button size="small" type="link" onClick={() => setBgGuideOpen(true)}>
+                {t('各品牌后台设置说明')}
+              </Button>
+            </Space>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t('手动开启后，App 切到后台或息屏时仍保持设备互联在线；约 {{minutes}} 分钟没有远程访问或传输后会自动结束。', {
+                minutes: Math.max(1, Math.round(keepAlive.idleTimeoutMs / 60000)),
+              })}
+            </Typography.Text>
+            <Space wrap>
+              <Switch checked={keepAlive.running} onChange={toggleKeepAlive} />
+              <Typography.Text>{t('允许后台保持在线')}</Typography.Text>
+            </Space>
+            <Space wrap size={[8, 4]}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t('通知权限')}
+              </Typography.Text>
+              {keepAlive.notificationGranted ? (
+                <Tag color="green">{t('已允许')}</Tag>
+              ) : (
+                <Tag color="orange">{t('未允许')}</Tag>
+              )}
+              {!keepAlive.notificationGranted && (
+                <>
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => requestAndroidNotificationPermission()}
+                  >
+                    {t('授权')}
+                  </Button>
+                  <Button size="small" type="link" onClick={() => openAndroidNotificationSettings()}>
+                    {t('通知设置')}
+                  </Button>
+                </>
+              )}
+            </Space>
+            <Space wrap size={[8, 4]}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t('电池优化')}
+              </Typography.Text>
+              {keepAlive.batteryIgnored ? (
+                <Tag color="green">{t('已忽略')}</Tag>
+              ) : (
+                <Tag color="orange">{t('未加入白名单')}</Tag>
+              )}
+              {!keepAlive.batteryIgnored && (
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() => requestAndroidIgnoreBatteryOptimizations()}
+                >
+                  {t('去设置')}
+                </Button>
+              )}
+            </Space>
+            {!keepAlive.batteryIgnored && keepAlive.running && (
+              <Alert
+                type="warning"
+                showIcon
+                message={t('未加入电池优化白名单时，部分系统仍可能在息屏后限制网络。')}
+              />
+            )}
+          </Space>
+        </div>
+      )}
+
       <div>
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Typography.Text strong>{t('共享目录（被访问）')}</Typography.Text>
@@ -441,7 +616,7 @@ export default function P2PDevicesPanel({
         )}
         {isAndroidProvider && shares.length > 0 && (
           <Typography.Paragraph type="secondary" style={{ marginTop: 6, fontSize: 12 }}>
-            {t('被访问时请保持客户端在线；手机息屏或后台休眠可能导致连接中断。')}
+            {t('被访问时请保持客户端在线；可在上方开启「后台保活」避免息屏或切后台断开。')}
           </Typography.Paragraph>
         )}
         <List
@@ -451,6 +626,20 @@ export default function P2PDevicesPanel({
           renderItem={(share) => (
             <List.Item
               actions={[
+                <Select
+                  key="access"
+                  size="small"
+                  style={{ width: 86 }}
+                  value={share.access || 'readwrite'}
+                  disabled={busy}
+                  options={[
+                    { value: 'readwrite', label: t('可读写') },
+                    { value: 'readonly', label: t('只读') },
+                  ]}
+                  onChange={(value) =>
+                    void changeShareAccess(share, value as 'readonly' | 'readwrite')
+                  }
+                />,
                 <Button
                   key="remove"
                   size="small"
@@ -601,6 +790,7 @@ export default function P2PDevicesPanel({
                   <Typography.Text style={{ fontSize: 12 }} type="secondary">
                     {formatTime(event.ts)} · {event.actor_username} · {event.action}
                     {event.path ? ` · ${event.path}` : ''}
+                    {event.result && event.result !== 'ok' ? ` · ${t('已拒绝')}` : ''}
                   </Typography.Text>
                 </List.Item>
               )}
@@ -631,9 +821,13 @@ export default function P2PDevicesPanel({
             placeholder={t('选择共享目录')}
             options={(grantDevice?.shares || []).map((share) => ({
               value: share.id,
-              label: `${share.label}（${share.path}）`,
+              label: `${share.label}（${share.path}）${share.access === 'readonly' ? ` · ${t('只读')}` : ''}`,
             }))}
-            onChange={(value) => setGrantShare(value)}
+            onChange={(value) => {
+              setGrantShare(value)
+              const share = (grantDevice?.shares || []).find((item) => item.id === value)
+              if (share?.access === 'readonly') setGrantAccess('readonly')
+            }}
           />
           <Input
             placeholder={t('子目录前缀（可选），例如 docs/public')}
@@ -645,7 +839,15 @@ export default function P2PDevicesPanel({
             value={grantAccess}
             options={[
               { value: 'readonly', label: t('只读') },
-              { value: 'readwrite', label: t('读写') },
+              {
+                value: 'readwrite',
+                label: (grantDevice?.shares || []).find((item) => item.id === grantShare)?.access === 'readonly'
+                  ? t('读写（共享目录为只读，不可选）')
+                  : t('读写'),
+                disabled:
+                  (grantDevice?.shares || []).find((item) => item.id === grantShare)?.access ===
+                  'readonly',
+              },
             ]}
             onChange={(value) => setGrantAccess(value as 'readonly' | 'readwrite')}
           />
@@ -681,6 +883,37 @@ export default function P2PDevicesPanel({
             )}
           />
         </Space>
+      </Modal>
+
+      <Modal
+        open={bgGuideOpen}
+        title={t('Android 后台保活说明')}
+        onCancel={() => setBgGuideOpen(false)}
+        footer={[
+          <Button key="notify" onClick={() => openAndroidNotificationSettings()}>
+            {t('通知设置')}
+          </Button>,
+          <Button key="details" onClick={() => openAndroidAppDetailsSettings()}>
+            {t('应用详情')}
+          </Button>,
+          <Button key="close" type="primary" onClick={() => setBgGuideOpen(false)}>
+            {t('知道了')}
+          </Button>,
+        ]}
+      >
+        <Typography.Paragraph>
+          {t('保活只在手动开启后生效，适用于按 Home 键切到后台、锁屏等场景；从最近任务划掉 App 或退出登录会自动停止。约 30 分钟无远程访问/传输后也会自动结束，再次需要时重新开启即可。')}
+        </Typography.Paragraph>
+        <Typography.Paragraph>
+          {t('如果锁屏一段时间后仍掉线，请在系统设置中允许本应用后台运行：')}
+        </Typography.Paragraph>
+        <ul>
+          <li>{t('小米 / 澎湃：省电策略选「无限制」，并允许自启动')}</li>
+          <li>{t('华为 / 荣耀：应用启动管理改为手动管理，允许自启动和后台活动')}</li>
+          <li>{t('OPPO / 一加 / 真我：耗电管理允许完全后台行为')}</li>
+          <li>{t('vivo / iQOO：后台耗电管理允许后台高耗电')}</li>
+          <li>{t('三星：电池 → 后台使用限制 → 从不休眠的应用')}</li>
+        </ul>
       </Modal>
 
       {isAndroidProvider && (

@@ -85,6 +85,7 @@ def init_db() -> None:
                     device_id TEXT NOT NULL,
                     label TEXT NOT NULL,
                     path TEXT NOT NULL,
+                    access TEXT NOT NULL DEFAULT 'readwrite',
                     created_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_p2p_shares_device ON shares(device_id);
@@ -116,6 +117,14 @@ def init_db() -> None:
                 CREATE INDEX IF NOT EXISTS idx_p2p_audit_device ON audit(device_id, ts);
                 """
             )
+            # 旧库迁移：共享目录增加默认访问权限（只读/读写）。
+            share_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(shares)").fetchall()
+            }
+            if "access" not in share_columns:
+                conn.execute(
+                    "ALTER TABLE shares ADD COLUMN access TEXT NOT NULL DEFAULT 'readwrite'"
+                )
         _INITIALIZED = True
 
 
@@ -145,6 +154,7 @@ def _row_share(row: sqlite3.Row) -> dict:
         "device_id": row["device_id"],
         "label": row["label"],
         "path": row["path"],
+        "access": row["access"] if "access" in row.keys() else "readwrite",
         "created_at": row["created_at"],
     }
 
@@ -383,7 +393,18 @@ def set_shares(device_id: str, username: str, shares: list) -> list[dict]:
             raise P2PError("存在重复的共享目录")
         seen_paths.add(key)
         label = validate_share_label(item.get("label"), path)
-        normalized.append({"id": str(item.get("id") or ""), "label": label, "path": path})
+        raw_access = item.get("access")
+        share_access = (
+            "readwrite" if raw_access in (None, "") else validate_access(raw_access)
+        )
+        normalized.append(
+            {
+                "id": str(item.get("id") or ""),
+                "label": label,
+                "path": path,
+                "access": share_access,
+            }
+        )
     now = time.time()
     with _LOCK, _connect() as conn:
         row = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
@@ -400,13 +421,14 @@ def set_shares(device_id: str, username: str, shares: list) -> list[dict]:
             kept_ids.add(share_id)
             if by_path.get(key):
                 conn.execute(
-                    "UPDATE shares SET label = ?, path = ? WHERE id = ?",
-                    (item["label"], item["path"], share_id),
+                    "UPDATE shares SET label = ?, path = ?, access = ? WHERE id = ?",
+                    (item["label"], item["path"], item["access"], share_id),
                 )
             else:
                 conn.execute(
-                    "INSERT INTO shares(id, device_id, label, path, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (share_id, device_id, item["label"], item["path"], now),
+                    "INSERT INTO shares(id, device_id, label, path, access, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (share_id, device_id, item["label"], item["path"], item["access"], now),
                 )
         for item in existing:
             if item["id"] not in kept_ids:
@@ -442,6 +464,8 @@ def create_grant(
         share = conn.execute("SELECT * FROM shares WHERE id = ?", (share_id,)).fetchone()
         if share is None or share["device_id"] != device_id:
             raise P2PError("共享目录不存在", 404)
+        if clean_access == "readwrite" and share["access"] != "readwrite":
+            raise P2PError("共享目录当前为只读，授权权限不能超过共享目录权限")
         duplicate = conn.execute(
             "SELECT id FROM grants WHERE device_id = ? AND grantee = ? AND share_id = ? AND prefix = ?",
             (device_id, grantee_name, share_id, clean_prefix),
@@ -516,14 +540,15 @@ def peer_access(target_device_id: str, peer_device_id: str) -> dict:
                     "share_id": row["id"],
                     "label": row["label"],
                     "prefix": "",
-                    "access": "readwrite",
+                    "access": row["access"],
                     "same_account": True,
                 }
                 for row in rows
             ]
             return {"target": target, "peer": peer, "access": access}
         rows = conn.execute(
-            "SELECT g.*, s.label AS share_label FROM grants g JOIN shares s ON s.id = g.share_id"
+            "SELECT g.*, s.label AS share_label, s.access AS share_access"
+            " FROM grants g JOIN shares s ON s.id = g.share_id"
             " WHERE g.device_id = ? AND g.grantee = ? ORDER BY g.created_at ASC",
             (target["id"], peer["username"]),
         ).fetchall()
@@ -533,7 +558,11 @@ def peer_access(target_device_id: str, peer_device_id: str) -> dict:
                 "share_id": row["share_id"],
                 "label": row["share_label"],
                 "prefix": row["prefix"],
-                "access": row["access"],
+                "access": (
+                    "readwrite"
+                    if row["access"] == "readwrite" and row["share_access"] == "readwrite"
+                    else "readonly"
+                ),
                 "same_account": False,
             }
             for row in rows
@@ -573,14 +602,15 @@ def peers_for_user(username: str) -> list[dict]:
                     "share_id": share["id"],
                     "label": share["label"],
                     "prefix": "",
-                    "access": "readwrite",
+                    "access": share["access"],
                 }
                 for share in shares
             ]
             result.append(device)
 
         grant_rows = conn.execute(
-            "SELECT g.*, s.label AS share_label, s.device_id AS share_device"
+            "SELECT g.*, s.label AS share_label, s.device_id AS share_device,"
+            " s.access AS share_access"
             " FROM grants g JOIN shares s ON s.id = g.share_id"
             " WHERE g.grantee = ? ORDER BY g.created_at ASC",
             (username,),
@@ -598,7 +628,11 @@ def peers_for_user(username: str) -> list[dict]:
                     "share_id": row["share_id"],
                     "label": row["share_label"],
                     "prefix": row["prefix"],
-                    "access": row["access"],
+                    "access": (
+                        "readwrite"
+                        if row["access"] == "readwrite" and row["share_access"] == "readwrite"
+                        else "readonly"
+                    ),
                 }
             )
         for device_id, access in grouped.items():

@@ -8,6 +8,11 @@
 
 import { ensureApiBase } from '../api/http'
 import { getStoredToken, parseJwt } from '../api/token'
+import {
+  installAndroidBridgeHooks,
+  notifyAndroidP2PActivity,
+  onAndroidResume,
+} from '../api/androidKeepAlive'
 import type { P2PConfig, P2PDevice, P2PShare } from '../api/p2p'
 import { handleProviderRequest, providerErrorMessage, type ProviderContext } from './provider'
 import type { RpcRequest, RpcResponse, TunnelMessage } from './protocol'
@@ -231,6 +236,8 @@ class P2PClient {
   private reconnectTimer: number | null = null
   private reconnectAttempt = 0
   private pingTimer: number | null = null
+  private lastServerAt = 0
+  private lastStartAt = 0
   private links = new Map<string, Link>()
   private connecting = new Map<string, Promise<Link>>()
   private pending = new Map<string, PendingRequest>()
@@ -331,6 +338,7 @@ class P2PClient {
   }
 
   private async doStart(token: string, username: string): Promise<void> {
+    this.lastStartAt = Date.now()
     this.emit({ status: 'connecting', error: '' })
     try {
       let identity = loadIdentity(username)
@@ -492,6 +500,7 @@ class P2PClient {
         window.clearTimeout(timer)
         if (this.ws !== ws) return
         this.reconnectAttempt = 0
+        this.lastServerAt = Date.now()
         this.emit({ status: 'online', error: '', deviceId: identity.deviceId })
         this.startPing()
         for (const waiter of this.wsOpenWaiters.splice(0)) waiter()
@@ -499,6 +508,7 @@ class P2PClient {
       }
       ws.onmessage = (event) => {
         if (this.ws !== ws) return
+        this.lastServerAt = Date.now()
         if (typeof event.data === 'string') {
           this.handleServerText(event.data)
         } else if (event.data instanceof ArrayBuffer) {
@@ -567,10 +577,82 @@ class P2PClient {
   private startPing(): void {
     if (this.pingTimer !== null) window.clearInterval(this.pingTimer)
     this.pingTimer = window.setInterval(() => {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(JSON.stringify({ type: 'ping' }))
-      }
+      this.sendPing()
     }, 25000)
+  }
+
+  private sendPing(): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+    try {
+      this.ws.send(JSON.stringify({ type: 'ping' }))
+    } catch {
+      this.forceReconnect()
+    }
+  }
+
+  /** 原生保活服务每约 20 秒触发一次，绕过 WebView 后台定时器节流。 */
+  handleNativeTick(): void {
+    if (this.stopped || !this.username) return
+    const ws = this.ws
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      const now = Date.now()
+      // 连续多次心跳没有收到服务端任何响应，判定连接已失效并强制重连。
+      if (this.lastServerAt > 0 && now - this.lastServerAt > 90_000) {
+        this.forceReconnect()
+        return
+      }
+      this.sendPing()
+      return
+    }
+    if (ws && ws.readyState === WebSocket.CONNECTING) return
+    this.forceReconnect()
+  }
+
+  /** 回到前台时快速检查通道；当前连接无响应时立即重建。 */
+  handleForegroundResume(): void {
+    if (this.stopped || !this.username) return
+    this.reconnectAttempt = 0
+    const ws = this.ws
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      const before = this.lastServerAt
+      this.sendPing()
+      window.setTimeout(() => {
+        if (this.ws === ws && this.lastServerAt === before) {
+          this.forceReconnect()
+        }
+      }, 4000)
+      return
+    }
+    if (this.starting) return
+    this.forceReconnect(true)
+  }
+
+  /** 网络切换（Wi-Fi/移动网络）后立刻探测或重建连接。 */
+  handleNetworkChanged(): void {
+    if (this.stopped || !this.username) return
+    this.reconnectAttempt = 0
+    const ws = this.ws
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      this.handleForegroundResume()
+      return
+    }
+    if (this.starting) return
+    this.forceReconnect(true)
+  }
+
+  private forceReconnect(immediate = false): void {
+    if (this.stopped || !this.username || this.starting) return
+    if (!immediate && Date.now() - this.lastStartAt < 8000) return
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.reconnectAttempt = 0
+    this.startedFor = ''
+    this.resetSession()
+    void this.start().catch(() => {
+      this.scheduleReconnect()
+    })
   }
 
   async refreshMe(): Promise<P2PDevice | null> {
@@ -598,7 +680,9 @@ class P2PClient {
     return this.me
   }
 
-  async setShares(shares: { path: string; label?: string }[]): Promise<P2PShare[]> {
+  async setShares(
+    shares: { path: string; label?: string; access?: 'readonly' | 'readwrite' }[],
+  ): Promise<P2PShare[]> {
     if (!this.identity) throw new Error('设备尚未注册')
     const response = await fetch(`${serverBase()}/api/p2p/me/shares`, {
       method: 'PUT',
@@ -624,6 +708,7 @@ class P2PClient {
   ): Promise<T> {
     await this.ensureStarted()
     const link = await this.ensureLink(peerId)
+    if (method !== 'ping') notifyAndroidP2PActivity()
     const id = `r${++this.requestSeq}_${Date.now()}`
     return new Promise<T>((resolve, reject) => {
       const timer = window.setTimeout(() => {
@@ -994,6 +1079,7 @@ class P2PClient {
       return
     }
     if (message.kind === 'req') {
+      if (message.method !== 'ping') notifyAndroidP2PActivity()
       void (async () => {
         try {
           const result = await handleProviderRequest(this.providerContext, peerId, message)
@@ -1012,3 +1098,17 @@ class P2PClient {
 }
 
 export const p2pClient = new P2PClient()
+
+installAndroidBridgeHooks()
+onAndroidResume(() => p2pClient.handleForegroundResume())
+
+if (typeof window !== 'undefined') {
+  window.__dragonP2pTick = () => p2pClient.handleNativeTick()
+  window.__dragonP2pNetworkChanged = () => p2pClient.handleNetworkChanged()
+  window.addEventListener('online', () => p2pClient.handleNetworkChanged())
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) p2pClient.handleForegroundResume()
+    })
+  }
+}

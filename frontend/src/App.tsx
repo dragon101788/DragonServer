@@ -9,6 +9,7 @@ import DesktopWindowControls from './components/layout/DesktopWindowControls'
 import { MusicHost } from './components/music/MusicHost'
 import { AppRouter } from './router'
 import { p2pClient } from './p2p/client'
+import { stopAndroidKeepAlive } from './api/androidKeepAlive'
 
 export default function App() {
   const ready = useAuthStore((state) => state.ready)
@@ -28,6 +29,7 @@ export default function App() {
     if (!ready) return
     if (!token) {
       p2pClient.stop()
+      stopAndroidKeepAlive()
       return
     }
     void p2pClient.start().catch(() => {

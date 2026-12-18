@@ -201,6 +201,117 @@ class P2PControlPlaneTests(P2PTestBase):
         self.assertEqual(len(devices), 3)
         self.assertTrue(any(item["id"] == browser["id"] for item in devices))
 
+    def test_readonly_share_caps_same_account_and_grants(self):
+        alice_pc, alice_token = self.register(self.alice_auth, "书房电脑", "desktop")
+        alice_phone, _phone_token = self.register(self.alice_auth, "手机", "android")
+        shares = self.set_shares(
+            alice_pc,
+            alice_token,
+            [
+                {"path": "D:\\ReadOnly", "label": "只读资料", "access": "readonly"},
+                {"path": "D:\\Writable", "label": "可写资料"},
+            ],
+        )
+        self.assertEqual(shares[0]["access"], "readonly")
+        self.assertEqual(shares[1]["access"], "readwrite")
+        readonly_share_id = shares[0]["id"]
+        writable_share_id = shares[1]["id"]
+
+        # 同账号设备访问：共享目录权限直接生效
+        peers = self.client.get("/api/p2p/peers", headers=self.alice_auth).json()["devices"]
+        own = next(item for item in peers if item["id"] == alice_pc["id"])
+        by_share = {item["share_id"]: item["access"] for item in own["access"]}
+        self.assertEqual(by_share[readonly_share_id], "readonly")
+        self.assertEqual(by_share[writable_share_id], "readwrite")
+        provider_access = self.client.get(
+            f"/api/p2p/peer-access?peer={alice_phone['id']}",
+            headers=self.device_headers(alice_pc, alice_token),
+        ).json()["access"]
+        provider_by_share = {item["share_id"]: item["access"] for item in provider_access}
+        self.assertEqual(provider_by_share[readonly_share_id], "readonly")
+        self.assertEqual(provider_by_share[writable_share_id], "readwrite")
+
+        # 跨用户授权不能超过共享目录本身的权限
+        bob_phone, _bob_token = self.register(self.bob_auth, "Bob 手机", "android")
+        denied = self.client.post(
+            f"/api/p2p/devices/{alice_pc['id']}/grants",
+            json={
+                "grantee": "bob",
+                "share_id": readonly_share_id,
+                "prefix": "",
+                "access": "readwrite",
+            },
+            headers=self.alice_auth,
+        )
+        self.assertEqual(denied.status_code, 400)
+        created = self.client.post(
+            f"/api/p2p/devices/{alice_pc['id']}/grants",
+            json={
+                "grantee": "bob",
+                "share_id": readonly_share_id,
+                "prefix": "",
+                "access": "readonly",
+            },
+            headers=self.alice_auth,
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        bob_access = self.client.get(
+            f"/api/p2p/peer-access?peer={bob_phone['id']}",
+            headers=self.device_headers(alice_pc, alice_token),
+        ).json()["access"]
+        self.assertEqual(bob_access[0]["access"], "readonly")
+
+        # 共享目录改为只读后，已有读写授权在生效结果里被降级为只读
+        writable_grant = self.client.post(
+            f"/api/p2p/devices/{alice_pc['id']}/grants",
+            json={
+                "grantee": "bob",
+                "share_id": writable_share_id,
+                "prefix": "",
+                "access": "readwrite",
+            },
+            headers=self.alice_auth,
+        )
+        self.assertEqual(writable_grant.status_code, 201, writable_grant.text)
+        self.set_shares(
+            alice_pc,
+            alice_token,
+            [
+                {"path": "D:\\ReadOnly", "label": "只读资料", "access": "readonly"},
+                {"path": "D:\\Writable", "label": "可写资料", "access": "readonly"},
+            ],
+        )
+        bob_peers = self.client.get("/api/p2p/peers", headers=self.bob_auth).json()["devices"]
+        bob_by_share = {item["share_id"]: item["access"] for item in bob_peers[0]["access"]}
+        self.assertEqual(bob_by_share[writable_share_id], "readonly")
+        # 共享目录调回读写后可再次授予读写
+        self.set_shares(
+            alice_pc,
+            alice_token,
+            [
+                {"path": "D:\\ReadOnly", "label": "只读资料", "access": "readonly"},
+                {"path": "D:\\Writable", "label": "可写资料", "access": "readwrite"},
+            ],
+        )
+        restored = self.client.post(
+            f"/api/p2p/devices/{alice_pc['id']}/grants",
+            json={
+                "grantee": "bob",
+                "share_id": writable_share_id,
+                "prefix": "",
+                "access": "readwrite",
+            },
+            headers=self.alice_auth,
+        )
+        self.assertEqual(restored.status_code, 201, restored.text)
+        # 非法 access 值仍按校验拒绝
+        bad = self.client.put(
+            "/api/p2p/me/shares",
+            json={"shares": [{"path": "D:\\Bad", "access": "admin"}]},
+            headers=self.device_headers(alice_pc, alice_token),
+        )
+        self.assertEqual(bad.status_code, 400)
+
     def test_cross_user_grants_and_revoke(self):
         alice_pc, alice_token = self.register(self.alice_auth, "公司电脑", "desktop")
         shares = self.set_shares(
