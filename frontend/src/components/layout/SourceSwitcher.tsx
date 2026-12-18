@@ -78,13 +78,13 @@ export function SourceSwitcher({
     [],
   )
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (silent = false) => {
     if (!loggedIn) {
       setPeers([])
       setError('')
       return
     }
-    setLoading(true)
+    if (!silent) setLoading(true)
     try {
       const devices = await loadRemotePeers(true)
       setPeers(devices)
@@ -92,13 +92,18 @@ export function SourceSwitcher({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [loggedIn])
 
   useEffect(() => {
     if (!active) return
     void refresh()
+    // 面板保持打开时定时刷新在线状态，手机重新上线后立即能看到。
+    const timer = window.setInterval(() => {
+      void refresh(true)
+    }, 5000)
+    return () => window.clearInterval(timer)
   }, [active, refresh])
 
   const remoteDevices = useMemo(() => {
@@ -194,7 +199,7 @@ export function SourceSwitcher({
               title={t('刷新')}
               disabled={loading}
               onClick={() => {
-                void refresh()
+                void refresh(true)
               }}
             >
               <RefreshCw size={13} className={loading ? 'spinning' : undefined} />
@@ -209,9 +214,16 @@ export function SourceSwitcher({
               {remoteDevices.map((device) => {
                 const online = Boolean(device.online)
                 const isCurrent = remoteMode && remoteParsed?.deviceId === device.id
+                const fallbackName =
+                  device.platform === 'android'
+                    ? t('我的手机')
+                    : device.platform === 'desktop'
+                      ? t('我的电脑')
+                      : t('未知设备')
+                const name = device.name?.trim() || fallbackName
                 const label = device.is_own === false
-                  ? `${device.name} · ${device.username}`
-                  : device.name
+                  ? `${name} · ${device.username}`
+                  : name
                 return (
                   <button
                     key={device.id}

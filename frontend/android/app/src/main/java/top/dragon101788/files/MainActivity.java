@@ -994,7 +994,7 @@ public class MainActivity extends BridgeActivity {
     private void handleWebBack() {
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView == null) {
-            finish();
+            exitOrBackground();
             return;
         }
         webView.evaluateJavascript(
@@ -1005,15 +1005,27 @@ public class MainActivity extends BridgeActivity {
                         return;
                     }
                     if (value != null && value.contains("exit")) {
-                        finish();
+                        exitOrBackground();
                         return;
                     }
                     if (webView.canGoBack()) {
                         webView.goBack();
                     } else {
-                        finish();
+                        exitOrBackground();
                     }
                 });
+    }
+
+    /**
+     * 后台保活运行期间按返回键只退到后台，不能 finish（Activity 销毁会连带停止保活）；
+     * 需要彻底退出时先在通知栏点「停止保活」或从最近任务划掉。
+     */
+    private void exitOrBackground() {
+        if (KeepAliveService.isRunning()) {
+            moveTaskToBack(true);
+        } else {
+            finish();
+        }
     }
 
     /** 自用客户端：不校验 HTTPS 证书，支持自签名、IP 和域名不匹配。 */

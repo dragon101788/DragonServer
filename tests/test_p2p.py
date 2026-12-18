@@ -99,6 +99,20 @@ class P2PControlPlaneTests(P2PTestBase):
             self.client.get("/api/p2p/me", headers=self.device_headers(device, new_token)).status_code,
             200,
         )
+        # 重命名后重连注册不会把名称覆盖回系统默认名
+        renamed = self.client.patch(
+            f"/api/p2p/devices/{device['id']}",
+            json={"name": "书房新电脑"},
+            headers=self.alice_auth,
+        )
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        again = self.client.post(
+            "/api/p2p/devices/register",
+            json={"device_id": device["id"], "name": "默认名称", "platform": "desktop"},
+            headers=self.alice_auth,
+        )
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(again.json()["device"]["name"], "书房新电脑")
         # 其他账号不能占用该设备 ID
         hijack = self.client.post(
             "/api/p2p/devices/register",

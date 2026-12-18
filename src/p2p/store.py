@@ -263,9 +263,11 @@ def register_device(
                 raise P2PError("设备不存在或已解绑，请重新注册", 404)
             if existing["username"] != username:
                 raise P2PError("设备标识已被其他账号占用", 409)
+            # 设备名称由账号侧统一管理（重命名走 PATCH）；重连注册只轮换令牌，
+            # 避免每次启动用系统默认名覆盖用户改过的名称。
             conn.execute(
-                "UPDATE devices SET name = ?, platform = ?, token_hash = ?, last_seen = ? WHERE id = ?",
-                (clean_name, clean_platform, token_hash, now, device_id),
+                "UPDATE devices SET platform = ?, token_hash = ?, last_seen = ? WHERE id = ?",
+                (clean_platform, token_hash, now, device_id),
             )
             row = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
             return {"device": _row_device(row), "token": token}

@@ -101,6 +101,8 @@ export default function P2PDevicesPanel({
   const [storageGranted, setStorageGranted] = useState(true)
   const [keepAlive, setKeepAlive] = useState<KeepAliveState>(() => getKeepAliveState())
   const [bgGuideOpen, setBgGuideOpen] = useState(false)
+  const [renameDevice, setRenameDevice] = useState<P2PDevice | null>(null)
+  const [renameName, setRenameName] = useState('')
   const [transports, setTransports] = useState<Record<string, 'p2p' | 'relay'>>({})
   const probedRef = useRef<Set<string>>(new Set())
 
@@ -287,6 +289,37 @@ export default function P2PDevicesPanel({
       invalidateRemotePeers()
       await load()
       message.success(t('已移除共享目录'))
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openRename = (device: P2PDevice) => {
+    setRenameDevice(device)
+    setRenameName(device.name || '')
+  }
+
+  const submitRename = async () => {
+    if (!renameDevice) return
+    const name = renameName.trim()
+    if (!name) {
+      message.warning(t('请输入设备名称'))
+      return
+    }
+    setBusy(true)
+    try {
+      if (renameDevice.id === me?.id) {
+        const updated = await p2pClient.updateMe({ name })
+        setMe(updated)
+      } else {
+        await updateP2PDevice(renameDevice.id, { name })
+      }
+      setRenameDevice(null)
+      invalidateRemotePeers()
+      await load()
+      message.success(t('已重命名'))
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err))
     } finally {
@@ -571,6 +604,18 @@ export default function P2PDevicesPanel({
                 message={t('未加入电池优化白名单时，部分系统仍可能在息屏后限制网络。')}
               />
             )}
+            {!keepAlive.running && shares.length > 0 && (
+              <Alert
+                type="info"
+                showIcon
+                message={t('当前共享了目录但未开启后台保活，锁屏或切到后台后其他设备会显示离线。')}
+                action={
+                  <Button size="small" type="primary" onClick={() => toggleKeepAlive(true)}>
+                    {t('开启保活')}
+                  </Button>
+                }
+              />
+            )}
           </Space>
         </div>
       )}
@@ -678,6 +723,13 @@ export default function P2PDevicesPanel({
             <List.Item
               actions={[
                 <Button
+                  key="rename"
+                  size="small"
+                  onClick={() => openRename(device)}
+                >
+                  {t('重命名')}
+                </Button>,
+                <Button
                   key="grants"
                   size="small"
                   onClick={() => void openGrants(device)}
@@ -690,7 +742,7 @@ export default function P2PDevicesPanel({
               <List.Item.Meta
                 title={
                   <Space wrap>
-                    <span>{device.name}</span>
+                    <span>{device.name?.trim() || platformLabel(device.platform)}</span>
                     {device.id === me?.id && <Tag color="blue">{t('本机')}</Tag>}
                     {device.online ? <Tag color="green">{t('在线')}</Tag> : <Tag>{t('离线')}</Tag>}
                     <Tag>{platformLabel(device.platform)}</Tag>
@@ -752,7 +804,7 @@ export default function P2PDevicesPanel({
               <List.Item.Meta
                 title={
                   <Space wrap>
-                    <span>{device.name}</span>
+                    <span>{device.name?.trim() || platformLabel(device.platform)}</span>
                     {device.username !== me?.username && <Tag color="purple">{device.username}</Tag>}
                     {device.online ? <Tag color="green">{t('在线')}</Tag> : <Tag>{t('离线')}</Tag>}
                     {!device.is_own && <Tag>{t('他人授权')}</Tag>}
@@ -886,6 +938,26 @@ export default function P2PDevicesPanel({
       </Modal>
 
       <Modal
+        open={Boolean(renameDevice)}
+        title={t('重命名设备')}
+        onCancel={() => setRenameDevice(null)}
+        onOk={() => void submitRename()}
+        confirmLoading={busy}
+        okText={t('保存')}
+        cancelText={t('取消')}
+        destroyOnHidden
+      >
+        <Input
+          value={renameName}
+          placeholder={t('设备名称')}
+          maxLength={40}
+          autoFocus
+          onChange={(event) => setRenameName(event.target.value)}
+          onPressEnter={() => void submitRename()}
+        />
+      </Modal>
+
+      <Modal
         open={bgGuideOpen}
         title={t('Android 后台保活说明')}
         onCancel={() => setBgGuideOpen(false)}
@@ -902,7 +974,7 @@ export default function P2PDevicesPanel({
         ]}
       >
         <Typography.Paragraph>
-          {t('保活只在手动开启后生效，适用于按 Home 键切到后台、锁屏等场景；从最近任务划掉 App 或退出登录会自动停止。约 30 分钟无远程访问/传输后也会自动结束，再次需要时重新开启即可。')}
+          {t('保活只在手动开启后生效，适用于按 Home 键/返回键退到后台、锁屏等场景；开启保活后按返回键只会回到桌面而不会退出 App。从最近任务划掉 App、点击通知栏「停止保活」或退出登录会停止保活；约 30 分钟无远程访问/传输后也会自动结束，再次需要时重新开启即可。')}
         </Typography.Paragraph>
         <Typography.Paragraph>
           {t('如果锁屏一段时间后仍掉线，请在系统设置中允许本应用后台运行：')}
