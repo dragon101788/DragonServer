@@ -9,7 +9,7 @@ import uuid
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
-from src.account import is_superadmin, verfiy_by_request
+from src.account import can_use_ai_chat, is_superadmin, verfiy_by_request
 
 from . import events
 from .prompts import load_prompt_template
@@ -80,6 +80,8 @@ async def _auth(request):
     username = getattr(request, "username", None)
     if not username or username == "guest":
         raise HTTPException(status_code=401, detail="需要登录用户")
+    if not can_use_ai_chat(username):
+        raise HTTPException(status_code=403, detail="管理员未开启该用户的 AI 对话")
     return username
 
 
@@ -590,7 +592,7 @@ def create_agent_router(service):
         except HTTPException:
             await websocket.close(code=1008)
             return
-        if not username or username == "guest":
+        if not username or username == "guest" or not can_use_ai_chat(username):
             await websocket.close(code=1008)
             return
 

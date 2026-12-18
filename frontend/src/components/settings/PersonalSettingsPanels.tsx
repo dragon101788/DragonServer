@@ -12,6 +12,7 @@ import {
   Select,
   Space,
   Spin,
+  Switch,
   Tag,
   Typography,
   Upload,
@@ -299,6 +300,8 @@ export function InterfacePanel() {
   const setLanguage = useUiStore((state) => state.setLanguage)
   const fileOpenMode = useUiStore((state) => state.fileOpenMode)
   const setFileOpenMode = useUiStore((state) => state.setFileOpenMode)
+  const showHiddenFiles = useUiStore((state) => state.showHiddenFiles)
+  const setShowHiddenFiles = useUiStore((state) => state.setShowHiddenFiles)
   const changeLanguage = (value: 'zh' | 'en') => {
     setLanguage(value)
     void saveAgentPreferences({ language: value }).catch(() => {})
@@ -337,6 +340,19 @@ export function InterfacePanel() {
         />
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           {t('仅影响桌面端网格和列表；手机端始终轻点打开。设置保存在当前设备。')}
+        </Typography.Text>
+      </Space>
+
+      <Divider />
+
+      <Typography.Title level={5}>{t('隐藏目录')}</Typography.Title>
+      <Space direction="vertical" size={10} style={{ width: '100%', maxWidth: 320 }}>
+        <Space size={10}>
+          <Switch checked={showHiddenFiles} onChange={setShowHiddenFiles} />
+          <Typography.Text>{t('显示隐藏文件和目录')}</Typography.Text>
+        </Space>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {t('默认隐藏以 . 开头的文件和目录；开启后在文件列表和目录树中显示。设置保存在当前设备。')}
         </Typography.Text>
       </Space>
     </div>

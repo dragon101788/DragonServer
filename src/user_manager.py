@@ -89,6 +89,7 @@ def _summary(username: str, profile: dict = None) -> dict:
         "nickname": profile.get("nickname") or username,
         "description": profile.get("description") or "",
         "role": roles,
+        "ai_chat_enabled": bool(profile.get("ai_chat_enabled")),
         "has_webdav": os.path.exists(os.path.join(_user_dir(username), "webdav.py")),
     }
 

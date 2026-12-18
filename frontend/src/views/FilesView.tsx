@@ -106,6 +106,7 @@ import {
 } from '../api/remote'
 import { initRemoteStream } from '../api/remoteStream'
 import { transferEntry } from '../api/transfer'
+import { fetchProfile } from '../api/account'
 import { useAuthStore } from '../stores/auth'
 import { useClipboardStore, type ClipboardMode } from '../stores/clipboard'
 import { useFilesStore, type SortKey, type ViewMode } from '../stores/files'
@@ -290,18 +291,35 @@ export default function FilesView() {
   const theme = useUiStore((state) => state.theme)
   const toggleTheme = useUiStore((state) => state.toggleTheme)
   const fileOpenMode = useUiStore((state) => state.fileOpenMode)
+  const showHiddenFiles = useUiStore((state) => state.showHiddenFiles)
+
+  const profileQuery = useQuery({
+    queryKey: ['profile', username],
+    queryFn: () => fetchProfile(username as string),
+    enabled: loggedIn && Boolean(username),
+  })
+  // null 表示资料尚未加载完成，避免在返回前误把聊天路由重置掉。
+  const chatAccess: boolean | null = !loggedIn
+    ? false
+    : profileQuery.isError
+      ? false
+      : profileQuery.data
+        ? profileQuery.data.ai_chat_enabled === true
+        : null
+  const canShowChat = chatAccess === true
+  const chatBlocked = chatAccess === false
 
   const [routeMode, setRouteMode] = useState<ViewMode | null>(() => pathView())
   const requestedView = routeMode ?? parseView(searchParams.get('view')) ?? storedView
-  // 未登录时没有 AI 对话入口；如果停留在聊天视图，退回列表。
-  const viewMode: ViewMode = !loggedIn && requestedView === 'chat' ? 'list' : requestedView
+  // 未登录或管理员未开启该用户的 AI 对话时，没有 AI 对话入口；停留在聊天视图则退回列表/网格。
+  const viewMode: ViewMode = chatBlocked && requestedView === 'chat' ? 'list' : requestedView
   useEffect(() => {
-    if (loggedIn || requestedView !== 'chat') return
-    // 同步掉持久化的 chat，避免下次登录后直接落到聊天视图。
+    if (!chatBlocked || requestedView !== 'chat') return
+    // 同步掉持久化的 chat，避免下次登录/刷新后直接落到聊天视图。
     const fallback = isMobile ? 'grid' : 'list'
     storeSetView(fallback, isMobile ? 'mobile' : 'desktop')
     setRouteMode(fallback)
-  }, [loggedIn, requestedView, storeSetView, isMobile])
+  }, [chatBlocked, requestedView, storeSetView, isMobile])
 
   // 聊天视图首次打开后保持挂载，切到其他视图只是隐藏：
   // 避免每次进入都重新订阅、拉取历史，消息和滚动位置也能保留。
@@ -544,7 +562,8 @@ export default function FilesView() {
 
   const entries = useMemo(() => {
     const source = searchActive ? (searchQuery.data ?? []) : (data?.entries ?? [])
-    const list = searchActive ? [...source].slice(0, 500) : [...source]
+    let list = searchActive ? [...source].slice(0, 500) : [...source]
+    if (!showHiddenFiles) list = list.filter((entry) => !entry.name.startsWith('.'))
     const sign = sortAsc ? 1 : -1
     list.sort((a, b) => {
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
@@ -555,7 +574,7 @@ export default function FilesView() {
       return a.name.localeCompare(b.name, 'zh-CN') * sign
     })
     return list
-  }, [currentPath, data?.entries, loggedIn, searchActive, searchQuery.data, sortAsc, sortKey])
+  }, [currentPath, data?.entries, loggedIn, searchActive, searchQuery.data, showHiddenFiles, sortAsc, sortKey])
 
   const audioEntries = useMemo(
     () => entries.filter((entry) => entry.type === 'file' && previewKind(entry) === 'audio'),
@@ -593,6 +612,7 @@ export default function FilesView() {
   )
 
   const changeView = (mode: ViewMode) => {
+    if (mode === 'chat' && !canShowChat) return
     if (mode !== viewMode) {
       // 搜索词在文件搜索与聊天关键词搜索之间含义不同，切换视图时清空。
       setSearchInput('')
@@ -717,6 +737,7 @@ export default function FilesView() {
    * 切回聊天视图并定位到目标对话（必要时同步切换浏览目录）。
    */
   const showConversationInChat = (conversation: Conversation) => {
+    if (!canShowChat) return
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => undefined)
     }
@@ -3536,6 +3557,7 @@ export default function FilesView() {
       onSearchNext={chatMode ? () => chatSearchApiRef.current?.next() : undefined}
       viewMode={viewMode}
       onViewMode={changeView}
+      showChat={canShowChat}
       selectMode={selectMode}
       onToggleSelectMode={toggleSelectMode}
       moreMenu={moreMenu}
@@ -3600,7 +3622,7 @@ export default function FilesView() {
             </div>
           )}
           {viewMode !== 'chat' && renderContent()}
-          {loggedIn && chatMounted && (
+          {loggedIn && canShowChat && chatMounted && (
             <div className="dragon-chat-keepalive" hidden={viewMode !== 'chat'}>
               {/* 本机路径在服务器上不存在，不作为 AI 的工作目录。 */}
               <ChatApp
@@ -3623,7 +3645,7 @@ export default function FilesView() {
           viewMode={viewMode}
           fileView={mobileView}
           onChange={changeView}
-          showChat={loggedIn}
+          showChat={canShowChat}
         />
       )}
 

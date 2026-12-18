@@ -18,6 +18,7 @@ import { REMOTE_ROOT, isRemotePath } from '../../api/remote'
 import { dirname } from '../../api/webdav'
 import type { Entry } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
+import { useUiStore } from '../../stores/ui'
 import { useDirectoryListing } from '../../hooks/useDirectoryListing'
 import { can } from '../../utils/permissions'
 import { isSameOrInside } from '../../utils/paths'
@@ -268,19 +269,21 @@ function TreeNode({
     queryKey: ['tree', entry.path],
     enabled: isOpen,
   })
+  const showHiddenFiles = useUiStore((state) => state.showHiddenFiles)
   const children = useMemo(() => {
     const deviceNode = isDevicePath(entry.path)
     const remoteNode = isRemotePath(entry.path)
     return (data?.entries ?? []).filter(
       (child) =>
         child.type === 'directory'
+        && (showHiddenFiles || !child.name.startsWith('.'))
         && (deviceNode
           ? isDevicePath(child.path)
           : remoteNode
             ? isRemotePath(child.path)
             : !isDevicePath(child.path) && !isRemotePath(child.path)),
     )
-  }, [data?.entries, entry.path])
+  }, [data?.entries, entry.path, showHiddenFiles])
 
   return (
     <div className="dragon-tree-node">

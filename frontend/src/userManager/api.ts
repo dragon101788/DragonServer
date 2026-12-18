@@ -5,6 +5,7 @@ export interface AdminUserSummary {
   nickname: string
   description: string
   role: string[]
+  ai_chat_enabled: boolean
   has_webdav: boolean
 }
 
@@ -27,6 +28,7 @@ export interface AdminUserDetail {
     nickname?: string
     description?: string
     role?: string[]
+    ai_chat_enabled?: boolean
   }
   webdav: WebdavConfig | null
 }

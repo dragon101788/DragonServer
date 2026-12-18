@@ -26,7 +26,7 @@ import {
 import { REMOTE_ROOT, isRemotePath, remoteCrumbLabel } from '../../api/remote'
 import type { ViewMode } from '../../stores/files'
 import { SourceSwitcher } from './SourceSwitcher'
-import { VIEW_META, VIEW_ORDER } from './viewMeta'
+import { FILE_VIEW_ORDER, VIEW_META, VIEW_ORDER } from './viewMeta'
 
 interface PathBarProps {
   currentPath: string
@@ -55,6 +55,8 @@ interface PathBarProps {
 
   viewMode: ViewMode
   onViewMode: (mode: ViewMode) => void
+  /** 是否显示 AI 对话切换按钮（管理员未开启该用户的 AI 对话时隐藏）。 */
+  showChat?: boolean
   selectMode: boolean
   onToggleSelectMode: () => void
   /** 是否显示 header 左侧的多选切换按钮（默认显示）。 */
@@ -90,6 +92,7 @@ export function PathBar({
   onSearchNext,
   viewMode,
   onViewMode,
+  showChat = true,
   selectMode,
   onToggleSelectMode,
   showSelectToggle = true,
@@ -436,7 +439,7 @@ export function PathBar({
 
       {!isMobile && (
         <div className="dragon-view-switch" role="group" aria-label={t('切换视图')}>
-          {VIEW_ORDER.map((mode) => (
+          {(showChat ? VIEW_ORDER : FILE_VIEW_ORDER).map((mode) => (
             <button
               key={mode}
               type="button"

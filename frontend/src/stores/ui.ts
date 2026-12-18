@@ -32,10 +32,13 @@ interface UiState {
   theme: ThemeMode
   language: Language
   fileOpenMode: FileOpenMode
+  /** 是否显示以 . 开头的隐藏文件/目录，默认隐藏。 */
+  showHiddenFiles: boolean
   setTheme: (theme: ThemeMode) => void
   toggleTheme: () => void
   setLanguage: (language: Language) => void
   setFileOpenMode: (mode: FileOpenMode) => void
+  setShowHiddenFiles: (show: boolean) => void
 }
 
 export const useUiStore = create<UiState>()(
@@ -44,6 +47,7 @@ export const useUiStore = create<UiState>()(
       theme: systemTheme(),
       language: detectLanguage(),
       fileOpenMode: 'auto',
+      showHiddenFiles: false,
       setTheme: (theme) => {
         applyTheme(theme)
         set({ theme })
@@ -62,6 +66,7 @@ export const useUiStore = create<UiState>()(
         set({ language })
       },
       setFileOpenMode: (fileOpenMode) => set({ fileOpenMode }),
+      setShowHiddenFiles: (showHiddenFiles) => set({ showHiddenFiles }),
     }),
     {
       name: 'dragon.theme',

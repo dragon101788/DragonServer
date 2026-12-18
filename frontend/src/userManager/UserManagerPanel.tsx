@@ -545,14 +545,16 @@ function ProfilePanel({
   const [form] = Form.useForm()
   const [saving, setSaving] = useState(false)
   const [avatarVersion, setAvatarVersion] = useState(0)
+  const isSuperAdmin = rolesOf(profile).includes('SuperAdmin')
 
   useEffect(() => {
     form.setFieldsValue({
       nickname: profile.nickname || username,
       description: profile.description || '',
       role: rolesOf(profile),
+      ai_chat_enabled: isSuperAdmin || Boolean(profile.ai_chat_enabled),
     })
-  }, [form, profile, username])
+  }, [form, profile, username, isSuperAdmin])
 
   const save = async () => {
     try {
@@ -561,6 +563,7 @@ function ProfilePanel({
         message.error('不能移除自己的 SuperAdmin 角色')
         return
       }
+      if (isSuperAdmin) values.ai_chat_enabled = true
       setSaving(true)
       await updateUserProfile(username, values)
       message.success('资料已保存')
@@ -618,6 +621,18 @@ function ProfilePanel({
         </Form.Item>
         <Form.Item name="role" label="角色">
           <Select mode="multiple" options={ROLE_OPTIONS} />
+        </Form.Item>
+        <Form.Item
+          name="ai_chat_enabled"
+          label="AI 对话"
+          valuePropName="checked"
+          extra={
+            isSuperAdmin
+              ? 'SuperAdmin 始终可以使用 AI 对话，无需开启。'
+              : '关闭后，该用户登录客户端将看不到 AI 对话入口，后端也会拒绝其 AI 请求。'
+          }
+        >
+          <Switch checkedChildren="开启" unCheckedChildren="关闭" disabled={isSuperAdmin} />
         </Form.Item>
         <Button type="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>
           保存资料

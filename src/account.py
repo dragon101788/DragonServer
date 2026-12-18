@@ -404,7 +404,24 @@ def get_profile(username):
     
 
     profile_data.update(overlay_profile.instance())
+
+    # AI 对话开关：SuperAdmin 无条件开启，其他用户由 SuperAdmin 在用户管理中开关。
+    profile_roles = profile_data.get("role") or []
+    if isinstance(profile_roles, str):
+        profile_roles = [profile_roles]
+    if "SuperAdmin" in profile_roles:
+        profile_data["ai_chat_enabled"] = True
+    else:
+        profile_data["ai_chat_enabled"] = bool(profile_data.get("ai_chat_enabled"))
     return profile_data
+
+
+def can_use_ai_chat(username):
+    """当前用户是否允许使用 AI 对话；SuperAdmin 始终允许。"""
+    try:
+        return bool(get_profile(username).get("ai_chat_enabled"))
+    except Exception:
+        return False
 
 
 def get_roles(username):
@@ -483,7 +500,7 @@ async def api_update_profile(request :Request,data: dict):
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="请求格式错误")
 
-    # 用户名和密码不能通过资料接口修改；role/type 只有 SuperAdmin 能改
+    # 用户名和密码不能通过资料接口修改；role/type/ai_chat_enabled 只有 SuperAdmin 能改
     updates = {k: v for k, v in data.items() if k not in ("username", "password")}
     if "SuperAdmin" not in current_roles:
         try:
@@ -494,8 +511,13 @@ async def api_update_profile(request :Request,data: dict):
             raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以修改角色")
         if "type" in updates and updates.get("type") != existing.get("type"):
             raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以修改用户类型")
+        if "ai_chat_enabled" in updates and bool(updates.get("ai_chat_enabled")) != bool(
+            existing.get("ai_chat_enabled")
+        ):
+            raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以修改 AI 对话开关")
         updates.pop("role", None)
         updates.pop("type", None)
+        updates.pop("ai_chat_enabled", None)
 
     try:
         save_profile(target_user, updates)
