@@ -3499,8 +3499,6 @@ export default function FilesView() {
   const pathBar = (
     <PathBar
       currentPath={currentPath}
-      canGoBack={currentPath !== '/' && currentPath !== DEVICE_ROOT && currentPath !== REMOTE_ROOT}
-      onBack={() => goTo(parentPath(currentPath))}
       onNavigate={goTo}
       isMobile={isMobile}
       homePath={remoteMode ? REMOTE_ROOT : deviceMode ? DEVICE_ROOT : '/'}

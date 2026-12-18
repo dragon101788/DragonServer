@@ -30,8 +30,6 @@ import { FILE_VIEW_ORDER, VIEW_META, VIEW_ORDER } from './viewMeta'
 
 interface PathBarProps {
   currentPath: string
-  canGoBack: boolean
-  onBack: () => void
   onNavigate: (path: string) => void
   isMobile: boolean
   /** 根目录按钮目标；离线本机模式指向 /_device。 */
@@ -74,8 +72,6 @@ interface PathBarProps {
 
 export function PathBar({
   currentPath,
-  canGoBack,
-  onBack,
   onNavigate,
   isMobile,
   homePath = '/',
@@ -292,16 +288,6 @@ export function PathBar({
 
   return (
     <header className={`dragon-pathbar${isMobile ? ' dragon-pathbar-mobile' : ''}`}>
-      <button
-        type="button"
-        className="dragon-icon-btn"
-        aria-label={t('返回上级目录')}
-        disabled={!canGoBack}
-        onClick={onBack}
-      >
-        <ArrowLeft size={isMobile ? 19 : 17} />
-      </button>
-
       {editingPath && !isMobile ? (
         <Input
           className="dragon-pathbar-input"
@@ -320,42 +306,44 @@ export function PathBar({
           }}
         />
       ) : (
-      <nav className="dragon-crumbs" aria-label={t('当前路径')} ref={crumbsRef}>
-        <Popover
-          open={sourceOpen}
-          onOpenChange={setSourceOpen}
-          trigger="click"
-          placement="bottomLeft"
-          arrow={false}
-          styles={{ content: { padding: 8 } }}
-          content={(
-            <SourceSwitcher
-              currentPath={currentPath}
-              active={sourceOpen}
-              onPick={pickSource}
-              onOpenSettings={
-                onOpenP2PSettings
-                  ? () => {
-                      setSourceOpen(false)
-                      onOpenP2PSettings()
-                    }
-                  : undefined
-              }
-            />
-          )}
+      <>
+      {/* 来源切换图标固定在左上角，不随面包屑滚动。 */}
+      <Popover
+        open={sourceOpen}
+        onOpenChange={setSourceOpen}
+        trigger="click"
+        placement="bottomLeft"
+        arrow={false}
+        styles={{ content: { padding: 8 } }}
+        content={(
+          <SourceSwitcher
+            currentPath={currentPath}
+            active={sourceOpen}
+            onPick={pickSource}
+            onOpenSettings={
+              onOpenP2PSettings
+                ? () => {
+                    setSourceOpen(false)
+                    onOpenP2PSettings()
+                  }
+                : undefined
+            }
+          />
+        )}
+      >
+        <button
+          type="button"
+          className={`dragon-crumb dragon-crumb-home${currentPath === homePath ? ' current' : ''}${sourceOpen ? ' open' : ''}`}
+          aria-label={rootTitle}
+          aria-haspopup="menu"
+          aria-expanded={sourceOpen}
+          title={rootTitle}
         >
-          <button
-            type="button"
-            className={`dragon-crumb dragon-crumb-home${currentPath === homePath ? ' current' : ''}${sourceOpen ? ' open' : ''}`}
-            aria-label={rootTitle}
-            aria-haspopup="menu"
-            aria-expanded={sourceOpen}
-            title={rootTitle}
-          >
-            {rootIcon}
-            <ChevronDown size={11} className="dragon-crumb-caret" />
-          </button>
-        </Popover>
+          {rootIcon}
+          <ChevronDown size={11} className="dragon-crumb-caret" />
+        </button>
+      </Popover>
+      <nav className="dragon-crumbs" aria-label={t('当前路径')} ref={crumbsRef}>
         {crumbs.length > 0 && (
           <button
             type="button"
@@ -390,6 +378,7 @@ export function PathBar({
           )
         })}
       </nav>
+      </>
       )}
 
       <div className="dragon-pathbar-spacer" />
