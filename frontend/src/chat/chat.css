@@ -650,6 +650,26 @@
   justify-content: flex-end;
 }
 
+/* 会话内搜索：当前定位的消息与命中文字高亮 */
+.dragon-msg.dragon-msg-search-current {
+  background: rgba(250, 204, 21, 0.16);
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.45);
+  border-radius: 10px;
+}
+
+::highlight(dragon-chat-search) {
+  background-color: rgba(250, 204, 21, 0.55);
+}
+
+html[data-theme='dark'] .dragon-msg.dragon-msg-search-current {
+  background: rgba(245, 158, 11, 0.14);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.5);
+}
+
+html[data-theme='dark'] ::highlight(dragon-chat-search) {
+  background-color: rgba(245, 158, 11, 0.6);
+}
+
 .dragon-msg-rewind {
   flex: none;
   align-self: center;

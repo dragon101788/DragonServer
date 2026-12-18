@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   CheckSquare,
   ChevronDown,
+  ChevronUp,
   Cloud,
   HardDrive,
   MoreHorizontal,
@@ -47,6 +48,12 @@ interface PathBarProps {
   searchLoading: boolean
   onSearchInput: (value: string) => void
   onSearchSubmit: (term: string) => void
+  /** 输入框占位文案；不传时使用「在当前目录搜索…」。 */
+  searchPlaceholder?: string
+  /** 搜索命中信息（如 1/5、无匹配），显示在翻页按钮前。 */
+  searchResultText?: string
+  onSearchPrev?: () => void
+  onSearchNext?: () => void
 
   viewMode: ViewMode
   onViewMode: (mode: ViewMode) => void
@@ -81,6 +88,10 @@ export function PathBar({
   searchLoading,
   onSearchInput,
   onSearchSubmit,
+  searchPlaceholder,
+  searchResultText,
+  onSearchPrev,
+  onSearchNext,
   viewMode,
   onViewMode,
   selectMode,
@@ -210,9 +221,43 @@ export function PathBar({
       className="dragon-pathbar-input"
       value={searchInput}
       allowClear
-      placeholder={t('在当前目录搜索…')}
+      placeholder={searchPlaceholder || t('在当前目录搜索…')}
       prefix={<Search size={14} />}
-      suffix={searchLoading ? <Spin size="small" /> : undefined}
+      suffix={
+        searchLoading ? (
+          <Spin size="small" />
+        ) : onSearchPrev || onSearchNext ? (
+          <span className="dragon-pathbar-search-nav">
+            {searchResultText && (
+              <span className="dragon-pathbar-search-count">{searchResultText}</span>
+            )}
+            {onSearchPrev && (
+              <button
+                type="button"
+                className="dragon-pathbar-search-btn"
+                aria-label={t('上一个匹配')}
+                title={t('上一个匹配')}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={onSearchPrev}
+              >
+                <ChevronUp size={14} />
+              </button>
+            )}
+            {onSearchNext && (
+              <button
+                type="button"
+                className="dragon-pathbar-search-btn"
+                aria-label={t('下一个匹配')}
+                title={t('下一个匹配')}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={onSearchNext}
+              >
+                <ChevronDown size={14} />
+              </button>
+            )}
+          </span>
+        ) : undefined
+      }
       onChange={(event) => {
         const value = event.target.value
         onSearchInput(value)

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Bot, FileDown, Sparkles, Undo2, UserRound } from 'lucide-react'
 import { Button, Spin } from 'antd'
@@ -41,17 +41,24 @@ const MessageItem = memo(function MessageItem({
   busy,
   onRewind,
   onInstallApk,
+  searchHit = false,
+  searchCurrent = false,
 }: {
   message: Message
   busy: boolean
   onRewind?: (message: Message) => void
   onInstallApk?: (path: string, name: string) => void
+  /** 会话内搜索：消息包含关键字。 */
+  searchHit?: boolean
+  /** 会话内搜索：当前定位到的消息。 */
+  searchCurrent?: boolean
 }) {
   const { t } = useTranslation()
   const content = message.content || {}
+  const searchClass = `${searchHit ? ' dragon-msg-search-hit' : ''}${searchCurrent ? ' dragon-msg-search-current' : ''}`
   if (message.role === 'user') {
     return (
-      <div className="dragon-msg user" data-message-id={message.id}>
+      <div className={`dragon-msg user${searchClass}`} data-message-id={message.id}>
         {onRewind && (
           <button
             type="button"
@@ -111,7 +118,7 @@ const MessageItem = memo(function MessageItem({
   }
 
   return (
-    <div className="dragon-msg assistant">
+    <div className={`dragon-msg assistant${searchClass}`} data-message-id={message.id}>
       <span className="dragon-msg-avatar">
         <Bot size={17} />
       </span>
@@ -149,6 +156,9 @@ export default function MessageThread({
   onInstallApk,
   loading = false,
   conversationId = null,
+  searchTerm = '',
+  searchApiRef,
+  onSearchInfo,
 }: {
   messages: Message[]
   streaming: Record<string, StreamingBlock>
@@ -180,6 +190,12 @@ export default function MessageThread({
   loading?: boolean
   /** 会话切换时先在绘制前把视口定位到底部。 */
   conversationId?: string | null
+  /** 会话内搜索关键字（来自主界面顶栏搜索）。 */
+  searchTerm?: string
+  /** 顶栏上一处/下一处按钮驱动的定位接口。 */
+  searchApiRef?: { current: { prev: () => void; next: () => void } | null }
+  /** 回传命中数量与当前位置。 */
+  onSearchInfo?: (info: { count: number; index: number }) => void
 }) {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -214,6 +230,150 @@ export default function MessageThread({
     if (!container) return
     container.scrollTop = container.scrollHeight
   }, [active, autoScroll])
+
+  // 会话内搜索：关键字匹配消息文本与附件名，支持顶栏上一处/下一处定位。
+  const searchKey = (searchTerm || '').trim().toLowerCase()
+  const searchMatches = useMemo(() => {
+    if (!searchKey) return []
+    return messages
+      .filter((message) => message.role !== 'system' && message.kind !== 'command')
+      .filter((message) => {
+        const text = [
+          message.content?.text || '',
+          ...(message.content?.attachments || []).map((item) => item.name || ''),
+        ].join('\n')
+        return text.toLowerCase().includes(searchKey)
+      })
+      .map((message) => String(message.id))
+  }, [messages, searchKey])
+
+  const [searchIndex, setSearchIndex] = useState(0)
+  useEffect(() => {
+    setSearchIndex(0)
+  }, [searchKey, conversationId])
+
+  const safeSearchIndex =
+    searchMatches.length > 0
+      ? Math.min(Math.max(searchIndex, 0), searchMatches.length - 1)
+      : -1
+  const currentMatchId = safeSearchIndex >= 0 ? searchMatches[safeSearchIndex] : null
+  const matchSet = useMemo(() => new Set(searchMatches), [searchMatches])
+
+  const searchMatchCountRef = useRef(0)
+  searchMatchCountRef.current = searchMatches.length
+  useEffect(() => {
+    if (!searchApiRef) return
+    const api = {
+      next: () => {
+        const count = searchMatchCountRef.current
+        if (!count) return
+        setSearchIndex(
+          (current) => (Math.min(Math.max(current, 0), count - 1) + 1) % count,
+        )
+      },
+      prev: () => {
+        const count = searchMatchCountRef.current
+        if (!count) return
+        setSearchIndex((current) => {
+          const safe = Math.min(Math.max(current, 0), count - 1)
+          return (safe - 1 + count) % count
+        })
+      },
+    }
+    searchApiRef.current = api
+    return () => {
+      if (searchApiRef.current === api) searchApiRef.current = null
+    }
+  }, [searchApiRef])
+
+  useEffect(() => {
+    onSearchInfo?.({ count: searchMatches.length, index: safeSearchIndex })
+  }, [onSearchInfo, searchMatches.length, safeSearchIndex])
+
+  // 定位到当前命中消息并暂停贴底跟随；搜索结束后用户可继续滚动阅读。
+  useEffect(() => {
+    if (!currentMatchId || !active) return
+    const container = containerRef.current
+    if (!container) return
+    const target = Array.from(
+      container.querySelectorAll<HTMLElement>('.dragon-msg[data-message-id]'),
+    ).find((node) => node.dataset.messageId === currentMatchId)
+    if (!target) return
+    followBottomRef.current = false
+    onScrollState(false)
+    jumpUntilRef.current = performance.now() + 1200
+    const top =
+      container.scrollTop +
+      target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top -
+      16
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  }, [currentMatchId, active, conversationId, onScrollState])
+
+  // 用 CSS Custom Highlight API 给消息正文里的命中文字加底色（不改动 React 管理的 DOM）。
+  useEffect(() => {
+    const css = (
+      globalThis as unknown as { CSS?: { highlights?: Map<string, unknown> } }
+    ).CSS
+    const HighlightCtor = (
+      globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
+    ).Highlight
+    const name = 'dragon-chat-search'
+    const highlights = css?.highlights
+    if (!highlights || !HighlightCtor) return
+    if (!searchKey) {
+      try {
+        highlights.delete(name)
+      } catch {
+        /* 忽略 */
+      }
+      return
+    }
+    const container = containerRef.current
+    if (!container) return
+    const ranges: Range[] = []
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+    let node = walker.nextNode()
+    while (node) {
+      const textNode = node as Text
+      const text = textNode.nodeValue || ''
+      const lower = text.toLowerCase()
+      let from = 0
+      while (true) {
+        const at = lower.indexOf(searchKey, from)
+        if (at < 0) break
+        const parent = textNode.parentElement
+        if (parent && !parent.closest('.dragon-msg-avatar, script, style')) {
+          const range = document.createRange()
+          range.setStart(textNode, at)
+          range.setEnd(textNode, at + searchKey.length)
+          ranges.push(range)
+        }
+        from = at + searchKey.length
+      }
+      node = walker.nextNode()
+    }
+    if (!ranges.length) {
+      try {
+        highlights.delete(name)
+      } catch {
+        /* 忽略 */
+      }
+      return
+    }
+    try {
+      highlights.set(name, new HighlightCtor(...ranges))
+    } catch {
+      /* 旧内核不支持时退回消息级高亮 */
+    }
+    return () => {
+      try {
+        highlights.delete(name)
+      } catch {
+        /* 忽略 */
+      }
+    }
+  }, [searchKey, messages, streaming, tools, approvals, conversationId, active])
 
   // 顶部锚点跟随滚动：显示当前视口上方最近一条已滚出屏幕的用户提问；
   // 若下一条用户提问还在视口里（正在看它），则隐藏，避免和气泡重复。
@@ -390,6 +550,8 @@ export default function MessageThread({
       busy={busy}
       onRewind={onRewind}
       onInstallApk={onInstallApk}
+      searchHit={matchSet.has(String(message.id))}
+      searchCurrent={currentMatchId === String(message.id)}
     />
   )
 

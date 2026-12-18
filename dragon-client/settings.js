@@ -135,6 +135,7 @@ function load(userData) {
   let launchAtStartup = true;
   let globalShortcutEnabled = true;
   let globalShortcut = DEFAULT_GLOBAL_SHORTCUT;
+  let lastDownloadDir = '';
   try {
     const data = JSON.parse(fs.readFileSync(settingsPath(userData), 'utf8'));
     if (data && typeof data.serverUrl === 'string') {
@@ -149,10 +150,19 @@ function load(userData) {
     if (data && typeof data.globalShortcut === 'string') {
       globalShortcut = normalizeShortcutOr(data.globalShortcut);
     }
+    if (data && typeof data.lastDownloadDir === 'string') {
+      lastDownloadDir = data.lastDownloadDir;
+    }
   } catch {
     /* 文件不存在或损坏时使用默认值 */
   }
-  return { serverUrl, launchAtStartup, globalShortcutEnabled, globalShortcut };
+  return {
+    serverUrl,
+    launchAtStartup,
+    globalShortcutEnabled,
+    globalShortcut,
+    lastDownloadDir,
+  };
 }
 
 function writeSettings(userData, data) {
@@ -165,6 +175,8 @@ function writeSettings(userData, data) {
         launchAtStartup: data.launchAtStartup !== false,
         globalShortcutEnabled: data.globalShortcutEnabled !== false,
         globalShortcut: normalizeShortcutOr(data.globalShortcut),
+        lastDownloadDir:
+          typeof data.lastDownloadDir === 'string' ? data.lastDownloadDir : '',
       },
       null,
       2,
@@ -197,6 +209,14 @@ function savePreferences(userData, patch) {
   return next;
 }
 
+/** 记住上次下载目录，下次保存时作为默认位置。 */
+function saveLastDownloadDir(userData, dir) {
+  const current = load(userData);
+  const next = { ...current, lastDownloadDir: typeof dir === 'string' ? dir : '' };
+  writeSettings(userData, next);
+  return next.lastDownloadDir;
+}
+
 module.exports = {
   DEFAULT_URL,
   DEFAULT_GLOBAL_SHORTCUT,
@@ -205,4 +225,5 @@ module.exports = {
   load,
   save,
   savePreferences,
+  saveLastDownloadDir,
 };

@@ -160,6 +160,7 @@ import { FILE_VIEW_ORDER, VIEW_META } from '../components/layout/viewMeta'
 import ChatApp from '../chat/ChatApp'
 import type { SettingsSection } from '../components/settings/SettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
+import { DesktopDownloadPanel } from '../components/upload/DesktopDownloadPanel'
 import {
   BackgroundTaskPanel,
   type BackgroundTask,
@@ -373,6 +374,13 @@ export default function FilesView() {
   const [searchInput, setSearchInput] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [activeSearch, setActiveSearch] = useState<{ term: string; path: string } | null>(null)
+  // 聊天视图下顶栏搜索当前会话消息，由 ChatApp/MessageThread 回传命中数量与当前位置。
+  const chatSearchApiRef = useRef<{ prev: () => void; next: () => void } | null>(null)
+  const [chatSearchInfo, setChatSearchInfo] = useState<{ count: number; index: number }>({
+    count: 0,
+    index: -1,
+  })
+  const chatMode = viewMode === 'chat'
   const [busy, setBusy] = useState(false)
   const [dragActive, setDragActive] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
@@ -585,6 +593,13 @@ export default function FilesView() {
   )
 
   const changeView = (mode: ViewMode) => {
+    if (mode !== viewMode) {
+      // 搜索词在文件搜索与聊天关键词搜索之间含义不同，切换视图时清空。
+      setSearchInput('')
+      setSearchOpen(false)
+      setActiveSearch(null)
+      setChatSearchInfo({ count: 0, index: -1 })
+    }
     storeSetView(mode, isMobile ? 'mobile' : 'desktop')
     setSelectMode(false)
     setTreeOverlayOpen(false)
@@ -3494,13 +3509,33 @@ export default function FilesView() {
       searchOpen={searchOpen}
       onSearchOpenChange={setSearchOpen}
       searchInput={searchInput}
-      searchActive={searchActive}
-      searchLoading={searchQuery.isFetching}
+      searchActive={chatMode ? Boolean(searchInput.trim()) : searchActive}
+      searchLoading={chatMode ? false : searchQuery.isFetching}
       onSearchInput={(value) => {
         setSearchInput(value)
+        if (chatMode) {
+          if (!value.trim()) setChatSearchInfo({ count: 0, index: -1 })
+          return
+        }
         if (!value) setActiveSearch(null)
       }}
-      onSearchSubmit={submitSearch}
+      onSearchSubmit={(term) => {
+        if (chatMode) {
+          if (term) chatSearchApiRef.current?.next()
+          return
+        }
+        submitSearch(term)
+      }}
+      searchPlaceholder={chatMode ? t('搜索当前会话…') : undefined}
+      searchResultText={
+        chatMode && searchInput.trim()
+          ? chatSearchInfo.count > 0
+            ? `${chatSearchInfo.index + 1}/${chatSearchInfo.count}`
+            : t('无匹配')
+          : undefined
+      }
+      onSearchPrev={chatMode ? () => chatSearchApiRef.current?.prev() : undefined}
+      onSearchNext={chatMode ? () => chatSearchApiRef.current?.next() : undefined}
       viewMode={viewMode}
       onViewMode={changeView}
       selectMode={selectMode}
@@ -3576,6 +3611,9 @@ export default function FilesView() {
                 contextPath={deviceMode ? null : currentPath}
                 onOpenDirectory={goTo}
                 onShowConversation={showConversationInChat}
+                searchTerm={chatMode ? searchInput : ''}
+                searchApiRef={chatSearchApiRef}
+                onSearchInfo={setChatSearchInfo}
               />
             </div>
           )}
@@ -4170,6 +4208,7 @@ export default function FilesView() {
       <div className="dragon-task-dock">
         <BackgroundTaskPanel tasks={backgroundTasks} onCancel={cancelBackgroundTask} />
         <UploadPanel />
+        <DesktopDownloadPanel />
       </div>
     </div>
   )

@@ -105,6 +105,31 @@ function originOf(value) {
   }
 }
 
+// 服务端这些路径返回文件内容而不是页面（云盘文件、聊天附件下载）。
+// 若用 window.open 打开，Electron 会先建出一个空白窗口再触发下载，窗口会一直白着留在屏幕上，
+// 因此统一拦下来交给主窗口的 downloadURL 发起下载。
+function isServerFileUrl(value) {
+  try {
+    const url = value instanceof URL ? value : new URL(value);
+    let pathname = url.pathname || '';
+    try {
+      pathname = decodeURIComponent(pathname);
+    } catch {
+      /* 保留原始 pathname */
+    }
+    if (pathname.startsWith('/WEBDAV/')) return true;
+    if (
+      pathname.startsWith('/api/agent/uploads/') &&
+      url.searchParams.get('download') === '1'
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 // Node 的 URL 不把自定义协议当 standard，origin 会变成 "null"；这里显式归一化。
 function originKey(value) {
   try {
@@ -129,6 +154,60 @@ let uiUpdater = null;
 let clientUpdater = null;
 let updateCheckRunning = false;
 let activeDownloadAbort = null;
+
+// 主窗口内触发的文件下载：弹出保存对话框选择位置，并把进度推送给右下角下载队列。
+const desktopDownloads = new Map(); // id -> DownloadItem
+const desktopDownloadTasks = new Map(); // id -> 最新任务快照（供界面重载后恢复）
+let desktopDownloadSeq = 0;
+const DESKTOP_DOWNLOAD_HISTORY = 20;
+
+function uniqueDownloadPath(dir, filename) {
+  const safeName = filename || 'download';
+  const ext = path.extname(safeName);
+  const base = path.basename(safeName, ext) || 'download';
+  let candidate = path.join(dir, safeName);
+  let index = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = path.join(dir, `${base} (${index})${ext}`);
+    index += 1;
+  }
+  return candidate;
+}
+
+// 下载默认位置：优先上次选过的目录，其次系统「下载」目录。
+function defaultDownloadDir() {
+  try {
+    const saved = settingsStore.load(app.getPath('userData')).lastDownloadDir;
+    if (saved && fs.existsSync(saved) && fs.statSync(saved).isDirectory()) {
+      return saved;
+    }
+  } catch {
+    /* 回退到系统「下载」目录 */
+  }
+  return app.getPath('downloads');
+}
+
+function findFinishedDownload(event, id) {
+  if (!frameAllowed(event) || typeof id !== 'string') return null;
+  const task = desktopDownloadTasks.get(id);
+  if (!task || task.state !== 'done' || !task.savePath) return null;
+  return fs.existsSync(task.savePath) ? task : null;
+}
+
+function sendDownloadTask(task) {
+  desktopDownloadTasks.set(task.id, task);
+  while (desktopDownloadTasks.size > DESKTOP_DOWNLOAD_HISTORY) {
+    const oldest = desktopDownloadTasks.keys().next().value;
+    if (oldest === undefined) break;
+    desktopDownloadTasks.delete(oldest);
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send('dragon-client:download-task', task);
+  } catch {
+    /* 页面尚未加载完成 */
+  }
+}
 
 const openWith = createOpenWith({
   userData: app.getPath('userData'),
@@ -1017,6 +1096,52 @@ ipcMain.on('dragon-client:quit-app', (event) => {
   app.quit();
 });
 
+ipcMain.handle('dragon-client:downloads:list', (event) => {
+  if (!frameAllowed(event)) return [];
+  return Array.from(desktopDownloadTasks.values());
+});
+
+ipcMain.on('dragon-client:download-cancel', (event, id) => {
+  if (!frameAllowed(event) || typeof id !== 'string') return;
+  const item = desktopDownloads.get(id);
+  if (!item) return;
+  try {
+    item.cancel();
+  } catch {
+    /* 下载可能已结束 */
+  }
+});
+
+ipcMain.handle('dragon-client:downloads:open', async (event, id) => {
+  if (!frameAllowed(event)) return { ok: false, error: 'forbidden' };
+  const task = findFinishedDownload(event, id);
+  if (!task) return { ok: false, error: '文件不存在或已被移动' };
+  try {
+    const error = await shell.openPath(task.savePath);
+    return error ? { ok: false, error } : { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+});
+
+ipcMain.handle('dragon-client:downloads:show-in-folder', (event, id) => {
+  if (!frameAllowed(event)) return { ok: false, error: 'forbidden' };
+  const task = findFinishedDownload(event, id);
+  if (!task) return { ok: false, error: '文件不存在或已被移动' };
+  try {
+    shell.showItemInFolder(task.savePath);
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+});
+
 ipcMain.on('dragon-client:sync-auth', async (event, token) => {
   if (!frameAllowed(event) || typeof token !== 'string' || !serverOrigin) return;
   try {
@@ -1209,6 +1334,10 @@ function createWindow() {
       const target = new URL(url, APP_URL);
       const targetKey = originKey(target.href);
       if (targetKey === serverOrigin || targetKey === APP_ORIGIN) {
+        if (targetKey === serverOrigin && isServerFileUrl(target)) {
+          mainWindow.webContents.downloadURL(target.href);
+          return { action: 'deny' };
+        }
         return { action: 'allow' };
       }
       if (target.protocol === 'http:' || target.protocol === 'https:') {
@@ -1224,6 +1353,13 @@ function createWindow() {
     try {
       const target = new URL(url, APP_URL);
       const targetKey = originKey(target.href);
+      // 跨源 <a download> 的 download 属性会被 Chromium 忽略，变成顶层导航；
+      // 云盘文件/聊天附件统一改成下载，避免主窗口被文件内容顶掉。
+      if (targetKey === serverOrigin && isServerFileUrl(target)) {
+        event.preventDefault();
+        mainWindow?.webContents?.downloadURL(target.href);
+        return;
+      }
       if (targetKey !== serverOrigin && targetKey !== APP_ORIGIN) {
         event.preventDefault();
         if (target.protocol === 'http:' || target.protocol === 'https:') {
@@ -1311,6 +1447,97 @@ if (!gotLock) {
     // 外部链接会交给系统浏览器，不在客户端内打开。
     session.defaultSession.setCertificateVerifyProc((_request, callback) => {
       callback(0);
+    });
+
+    // 兜底：若仍有弹窗触发了下载（例如响应头直接要求保存），下载结束后关闭该弹窗；
+    // 同时弹出系统保存对话框让用户选择位置，并把进度推送到界面右下角的下载队列。
+    session.defaultSession.on('will-download', (_event, item, webContents) => {
+      const win = webContents ? BrowserWindow.fromWebContents(webContents) : null;
+      if (win && win !== mainWindow && win !== settingsWindow) {
+        item.once('done', () => {
+          try {
+            if (!win.isDestroyed()) win.close();
+          } catch {
+            /* 忽略关闭失败 */
+          }
+        });
+      }
+
+      desktopDownloadSeq += 1;
+      const id = `desktop-download-${Date.now()}-${desktopDownloadSeq}`;
+      let name = item.getFilename() || 'download';
+      let savePath = '';
+      const defaultDir = defaultDownloadDir();
+      // 不调用 setSavePath 时 Electron 会弹出系统保存对话框，由用户选择位置和文件名。
+      try {
+        item.setSaveDialogOptions({
+          title: '选择保存位置',
+          defaultPath: path.join(defaultDir, name),
+        });
+      } catch {
+        try {
+          fs.mkdirSync(defaultDir, { recursive: true });
+          savePath = uniqueDownloadPath(defaultDir, name);
+          item.setSavePath(savePath);
+        } catch {
+          savePath = '';
+        }
+      }
+      desktopDownloads.set(id, item);
+
+      const emit = (state) => {
+        const chosen = item.getSavePath();
+        if (chosen && chosen !== savePath) {
+          savePath = chosen;
+          name = path.basename(chosen) || name;
+        }
+        const received = item.getReceivedBytes();
+        const total = item.getTotalBytes();
+        const percent =
+          total > 0
+            ? Math.min(100, Math.round((received / total) * 100))
+            : state === 'done'
+              ? 100
+              : 0;
+        sendDownloadTask({
+          id,
+          name,
+          savePath,
+          received,
+          total,
+          percent,
+          state,
+        });
+      };
+
+      let lastSent = 0;
+      emit('downloading');
+      item.on('updated', (_event, state) => {
+        const now = Date.now();
+        if (now - lastSent < 150) return;
+        lastSent = now;
+        emit(state === 'interrupted' ? 'interrupted' : 'downloading');
+      });
+      item.once('done', (_event, state) => {
+        desktopDownloads.delete(id);
+        if (state === 'completed' && savePath) {
+          try {
+            settingsStore.saveLastDownloadDir(
+              app.getPath('userData'),
+              path.dirname(savePath),
+            );
+          } catch {
+            /* 记住目录失败不影响下载 */
+          }
+        }
+        emit(
+          state === 'completed'
+            ? 'done'
+            : state === 'cancelled'
+              ? 'canceled'
+              : 'error',
+        );
+      });
     });
 
     await fsp.mkdir(client.CLIPBOARD_ROOT, { recursive: true }).catch(() => {});

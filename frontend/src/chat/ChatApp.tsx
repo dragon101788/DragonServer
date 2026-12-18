@@ -224,6 +224,9 @@ export default function ChatApp({
   active = true,
   onOpenDirectory,
   onShowConversation,
+  searchTerm = '',
+  searchApiRef,
+  onSearchInfo,
 }: {
   hideHeader?: boolean
   contextPath?: string | null
@@ -233,6 +236,12 @@ export default function ChatApp({
   onOpenDirectory?: (path: string) => void
   /** 点击 AI 完成提示时切回聊天视图（嵌在主界面时由文件管理器收起其他视图与浮层）。 */
   onShowConversation?: (conversation: Conversation) => void
+  /** 主界面顶栏搜索传入的会话关键字。 */
+  searchTerm?: string
+  /** 供顶栏的上一处/下一处按钮驱动会话内搜索定位。 */
+  searchApiRef?: { current: { prev: () => void; next: () => void } | null }
+  /** 回传当前会话的命中数量与当前位置。 */
+  onSearchInfo?: (info: { count: number; index: number }) => void
 } = {}) {
   const manageHash = contextPathProp === undefined
   const { t } = useTranslation()
@@ -2900,6 +2909,9 @@ export default function ChatApp({
           onInstallApk={installApkFromChat}
           loading={historyLoading}
           conversationId={currentId}
+          searchTerm={searchTerm}
+          searchApiRef={searchApiRef}
+          onSearchInfo={onSearchInfo}
         />
 
         {todos.length > 0 && <TodoPanel todos={todos} />}

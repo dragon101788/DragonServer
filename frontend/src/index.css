@@ -620,9 +620,9 @@ html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
 }
 
 .dragon-pathbar-search-wrap {
-  flex: 0 1 240px;
-  min-width: 130px;
-  max-width: 260px;
+  flex: 0 1 280px;
+  min-width: 150px;
+  max-width: 340px;
 }
 
 .dragon-pathbar-input {
@@ -632,6 +632,39 @@ html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
 .dragon-pathbar-input .ant-input-prefix {
   margin-inline-end: 5px;
   color: var(--dragon-muted);
+}
+
+.dragon-pathbar-search-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-inline-start: 4px;
+}
+
+.dragon-pathbar-search-count {
+  font-size: 11.5px;
+  color: var(--dragon-muted);
+  white-space: nowrap;
+  margin-inline-end: 2px;
+}
+
+.dragon-pathbar-search-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dragon-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.dragon-pathbar-search-btn:hover {
+  background: var(--dragon-hover);
+  color: var(--dragon-text);
 }
 
 .dragon-view-switch {
@@ -2286,6 +2319,36 @@ html[data-theme='dark'] .dragon-drop-overlay-box {
   margin-top: 4px;
   font-size: 11.5px;
   color: var(--dragon-muted);
+}
+
+.upload-done-row {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.upload-done-path {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-done-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.upload-done-actions .ant-btn {
+  height: 20px;
+  padding: 0 4px;
+  font-size: 11.5px;
 }
 
 html[data-theme='dark'] .dragon-upload-error {

@@ -117,6 +117,23 @@ export interface DragonDownloadUpdateResult {
   error?: string
 }
 
+export type DragonDesktopDownloadState =
+  | 'downloading'
+  | 'interrupted'
+  | 'done'
+  | 'canceled'
+  | 'error'
+
+export interface DragonDesktopDownloadTask {
+  id: string
+  name: string
+  savePath: string
+  received: number
+  total: number
+  percent: number
+  state: DragonDesktopDownloadState
+}
+
 export interface DragonUpdateProgress {
   stage?: 'download' | 'verify'
   percent: number
@@ -257,6 +274,17 @@ export interface DragonDesktopBridge {
   cancelDownloadUpdate?: () => void
   /** 打开系统「下载」目录。 */
   openDownloadsFolder?: () => Promise<{ ok: boolean; error?: string }>
+  /** 列出当前/最近的桌面端下载任务（界面重载后恢复进度）。 */
+  listDownloads?: () => Promise<DragonDesktopDownloadTask[]>
+  /** 订阅桌面端主窗口下载进度。 */
+  onDownloadTask?: (callback: (task: DragonDesktopDownloadTask) => void) => void
+  offDownloadTask?: () => void
+  /** 取消一个进行中的桌面端下载。 */
+  cancelDownload?: (id: string) => void
+  /** 用系统默认程序打开已下载完成的文件。 */
+  openDownload?: (id: string) => Promise<{ ok: boolean; error?: string }>
+  /** 在资源管理器中定位已下载完成的文件。 */
+  showDownloadInFolder?: (id: string) => Promise<{ ok: boolean; error?: string }>
   /** 拷贝到系统剪贴板的进度事件。 */
   onCopyFilesProgress?: (callback: (info: DragonClipboardProgress) => void) => void
   offCopyFilesProgress?: () => void

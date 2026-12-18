@@ -95,6 +95,23 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   downloadUpdate: () => ipcRenderer.invoke('dragon-client:download-update'),
   cancelDownloadUpdate: () => ipcRenderer.send('dragon-client:cancel-download-update'),
   openDownloadsFolder: () => ipcRenderer.invoke('dragon-client:open-downloads-folder'),
+  // 主窗口下载：进度推送与取消（右下角下载队列）。
+  listDownloads: () => ipcRenderer.invoke('dragon-client:downloads:list'),
+  onDownloadTask: (callback) => {
+    ipcRenderer.removeAllListeners('dragon-client:download-task');
+    ipcRenderer.on('dragon-client:download-task', (_event, task) => {
+      try {
+        callback(task);
+      } catch {
+        /* 渲染进程异常不影响下载 */
+      }
+    });
+  },
+  offDownloadTask: () => ipcRenderer.removeAllListeners('dragon-client:download-task'),
+  cancelDownload: (id) => ipcRenderer.send('dragon-client:download-cancel', id),
+  openDownload: (id) => ipcRenderer.invoke('dragon-client:downloads:open', id),
+  showDownloadInFolder: (id) =>
+    ipcRenderer.invoke('dragon-client:downloads:show-in-folder', id),
   onCopyFilesProgress: (callback) => {
     ipcRenderer.on('dragon-client:copy-files-progress', (_event, info) => {
       try {
