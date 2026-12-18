@@ -1167,7 +1167,9 @@ export default function FilesView() {
         ? [activeEntry]
         : []
 
-  const doubleClickOpen = !isMobile && resolveFileOpenMode(fileOpenMode) === 'double'
+  // 桌面客户端（即使窗口较窄使用紧凑布局）也遵循「文件打开方式」设置；浏览器移动端始终单击打开。
+  const doubleClickOpen =
+    (isDesktop() || !isMobile) && resolveFileOpenMode(fileOpenMode) === 'double'
 
   /** 网格/列表的单击选中：只保留当前项，并把它记为范围选择的锚点。 */
   const selectSingleEntry = (entry: Entry) => {
@@ -3566,6 +3568,8 @@ export default function FilesView() {
           selectedKeys={selectedRowKeys}
           onToggleSelect={toggleEntrySelection}
           onOpen={openEntry}
+          openOnDoubleClick={doubleClickOpen}
+          onActivate={selectSingleEntry}
           onLongPress={selectEntryFromLongPress}
           onContextMenu={openContextMenu}
           onRefresh={pullToRefresh}
@@ -3601,6 +3605,8 @@ export default function FilesView() {
             selectedKeys={selectedRowKeys}
             onToggleSelect={toggleEntrySelection}
             onOpen={openEntry}
+            openOnDoubleClick={doubleClickOpen}
+            onActivate={selectSingleEntry}
             onLongPress={selectEntryFromLongPress}
             onContextMenu={openContextMenu}
             onRefresh={pullToRefresh}
@@ -3614,6 +3620,8 @@ export default function FilesView() {
           selectMode={selectMode}
           onSelectKeys={setSelectedRowKeys}
           onOpen={openEntry}
+          openOnDoubleClick={doubleClickOpen}
+          onActivate={selectSingleEntry}
           onLongPress={selectEntryFromLongPress}
           onContextMenu={openContextMenu}
           onRefresh={pullToRefresh}

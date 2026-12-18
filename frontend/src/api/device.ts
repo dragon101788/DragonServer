@@ -753,6 +753,39 @@ export async function deviceReadChunk(
     })
 }
 
+/** 桌面端本机文件状态（mtime 为毫秒），供在线文本编辑做冲突检测。 */
+export async function desktopLocalStat(path: string) {
+  return localFs()!
+    .stat(winToNative(path))
+    .catch((error) => {
+      throw new Error(localErrorMessage(error))
+    })
+}
+
+/** 桌面端本机文件整体覆盖写入：先写同目录临时文件，再原子替换目标文件。 */
+export async function desktopLocalWriteFile(path: string, bytes: Uint8Array): Promise<void> {
+  const fs = localFs()!
+  const native = winToNative(path)
+  const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+  const temp = `${native}.dragon-text-${suffix}.tmp`
+  try {
+    await fs.write(temp, 0, bytes)
+    if (typeof fs.replace === 'function') {
+      await fs.replace(temp, native)
+    } else {
+      await fs.write(native, 0, bytes)
+      await fs.remove(temp, true)
+    }
+  } catch (error) {
+    try {
+      await fs.remove(temp, true)
+    } catch {
+      /* 临时文件可能未创建 */
+    }
+    throw new Error(localErrorMessage(error))
+  }
+}
+
 /** 弹出系统目录选择框，返回可访问的虚拟路径；取消时为 null。 */
 export async function chooseLocalDirectory(): Promise<string | null> {
   if (!isDesktopLocalDevice()) return null

@@ -24,10 +24,13 @@ import { invalidateDirs } from '../../cache/dirInvalidation'
 
 const ENCODING_OPTIONS = [
   { label: 'UTF-8', value: 'utf-8' },
+  { label: 'UTF-8 (BOM)', value: 'utf-8-sig' },
   { label: 'GB18030 / GBK', value: 'gb18030' },
   { label: 'Big5', value: 'big5' },
   { label: 'UTF-16LE', value: 'utf-16le' },
+  { label: 'UTF-16LE (BOM)', value: 'utf-16le-bom' },
   { label: 'UTF-16BE', value: 'utf-16be' },
+  { label: 'UTF-16BE (BOM)', value: 'utf-16be-bom' },
 ]
 
 function extensionOf(name: string): string {

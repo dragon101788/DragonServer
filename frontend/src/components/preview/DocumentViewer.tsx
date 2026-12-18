@@ -5,7 +5,7 @@ import { Download, FileArchive, SquarePen, X } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { dirname, webdavUrl } from '../../api/webdav'
 import { downloadEntry, fetchPreviewText } from '../../cache/fileCache'
-import { can } from '../../utils/permissions'
+import { canEditText } from '../../utils/permissions'
 import { isTextEditable, previewKind, type PreviewKind } from '../../utils/preview'
 
 const PdfPreview = lazy(() =>
@@ -184,7 +184,7 @@ export function DocumentViewer({ entry, onClose, onEdit, onExtract }: DocumentVi
           {entry.name}
         </span>
         <div className="dragon-doc-actions">
-          {onEdit && isTextEditable(entry) && can('upload', entry) && (
+          {onEdit && isTextEditable(entry) && canEditText(entry) && (
             <Button
               type="text"
               icon={<SquarePen size={17} />}

@@ -124,6 +124,22 @@ export function VideoViewer({
     [entryByPath, onSelect],
   )
 
+  const removeWithRetry = useCallback(async (path: string): Promise<{ ok: boolean; error?: string }> => {
+    let lastError: unknown = null
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await remove(path)
+        return { ok: true }
+      } catch (error) {
+        lastError = error
+        if (attempt < 2) {
+          await new Promise((resolve) => window.setTimeout(resolve, 400))
+        }
+      }
+    }
+    return { ok: false, error: lastError instanceof Error ? lastError.message : '删除失败' }
+  }, [])
+
   const handleDelete = useCallback(
     (target: VideoPlayerEntry) => {
       const index = videoEntries.findIndex((item) => item.path === target.path)
@@ -146,25 +162,32 @@ export function VideoViewer({
             onClose()
           }
           await new Promise((resolve) => window.setTimeout(resolve, 500))
-          let lastError: unknown = null
-          for (let attempt = 0; attempt < 3; attempt += 1) {
-            try {
-              await remove(target.path)
-              message.success('已删除')
-              onDeleted()
-              return
-            } catch (error) {
-              lastError = error
-              if (attempt < 2) {
-                await new Promise((resolve) => window.setTimeout(resolve, 400))
-              }
-            }
+          const result = await removeWithRetry(target.path)
+          if (result.ok) {
+            message.success('已删除')
+            onDeleted()
+            return
           }
-          message.error(lastError instanceof Error ? lastError.message : '删除失败')
+          message.error(result.error || '删除失败')
         },
       })
     },
-    [videoEntries, modal, message, onDeleted, onClose, onSelect],
+    [videoEntries, modal, message, onDeleted, onClose, onSelect, removeWithRetry],
+  )
+
+  // 画中画浮窗点删除：主窗口播放器已释放句柄，这里执行实际删除并刷新列表。
+  const handlePipDelete = useCallback(
+    async (path: string): Promise<{ ok: boolean; error?: string }> => {
+      const result = await removeWithRetry(path)
+      if (result.ok) {
+        message.success('已删除')
+        onDeleted()
+        return { ok: true }
+      }
+      message.error(result.error || '删除失败')
+      return result
+    },
+    [removeWithRetry, message, onDeleted],
   )
 
   const playerEntries = useMemo(() => videoEntries.map(toPlayerEntry), [videoEntries])
@@ -178,8 +201,10 @@ export function VideoViewer({
       subtitles={subtitleTracks}
       onSelect={handleSelect}
       onDelete={handleDelete}
+      onPipDelete={handlePipDelete}
       onPipChange={onPipChange}
       onClose={onClose}
+      autoPip
     />
   )
 }

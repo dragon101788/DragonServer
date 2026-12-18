@@ -2767,6 +2767,36 @@ html[data-theme='dark'] .dragon-share-note {
   flex-direction: column;
   background: #0b1220;
   color: #e5e7eb;
+  /* 预览层始终是深色，滚动条跟随深色，避免浏览器默认白条。 */
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.42) transparent;
+}
+
+.dragon-doc-viewer ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dragon-doc-viewer ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dragon-doc-viewer ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.38);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.dragon-doc-viewer ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.58);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.dragon-doc-viewer ::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .dragon-doc-header {

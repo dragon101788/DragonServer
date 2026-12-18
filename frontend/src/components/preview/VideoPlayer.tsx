@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Artplayer from 'artplayer'
 import {
   FastForward,
+  Maximize2,
   Minus,
   Pause,
   Play,
@@ -63,6 +64,8 @@ export interface VideoPlayerProps {
   onSelect?: (entry: VideoPlayerEntry) => void
   /** 传入后才显示删除按钮；具体确认和删除逻辑由调用方实现。 */
   onDelete?: (entry: VideoPlayerEntry) => void | Promise<void>
+  /** 画中画浮窗发起删除：由主窗口释放播放器句柄后执行删除并返回结果。 */
+  onPipDelete?: (path: string) => Promise<{ ok: boolean; error?: string }>
   onPipChange?: (active: boolean) => void
   onClose?: () => void
   /** 移动端也显示右上角关闭按钮（浏览器场景没有系统返回键）。 */
@@ -74,8 +77,14 @@ export interface VideoPlayerProps {
   resumeKeyPrefix?: string
   /** 播放状态变化回调（桌面客户端画中画浮窗用于把进度同步回主窗口）。 */
   onPlaybackState?: (state: VideoPlayerPlaybackState) => void
+  /** 视频分辨率就绪/变化回调（画中画窗口据此调整窗口宽高比）。 */
+  onVideoDimensions?: (width: number, height: number) => void
   /** 画中画浮窗从主窗口继承的起始播放状态。 */
   initialState?: VideoPlayerInitialState
+  /** 主站视频查看器：记住上次关闭方式，上次从画中画关闭则下次自动进入画中画。 */
+  autoPip?: boolean
+  /** 画中画浮窗内点击「画中画」按钮：退出浮窗回到主窗口继续全屏播放。 */
+  onExitPip?: () => void
 }
 
 const PREV_VIDEO_ICON =
@@ -99,6 +108,24 @@ const PIP_ICON =
 
 const SHUFFLE_STORAGE_KEY = 'dragon.videoShuffle'
 const END_ACTION_STORAGE_KEY = 'dragon.videoEndAction'
+// 记住上次关闭视频时的播放模式：'pip' 画中画 / 'fullscreen' 主查看器全屏。
+const PLAY_MODE_STORAGE_KEY = 'dragon.videoPlayMode'
+
+function loadVideoPlayMode(): 'pip' | 'fullscreen' {
+  try {
+    return localStorage.getItem(PLAY_MODE_STORAGE_KEY) === 'pip' ? 'pip' : 'fullscreen'
+  } catch {
+    return 'fullscreen'
+  }
+}
+
+function saveVideoPlayMode(mode: 'pip' | 'fullscreen'): void {
+  try {
+    localStorage.setItem(PLAY_MODE_STORAGE_KEY, mode)
+  } catch {
+    /* ignore */
+  }
+}
 
 type EndAction = 'stop' | 'next' | 'loop'
 
@@ -275,6 +302,7 @@ export function VideoPlayer({
   subtitles = [],
   onSelect,
   onDelete,
+  onPipDelete,
   onPipChange,
   onClose,
   alwaysShowClose = false,
@@ -282,9 +310,16 @@ export function VideoPlayer({
   embedded = false,
   resumeKeyPrefix,
   onPlaybackState,
+  onVideoDimensions,
   initialState,
+  autoPip = false,
+  onExitPip,
 }: VideoPlayerProps) {
   const [pipActive, setPipActive] = useState(false)
+  // 默认画中画模式：浮窗打开前先隐藏主查看器，避免全屏画面闪一下。
+  const [autoPipPending, setAutoPipPending] = useState(
+    () => autoPip && CAN_DESKTOP_VIDEO_PIP && loadVideoPlayMode() === 'pip',
+  )
   const [rotated, setRotated] = useState(false)
   // 移动端点按屏幕后，和「锁屏」按钮同层出现的大号透明快捷按钮。
   const [quickActionsVisible, setQuickActionsVisible] = useState(false)
@@ -302,6 +337,10 @@ export function VideoPlayer({
   const rotatedRef = useRef(false)
   const wasPipActiveRef = useRef(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const viewerRef = useRef<HTMLDivElement>(null)
+  // 画中画期间退出回主窗口时，若主窗口还在切换视频源，先暂存待恢复的播放状态。
+  const exitedPipStateRef = useRef<VideoPlayerPlaybackState | null>(null)
+  const mainSwitchPendingRef = useRef(false)
   const gestureHintRef = useRef<HTMLDivElement>(null)
   const zoomRef = useRef(1)
   const brightnessRef = useRef(1)
@@ -328,6 +367,8 @@ export function VideoPlayer({
   const subtitlesKey = subtitles.map((track) => `${track.label}|${track.type}|${track.url}`).join('\n')
   const playbackStateRef = useRef(onPlaybackState)
   playbackStateRef.current = onPlaybackState
+  const videoDimensionsRef = useRef(onVideoDimensions)
+  videoDimensionsRef.current = onVideoDimensions
   const initialStateRef = useRef(initialState)
   initialStateRef.current = initialState
 
@@ -356,6 +397,7 @@ export function VideoPlayer({
     hasSiblings,
     onSelect,
     onDelete,
+    onPipDelete,
     onClose,
     onPipChange,
   })
@@ -369,6 +411,7 @@ export function VideoPlayer({
       hasSiblings,
       onSelect,
       onDelete,
+      onPipDelete,
       onClose,
       onPipChange,
     }
@@ -690,7 +733,14 @@ export function VideoPlayer({
     })
     art.on('video:seeked', () => emitPlaybackState(true))
     art.on('video:volumechange', () => emitPlaybackState(true))
+    const emitVideoDimensions = () => {
+      const width = Number(art.video.videoWidth) || 0
+      const height = Number(art.video.videoHeight) || 0
+      if (width > 0 && height > 0) videoDimensionsRef.current?.(width, height)
+    }
+    art.video.addEventListener('resize', emitVideoDimensions)
     art.on('video:loadedmetadata', () => {
+      emitVideoDimensions()
       restoreProgress(art)
       // 画中画浮窗：从主窗口传入的播放位置继续。
       if (initialPlayback && !initialSeekApplied) {
@@ -1154,6 +1204,7 @@ export function VideoPlayer({
     const desktopBridge = DESKTOP_BRIDGE
     let desktopPipChannel: BroadcastChannel | null = null
     let desktopPipOpen = false
+    let desktopPipExitRequested = false
     let lastDesktopPipState: VideoPlayerPlaybackState | null = null
 
     const exitDesktopPip = (state: VideoPlayerPlaybackState | null) => {
@@ -1169,25 +1220,45 @@ export function VideoPlayer({
         desktopPipChannel = null
       }
       if (state) {
-        try {
-          if (Number.isFinite(state.currentTime)) art.currentTime = state.currentTime
-        } catch {
-          /* ignore */
+        if (mainSwitchPendingRef.current) {
+          exitedPipStateRef.current = state
+        } else {
+          try {
+            if (Number.isFinite(state.currentTime)) art.currentTime = state.currentTime
+          } catch {
+            /* ignore */
+          }
+          if (!state.paused && !state.ended) void art.play().catch(() => {})
         }
-        if (!state.paused && !state.ended) void art.play().catch(() => {})
       }
       setPipActive(false)
       stateRef.current.onPipChange?.(false)
       if (state) art.notice.show = '已退出画中画'
+      try {
+        window.focus()
+      } catch {
+        /* ignore */
+      }
     }
 
     const handleDesktopPipClosed = () => {
       const state = lastDesktopPipState
       lastDesktopPipState = null
+      // 浮窗内点「退出画中画」：回到主窗口继续播放，并记住全屏模式。
+      if (desktopPipExitRequested) {
+        desktopPipExitRequested = false
+        if (autoPip) saveVideoPlayMode('fullscreen')
+        exitDesktopPip(state)
+        return
+      }
       if (!stateRef.current.onClose) {
         exitDesktopPip(state)
         return
       }
+      // 用户点画中画右上角关闭：记住画中画模式，下次打开视频自动进入画中画。
+      if (autoPip) saveVideoPlayMode('pip')
+      exitedPipStateRef.current = null
+      mainSwitchPendingRef.current = false
       // 画中画关闭后直接关闭查看器回到文件列表，不再恢复全屏播放。
       if (desktopPipOpen) {
         desktopPipOpen = false
@@ -1206,28 +1277,112 @@ export function VideoPlayer({
       stateRef.current.onClose?.()
     }
 
-    const enterDesktopPip = async () => {
+    const enterDesktopPip = async (forcePlay = false) => {
       if (!desktopBridge?.openVideoPip || desktopPipOpen) return
       const current = stateRef.current
       try {
         desktopPipChannel = new BroadcastChannel('dragon-video-pip')
+        const channel = desktopPipChannel
         desktopPipChannel.onmessage = (event) => {
           const message = event.data
-          if (message && message.type === 'state' && message.state) {
+          if (!message || typeof message !== 'object') return
+          if (message.type === 'exit-to-main') {
+            desktopPipExitRequested = true
+            if (message.state) {
+              lastDesktopPipState = message.state as VideoPlayerPlaybackState
+            }
+            return
+          }
+          if (message.type === 'state' && message.state) {
             lastDesktopPipState = message.state as VideoPlayerPlaybackState
+            return
+          }
+          if (message.type === 'select' && typeof message.path === 'string') {
+            const targetPath = message.path
+            const target = stateRef.current.videoEntries.find(
+              (item) => item.path === targetPath,
+            )
+            if (target) stateRef.current.onSelect?.(target)
+            return
+          }
+          if (message.type === 'pip-delete' && typeof message.requestId === 'string') {
+            const requestId = message.requestId
+            const targetPath = typeof message.path === 'string' ? message.path : ''
+            const reply = (payload: { ok: boolean; error?: string }) => {
+              try {
+                channel.postMessage({ type: 'pip-delete-result', requestId, ...payload })
+              } catch {
+                /* ignore */
+              }
+            }
+            void (async () => {
+              const handler = stateRef.current.onPipDelete
+              if (!desktopPipOpen || !handler || !targetPath) {
+                reply({ ok: false, error: '当前客户端不支持从画中画删除' })
+                return
+              }
+              // 先释放主窗口播放器占用的文件/流句柄，否则 Windows 上无法删除。
+              const artNow = artRef.current
+              let releasedSource = ''
+              if (artNow) {
+                releasedSource = artNow.video.currentSrc || initialSource || ''
+                try {
+                  artNow.video.pause()
+                } catch {
+                  /* ignore */
+                }
+                try {
+                  artNow.video.removeAttribute('src')
+                  artNow.video.load()
+                } catch {
+                  /* ignore */
+                }
+                await new Promise((resolve) => window.setTimeout(resolve, 350))
+              }
+              let result: { ok: boolean; error?: string }
+              try {
+                result = await handler(targetPath)
+              } catch (error) {
+                result = { ok: false, error: error instanceof Error ? error.message : '删除失败' }
+              }
+              if (result.ok) {
+                reply({ ok: true })
+                return
+              }
+              // 删除失败：恢复主窗口播放器源，画中画关闭后可继续播放。
+              if (artNow && releasedSource) {
+                try {
+                  artNow.video.src = releasedSource
+                  artNow.video.load()
+                } catch {
+                  /* ignore */
+                }
+              }
+              reply({ ok: false, error: result.error || '删除失败' })
+            })()
           }
         }
       } catch {
         desktopPipChannel = null
       }
       let result: { ok: boolean; error?: string } | undefined
+      // 自动进入画中画时先停掉主窗口播放，避免浮窗加载期间两边同时出声。
+      if (forcePlay) {
+        try {
+          art.video.autoplay = false
+          art.video.pause()
+        } catch {
+          /* ignore */
+        }
+      }
       try {
         result = await desktopBridge.openVideoPip({
           entry: current.entry,
+          entries: current.videoEntries,
           subtitles: subtitlesRef.current,
           currentTime: Number(art.currentTime) || 0,
-          paused: art.video.paused || art.video.ended,
-          ended: art.video.ended,
+          paused: forcePlay ? false : art.video.paused || art.video.ended,
+          ended: forcePlay ? false : art.video.ended,
           playbackRate: Number(art.playbackRate) || 1,
           volume: art.volume,
           muted: art.muted,
@@ -1246,37 +1401,59 @@ export function VideoPlayer({
           desktopPipChannel = null
         }
         art.notice.show = result?.error || '打开画中画窗口失败'
+        if (forcePlay) void art.play().catch(() => {})
         return
       }
       desktopPipOpen = true
       desktopPipOpenRef.current = true
-      if (!art.video.paused) art.video.pause()
+      exitedPipStateRef.current = null
+      // 主窗口立刻停播并关闭自动播放，避免浮窗打开瞬间两边同时出声。
+      try {
+        art.video.autoplay = false
+        art.video.pause()
+      } catch {
+        /* ignore */
+      }
       setPipActive(true)
       stateRef.current.onPipChange?.(true)
     }
 
     desktopBridge?.onVideoPipClosed?.(handleDesktopPipClosed)
 
-    if (SUPPORTS_DOCUMENT_PIP || CAN_DESKTOP_VIDEO_PIP) {
+    if (SUPPORTS_DOCUMENT_PIP || CAN_DESKTOP_VIDEO_PIP || IS_VIDEO_PIP_WINDOW) {
       art.controls.add({
         name: 'dragon-pip',
         position: 'right',
         index: 40,
         html: PIP_ICON,
-        tooltip: '画中画',
+        tooltip: IS_VIDEO_PIP_WINDOW ? '退出画中画' : '画中画',
         click: () => {
+          // 浮窗内再点一次画中画按钮：退出浮窗，回到主窗口全屏继续播放。
+          if (IS_VIDEO_PIP_WINDOW) {
+            onExitPip?.()
+            return
+          }
           if (CAN_DESKTOP_VIDEO_PIP) void enterDesktopPip()
           else void enterDocumentPip()
         },
       })
     }
 
+    // 上次从画中画关闭（点浮窗右上角 X）则下次打开任何视频自动进入画中画。
+    if (autoPipPending) {
+      void enterDesktopPip(true).finally(() => setAutoPipPending(false))
+    }
+
     art.hotkey.add('Escape', () => {
-      if (!document.fullscreenElement) stateRef.current.onClose?.()
+      if (!document.fullscreenElement) {
+        if (autoPip) saveVideoPlayMode('fullscreen')
+        stateRef.current.onClose?.()
+      }
     })
 
     return () => {
       container.removeEventListener('wheel', handleWheel)
+      art.video.removeEventListener('resize', emitVideoDimensions)
       window.clearTimeout(wheelHintTimer)
       window.clearTimeout(hintTimer)
       container.removeEventListener('touchstart', handleGestureStart, true)
@@ -1323,8 +1500,10 @@ export function VideoPlayer({
       // 桌面画中画打开期间切换到其他视频：把新视频推送到浮窗，本窗口隐藏播放器保持暂停。
       if (desktopPipOpenRef.current && DESKTOP_BRIDGE?.updateVideoPip) {
         const artNow = artRef.current
+        const stateNow = stateRef.current
         void DESKTOP_BRIDGE.updateVideoPip({
           entry,
+          entries: stateNow.videoEntries,
           subtitles: subtitlesRef.current,
           currentTime: 0,
           paused: false,
@@ -1334,6 +1513,82 @@ export function VideoPlayer({
           muted: artNow ? artNow.muted : false,
           loop: endActionRef.current === 'loop',
         })
+        // 主窗口隐藏的播放器同步换源并保持暂停，退出画中画时可以直接从当前视频续播。
+        if (artNow && loadedPathRef.current !== entry.path) {
+          loadedPathRef.current = entry.path
+          mainSwitchPendingRef.current = true
+          exitedPipStateRef.current = null
+          const poster = resolvePoster?.(entry)
+          if (poster !== undefined) artNow.poster = poster
+          zoomRef.current = 1
+          artNow.video.style.transform = ''
+          artNow.video.loop = endActionRef.current === 'loop'
+          const token = ++switchTokenRef.current
+          const tracks = subtitlesRef.current
+          applySubtitleSetting(artNow, tracks)
+          const firstSubtitle = tracks[0]
+          if (firstSubtitle) {
+            void artNow.subtitle.init({
+              url: firstSubtitle.url,
+              type: firstSubtitle.type,
+              name: firstSubtitle.label,
+              encoding: 'utf-8',
+              style: {
+                color: '#fff',
+                fontSize: '22px',
+                textShadow: '0 2px 4px rgba(0, 0, 0, .85)',
+              },
+            })
+          } else {
+            try {
+              artNow.subtitle.url = ''
+            } catch {
+              /* ignore */
+            }
+          }
+          void resolveSource(entry)
+            .then((source) => {
+              if (token !== switchTokenRef.current) {
+                source.revoke()
+                return
+              }
+              switchRevokeRef.current?.()
+              switchRevokeRef.current = source.revoke
+              return artNow
+                .switchUrl(source.url)
+                .then(() => {
+                  if (token !== switchTokenRef.current) return
+                  mainSwitchPendingRef.current = false
+                  if (desktopPipOpenRef.current) {
+                    try {
+                      artNow.video.pause()
+                    } catch {
+                      /* ignore */
+                    }
+                    return
+                  }
+                  // 换源期间用户已切回主窗口：按暂存的播放状态续播。
+                  const resume = exitedPipStateRef.current
+                  exitedPipStateRef.current = null
+                  if (resume) {
+                    try {
+                      if (Number.isFinite(resume.currentTime)) {
+                        artNow.currentTime = resume.currentTime
+                      }
+                    } catch {
+                      /* ignore */
+                    }
+                    if (!resume.paused && !resume.ended) void artNow.play().catch(() => {})
+                  }
+                })
+                .catch(() => {
+                  if (token === switchTokenRef.current) mainSwitchPendingRef.current = false
+                })
+            })
+            .catch(() => {
+              if (token === switchTokenRef.current) mainSwitchPendingRef.current = false
+            })
+        }
         syncNavAvailability()
         syncShuffleState()
         return
@@ -1414,6 +1669,29 @@ export function VideoPlayer({
     }
   }, [rotated])
 
+  // 全屏时作用于整个查看器而不是 ArtPlayer 内部播放器，这样顶部标题栏和关闭按钮仍然可见。
+  useEffect(() => {
+    if (embedded) return
+    const container = containerRef.current
+    const viewer = viewerRef.current
+    if (!container || !viewer) return
+    const onClickCapture = (event: MouseEvent) => {
+      // Document PiP 窗口里容器已搬到另一个 document，不在这里接管。
+      if (container.ownerDocument !== document) return
+      const target = event.target as HTMLElement | null
+      if (!target?.closest('.art-control-fullscreen')) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {})
+      } else {
+        void viewer.requestFullscreen().catch(() => {})
+      }
+    }
+    container.addEventListener('click', onClickCapture, true)
+    return () => container.removeEventListener('click', onClickCapture, true)
+  }, [embedded])
+
   useEffect(() => {
     if (pipActive || embedded) return
     const previousOverflow = document.body.style.overflow
@@ -1425,7 +1703,7 @@ export function VideoPlayer({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (pipActive) return
+      if (pipActive || autoPipPending) return
       const target = event.target as HTMLElement | null
       const typing =
         target &&
@@ -1435,6 +1713,7 @@ export function VideoPlayer({
           target.isContentEditable)
       if (typing) return
       if (event.key === 'Escape' && !document.fullscreenElement) {
+        if (autoPip) saveVideoPlayMode('fullscreen')
         onClose?.()
       } else if (event.key === 'PageUp' || (event.shiftKey && event.key === 'ArrowLeft')) {
         event.preventDefault()
@@ -1446,14 +1725,17 @@ export function VideoPlayer({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [goNext, goPrevious, onClose, pipActive])
+  }, [goNext, goPrevious, onClose, pipActive, autoPipPending])
+
+  const viewerHidden = pipActive || autoPipPending
 
   return (
     <div
-      className={`dragon-video-viewer${embedded ? ' is-inline' : ''}${pipActive ? ' pip-active' : ''}${rotated && !nativeOrientation ? ' rotated' : ''}`}
+      ref={viewerRef}
+      className={`dragon-video-viewer${embedded ? ' is-inline' : ''}${viewerHidden ? ' pip-active' : ''}${rotated && !nativeOrientation ? ' rotated' : ''}`}
       role={embedded ? undefined : 'dialog'}
-      aria-modal={embedded ? undefined : !pipActive}
-      aria-hidden={pipActive || undefined}
+      aria-modal={embedded ? undefined : !viewerHidden}
+      aria-hidden={viewerHidden || undefined}
       aria-label={entry.name}
     >
       {!embedded && (
@@ -1466,12 +1748,26 @@ export function VideoPlayer({
               {currentIndex + 1} / {videoEntries.length}
             </span>
           )}
+          {IS_VIDEO_PIP_WINDOW && onExitPip && (
+            <button
+              type="button"
+              className="dragon-video-close dragon-video-exit-pip"
+              aria-label="全屏播放"
+              title="切回主窗口全屏播放"
+              onClick={() => onExitPip()}
+            >
+              <Maximize2 size={18} />
+            </button>
+          )}
           {(!IS_MOBILE_DEVICE || alwaysShowClose) && (
             <button
               type="button"
               className="dragon-video-close"
               aria-label="关闭"
-              onClick={() => onClose?.()}
+              onClick={() => {
+                if (autoPip) saveVideoPlayMode('fullscreen')
+                onClose?.()
+              }}
             >
               <X size={20} />
             </button>

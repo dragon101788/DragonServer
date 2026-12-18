@@ -149,6 +149,9 @@ export interface PhotoWallCoreProps<T> {
   selectedKeys: ReadonlySet<string>
   onToggleSelect: (item: T) => void
   onOpen: (item: T) => void
+  /** 桌面端双击打开模式：单击只选中，双击打开。 */
+  openOnDoubleClick?: boolean
+  onActivate?: (item: T) => void
   onLongPress?: (item: T) => void
   onContextMenu?: (item: T, event: MouseEvent<HTMLElement>) => void
   onRefresh?: () => Promise<unknown> | void
@@ -196,6 +199,8 @@ interface PhotoCardProps<T> extends Pick<
   | 'showCheckbox'
   | 'onToggleSelect'
   | 'onOpen'
+  | 'openOnDoubleClick'
+  | 'onActivate'
   | 'onLongPress'
   | 'onContextMenu'
 > {
@@ -239,6 +244,8 @@ function PhotoCard<T>({
   showCheckbox,
   onToggleSelect,
   onOpen,
+  openOnDoubleClick,
+  onActivate,
   onLongPress,
   onContextMenu,
   onMediaRatio,
@@ -321,7 +328,11 @@ function PhotoCard<T>({
           return
         }
         if (selectMode) onToggleSelect(item)
+        else if (openOnDoubleClick) onActivate?.(item)
         else onOpen(item)
+      }}
+      onDoubleClick={() => {
+        if (!selectMode && openOnDoubleClick) onOpen(item)
       }}
       onContextMenu={(event) => {
         if (!onContextMenu) return
@@ -399,6 +410,8 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
     selectedKeys,
     onToggleSelect,
     onOpen,
+    openOnDoubleClick = false,
+    onActivate,
     onLongPress,
     onContextMenu,
     onRefresh,
@@ -846,6 +859,8 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
                   showCheckbox={showCheckbox}
                   onToggleSelect={onToggleSelect}
                   onOpen={onOpen}
+                  openOnDoubleClick={openOnDoubleClick}
+                  onActivate={onActivate}
                   onLongPress={onLongPress}
                   onContextMenu={onContextMenu}
                   onMediaRatio={handleMediaRatio}

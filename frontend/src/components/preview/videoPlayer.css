@@ -476,3 +476,85 @@ body.video-pip-window .dragon-video-player .art-video-player {
   color: #fff;
   cursor: pointer;
 }
+
+.dragon-video-pip-confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  background: rgba(0, 0, 0, 0.66);
+  -webkit-app-region: no-drag;
+}
+
+.dragon-video-pip-confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 340px);
+  max-height: 100%;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #1b1f27;
+  color: #eef2f8;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+
+.dragon-video-pip-confirm-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.dragon-video-pip-confirm-text {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #b8c2d1;
+}
+
+.dragon-video-pip-confirm-error {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #ff7875;
+  word-break: break-all;
+}
+
+.dragon-video-pip-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.dragon-video-pip-confirm-btn {
+  padding: 5px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #eef2f8;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dragon-video-pip-confirm-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dragon-video-pip-confirm-btn.danger {
+  border-color: transparent;
+  background: #d9363e;
+  color: #fff;
+}
+
+.dragon-video-pip-confirm-btn.danger:hover:not(:disabled) {
+  background: #e84850;
+}
+
+.dragon-video-pip-confirm-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

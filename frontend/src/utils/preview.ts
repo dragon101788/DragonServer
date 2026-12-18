@@ -1,4 +1,4 @@
-import { isDevicePath } from '../api/device'
+import { isDesktopLocalDevice, isDevicePath } from '../api/device'
 import type { Entry } from '../api/types'
 
 export type PreviewKind =
@@ -101,11 +101,12 @@ export const MAX_EDIT_BYTES = 2 * 1024 * 1024
 
 /**
  * 是否允许在线编辑：所有能按文本预览的格式，外加按图片预览但实为文本的 SVG。
- * 手机本机路径（Android 原生存储）不在此开放，仍走下载/上传流程。
+ * Android 本机路径不在此开放，仍走下载/上传流程；桌面端本机文件可直接编辑。
  */
 export function isTextEditable(entry: Entry): boolean {
   if (entry.type !== 'file' || entry.size > MAX_EDIT_BYTES) return false
-  if (isDevicePath(entry.path)) return false
+  if (entry.readonly) return false
+  if (isDevicePath(entry.path) && !isDesktopLocalDevice()) return false
   const kind = previewKind(entry)
   if (kind === 'text' || kind === 'markdown' || kind === 'csv' || kind === 'json' ||
       kind === 'html') {

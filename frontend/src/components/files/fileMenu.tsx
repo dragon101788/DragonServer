@@ -27,7 +27,7 @@ import {
 } from '../../api/device'
 import type { Entry } from '../../api/types'
 import type { DragonOpenWithApp } from '../../types/desktop'
-import { can } from '../../utils/permissions'
+import { can, canEditText } from '../../utils/permissions'
 import { isDesktopOpenWithAvailable } from '../../utils/openWith'
 import { isTextEditable } from '../../utils/preview'
 
@@ -119,7 +119,7 @@ export function buildFileMenu(
     items.push({ key: 'open', icon: <FolderOpen size={14} />, label: i18n.t('打开') })
   } else {
     items.push({ key: 'preview', icon: <Eye size={14} />, label: i18n.t('预览') })
-    if (isTextEditable(entry) && can('upload', entry)) {
+    if (isTextEditable(entry) && canEditText(entry)) {
       items.push({ key: 'edit', icon: <SquarePen size={14} />, label: i18n.t('编辑') })
     }
     if (!isDevicePath(entry.path) && isDesktopOpenWithAvailable()) {

@@ -265,6 +265,7 @@ function createAuxWindows({
     const minimizable = options.minimizable === true;
     const maximizable = options.maximizable === true;
     const skipTaskbar = options.skipTaskbar === true;
+    const fullscreenable = options.fullscreenable !== false;
     const backgroundColor =
       typeof options.backgroundColor === 'string' &&
       /^#[0-9a-fA-F]{6}$/.test(options.backgroundColor)
@@ -282,7 +283,7 @@ function createAuxWindows({
       resizable,
       minimizable,
       maximizable,
-      fullscreenable: false,
+      fullscreenable,
       skipTaskbar,
       alwaysOnTop,
       backgroundColor,

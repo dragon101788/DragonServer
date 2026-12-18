@@ -228,6 +228,8 @@ export interface DragonVideoPipSubtitle {
 
 export interface DragonVideoPipPayload {
   entry: DragonVideoPipEntry
+  /** 同目录视频列表，供画中画浮窗内使用上一曲/下一曲。 */
+  entries?: DragonVideoPipEntry[]
   subtitles?: DragonVideoPipSubtitle[]
   currentTime: number
   paused: boolean
@@ -264,6 +266,8 @@ export interface DragonAuxWindowOptions {
   alwaysOnTop?: boolean
   minimizable?: boolean
   maximizable?: boolean
+  /** 是否允许页面通过 HTML5 全屏 API 进入系统全屏，默认 true。 */
+  fullscreenable?: boolean
   skipTaskbar?: boolean
   backgroundColor?: string
 }
@@ -369,6 +373,13 @@ export interface DragonDesktopBridge {
   offVideoPipPayload?: () => void
   onVideoPipClosed?: (callback: () => void) => void
   offVideoPipClosed?: () => void
+  /** 画中画浮窗按视频宽高比调整窗口尺寸（保持面积和中心点）。 */
+  fitVideoPipWindow?: (
+    width: number,
+    height: number,
+  ) => Promise<{ ok: boolean; skipped?: boolean; unchanged?: boolean; error?: string }>
+  /** 画中画浮窗切换系统全屏（由主进程带用户手势触发）。 */
+  setVideoPipFullscreen?: (flag: boolean) => Promise<{ ok: boolean; error?: string }>
   /** 通用辅助窗口：主窗口打开/更新/关闭置顶浮窗，子窗口读取载荷并接收更新。 */
   openAuxWindow?: (
     options: DragonAuxWindowOptions,

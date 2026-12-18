@@ -30,6 +30,9 @@ interface PhotoWallProps {
   selectedKeys: Key[]
   onToggleSelect: (entry: Entry) => void
   onOpen: (entry: Entry) => void
+  /** 桌面端双击打开模式：单击只选中，双击打开。 */
+  openOnDoubleClick?: boolean
+  onActivate?: (entry: Entry) => void
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   /** 顶部下拉刷新；返回 Promise 时指示器会等到刷新结束再收起。 */
@@ -52,6 +55,8 @@ export function PhotoWall({
   selectedKeys,
   onToggleSelect,
   onOpen,
+  openOnDoubleClick,
+  onActivate,
   onLongPress,
   onContextMenu,
   onRefresh,
@@ -133,6 +138,8 @@ export function PhotoWall({
       selectedKeys={selected}
       onToggleSelect={onToggleSelect}
       onOpen={onOpen}
+      openOnDoubleClick={openOnDoubleClick}
+      onActivate={onActivate}
       onLongPress={onLongPress}
       onContextMenu={onContextMenu}
       onRefresh={onRefresh}

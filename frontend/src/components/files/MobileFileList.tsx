@@ -17,6 +17,9 @@ interface MobileFileListProps {
   selectMode: boolean
   onSelectKeys: (keys: Key[]) => void
   onOpen: (entry: Entry) => void
+  /** 桌面端双击打开模式：单击只选中，双击打开。 */
+  openOnDoubleClick?: boolean
+  onActivate?: (entry: Entry) => void
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   /** 顶部下拉刷新；返回 Promise 时指示器会等到刷新结束再收起。 */
@@ -38,6 +41,8 @@ export function MobileFileList({
   selectMode,
   onSelectKeys,
   onOpen,
+  openOnDoubleClick = false,
+  onActivate,
   onLongPress,
   onContextMenu,
   onRefresh,
@@ -106,7 +111,8 @@ export function MobileFileList({
       }
       return
     }
-    onOpen(entry)
+    if (openOnDoubleClick) onActivate?.(entry)
+    else onOpen(entry)
   }
 
   return (
@@ -132,6 +138,9 @@ export function MobileFileList({
               className={`dragon-m-list-row${isSelected ? ' selected' : ''}`}
               style={{ transform: `translateY(${item.start}px)` }}
               onClick={(event) => handleClick(entry, event)}
+              onDoubleClick={() => {
+                if (!selectMode && openOnDoubleClick) onOpen(entry)
+              }}
               onTouchStart={(event) => onRowTouchStart(entry, event)}
               onTouchMove={onRowTouchMove}
               onTouchEnd={clearLongPress}

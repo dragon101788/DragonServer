@@ -852,15 +852,15 @@ ipcMain.handle('dragon-client:video-pip:open', async (event, payload) => {
   const win = new BrowserWindow({
     width: 480,
     height: 270,
-    minWidth: 320,
-    minHeight: 180,
+    minWidth: 140,
+    minHeight: 90,
     title: payload.entry.name ? `画中画 - ${payload.entry.name}` : '画中画',
     frame: false,
     thickFrame: true,
     resizable: true,
     minimizable: false,
     maximizable: false,
-    fullscreenable: false,
+    fullscreenable: true,
     alwaysOnTop: true,
     backgroundColor: '#000000',
     show: false,
@@ -966,6 +966,121 @@ ipcMain.handle('dragon-client:video-pip:close', (event) => {
   if (!fromPip && !fromMain) return { ok: false, error: 'forbidden' };
   win.close();
   return { ok: true };
+});
+
+// 根据视频宽高比调整画中画窗口尺寸：保持面积不变、中心位置不变，并限制在当前屏幕工作区内。
+ipcMain.handle('dragon-client:video-pip:fit', (event, payload) => {
+  const win = videoPipWindow;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) {
+    return { ok: false, error: 'forbidden' };
+  }
+  const videoWidth = Number(payload && payload.width);
+  const videoHeight = Number(payload && payload.height);
+  if (
+    !Number.isFinite(videoWidth) ||
+    !Number.isFinite(videoHeight) ||
+    videoWidth <= 0 ||
+    videoHeight <= 0 ||
+    videoWidth > 20000 ||
+    videoHeight > 20000
+  ) {
+    return { ok: false, error: '无效的视频分辨率' };
+  }
+  // 全屏时不调整窗口尺寸，退出全屏后由前端按当前视频重新适配。
+  if (win.isFullScreen()) return { ok: true, skipped: true };
+  const bounds = win.getBounds();
+  const aspect = videoWidth / videoHeight;
+  const currentAspect = bounds.width / bounds.height;
+  // 与当前窗口画幅接近（1% 以内）时保留用户手动调整的尺寸。
+  if (Math.abs(aspect - currentAspect) / currentAspect < 0.01) {
+    return { ok: true, unchanged: true };
+  }
+  const area = bounds.width * bounds.height;
+  const display = screen.getDisplayMatching(bounds);
+  const work = display.workArea;
+  const maxWidth = Math.max(140, Math.floor(work.width * 0.9));
+  const maxHeight = Math.max(90, Math.floor(work.height * 0.9));
+  let width = Math.max(140, Math.min(maxWidth, Math.round(Math.sqrt(area * aspect))));
+  let height = Math.max(90, Math.round(width / aspect));
+  if (height > maxHeight) {
+    height = maxHeight;
+    width = Math.max(140, Math.round(height * aspect));
+  }
+  if (width > maxWidth) {
+    width = maxWidth;
+    height = Math.max(90, Math.round(width / aspect));
+  }
+  const centerX = bounds.x + bounds.width / 2;
+  const centerY = bounds.y + bounds.height / 2;
+  let x = Math.round(centerX - width / 2);
+  let y = Math.round(centerY - height / 2);
+  x = Math.min(Math.max(work.x, x), Math.max(work.x, work.x + work.width - width));
+  y = Math.min(Math.max(work.y, y), Math.max(work.y, work.y + work.height - height));
+  win.setBounds({ x, y, width, height });
+  return { ok: true, bounds: { x, y, width, height } };
+});
+
+// 由画中画窗口请求切换系统全屏（无手势环境下由主进程带 userGesture 触发 HTML5 全屏）。
+ipcMain.handle('dragon-client:video-pip:set-fullscreen', async (event, flag) => {
+  const win = videoPipWindow;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) {
+    return { ok: false, error: 'forbidden' };
+  }
+  const on = Boolean(flag);
+  try {
+    if (on) {
+      // 优先点击 ArtPlayer 自带的全屏按钮进入全屏，让播放器内部全屏状态与画面一致；
+      // 等待播放器控件挂载完成，按钮不可用时退回整页全屏。
+      const result = await win.webContents.executeJavaScript(
+        `(async () => {
+          if (document.fullscreenElement) return true;
+          const deadline = Date.now() + 4000;
+          let button = null;
+          while (Date.now() < deadline) {
+            if (document.fullscreenElement) return true;
+            button = document.querySelector('.art-control-fullscreen');
+            if (button) break;
+            await new Promise((resolve) => setTimeout(resolve, 80));
+          }
+          if (button && typeof button.click === 'function') {
+            button.click();
+            const settleDeadline = Date.now() + 1500;
+            while (Date.now() < settleDeadline) {
+              if (document.fullscreenElement) return true;
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+          }
+          try {
+            await document.documentElement.requestFullscreen();
+            return Boolean(document.fullscreenElement);
+          } catch (error) {
+            return false;
+          }
+        })()`,
+        true,
+      );
+      return { ok: Boolean(result) };
+    }
+    const exited = await win.webContents.executeJavaScript(
+      `(async () => {
+        if (!document.fullscreenElement) return true;
+        const button = document.querySelector('.art-control-fullscreen');
+        if (button && document.fullscreenElement.classList && document.fullscreenElement.classList.contains('art-video-player')) {
+          button.click();
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+        if (document.fullscreenElement) {
+          try { await document.exitFullscreen(); } catch (error) { /* ignore */ }
+        }
+        return !document.fullscreenElement;
+      })()`,
+      true,
+    );
+    if (!win.isDestroyed() && win.isFullScreen()) win.setFullScreen(false);
+    return { ok: Boolean(exited) };
+  } catch {
+    return { ok: false, error: '切换全屏失败' };
+  }
 });
 
 // ---- 通用系统能力：后续小功能直接热更新前端调用，无需再改主进程 ----

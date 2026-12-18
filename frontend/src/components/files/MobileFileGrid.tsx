@@ -23,6 +23,9 @@ interface MobileFileGridProps {
   selectedKeys: Key[]
   onToggleSelect: (entry: Entry) => void
   onOpen: (entry: Entry) => void
+  /** 桌面端双击打开模式：单击只选中，双击打开。 */
+  openOnDoubleClick?: boolean
+  onActivate?: (entry: Entry) => void
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   /** 顶部下拉刷新；返回 Promise 时指示器会等到刷新结束再收起。 */
@@ -42,6 +45,8 @@ function Card({
   selectMode,
   onToggleSelect,
   onOpen,
+  openOnDoubleClick,
+  onActivate,
   onLongPress,
   onContextMenu,
   suppressClickUntil,
@@ -52,6 +57,8 @@ function Card({
   selectMode: boolean
   onToggleSelect: (entry: Entry) => void
   onOpen: (entry: Entry) => void
+  openOnDoubleClick?: boolean
+  onActivate?: (entry: Entry) => void
   onLongPress: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   /** 与下拉刷新共用：下拉松手后的短时间内忽略点击。 */
@@ -102,7 +109,11 @@ function Card({
           return
         }
         if (selectMode) onToggleSelect(entry)
+        else if (openOnDoubleClick) onActivate?.(entry)
         else onOpen(entry)
+      }}
+      onDoubleClick={() => {
+        if (!selectMode && openOnDoubleClick) onOpen(entry)
       }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -158,6 +169,8 @@ export function MobileFileGrid({
   selectedKeys,
   onToggleSelect,
   onOpen,
+  openOnDoubleClick = false,
+  onActivate,
   onLongPress,
   onContextMenu,
   onRefresh,
@@ -241,6 +254,8 @@ export function MobileFileGrid({
                   selectMode={selectMode}
                   onToggleSelect={onToggleSelect}
                   onOpen={onOpen}
+                  openOnDoubleClick={openOnDoubleClick}
+                  onActivate={onActivate}
                   onLongPress={onLongPress}
                   onContextMenu={onContextMenu}
                   suppressClickUntil={suppressClickUntil}

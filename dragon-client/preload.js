@@ -167,6 +167,11 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
     });
   },
   offVideoPipClosed: () => ipcRenderer.removeAllListeners('dragon-client:video-pip:closed'),
+  // 画中画浮窗：按视频分辨率适配窗口比例；切换系统全屏。
+  fitVideoPipWindow: (width, height) =>
+    ipcRenderer.invoke('dragon-client:video-pip:fit', { width, height }),
+  setVideoPipFullscreen: (flag) =>
+    ipcRenderer.invoke('dragon-client:video-pip:set-fullscreen', Boolean(flag)),
   // 通用辅助窗口（浮窗/小窗）：前端新增 ?xxx=1 路由页面即可，无需再改主进程。
   // options: { id, query, data, title, width, height, minWidth, minHeight,
   //   resizable, frame, alwaysOnTop, minimizable, maximizable, skipTaskbar, backgroundColor }
