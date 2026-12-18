@@ -768,6 +768,60 @@ try {
   )
   console.log('✓ 跨共享目录复制')
 
+  const leftoverParts = await providerPage.evaluate(() =>
+    window.__mockFs.listFiles().filter((item) => item.path.includes('.dragon-part-')),
+  )
+  if (leftoverParts.length) {
+    throw new Error(`临时文件未清理：${leftoverParts.map((item) => item.path).join(', ')}`)
+  }
+
+  // 10. 上传队列持久化 + 云盘分段上传限速：上传中刷新页面后从 IndexedDB 恢复并完成
+  const contextUpload = await browser.newContext({ viewport: { width: 1360, height: 900 } })
+  const uploadPage = await contextUpload.newPage()
+  uploadPage.on('pageerror', (error) => pageErrors.push(`upload-persist: ${error}`))
+  await uploadPage.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await uploadPage.waitForSelector('.dragon-list', { timeout: 20_000 })
+  await uploadPage.evaluate(() => localStorage.setItem('dragon.p2p.rateLimitKB', '1024'))
+  const persistUploadName = `cloud-upload-${suffix}.bin`
+  const persistUploadSize = 2 * 1024 * 1024 + 128 * 1024
+  const persistUploadBuffer = Buffer.alloc(persistUploadSize)
+  for (let index = 0; index < persistUploadSize; index += 1) {
+    persistUploadBuffer[index] = index % 251
+  }
+  const persistUploadPath = join(tmp, persistUploadName)
+  writeFileSync(persistUploadPath, persistUploadBuffer)
+  await uploadPage.locator('input[type=file]').nth(0).setInputFiles(persistUploadPath)
+  await uploadPage.locator('.upload-item', { hasText: persistUploadName }).waitFor({ timeout: 10_000 })
+  await uploadPage.waitForTimeout(500)
+  await uploadPage.reload({ waitUntil: 'domcontentloaded' })
+  await uploadPage.waitForSelector('.dragon-list', { timeout: 20_000 })
+  await uploadPage
+    .locator('.upload-item', { hasText: persistUploadName })
+    .waitFor({ timeout: 15_000 })
+  await waitFor(
+    async () => {
+      const response = await fetch(`${base}/WEBDAV/${encodeURIComponent(persistUploadName)}`, {
+        headers: authHeaders,
+      }).catch(() => null)
+      if (!response || !response.ok) return false
+      const data = Buffer.from(await response.arrayBuffer())
+      return data.length === persistUploadBuffer.length && data.equals(persistUploadBuffer)
+    },
+    45_000,
+    '上传队列刷新后恢复并完成',
+  )
+  await uploadPage
+    .locator('.upload-item.done', { hasText: persistUploadName })
+    .waitFor({ timeout: 15_000 })
+  await fetch(`${base}/WEBDAV/${encodeURIComponent(persistUploadName)}`, {
+    method: 'DELETE',
+    headers: authHeaders,
+  }).catch(() => {})
+  await contextUpload.close()
+  console.log('✓ 上传队列持久化与云盘分段上传')
+
   if (pageErrors.length) {
     throw new Error(`页面运行时错误：\n${pageErrors.join('\n')}`)
   }
