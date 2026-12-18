@@ -98,9 +98,13 @@ import {
 } from '../api/device'
 import {
   REMOTE_ROOT,
+  buildRemotePath,
   ensureRemoteBlobUrl,
   isRemotePath,
+  parseRemotePath,
+  remoteCrumbLabel,
 } from '../api/remote'
+import { initRemoteStream } from '../api/remoteStream'
 import { transferEntry } from '../api/transfer'
 import { useAuthStore } from '../stores/auth'
 import { useClipboardStore, type ClipboardMode } from '../stores/clipboard'
@@ -915,7 +919,8 @@ export default function FilesView() {
       if (kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf') {
         void (async () => {
           try {
-            await ensureRemoteBlobUrl(entry.path)
+            const streaming = await initRemoteStream()
+            if (!streaming) await ensureRemoteBlobUrl(entry.path)
             openEntryNow(entry)
           } catch (error) {
             message.error(
@@ -1101,13 +1106,14 @@ export default function FilesView() {
   const runTransfers = async (
     title: string,
     items: { entry: Entry; target: string; mode: 'copy' | 'cut' }[],
-  ): Promise<{ success: number; failed: number; aborted: boolean }> => {
+  ): Promise<{ success: number; failed: number; aborted: boolean; error?: string }> => {
     const taskId = createBackgroundTask(title, items[0]?.entry.name ?? '', 5)
     const controller = new AbortController()
     backgroundCancelersRef.current.set(taskId, () => controller.abort())
     let success = 0
     let failed = 0
     let aborted = false
+    let firstError = ''
     try {
       for (let index = 0; index < items.length; index += 1) {
         const item = items[index]
@@ -1143,19 +1149,22 @@ export default function FilesView() {
             controller.signal,
           )
           success += 1
-        } catch {
+        } catch (error) {
           if (controller.signal.aborted) {
             aborted = true
             break
           }
           failed += 1
+          if (!firstError) {
+            firstError = error instanceof Error ? error.message : String(error || '')
+          }
         }
       }
     } finally {
       removeBackgroundTask(taskId)
       invalidateAllDirs()
     }
-    return { success, failed, aborted }
+    return { success, failed, aborted, error: firstError || undefined }
   }
 
   // 桌面端：云盘文件/文件夹保存到用户选择的本机目录。
@@ -1173,7 +1182,11 @@ export default function FilesView() {
       if (result.aborted) {
         message.info(i18n.t('已取消保存'))
       } else if (result.failed) {
-        message.error(i18n.t('保存失败，请检查目标目录是否可写'))
+        message.error(
+          result.error
+            ? `${i18n.t('保存失败，请检查目标目录是否可写')}：${result.error}`
+            : i18n.t('保存失败，请检查目标目录是否可写'),
+        )
       } else {
         message.success(i18n.t('已保存到本机'))
       }
@@ -1229,7 +1242,11 @@ export default function FilesView() {
       }
       refresh()
       if (!result.success) {
-        message.error(i18n.t('跨端{{action}}失败', { action }))
+        message.error(
+          result.error
+            ? `${i18n.t('跨端{{action}}失败', { action })}：${result.error}`
+            : i18n.t('跨端{{action}}失败', { action }),
+        )
       } else if (result.aborted) {
         message.warning(i18n.t('已取消，成功 {{count}} 项', { count: result.success }))
       } else if (result.failed) {
@@ -2017,7 +2034,11 @@ export default function FilesView() {
         if (result.aborted) {
           message.warning(i18n.t('已取消传输'))
         } else if (result.failed) {
-          message.error(i18n.t('{{action}}失败', { action }))
+          message.error(
+            result.error
+              ? `${i18n.t('{{action}}失败', { action })}：${result.error}`
+              : i18n.t('{{action}}失败', { action }),
+          )
         } else if (result.success) {
           message.success(
             result.success === 1
@@ -2037,6 +2058,7 @@ export default function FilesView() {
         let success = 0
         let failed = 0
         let canceled = false
+        let firstError = ''
         try {
           for (let index = 0; index < valid.length; index += 1) {
             const entry = valid[index]
@@ -2072,6 +2094,9 @@ export default function FilesView() {
                 break
               }
               failed += 1
+              if (!firstError) {
+                firstError = error instanceof Error ? error.message : String(error || '')
+              }
             }
           }
         } finally {
@@ -2086,7 +2111,11 @@ export default function FilesView() {
           if (failed) cancelParts.push(i18n.t('失败 {{count}} 项', { count: failed }))
           message.warning(cancelParts.join(i18n.t('，')))
         } else if (failed && !success) {
-          message.error(i18n.t('{{action}}失败', { action }))
+          message.error(
+            firstError
+              ? `${i18n.t('{{action}}失败', { action })}：${firstError}`
+              : i18n.t('{{action}}失败', { action }),
+          )
         } else if (failed) {
           message.warning(
             i18n.t('已{{action}} {{count}} 项，{{failed}} 项失败', {
@@ -4010,15 +4039,24 @@ export default function FilesView() {
 
         {shareEntry && <ShareDialog entry={shareEntry} onClose={() => setShareEntry(null)} />}
 
-        {destination && (
-          <DestinationModal
-            entries={destination.entries}
-            mode={destination.mode}
-            rootPath={!loggedIn ? DEVICE_ROOT : undefined}
-            onCancel={() => setDestination(null)}
-            onConfirm={handleDestination}
-          />
-        )}
+        {destination && (() => {
+          const primaryPath = destination.entries[0]?.path ?? ''
+          const remoteParsed = isRemotePath(primaryPath) ? parseRemotePath(primaryPath) : null
+          const remoteRoot =
+            remoteParsed?.deviceId && remoteParsed.accessId
+              ? buildRemotePath(remoteParsed.deviceId, remoteParsed.accessId)
+              : undefined
+          return (
+            <DestinationModal
+              entries={destination.entries}
+              mode={destination.mode}
+              rootPath={remoteRoot ?? (!loggedIn ? DEVICE_ROOT : undefined)}
+              rootLabel={remoteParsed?.accessId ? remoteCrumbLabel(remoteParsed.accessId) : undefined}
+              onCancel={() => setDestination(null)}
+              onConfirm={handleDestination}
+            />
+          )
+        })()}
       </Suspense>
 
       {dragActive && (

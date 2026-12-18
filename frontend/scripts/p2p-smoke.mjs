@@ -123,11 +123,54 @@ function mockDesktopScript(readmeText) {
     throw new Error(`[ENOENT] 文件不存在: ${input}`)
   }
   const noop = async () => {}
+  const copyEntry = async (input, targetInput) => {
+    const fromKey = keyOf(input)
+    const toKey = keyOf(targetInput)
+    if (dirs.has(fromKey)) {
+      addDir(targetInput)
+      const prefix = `${fromKey}\\`
+      for (const [dirKey, dirPath] of [...dirs]) {
+        if (!dirKey.startsWith(prefix)) continue
+        addDir(`${norm(targetInput)}\\${dirPath.slice(norm(input).length + 1)}`)
+      }
+      for (const [, file] of [...files]) {
+        if (!keyOf(file.path).startsWith(prefix)) continue
+        addFile(`${norm(targetInput)}\\${file.path.slice(norm(input).length + 1)}`, new TextDecoder().decode(file.data))
+      }
+      return
+    }
+    const file = files.get(fromKey)
+    if (!file) throw new Error(`[ENOENT] 文件不存在: ${input}`)
+    addFile(targetInput, new TextDecoder().decode(file.data))
+  }
+  const moveEntry = async (input, targetInput) => {
+    await copyEntry(input, targetInput)
+    await remove(input)
+  }
   const localFs = {
     roots: async () => ({ quick: [], drives: [{ id: 'C:', label: '系统', kind: 'fixed', size: 0, free: 0 }], network: [] }),
     list,
     stat,
-    search: async () => ({ entries: [] }),
+    search: async (input, query) => {
+      const needle = String(query || '').trim().toLowerCase()
+      const prefix = `${keyOf(input)}\\`
+      const out = []
+      for (const [dirKey, dirPath] of dirs) {
+        if (!dirKey.startsWith(prefix)) continue
+        const name = dirPath.split('\\').pop()
+        if (name.toLowerCase().includes(needle)) out.push(await stat(dirPath))
+      }
+      for (const [fileKey, file] of files) {
+        if (!fileKey.startsWith(prefix)) continue
+        const name = file.path.split('\\').pop()
+        if (name.toLowerCase().includes(needle)) out.push(await stat(file.path))
+      }
+      return { entries: out }
+    },
+    thumb: async () => ({
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      mime: 'image/png',
+    }),
     mkdir: async (input) => {
       addDir(input)
     },
@@ -146,8 +189,8 @@ function mockDesktopScript(readmeText) {
       return { path: target }
     },
     remove,
-    move: noop,
-    copy: noop,
+    move: moveEntry,
+    copy: copyEntry,
     open: noop,
     chooseDirectory: async () => 'C:\\Shared',
     startDrag: async () => ({ ok: false }),
@@ -161,6 +204,7 @@ function mockDesktopScript(readmeText) {
   addDir('C:\\Shared\\docs\\sub')
   addDir('C:\\Shared\\upload')
   addFile('C:\\Shared\\docs\\readme.txt', readmeText)
+  addFile('C:\\Shared\\docs\\pic.png', 'png')
   addFile('C:\\Shared\\docs\\sub\\note.md', '# note')
   Object.defineProperty(window, 'dragonDesktop', {
     value: { isDesktop: true, localFs },
@@ -301,6 +345,8 @@ try {
     '设备上线与共享目录同步',
   )
   console.log(`✓ 设备上线：桌面端 ${peers.desktop.id} / 访问端 ${peers.web.id}`)
+  const accessId = peers.target.access[0].id
+  const docsRemote = `/_remote/${peers.desktop.id}/${accessId}/docs`
 
   // 3. 浏览器访问端：目录树「远程设备」→ 桌面端 → Shared → docs → 文本预览
   await accessorPage.locator('.dragon-tree-row', { hasText: '远程设备' }).first().click()
@@ -324,8 +370,56 @@ try {
   await accessorPage.keyboard.press('Escape')
   await accessorPage.waitForTimeout(300)
 
+  // 3.1 远程 Range 流式读取（Service Worker 走 P2P 隧道分块读取）
+  const streamUrl = `${base}/files/__dragon_remote_stream__?path=${encodeURIComponent(`${docsRemote}/readme.txt`)}`
+  const streamResult = await waitFor(
+    async () => {
+      const value = await accessorPage
+        .evaluate(async (url) => {
+          if (!('serviceWorker' in navigator)) return null
+          if (!navigator.serviceWorker.controller) return null
+          const response = await fetch(url, { headers: { Range: 'bytes=0-5' } })
+          return {
+            status: response.status,
+            contentRange: response.headers.get('content-range'),
+            text: await response.text(),
+          }
+        }, streamUrl)
+        .catch(() => null)
+      return value && value.status === 206 ? value : null
+    },
+    15_000,
+    '远程 Range 流式读取',
+  )
+  if (streamResult.text !== readmeText.slice(0, 6)) throw new Error('远程 Range 流读取内容不一致')
+  if (!streamResult.contentRange?.startsWith('bytes 0-5/')) {
+    throw new Error(`远程 Range 响应头错误: ${streamResult.contentRange}`)
+  }
+  console.log('✓ 远程 Range 流式读取')
+
+  // 3.2 远程缩略图：列表行加载远端生成的图片
+  await accessorPage.waitForFunction(
+    () => {
+      const rows = Array.from(document.querySelectorAll('.dragon-list-row'))
+      const row = rows.find((item) => item.textContent?.includes('pic.png'))
+      const image = row?.querySelector('img')
+      return Boolean(image && image.complete && image.naturalWidth > 0)
+    },
+    null,
+    { timeout: 15_000 },
+  )
+  console.log('✓ 远程缩略图')
+
+  // 3.3 远程搜索
+  await accessorPage.getByRole('button', { name: '搜索', exact: true }).click()
+  await accessorPage.getByPlaceholder('在当前目录搜索…').fill('note')
+  await accessorPage.getByPlaceholder('在当前目录搜索…').press('Enter')
+  await tableRow(accessorPage, 'note.md').waitFor({ timeout: 15_000 })
+  console.log('✓ 远程搜索')
+  await accessorPage.keyboard.press('Escape')
+  await accessorPage.waitForTimeout(300)
+
   // 4. 上传 / 新建文件夹 / 删除（在共享目录 upload 下）
-  const accessId = peers.target.access[0].id
   await accessorPage.evaluate(
     (hash) => {
       window.location.hash = hash
@@ -431,6 +525,41 @@ try {
     headers: authHeaders,
   }).catch(() => {})
   console.log('✓ 云盘文件复制到远程设备')
+
+  // 4.2 远程设备内部重命名 / 复制
+  const renamedFolder = `${folderName}-r`
+  await tableRow(accessorPage, folderName).getByRole('button', { name: '更多操作' }).click()
+  await menuItem(accessorPage, '重命名').click()
+  await accessorPage.getByPlaceholder('新名称').fill(renamedFolder)
+  await accessorPage
+    .locator('.ant-modal-footer')
+    .getByRole('button', { name: /保\s*存/ })
+    .click()
+  await tableRow(accessorPage, renamedFolder).waitFor({ timeout: 15_000 })
+  await waitFor(
+    async () => {
+      const dirList = await providerPage.evaluate(() => window.__mockFs.dirs())
+      return dirList.some((item) => item === `C:\\Shared\\upload\\${renamedFolder}`)
+    },
+    10_000,
+    '远程重命名',
+  )
+  console.log('✓ 远程重命名')
+
+  await tableRow(accessorPage, renamedFolder).getByRole('button', { name: '更多操作' }).click()
+  await menuItem(accessorPage, '复制').click()
+  await accessorPage.keyboard.press('Control+v')
+  const copiedFolder = `${renamedFolder} (1)`
+  await tableRow(accessorPage, copiedFolder).waitFor({ timeout: 15_000 })
+  await waitFor(
+    async () => {
+      const dirList = await providerPage.evaluate(() => window.__mockFs.dirs())
+      return dirList.some((item) => item === `C:\\Shared\\upload\\${copiedFolder}`)
+    },
+    10_000,
+    '远程内部复制',
+  )
+  console.log('✓ 远程设备内部复制')
 
   // 5. 浏览器端设置面板：显示可访问设备与中继传输标记
   await openP2PSettings(accessorPage)

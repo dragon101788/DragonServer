@@ -169,6 +169,11 @@ export interface DragonLocalFs {
   roots: () => Promise<DragonLocalRoots>
   list: (nativePath: string) => Promise<{ entries: DragonLocalEntry[] }>
   stat: (nativePath: string) => Promise<DragonLocalEntry>
+  /** 生成缩略图：返回 base64 数据与 MIME。 */
+  thumb?: (
+    nativePath: string,
+    size: number,
+  ) => Promise<{ data: string; mime?: string }>
   search: (nativePath: string, query: string) => Promise<{ entries: DragonLocalEntry[] }>
   mkdir: (nativePath: string) => Promise<void>
   /** 按偏移写入分块；offset 为 0 时创建/截断文件。 */
@@ -191,6 +196,18 @@ export interface DragonLocalFs {
 
 export interface DragonDesktopBridge {
   isDesktop: true
+  /** 远程设备流式预览桥：主进程通过它向渲染进程请求远程文件片段/缩略图。 */
+  remoteStream?: {
+    onRequest: (
+      handler: (request: {
+        action: 'meta' | 'read' | 'thumb'
+        path: string
+        offset?: number
+        length?: number
+        size?: number
+      }) => Promise<Record<string, unknown>>,
+    ) => void
+  }
   copyFiles: (
     entries: DragonDesktopEntry[],
     token: string,

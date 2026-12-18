@@ -48,6 +48,7 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
       corsEnabled: true,
       stream: true,
+      serviceWorkers: true,
     },
   },
   {

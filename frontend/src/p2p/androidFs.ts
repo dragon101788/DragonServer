@@ -8,6 +8,7 @@
 
 export interface ProviderFsEntry {
   name: string
+  path?: string
   dir: boolean
   size: number
   mtime: number
@@ -22,6 +23,17 @@ export interface ProviderFs {
   write: (nativePath: string, offset: number, data: Uint8Array) => Promise<void>
   mkdir: (nativePath: string) => Promise<void>
   remove: (nativePath: string, permanent?: boolean) => Promise<{ permanent?: boolean } | void>
+  thumb?: (
+    nativePath: string,
+    size: number,
+  ) => Promise<{ data: Uint8Array; mime: string }>
+  search?: (
+    nativePath: string,
+    query: string,
+  ) => Promise<{ entries: ProviderFsEntry[] }>
+  rename?: (nativePath: string, newName: string) => Promise<unknown>
+  move?: (nativePath: string, target: string) => Promise<unknown>
+  copy?: (nativePath: string, target: string) => Promise<unknown>
 }
 
 /** 本机文件服务地址（http://127.0.0.1:<port>/t/<token>），不可用时返回空字符串。 */
@@ -121,6 +133,53 @@ export function createAndroidFs(): ProviderFs | null {
         body: JSON.stringify({ path: nativePath }),
       })
       return { permanent: true }
+    },
+    async thumb(nativePath, size) {
+      const server = base()
+      if (!server) throw new Error('本机存储服务不可用')
+      const requested = Math.max(64, Math.min(1024, Math.round(size) || 256))
+      const response = await fetch(
+        `${server}/thumb?path=${encodeURIComponent(nativePath)}&size=${requested}`,
+        { cache: 'no-store' },
+      )
+      if (!response.ok) {
+        const text = await response.text().catch(() => '')
+        throw new Error(text || `生成缩略图失败（HTTP ${response.status}）`)
+      }
+      const data = new Uint8Array(await response.arrayBuffer())
+      const mime = response.headers.get('content-type') || 'image/jpeg'
+      return { data, mime }
+    },
+    async search(nativePath, query) {
+      const response = await request(
+        base(),
+        `/search?path=${encodeURIComponent(nativePath)}&q=${encodeURIComponent(query)}`,
+      )
+      const data = (await response.json()) as { entries?: ProviderFsEntry[] }
+      return { entries: Array.isArray(data.entries) ? data.entries : [] }
+    },
+    async rename(nativePath, newName) {
+      const index = Math.max(nativePath.lastIndexOf('/'), nativePath.lastIndexOf(String.fromCharCode(92)))
+      const target = `${nativePath.slice(0, index + 1)}${newName}`
+      await request(base(), '/move', {
+        method: 'POST',
+        headers: jsonHeaders,
+        body: JSON.stringify({ path: nativePath, target }),
+      })
+    },
+    async move(nativePath, target) {
+      await request(base(), '/move', {
+        method: 'POST',
+        headers: jsonHeaders,
+        body: JSON.stringify({ path: nativePath, target }),
+      })
+    },
+    async copy(nativePath, target) {
+      await request(base(), '/copy', {
+        method: 'POST',
+        headers: jsonHeaders,
+        body: JSON.stringify({ path: nativePath, target }),
+      })
     },
   }
 }

@@ -414,6 +414,173 @@ function createLocalFs({ getWindow, userData }) {
   let volumeCache = { at: 0, value: null, pending: null };
   const iconCache = new Map();
   const thumbnailCache = new Map();
+  const remotePending = new Map();
+  let remoteSeq = 0;
+
+  ipcMain.on('dragon-client:remote-stream:response', (_event, message) => {
+    if (!message || !message.id) return;
+    const pending = remotePending.get(message.id);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    remotePending.delete(message.id);
+    if (message.ok) pending.resolve(message);
+    else pending.reject(new Error(message.error || '远程读取失败'));
+  });
+
+  function requestRenderer(payload) {
+    const win = getWindow();
+    if (!win || win.isDestroyed()) return Promise.reject(new Error('窗口不可用'));
+    const id = `rs-${Date.now()}-${++remoteSeq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        remotePending.delete(id);
+        reject(new Error('远程读取超时'));
+      }, 120000);
+      remotePending.set(id, { resolve, reject, timer });
+      try {
+        win.webContents.send('dragon-client:remote-stream:request', { id, ...payload });
+      } catch (error) {
+        clearTimeout(timer);
+        remotePending.delete(id);
+        reject(error);
+      }
+    });
+  }
+
+  function parseAbsoluteRange(header, size) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(String(header || '').trim());
+    if (!match) return null;
+    if (match[1] === '' && match[2] === '') return null;
+    let start;
+    let end;
+    if (match[1] === '') {
+      const suffix = Number(match[2]);
+      if (!Number.isFinite(suffix) || suffix <= 0) return null;
+      start = Math.max(0, size - suffix);
+      end = size - 1;
+    } else {
+      start = Number(match[1]);
+      end = match[2] === '' ? size - 1 : Math.min(size - 1, Number(match[2]));
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= size || start > end) {
+      return { invalid: true };
+    }
+    return { start, end };
+  }
+
+  async function remoteStreamResponse(request) {
+    let url;
+    try {
+      url = new URL(request.url);
+    } catch {
+      return new Response('bad request', { status: 400 });
+    }
+    const virtualPath = url.searchParams.get('path') || '';
+    if (!virtualPath) return new Response('missing path', { status: 400 });
+    let meta;
+    try {
+      meta = await requestRenderer({ action: 'meta', path: virtualPath });
+    } catch (error) {
+      return new Response(String((error && error.message) || error), {
+        status: 502,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+      });
+    }
+    const size = Math.max(0, Number(meta.size) || 0);
+    const mime = meta.mime || 'application/octet-stream';
+    const headers = {
+      'Content-Type': mime,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    };
+    const rangeHeader = request.headers.get('range');
+    let status = 200;
+    let start = 0;
+    let end = size > 0 ? size - 1 : -1;
+    if (rangeHeader) {
+      if (size === 0) {
+        return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */0' } });
+      }
+      const range = parseAbsoluteRange(rangeHeader, size);
+      if (!range || range.invalid) {
+        return new Response(null, {
+          status: 416,
+          headers: { ...headers, 'Content-Range': `bytes */${size}` },
+        });
+      }
+      start = range.start;
+      end = range.end;
+      status = 206;
+      headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+      headers['Content-Length'] = String(end - start + 1);
+    } else if (size > 0) {
+      headers['Content-Length'] = String(size);
+    }
+    if (request.method === 'HEAD') return new Response(null, { status, headers });
+    if (size === 0) return new Response(new Uint8Array(0), { status, headers });
+    const CHUNK = 1024 * 1024;
+    let offset = start;
+    const stream = new ReadableStream({
+      async pull(controller) {
+        if (offset > end) {
+          controller.close();
+          return;
+        }
+        try {
+          const length = Math.min(CHUNK, end - offset + 1);
+          const result = await requestRenderer({ action: 'read', path: virtualPath, offset, length });
+          const bytes = result.data ? Buffer.from(result.data, 'base64') : null;
+          if (!bytes || !bytes.length) {
+            offset = end + 1;
+            controller.close();
+            return;
+          }
+          controller.enqueue(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+          offset += bytes.length;
+          if (offset > end) controller.close();
+        } catch (error) {
+          controller.error(error);
+        }
+      },
+      cancel() {
+        offset = end + 1;
+      },
+    });
+    return new Response(stream, { status, headers });
+  }
+
+  async function remoteThumbResponse(request) {
+    let url;
+    try {
+      url = new URL(request.url);
+    } catch {
+      return new Response('bad request', { status: 400 });
+    }
+    const virtualPath = url.searchParams.get('path') || '';
+    const size = Math.round(Number(url.searchParams.get('size')) || 256);
+    if (!virtualPath) return new Response('missing path', { status: 400 });
+    try {
+      const result = await requestRenderer({ action: 'thumb', path: virtualPath, size });
+      const bytes = result.data ? Buffer.from(result.data, 'base64') : null;
+      if (!bytes || !bytes.length) {
+        return new Response('empty', { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
+      }
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': result.mime || 'image/jpeg',
+          'Cache-Control': 'private, max-age=300',
+          'Access-Control-Allow-Origin': '*',
+        },
+      });
+    } catch (error) {
+      return new Response(String((error && error.message) || error), {
+        status: 502,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+      });
+    }
+  }
 
   function isAllowed(nativePath) {
     if (/^[A-Za-z]:\\/.test(nativePath)) return true;
@@ -900,6 +1067,19 @@ function createLocalFs({ getWindow, userData }) {
     }
   }
 
+  async function thumbData(input, requestedSize) {
+    const native = checked(input);
+    const size = Math.min(1024, Math.max(64, Math.round(Number(requestedSize) || 256)));
+    const url = `dragon-local://thumb/?path=${encodeURIComponent(native)}&size=${size}`;
+    const response = await thumbnail(url);
+    if (!response.ok) throw codedError('ENOENT', '无法生成缩略图');
+    const buffer = Buffer.from(await response.arrayBuffer());
+    return {
+      data: buffer.toString('base64'),
+      mime: response.headers.get('content-type') || 'image/png',
+    };
+  }
+
   async function serveFile(request) {
     let url;
     try {
@@ -991,6 +1171,8 @@ function createLocalFs({ getWindow, userData }) {
     }
     if (host === 'icon') return icon(request.url);
     if (host === 'thumb') return thumbnail(request.url);
+    if (host === 'remote-stream') return remoteStreamResponse(request);
+    if (host === 'remote-thumb') return remoteThumbResponse(request);
     if (host === 'file') return serveFile(request);
     return new Response('not found', { status: 404 });
   });
@@ -1043,6 +1225,7 @@ function createLocalFs({ getWindow, userData }) {
     handle('dragon-client:local:roots', () => roots());
     handle('dragon-client:local:list', (native) => list(native));
     handle('dragon-client:local:stat', (native) => stat(native));
+    handle('dragon-client:local:thumb', (native, size) => thumbData(native, size));
     handle('dragon-client:local:search', (native, query) => search(native, query));
     handle('dragon-client:local:mkdir', (native) => mkdir(native));
     handle('dragon-client:local:read', (native, offset, length) => readChunk(native, offset, length));

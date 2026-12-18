@@ -67,6 +67,31 @@ interface ProviderEntry {
   restricted?: boolean
 }
 
+function listEtag(entries: ProviderEntry[]): string {
+  const parts = entries
+    .map((entry) => `${entry.rel}|${entry.dir ? 1 : 0}|${entry.size}|${entry.mtime}`)
+    .sort()
+  let hash = 2166136261
+  const text = parts.join(';')
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(36)
+}
+
+function relativeFromNative(root: string, native: string): string {
+  const normalize = (value: string) =>
+    value.replaceAll(String.fromCharCode(92), '/').replace(/\/+$/, '')
+  const rootNorm = normalize(root)
+  const nativeNorm = normalize(native)
+  if (nativeNorm === rootNorm) return ''
+  if (nativeNorm.startsWith(`${rootNorm}/`)) return nativeNorm.slice(rootNorm.length + 1)
+  const lowerRoot = `${rootNorm.toLowerCase()}/`
+  if (nativeNorm.toLowerCase().startsWith(lowerRoot)) return nativeNorm.slice(lowerRoot.length)
+  return ''
+}
+
 function mapEntry(rel: string, entry: {
   name: string
   dir: boolean
@@ -180,15 +205,28 @@ export async function handleProviderRequest(
   await assertNoSymlink(fs, accessRoot, rel)
 
   const canWrite = access.access === 'readwrite'
-  const needWrite = method === 'write' || method === 'mkdir' || method === 'delete'
+  const needWrite =
+    method === 'write'
+    || method === 'mkdir'
+    || method === 'delete'
+    || method === 'rename'
+    || method === 'move'
+    || method === 'copy'
   if (needWrite && !canWrite) throw new Error('当前授权为只读，不能修改文件')
   if (method === 'delete' && !rel) throw new Error('不能删除共享目录本身')
+  if ((method === 'rename' || method === 'move') && !rel) {
+    throw new Error('不能修改共享目录本身')
+  }
 
   switch (method) {
     case 'list': {
       const result = await fs.list(target)
       const entries = (result?.entries || []).map((item) => mapEntry(rel, item))
-      return { entries }
+      const etag = listEtag(entries)
+      if (params.ifNoneMatch && String(params.ifNoneMatch) === etag) {
+        return { notModified: true, etag }
+      }
+      return { entries, etag }
     }
     case 'stat': {
       const item = await fs.stat(target)
@@ -231,6 +269,74 @@ export async function handleProviderRequest(
       const result = await fs.remove(target, Boolean(params.permanent))
       reportAudit(ctx, peerId, 'delete', share.id, rel)
       return { ok: true, permanent: Boolean(result?.permanent) }
+    }
+    case 'thumb': {
+      if (!fs.thumb) throw new Error('当前设备不支持缩略图')
+      const size = Math.max(64, Math.min(1024, Math.round(Number(params.size) || 256)))
+      const raw = await fs.thumb(target, size)
+      const data =
+        typeof raw?.data === 'string' ? base64ToBytes(raw.data) : bytesFromUnknown(raw?.data)
+      if (!data.length) throw new Error('生成缩略图失败')
+      if (data.length > 2 * 1024 * 1024) throw new Error('缩略图过大')
+      return { data: bytesToBase64(data), mime: raw?.mime || 'image/jpeg' }
+    }
+    case 'search': {
+      if (!fs.search) throw new Error('当前设备不支持搜索')
+      const query = String(params.query ?? '').trim()
+      if (!query) return { entries: [] }
+      const result = await fs.search(target, query)
+      const entries: ProviderEntry[] = []
+      for (const item of result?.entries || []) {
+        if (item.restricted || !item.path) continue
+        const itemRel = relativeFromNative(accessRoot, item.path)
+        if (!itemRel) continue
+        if (!isInsideRoot(accessRoot, nativeJoin(accessRoot, itemRel))) continue
+        entries.push({
+          name: item.name,
+          rel: itemRel,
+          dir: Boolean(item.dir),
+          size: Number(item.size) || 0,
+          mtime: Number(item.mtime) || 0,
+          mime: item.mime || (item.dir ? 'httpd/unix-directory' : 'application/octet-stream'),
+          restricted: false,
+        })
+        if (entries.length >= 500) break
+      }
+      reportAudit(ctx, peerId, 'search', share.id, rel)
+      return { entries }
+    }
+    case 'rename': {
+      if (!fs.rename) throw new Error('当前设备不支持重命名')
+      const name = sanitizeRel(params.name)
+      if (!name || name.includes('/')) throw new Error('文件名无效')
+      const parentRel = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''
+      const targetRel = joinRel(parentRel, name)
+      if (targetRel === rel) return { ok: true, rel: targetRel }
+      const targetNative = nativeJoin(accessRoot, targetRel)
+      if (!isInsideRoot(accessRoot, targetNative)) throw new Error('路径超出共享目录范围')
+      await assertNoSymlink(fs, accessRoot, targetRel)
+      await fs.rename(target, name)
+      reportAudit(ctx, peerId, 'rename', share.id, rel)
+      return { ok: true, rel: targetRel }
+    }
+    case 'move':
+    case 'copy': {
+      const targetRel = sanitizeRel(params.targetRel)
+      if (!targetRel) throw new Error('目标路径无效')
+      if (targetRel === rel) return { ok: true }
+      if (targetRel.startsWith(`${rel}/`)) throw new Error('不能移动到自身的子目录')
+      const targetNative = nativeJoin(accessRoot, targetRel)
+      if (!isInsideRoot(accessRoot, targetNative)) throw new Error('路径超出共享目录范围')
+      await assertNoSymlink(fs, accessRoot, targetRel)
+      if (method === 'move') {
+        if (!fs.move) throw new Error('当前设备不支持移动')
+        await fs.move(target, targetNative)
+      } else {
+        if (!fs.copy) throw new Error('当前设备不支持复制')
+        await fs.copy(target, targetNative)
+      }
+      reportAudit(ctx, peerId, method, share.id, rel)
+      return { ok: true }
     }
     default:
       throw new Error(`不支持的操作：${method}`)

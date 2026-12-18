@@ -174,9 +174,15 @@ function providerEntry(
   }
 }
 
+export interface RemoteListOptions {
+  ifNoneMatch?: string
+  cachedListing?: DirectoryListing
+}
+
 export async function remoteList(
   virtualPath: string,
   signal?: AbortSignal,
+  options: RemoteListOptions = {},
 ): Promise<DirectoryListing> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   const normalized = normalizeRemotePath(virtualPath)
@@ -235,22 +241,84 @@ export async function remoteList(
   const access = findAccess(device, parsed.accessId)
   if (!access) throw new Error('无权访问该目录或授权已撤销')
   if (!device.online) throw new Error('目标设备离线')
-  const result = await remoteRequest<{ entries: ProviderRawEntry[] }>(device.id, 'list', {
-    accessId: access.id,
-    rel: parsed.rel,
-  })
-  const entries = (result.entries || []).map((raw) => providerEntry(device, access, raw))
+  const etagPrefix = `remote:${device.id}:${access.id}:${parsed.rel}:`
+  const providerEtag =
+    options.ifNoneMatch?.startsWith(etagPrefix)
+      ? options.ifNoneMatch.slice(etagPrefix.length)
+      : ''
+  const result = await remoteRequest<{
+    entries?: ProviderRawEntry[]
+    notModified?: boolean
+    etag?: string
+  }>(
+    device.id,
+    'list',
+    {
+      accessId: access.id,
+      rel: parsed.rel,
+      ...(providerEtag ? { ifNoneMatch: providerEtag } : {}),
+    },
+  )
   const readwrite = access.access === 'readwrite'
   const self = {
     ...selfDirectory(normalized, parsed.rel.split('/').pop() || access.label, directoryLimits(readwrite)),
     readonly: !readwrite,
   }
+  const etag = result.etag ? `${etagPrefix}${result.etag}` : `remote:${Date.now()}`
+  if (result.notModified && options.cachedListing) {
+    return { ...options.cachedListing, self, quota: null, etag }
+  }
+  const entries = (result.entries || []).map((raw) => providerEntry(device, access, raw))
   return {
     entries,
     self,
     quota: null,
-    etag: `remote:${device.id}:${access.id}:${parsed.rel}:${Date.now()}`,
+    etag,
   }
+}
+
+/** 在远程共享目录内递归搜索文件名（最多 500 项）。 */
+export async function remoteSearch(
+  virtualPath: string,
+  query: string,
+  signal?: AbortSignal,
+): Promise<Entry[]> {
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  const term = String(query || '').trim()
+  if (!term) return []
+  const normalized = normalizeRemotePath(virtualPath)
+  const parsed = parseRemotePath(normalized)
+  if (!parsed || !parsed.deviceId) return []
+  const devices = await loadRemotePeers()
+  const device = findDevice(devices, parsed.deviceId)
+  if (!device) throw new Error('设备不存在或无权访问')
+  if (!device.online) throw new Error('目标设备离线')
+  if (!parsed.accessId) {
+    const results: Entry[] = []
+    for (const access of device.access || []) {
+      const result = await remoteRequest<{ entries?: ProviderRawEntry[] }>(
+        device.id,
+        'search',
+        { accessId: access.id, rel: '', query: term },
+        120000,
+      )
+      for (const raw of result.entries || []) {
+        if (results.length >= 500) break
+        results.push(providerEntry(device, access, raw))
+      }
+      if (results.length >= 500) break
+    }
+    return results
+  }
+  const access = findAccess(device, parsed.accessId)
+  if (!access) throw new Error('无权访问该目录或授权已撤销')
+  const result = await remoteRequest<{ entries?: ProviderRawEntry[] }>(
+    device.id,
+    'search',
+    { accessId: access.id, rel: parsed.rel, query: term },
+    120000,
+  )
+  return (result.entries || []).slice(0, 500).map((raw) => providerEntry(device, access, raw))
 }
 
 export async function remoteGetEntry(virtualPath: string): Promise<Entry | null> {
@@ -422,18 +490,19 @@ async function resolveRemoteWrite(virtualPath: string): Promise<RemoteTarget> {
   return { deviceId: device.id, accessId: access.id, rel: parsed.rel }
 }
 
-/**
- * 读取远程文件的一段字节（跨端复制/移动用），自动按隧道分块上限循环拉取。
- * 偏移超出文件末尾时返回空数组。
- */
-export async function remoteReadRange(
-  virtualPath: string,
+export interface RemoteRangeReader {
+  size: number
+  mime: string
+  read: (offset: number, length: number, signal?: AbortSignal) => Promise<Uint8Array>
+}
+
+async function readRemoteTargetRange(
+  target: { deviceId: string; accessId: string; rel: string; size: number },
   offset: number,
   length: number,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
-  const target = await remoteOpenRead(virtualPath, {})
   const start = Math.max(0, Math.floor(offset))
   const end = Math.min(target.size, start + Math.max(0, Math.floor(length)))
   if (end <= start) return new Uint8Array(0)
@@ -458,6 +527,35 @@ export async function remoteReadRange(
     if (bytes.length < want) break
   }
   return filled === out.length ? out : out.slice(0, filled)
+}
+
+/** 打开远程文件的随机读取句柄（供流式预览/分段读取复用同一次 stat）。 */
+export async function openRemoteRangeReader(
+  virtualPath: string,
+  signal?: AbortSignal,
+): Promise<RemoteRangeReader> {
+  if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+  const target = await remoteOpenRead(virtualPath, {})
+  return {
+    size: target.size,
+    mime: target.mime,
+    read: (offset, length, abort) => readRemoteTargetRange(target, offset, length, abort),
+  }
+}
+
+/**
+ * 读取远程文件的一段字节（跨端复制/移动用），自动按隧道分块上限循环拉取。
+ * 偏移超出文件末尾时返回空数组。
+ */
+export async function remoteReadRange(
+  virtualPath: string,
+  offset: number,
+  length: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+  const target = await remoteOpenRead(virtualPath, {})
+  return readRemoteTargetRange(target, offset, length, signal)
 }
 
 /** 把一块数据写入远程文件指定偏移（跨端复制/移动用），单块不超过隧道分块上限。 */
@@ -521,6 +619,61 @@ export async function remoteMkdir(virtualPath: string): Promise<void> {
     throw new Error('不是可创建的远程路径')
   }
   await remoteRequest(parsed.deviceId, 'mkdir', { accessId: parsed.accessId, rel: parsed.rel })
+}
+
+export async function remoteThumb(
+  virtualPath: string,
+  size: number,
+  signal?: AbortSignal,
+): Promise<{ data: Uint8Array; mime: string }> {
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  const parsed = parseRemotePath(virtualPath)
+  if (!parsed || !parsed.deviceId || !parsed.accessId) {
+    throw new Error('无法读取该远程项目的缩略图')
+  }
+  const requested = Math.max(64, Math.min(1024, Math.round(size) || 256))
+  const result = await remoteRequest<{ data?: string; mime?: string }>(
+    parsed.deviceId,
+    'thumb',
+    { accessId: parsed.accessId, rel: parsed.rel, size: requested },
+    30000,
+  )
+  return {
+    data: base64ToBytes(result.data || ''),
+    mime: result.mime || 'image/jpeg',
+  }
+}
+
+function resolveRemotePair(source: string, destination: string, action: string) {
+  const from = parseRemotePath(source)
+  const to = parseRemotePath(destination)
+  if (!from || !to || !from.deviceId || !from.accessId || !from.rel || !to.rel) {
+    throw new Error(`不是可${action}的远程路径`)
+  }
+  if (from.deviceId !== to.deviceId || from.accessId !== to.accessId) {
+    throw new Error(`远程文件暂不支持跨共享目录${action}`)
+  }
+  return { deviceId: from.deviceId, accessId: from.accessId, rel: from.rel, targetRel: to.rel }
+}
+
+export async function remoteMove(source: string, destination: string): Promise<void> {
+  const pair = resolveRemotePair(source, destination, '移动')
+  if (pair.rel === pair.targetRel) return
+  await remoteRequest(pair.deviceId, 'move', {
+    accessId: pair.accessId,
+    rel: pair.rel,
+    targetRel: pair.targetRel,
+  })
+}
+
+export async function remoteCopy(source: string, destination: string): Promise<void> {
+  const pair = resolveRemotePair(source, destination, '复制')
+  if (pair.rel === pair.targetRel) return
+  await remoteRequest(pair.deviceId, 'copy', {
+    accessId: pair.accessId,
+    rel: pair.rel,
+    targetRel: pair.targetRel,
+  })
 }
 
 export async function remoteRemove(virtualPath: string, permanent = false): Promise<void> {

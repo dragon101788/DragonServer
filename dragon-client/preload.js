@@ -5,6 +5,31 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 // 只暴露“复制/粘贴系统文件”两个动作；下载、上传、路径校验都在主进程完成。
 contextBridge.exposeInMainWorld('dragonDesktop', {
   isDesktop: true,
+  // 远程设备流式预览：主进程 dragon-local://remote-stream 协议请求，由渲染进程经 P2P 隧道读取。
+  remoteStream: {
+    onRequest: (handler) => {
+      ipcRenderer.removeAllListeners('dragon-client:remote-stream:request');
+      ipcRenderer.on('dragon-client:remote-stream:request', (_event, request) => {
+        Promise.resolve()
+          .then(() => handler(request))
+          .then(
+            (reply) => {
+              ipcRenderer.send('dragon-client:remote-stream:response', {
+                ...(reply && typeof reply === 'object' ? reply : {}),
+                id: request.id,
+              });
+            },
+            (error) => {
+              ipcRenderer.send('dragon-client:remote-stream:response', {
+                id: request.id,
+                ok: false,
+                error: String((error && error.message) || error),
+              });
+            },
+          );
+      });
+    },
+  },
   copyFiles: (entries, token, apiBase) =>
     ipcRenderer.invoke('dragon-client:copy-files', entries, token, apiBase),
   pasteFiles: (target, token, apiBase) =>
@@ -146,6 +171,8 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
         roots: () => ipcRenderer.invoke('dragon-client:local:roots'),
         list: (nativePath) => ipcRenderer.invoke('dragon-client:local:list', nativePath),
         stat: (nativePath) => ipcRenderer.invoke('dragon-client:local:stat', nativePath),
+        thumb: (nativePath, size) =>
+          ipcRenderer.invoke('dragon-client:local:thumb', nativePath, size),
         search: (nativePath, query) =>
           ipcRenderer.invoke('dragon-client:local:search', nativePath, query),
         mkdir: (nativePath) => ipcRenderer.invoke('dragon-client:local:mkdir', nativePath),

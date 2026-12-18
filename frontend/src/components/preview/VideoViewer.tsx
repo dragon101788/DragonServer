@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react'
 import { App as AntdApp } from 'antd'
 import type { Entry } from '../../api/types'
 import { remove, thumbUrl, webdavUrl } from '../../api/webdav'
+import { ensureRemoteBlobUrl, isRemotePath } from '../../api/remote'
 import { resolveMediaSource } from '../../cache/fileCache'
 import { previewKind } from '../../utils/preview'
 import {
@@ -90,8 +91,12 @@ export function VideoViewer({
   }, [entries, entry.name])
 
   const resolveSource = useCallback(
-    (target: VideoPlayerEntry): Promise<VideoPlayerSource> =>
-      resolveMediaSource(
+    async (target: VideoPlayerEntry): Promise<VideoPlayerSource> => {
+      let fallback = webdavUrl(target.path)
+      if (!fallback && isRemotePath(target.path)) {
+        fallback = await ensureRemoteBlobUrl(target.path)
+      }
+      return resolveMediaSource(
         {
           path: target.path,
           size: target.size ?? 0,
@@ -99,8 +104,9 @@ export function VideoViewer({
           type: 'file',
         },
         'video',
-        webdavUrl(target.path),
-      ),
+        fallback,
+      )
+    },
     [],
   )
 

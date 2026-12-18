@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Breadcrumb, Button, Empty, Modal, Skeleton, Typography } from 'antd'
 import { ArrowLeft, Folder } from 'lucide-react'
 import { deviceCrumbLabel, isDevicePath } from '../../api/device'
+import { isRemotePath, parseRemotePath, remoteCrumbLabel } from '../../api/remote'
 import type { Entry } from '../../api/types'
 import { dirname, joinPath, listDirectory, normalizePath } from '../../api/webdav'
 
@@ -54,21 +55,32 @@ export function DestinationModal({
   const breadcrumbItems = useMemo(() => {
     const relative = root === '/' ? path.slice(1) : path.slice(root.length + 1)
     const segments = relative.split('/').filter(Boolean)
+    const remoteRoot = isRemotePath(root) ? parseRemotePath(root) : null
+    const defaultRootLabel = root === '/'
+      ? t('我的文件')
+      : remoteRoot
+        ? remoteCrumbLabel(remoteRoot.accessId)
+        : t('本机存储')
     const items: { title: React.ReactNode }[] = [
       {
         title: (
           <Typography.Link onClick={() => setPath(root)} style={{ fontSize: 13 }}>
-            {rootLabel ?? (root === '/' ? t('我的文件') : t('本机存储'))}
+            {rootLabel ?? defaultRootLabel}
           </Typography.Link>
         ),
       },
     ]
     let accumulated = root === '/' ? '' : root
+    const remotePrefix = remoteRoot ? `${remoteRoot.deviceId}` : ''
     segments.forEach((segment, index) => {
       accumulated += `/${segment}`
       const target = accumulated
       const isLast = index === segments.length - 1
-      const label = isDevicePath(target) ? deviceCrumbLabel(segment, target) : segment
+      const label = isDevicePath(target)
+        ? deviceCrumbLabel(segment, target)
+        : isRemotePath(target) && remotePrefix
+          ? remoteCrumbLabel(segment)
+          : segment
       items.push({
         title: isLast ? (
           <span style={{ fontSize: 13 }}>{label}</span>

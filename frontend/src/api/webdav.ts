@@ -20,14 +20,22 @@ import {
   ensureRemoteBlobUrl,
   getRemoteBlobUrl,
   isRemotePath,
+  remoteCopy,
   remoteGetEntry,
   remoteList,
   remoteMkdir,
+  remoteMove,
   remotePut,
   remoteReadAll,
   remoteReadArrayBuffer,
   remoteRemove,
+  remoteSearch,
 } from './remote'
+import {
+  buildRemoteStreamUrl,
+  buildRemoteThumbUrl,
+  isRemoteStreamReady,
+} from './remoteStream'
 
 const DAV_NS = 'DAV:'
 
@@ -102,7 +110,9 @@ function withAuthQuery(url: string): string {
 
 export function webdavUrl(value: string): string {
   if (isDevicePath(value)) return deviceRawUrl(value)
-  if (isRemotePath(value)) return getRemoteBlobUrl(value)
+  if (isRemotePath(value)) {
+    return isRemoteStreamReady() ? buildRemoteStreamUrl(value) : getRemoteBlobUrl(value)
+  }
   return withAuthQuery(serverFileUrl(value))
 }
 
@@ -113,7 +123,9 @@ export function thumbUrl(
   folderShallow = false,
 ): string {
   if (isDevicePath(value)) return deviceThumbUrl(value, size, version)
-  if (isRemotePath(value)) return getRemoteBlobUrl(value)
+  if (isRemotePath(value)) {
+    return isRemoteStreamReady() ? buildRemoteThumbUrl(value, size, version) : ''
+  }
   const params = new URLSearchParams({ thumb: String(size) })
   if (version) params.set('v', version)
   if (folderShallow) {
@@ -289,7 +301,7 @@ export async function listDirectory(
 ): Promise<DirectoryListing> {
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceList(normalized, signal)
-  if (isRemotePath(normalized)) return remoteList(normalized, signal)
+  if (isRemotePath(normalized)) return remoteList(normalized, signal, options)
 
   // 云盘根目录不再插入「本机存储」虚拟入口，来源切换统一走顶部来源图标 / 更多菜单。
   const localRoot = normalized === '/' && isLocalDevice()
@@ -359,7 +371,7 @@ export async function searchFiles(
 ): Promise<Entry[]> {
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceSearch(normalized, query, signal)
-  if (isRemotePath(normalized)) return []
+  if (isRemotePath(normalized)) return remoteSearch(normalized, query, signal)
   const response = await apiFetch(
     `/WEBDAV${webdavPath(normalized)}`,
     {
@@ -479,7 +491,11 @@ export async function move(
 ): Promise<void> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   if (isRemotePath(source) || isRemotePath(destination)) {
-    throw new Error('远程文件暂不支持移动操作')
+    if (isRemotePath(source) && isRemotePath(destination)) {
+      await remoteMove(source, destination)
+      return
+    }
+    throw new Error('跨端移动需要使用传输流程')
   }
   const sourceDevice = isDevicePath(source)
   const targetDevice = isDevicePath(destination)
@@ -511,7 +527,11 @@ export async function copy(
 ): Promise<void> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   if (isRemotePath(source) || isRemotePath(destination)) {
-    throw new Error('远程文件暂不支持复制操作')
+    if (isRemotePath(source) && isRemotePath(destination)) {
+      await remoteCopy(source, destination)
+      return
+    }
+    throw new Error('跨端复制需要使用传输流程')
   }
   const sourceDevice = isDevicePath(source)
   const targetDevice = isDevicePath(destination)
