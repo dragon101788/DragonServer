@@ -309,6 +309,22 @@ public class MainActivity extends BridgeActivity {
             return localServer == null ? "" : localServer.baseUrl();
         }
 
+        /** 手机名称：优先读取系统设备名，取不到时回退机型名称。 */
+        @JavascriptInterface
+        public String getDeviceName() {
+            String name = "";
+            try {
+                name = Settings.Global.getString(getContentResolver(), "device_name");
+            } catch (Exception ignored) {
+                // 部分系统不提供设备名设置项
+            }
+            if (name == null || name.trim().isEmpty()) {
+                name = Build.MODEL;
+            }
+            if (name == null) return "";
+            return name.replace('_', ' ').trim();
+        }
+
         /** 云盘 API 根地址（协议 + 主机 + 端口）。 */
         @JavascriptInterface
         public String getApiBaseUrl() {

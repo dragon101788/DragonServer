@@ -67,6 +67,7 @@ export function SourceSwitcher({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [selfId, setSelfId] = useState(() => p2pClient.getMe()?.id || '')
+  const [transports, setTransports] = useState<Record<string, 'p2p' | 'relay'>>({})
 
   useEffect(
     () =>
@@ -117,6 +118,34 @@ export function SourceSwitcher({
   const remoteParsed = remoteMode ? parseRemotePath(currentPath) : null
   const desktopLocal = isDesktopLocalDevice()
   const localLabel = desktopLocal ? t('此电脑') : t('本机存储')
+
+  // 打开面板时为每个在线设备探测通道，显示 P2P 直连还是主服务器中继。
+  useEffect(() => {
+    if (!active) return
+    let cancelled = false
+    const online = remoteDevices.filter((device) => device.online)
+    if (!online.length) return
+    const known: Record<string, 'p2p' | 'relay'> = {}
+    for (const device of online) {
+      const current = p2pClient.getTransport(device.id)
+      if (current) known[device.id] = current
+    }
+    if (Object.keys(known).length) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTransports((prev) => ({ ...prev, ...known }))
+    }
+    for (const device of online) {
+      if (known[device.id]) continue
+      void p2pClient.probeTransport(device.id).then((kind) => {
+        if (!cancelled && kind) {
+          setTransports((prev) => ({ ...prev, [device.id]: kind }))
+        }
+      })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [active, remoteDevices])
 
   return (
     <div className="dragon-source-panel">
@@ -196,7 +225,14 @@ export function SourceSwitcher({
                       {platformIcon(device.platform)}
                     </span>
                     <span className="dragon-source-row-text">
-                      <span className="dragon-source-row-label">{label}</span>
+                      <span className="dragon-source-row-label">
+                        <span className="dragon-source-row-name">{label}</span>
+                        {online && transports[device.id] && (
+                          <span className={`dragon-source-transport ${transports[device.id]}`}>
+                            {transports[device.id] === 'p2p' ? 'P2P' : t('中继')}
+                          </span>
+                        )}
+                      </span>
                       <span className="dragon-source-row-sub">
                         {deviceSummary(device, {
                           offline: t('离线'),

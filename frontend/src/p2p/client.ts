@@ -136,9 +136,27 @@ function detectPlatform(): 'desktop' | 'android' | 'web' {
   return 'web'
 }
 
+function androidDeviceName(): string {
+  try {
+    const bridgeName = window.DragonAndroid?.getDeviceName?.()
+    if (bridgeName && bridgeName.trim()) return bridgeName.trim()
+  } catch {
+    /* 旧版 APK 没有该桥接方法时回退到 UA */
+  }
+  try {
+    const ua = navigator.userAgent || ''
+    const match = /\(Linux;\s*Android[^;]*;\s*([^;)]+)/i.exec(ua)
+    const model = match?.[1]?.replace(/\s+Build\/.*$/i, '').trim()
+    if (model && model !== 'K' && model.toLowerCase() !== 'wv') return model
+  } catch {
+    /* 解析失败使用默认名称 */
+  }
+  return ''
+}
+
 function defaultName(platform: string): string {
   if (platform === 'desktop') return '我的电脑'
-  if (platform === 'android') return '我的手机'
+  if (platform === 'android') return androidDeviceName() || '我的手机'
   return '浏览器'
 }
 
@@ -236,6 +254,21 @@ class P2PClient {
 
   getConfig(): P2PConfig | null {
     return this.config
+  }
+
+  /** 当前与某设备已建立的链路类型；尚未连接时返回空字符串。 */
+  getTransport(peerId: string): 'p2p' | 'relay' | '' {
+    return this.links.get(peerId)?.kind || ''
+  }
+
+  /** 探测与某设备的实际通道：P2P 优先，打洞失败走中继。 */
+  async probeTransport(peerId: string, timeoutMs = 8000): Promise<'p2p' | 'relay' | ''> {
+    try {
+      await this.request(peerId, 'ping', {}, timeoutMs)
+    } catch {
+      return ''
+    }
+    return this.getTransport(peerId)
   }
 
   getIdentity(): Identity | null {

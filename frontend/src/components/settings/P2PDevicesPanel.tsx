@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   App as AntdApp,
@@ -85,6 +85,8 @@ export default function P2PDevicesPanel({
   const [grantAccess, setGrantAccess] = useState<'readonly' | 'readwrite'>('readonly')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [storageGranted, setStorageGranted] = useState(true)
+  const [transports, setTransports] = useState<Record<string, 'p2p' | 'relay'>>({})
+  const probedRef = useRef<Set<string>>(new Set())
 
   const providerKind = providerPlatform()
   const isAndroidProvider = providerKind === 'android'
@@ -108,6 +110,27 @@ export default function P2PDevicesPanel({
       setDevices(deviceData.devices || [])
       setPeers(peerData.devices || [])
       setAudit(auditData.events || [])
+      const meId = currentMe?.id || ''
+      const onlineIds = Array.from(
+        new Set(
+          [...(deviceData.devices || []), ...(peerData.devices || [])]
+            .filter((device) => device.online && device.id !== meId)
+            .map((device) => device.id),
+        ),
+      )
+      for (const id of onlineIds) {
+        const known = p2pClient.getTransport(id)
+        if (known) {
+          setTransports((prev) => (prev[id] === known ? prev : { ...prev, [id]: known }))
+          continue
+        }
+        if (probedRef.current.has(id)) continue
+        probedRef.current.add(id)
+        void p2pClient.probeTransport(id).then((kind) => {
+          if (kind) setTransports((prev) => ({ ...prev, [id]: kind }))
+          else probedRef.current.delete(id)
+        })
+      }
       if (isAndroidDevice()) setStorageGranted(hasStorageAccess())
       setError('')
     } catch (err) {
@@ -313,6 +336,20 @@ export default function P2PDevicesPanel({
     return <Tag>{t('离线')}</Tag>
   }, [p2pState.status, t])
 
+  const transportTag = (device: P2PDevice) => {
+    if (!device.online) return null
+    const kind =
+      device.id === me?.id
+        ? p2pState.transport
+        : transports[device.id] || p2pClient.getTransport(device.id)
+    if (!kind) return null
+    return (
+      <Tag color={kind === 'p2p' ? 'cyan' : 'default'}>
+        {kind === 'p2p' ? 'P2P 直连' : t('主服务器中继')}
+      </Tag>
+    )
+  }
+
   if (loading && !me) {
     return (
       <div className="ss-center">
@@ -468,6 +505,7 @@ export default function P2PDevicesPanel({
                     {device.id === me?.id && <Tag color="blue">{t('本机')}</Tag>}
                     {device.online ? <Tag color="green">{t('在线')}</Tag> : <Tag>{t('离线')}</Tag>}
                     <Tag>{platformLabel(device.platform)}</Tag>
+                    {transportTag(device)}
                   </Space>
                 }
                 description={`${t('共享目录')}: ${device.shares?.length ?? 0} · ${t('允许被访问')}: ${
@@ -529,6 +567,7 @@ export default function P2PDevicesPanel({
                     {device.username !== me?.username && <Tag color="purple">{device.username}</Tag>}
                     {device.online ? <Tag color="green">{t('在线')}</Tag> : <Tag>{t('离线')}</Tag>}
                     {!device.is_own && <Tag>{t('他人授权')}</Tag>}
+                    {transportTag(device)}
                   </Space>
                 }
                 description={

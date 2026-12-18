@@ -183,19 +183,17 @@ export async function remoteList(
 
   if (normalized === REMOTE_ROOT) {
     const devices = await loadRemotePeers(true)
+    const selfId = p2pClient.getMe()?.id || ''
     const entries: Entry[] = devices
+      .filter((device) => device.online && device.id !== selfId)
       .map((device) => {
-        const label = `${device.name}${device.is_own ? '' : ` · ${device.username}`}${device.online ? '' : '（离线）'}`
+        const label = `${device.name}${device.is_own ? '' : ` · ${device.username}`}`
         const entry = baseEntry(buildRemotePath(device.id), label, true, false)
         entry.readonly = true
         entry.limits = []
         return entry
       })
-      .sort((a, b) => {
-        const aOffline = a.name.includes('（离线）') ? 1 : 0
-        const bOffline = b.name.includes('（离线）') ? 1 : 0
-        return aOffline - bOffline || a.name.localeCompare(b.name, 'zh-CN')
-      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
     return {
       entries,
       self: { ...selfDirectory(REMOTE_ROOT, '远程设备', []), readonly: true },

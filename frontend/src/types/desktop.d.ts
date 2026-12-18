@@ -309,6 +309,8 @@ export interface AndroidBridge {
   setOrientation?: (mode: string) => void
   /** 本机文件服务：http://127.0.0.1:<port>/t/<token>，不可用时为空字符串。 */
   getLocalServerUrl?: () => string
+  /** 手机名称（系统设备名，取不到时回退机型）。 */
+  getDeviceName?: () => string
   /** 云盘 API 根地址（协议 + 主机 + 端口）。 */
   getApiBaseUrl?: () => string
   /** 配置的云盘站点地址。 */
