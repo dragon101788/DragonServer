@@ -6,7 +6,7 @@
  * 4. 第三台模拟桌面端设备通过 WebRTC P2P 直连访问并验证设置面板显示「P2P 直连」
  */
 
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -635,7 +635,7 @@ try {
   if (download.suggestedFilename() !== 'readme.txt') {
     throw new Error(`下载文件名错误: ${download.suggestedFilename()}`)
   }
-  await accessorPage.getByText('远程下载', { exact: false }).first().waitFor({ timeout: 10_000 })
+  await accessorPage.getByText('下载队列', { exact: false }).first().waitFor({ timeout: 10_000 })
   await accessorPage
     .getByText('已保存到 浏览器下载目录', { exact: false })
     .first()
@@ -648,10 +648,48 @@ try {
     waitUntil: 'domcontentloaded',
   })
   await persistPage.waitForSelector('.dragon-list', { timeout: 20_000 })
-  await persistPage.getByText('远程下载', { exact: false }).first().waitFor({ timeout: 10_000 })
+  await persistPage.getByText('下载队列', { exact: false }).first().waitFor({ timeout: 10_000 })
   await persistPage.getByText('readme.txt', { exact: false }).first().waitFor({ timeout: 10_000 })
   await persistPage.close()
   console.log('✓ 下载队列持久化')
+
+  // 7.2 云盘文件下载也进入统一下载队列（浏览器 fetch 流式读取）
+  const cloudDownloadName = `cloud-dl-${suffix}.txt`
+  const cloudDownloadContent = `cloud download ${suffix}`
+  const cloudDlPut = await fetch(`${base}/WEBDAV/${encodeURIComponent(cloudDownloadName)}`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'text/plain; charset=utf-8' },
+    body: cloudDownloadContent,
+  })
+  if (!cloudDlPut.ok) throw new Error(`创建云盘下载测试文件失败：HTTP ${cloudDlPut.status}`)
+  const cloudPage = await contextAccessor.newPage()
+  cloudPage.on('pageerror', (error) => pageErrors.push(`cloud-dl: ${error}`))
+  await cloudPage.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await cloudPage.waitForSelector('.dragon-list', { timeout: 20_000 })
+  await tableRow(cloudPage, cloudDownloadName).waitFor({ timeout: 15_000 })
+  const cloudDownloadPromise = cloudPage.waitForEvent('download', { timeout: 30_000 })
+  await tableRow(cloudPage, cloudDownloadName).getByRole('button', { name: '更多操作' }).click()
+  await menuItem(cloudPage, '下载').click()
+  const cloudDownload = await cloudDownloadPromise
+  if (cloudDownload.suggestedFilename() !== cloudDownloadName) {
+    throw new Error(`云盘下载文件名错误: ${cloudDownload.suggestedFilename()}`)
+  }
+  const cloudFilePath = await cloudDownload.path()
+  if (readFileSync(cloudFilePath, 'utf8') !== cloudDownloadContent) {
+    throw new Error('云盘下载内容不一致')
+  }
+  await cloudPage
+    .locator('.upload-item', { hasText: cloudDownloadName })
+    .getByText('已保存到 浏览器下载目录', { exact: false })
+    .waitFor({ timeout: 15_000 })
+  await cloudPage.close()
+  await fetch(`${base}/WEBDAV/${encodeURIComponent(cloudDownloadName)}`, {
+    method: 'DELETE',
+    headers: authHeaders,
+  }).catch(() => {})
+  console.log('✓ 云盘文件下载统一队列')
 
   // 8. 上传同名文件：弹出冲突选择，选择覆盖后目标内容被替换
   await accessorPage.evaluate((hash) => {

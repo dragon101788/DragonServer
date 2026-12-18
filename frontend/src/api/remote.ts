@@ -798,16 +798,77 @@ async function ensureRemoteEndpoint(endpoint: RemoteEndpoint, needWrite: boolean
   }
 }
 
-/** 跨共享目录/跨设备复制：逐块读取源文件，写入目标同目录临时文件后移动替换。 */
+export interface RemoteTransferProgress {
+  loaded: number
+  total: number
+  percent: number
+}
+
+export type RemoteTransferProgressHandler = (progress: RemoteTransferProgress) => void
+
+/** 跨共享目录/跨设备复制：先规划目录树与总字节，再逐块复制到目标临时文件后移动替换；失败时清理目标。 */
 async function copyRemoteAcross(
   source: RemoteEndpoint,
   destination: RemoteEndpoint,
   signal?: AbortSignal,
+  onProgress?: RemoteTransferProgressHandler,
 ): Promise<void> {
   await ensureRemoteEndpoint(source, false)
   await ensureRemoteEndpoint(destination, true)
 
-  const copyFile = async (srcRel: string, dstRel: string, size: number): Promise<void> => {
+  const dirs: { src: string; dst: string }[] = []
+  const files: { src: string; dst: string; size: number }[] = []
+  let rootIsDir = false
+
+  const planEntry = async (srcRel: string, dstRel: string, top: boolean): Promise<void> => {
+    if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+    const stat = await remoteRequest<ProviderRawEntry>(
+      source.deviceId,
+      'stat',
+      { accessId: source.accessId, rel: srcRel },
+      15000,
+    )
+    if (stat.dir) {
+      if (top) rootIsDir = true
+      dirs.push({ src: srcRel, dst: dstRel })
+      const listing = await remoteRequest<{ entries?: ProviderRawEntry[] }>(
+        source.deviceId,
+        'list',
+        { accessId: source.accessId, rel: srcRel },
+        30000,
+      )
+      for (const child of listing.entries || []) {
+        if (child.restricted) continue
+        const childSrc = child.rel || `${srcRel}/${child.name}`
+        await planEntry(childSrc, `${dstRel}/${child.name}`, false)
+      }
+      return
+    }
+    files.push({ src: srcRel, dst: dstRel, size: Math.max(0, Number(stat.size) || 0) })
+  }
+
+  await planEntry(source.rel, destination.rel, true)
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
+  let loadedBytes = 0
+  let createdTopDir = false
+
+  const report = (forceDone = false): void => {
+    if (!onProgress) return
+    const loaded = forceDone ? totalBytes : loadedBytes
+    onProgress({
+      loaded,
+      total: totalBytes,
+      percent:
+        forceDone ? 100 : totalBytes > 0 ? Math.min(99, Math.round((loaded / totalBytes) * 100)) : 0,
+    })
+  }
+  report()
+
+  const copyFile = async (
+    srcRel: string,
+    dstRel: string,
+    size: number,
+  ): Promise<void> => {
     const uploadId = newUploadId()
     const tempRel = `${dstRel}.dragon-part-${uploadId}`
     try {
@@ -841,6 +902,8 @@ async function copyRemoteAcross(
             bytes,
           )
           offset += bytes.length
+          loadedBytes += bytes.length
+          report()
           if (bytes.length < want) throw new Error('远程文件读取不完整')
         }
       }
@@ -862,42 +925,39 @@ async function copyRemoteAcross(
     }
   }
 
-  const copyEntry = async (srcRel: string, dstRel: string): Promise<void> => {
-    if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
-    const stat = await remoteRequest<ProviderRawEntry>(
-      source.deviceId,
-      'stat',
-      { accessId: source.accessId, rel: srcRel },
-      15000,
-    )
-    if (stat.dir) {
+  try {
+    for (const dir of dirs) {
+      if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
       await remoteRequest(destination.deviceId, 'mkdir', {
         accessId: destination.accessId,
-        rel: dstRel,
+        rel: dir.dst,
       })
-      const listing = await remoteRequest<{ entries?: ProviderRawEntry[] }>(
-        source.deviceId,
-        'list',
-        { accessId: source.accessId, rel: srcRel },
-        30000,
-      )
-      for (const child of listing.entries || []) {
-        if (child.restricted) continue
-        const childSrc = child.rel || `${srcRel}/${child.name}`
-        await copyEntry(childSrc, `${dstRel}/${child.name}`)
-      }
-      return
+      if (dir.dst === destination.rel) createdTopDir = true
     }
-    await copyFile(srcRel, dstRel, Math.max(0, Number(stat.size) || 0))
+    for (const file of files) {
+      if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+      await copyFile(file.src, file.dst, file.size)
+    }
+    report(true)
+  } catch (error) {
+    // 复制目录失败时清理本次新建的目标目录，避免留下半成品。
+    if (rootIsDir && createdTopDir) {
+      await remoteRequest(
+        destination.deviceId,
+        'delete',
+        { accessId: destination.accessId, rel: destination.rel, permanent: true },
+        15000,
+      ).catch(() => undefined)
+    }
+    throw error
   }
-
-  await copyEntry(source.rel, destination.rel)
 }
 
 export async function remoteMove(
   source: string,
   destination: string,
   signal?: AbortSignal,
+  onProgress?: RemoteTransferProgressHandler,
 ): Promise<void> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   const from = resolveRemoteEndpoint(source, '移动')
@@ -913,7 +973,7 @@ export async function remoteMove(
   }
   // 跨共享目录/跨设备移动：先完整复制到目标（临时文件原子替换），成功后再删除源。
   await ensureRemoteEndpoint(from, true)
-  await copyRemoteAcross(from, to, signal)
+  await copyRemoteAcross(from, to, signal, onProgress)
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   await remoteRequest(from.deviceId, 'delete', {
     accessId: from.accessId,
@@ -926,6 +986,7 @@ export async function remoteCopy(
   source: string,
   destination: string,
   signal?: AbortSignal,
+  onProgress?: RemoteTransferProgressHandler,
 ): Promise<void> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   const from = resolveRemoteEndpoint(source, '复制')
@@ -939,7 +1000,7 @@ export async function remoteCopy(
     })
     return
   }
-  await copyRemoteAcross(from, to, signal)
+  await copyRemoteAcross(from, to, signal, onProgress)
 }
 
 export async function remoteRemove(virtualPath: string, permanent = false): Promise<void> {
@@ -960,12 +1021,15 @@ export function getRemoteBlobUrl(path: string): string {
   return blobUrls.get(path) || ''
 }
 
-export async function ensureRemoteBlobUrl(path: string): Promise<string> {
+export async function ensureRemoteBlobUrl(
+  path: string,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<string> {
   const existing = blobUrls.get(path)
   if (existing) return existing
   const pending = blobPending.get(path)
   if (pending) return pending
-  const task = remoteReadAll(path)
+  const task = remoteReadAll(path, { onProgress })
     .then(({ bytes, mime }) => {
       const copy = new Uint8Array(bytes.length)
       copy.set(bytes)

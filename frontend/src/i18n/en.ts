@@ -933,6 +933,8 @@ const en: Record<string, string> = {
   '覆盖同名文件': 'Overwrite',
   '保留两者': 'Keep both',
   ' 等 {{count}} 个': ' and {{count}} in total',
+  '正在加载远程文件…': 'Loading remote file…',
+  '正在加载远程文件… {{percent}}%': 'Loading remote file… {{percent}}%',
 }
 
 export default en

@@ -31,7 +31,7 @@ export function UploadPanel() {
               <span className="upload-name" title={task.path}>
                 {task.name}
               </span>
-              <span className="upload-size">{formatBytes(task.file.size)}</span>
+              <span className="upload-size">{formatBytes(task.size)}</span>
               {(task.status === 'uploading' || task.status === 'queued') && (
                 <Button
                   size="small"

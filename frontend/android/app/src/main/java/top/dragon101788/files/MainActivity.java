@@ -633,7 +633,7 @@ public class MainActivity extends BridgeActivity {
                 return false;
             }
             final WebView webView = getBridge() != null ? getBridge().getWebView() : null;
-            DownloadSaver.startUrl(MainActivity.this, url, fileName, mime, new DownloadSaver.Callback() {
+            DownloadSaver.startUrl(MainActivity.this, requestId, url, fileName, mime, new DownloadSaver.Callback() {
                 @Override
                 public void onProgress(int percent) {
                     evalJs(
@@ -738,6 +738,12 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void cancelDownloadNotification(String requestId) {
             DownloadNotifier.cancel(MainActivity.this, requestId);
+        }
+
+        /** 取消云盘直链下载（中断原生 HttpURLConnection）。 */
+        @JavascriptInterface
+        public void cancelUrlDownload(String requestId) {
+            DownloadSaver.cancelUrl(requestId);
         }
 
         /** 下载结束通知：ok 为成功/失败，detail 为保存位置或失败原因。 */

@@ -4,6 +4,16 @@ import { queryClient } from '../queryClient'
 import { invalidateDirs } from '../cache/dirInvalidation'
 import { uniquePath } from '../utils/paths'
 import { getUploadConcurrency, subscribeTransferSettings } from '../p2p/transferControl'
+import {
+  clearUploadFiles,
+  clearUploadMeta,
+  deleteUploadFile,
+  getUploadFile,
+  putUploadFile,
+  readUploadMeta,
+  writeUploadMeta,
+  type PersistedUploadTask,
+} from './uploadPersistence'
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'error' | 'canceled'
 
@@ -13,6 +23,9 @@ export interface UploadTask {
   destination: string
   path: string
   name: string
+  size: number
+  type: string
+  lastModified: number
   progress: number
   status: UploadStatus
   error?: string
@@ -28,13 +41,14 @@ interface UploadState {
   retry: (id: string) => void
   remove: (id: string) => void
   clearFinished: () => void
-  /** 传输设置变化后唤醒队列（例如调高并发数）。 */
+  /** 传输设置变化后唤醒队列（例如调高并发数、刷新页面恢复任务后）。 */
   wake: () => void
   reset: () => void
 }
 
 const controllers = new Map<string, AbortController>()
 let sequence = 0
+let uploadsReady: Promise<void> = Promise.resolve()
 
 function nextId(): string {
   sequence += 1
@@ -47,6 +61,29 @@ function errorMessage(error: unknown): string {
 
 function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
+}
+
+function placeholderFile(name: string, type: string): File {
+  try {
+    return new File([], name, { type })
+  } catch {
+    return new Blob([], { type }) as File
+  }
+}
+
+function toPersisted(task: UploadTask): PersistedUploadTask {
+  return {
+    id: task.id,
+    destination: task.destination,
+    path: task.path,
+    name: task.name,
+    progress: task.progress,
+    size: task.size,
+    type: task.type,
+    lastModified: task.lastModified,
+    status: task.status,
+    error: task.error,
+  }
 }
 
 export const useUploadStore = create<UploadState>((set, get) => {
@@ -64,6 +101,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
     tasks: [],
 
     addFiles: async (files, destination, overwrite = false) => {
+      await uploadsReady
       const queued: UploadTask[] = []
       for (const file of files) {
         const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath
@@ -77,11 +115,16 @@ export const useUploadStore = create<UploadState>((set, get) => {
           destination,
           path,
           name: file.name,
+          size: file.size,
+          type: file.type || '',
+          lastModified: file.lastModified || Date.now(),
           progress: 0,
           status: 'queued',
         })
       }
       if (!queued.length) return
+      // 先写入 IndexedDB 再入队，刷新页面后仍能恢复文件继续上传。
+      await Promise.allSettled(queued.map((task) => putUploadFile(task.id, task.file)))
       set((state) => ({ tasks: [...state.tasks, ...queued] }))
       pump()
     },
@@ -129,6 +172,8 @@ export const useUploadStore = create<UploadState>((set, get) => {
                 : item,
             ),
           }))
+          // 已上传完成，释放 IndexedDB 中保存的文件内容。
+          void deleteUploadFile(id)
           invalidateDirs([task.destination, dirname(task.path)])
           void queryClient.invalidateQueries({ queryKey: ['quota'] })
         })
@@ -180,11 +225,16 @@ export const useUploadStore = create<UploadState>((set, get) => {
     remove: (id) => {
       controllers.get(id)?.abort()
       controllers.delete(id)
+      void deleteUploadFile(id)
       set((state) => ({ tasks: state.tasks.filter((item) => item.id !== id) }))
       pump()
     },
 
     clearFinished: () => {
+      const removed = get().tasks.filter(
+        (task) => task.status !== 'queued' && task.status !== 'uploading',
+      )
+      for (const task of removed) void deleteUploadFile(task.id)
       set((state) => ({
         tasks: state.tasks.filter(
           (task) => task.status === 'queued' || task.status === 'uploading',
@@ -201,8 +251,72 @@ export const useUploadStore = create<UploadState>((set, get) => {
       for (const controller of controllers.values()) controller.abort()
       controllers.clear()
       set({ tasks: [] })
+      clearUploadMeta()
+      void clearUploadFiles()
     },
   }
+})
+
+// 从 IndexedDB + localStorage 恢复上传队列。
+uploadsReady = (async () => {
+  const meta = readUploadMeta()
+  if (!meta.length) return
+  const restored: UploadTask[] = []
+  for (const row of meta) {
+    if (!row || typeof row.id !== 'string' || !row.id) continue
+    if (typeof row.path !== 'string' || !row.path || typeof row.name !== 'string') continue
+    const status = row.status as UploadStatus
+    const size = Math.max(0, Number(row.size) || 0)
+    const type = String(row.type || '')
+    const lastModified = Number(row.lastModified) || Date.now()
+    if (status === 'done') {
+      restored.push({
+        id: row.id,
+        file: placeholderFile(row.name, type),
+        destination: row.destination || '/',
+        path: row.path,
+        name: row.name,
+        size,
+        type,
+        lastModified,
+        progress: 100,
+        status: 'done',
+      })
+      continue
+    }
+    const blob = await getUploadFile(row.id)
+    if (!blob) continue
+    const file = new File([blob], row.name, { type, lastModified })
+    const nextStatus: UploadStatus =
+      status === 'uploading' || status === 'queued' || status === 'error' || status === 'canceled'
+        ? status === 'uploading'
+          ? 'queued'
+          : status
+        : 'queued'
+    restored.push({
+      id: row.id,
+      file,
+      destination: row.destination || '/',
+      path: row.path,
+      name: row.name,
+      size: size || file.size,
+      type,
+      lastModified,
+      progress: nextStatus === 'queued' ? 0 : Math.max(0, Math.min(100, Number(row.progress) || 0)),
+      status: nextStatus,
+      error: typeof row.error === 'string' ? row.error : undefined,
+    })
+  }
+  if (restored.length) {
+    useUploadStore.setState({ tasks: restored })
+    useUploadStore.getState().wake()
+  } else {
+    writeUploadMeta([])
+  }
+})()
+
+useUploadStore.subscribe((state) => {
+  writeUploadMeta(state.tasks.map(toPersisted))
 })
 
 subscribeTransferSettings(() => {

@@ -421,6 +421,8 @@ export interface AndroidBridge {
   ) => void
   /** 移除下载通知（取消/中止时调用）。 */
   cancelDownloadNotification?: (requestId: string) => void
+  /** 取消 Android 原生直链下载（云盘文件）。 */
+  cancelUrlDownload?: (requestId: string) => void
   /** 下载结束通知：成功显示保存位置，失败/取消显示原因。 */
   finishDownloadNotification?: (
     requestId: string,

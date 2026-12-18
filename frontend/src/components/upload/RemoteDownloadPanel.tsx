@@ -8,7 +8,7 @@ function speedText(bytesPerSecond: number): string {
   return `${formatBytes(bytesPerSecond)}/s`
 }
 
-/** 远程设备文件下载队列：进度、速度、取消与重试（浏览器/桌面/Android 通用）。 */
+/** 文件下载队列：远程设备与云盘下载共用，显示进度/速度，支持取消、重试与续传。 */
 export function RemoteDownloadPanel() {
   const tasks = useDownloadStore((state) => state.tasks)
   const cancel = useDownloadStore((state) => state.cancel)
@@ -23,9 +23,9 @@ export function RemoteDownloadPanel() {
   ).length
 
   return (
-    <div className="dragon-upload-panel" role="region" aria-label="远程下载队列">
+    <div className="dragon-upload-panel" role="region" aria-label="下载队列">
       <div className="upload-head">
-        <span>远程下载{active ? ` · ${active} 进行中` : ''}</span>
+        <span>下载队列{active ? ` · ${active} 进行中` : ''}</span>
         <Button size="small" type="text" onClick={clearFinished}>
           清理已结束
         </Button>

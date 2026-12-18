@@ -1021,11 +1021,31 @@ export default function FilesView() {
       const kind = previewKind(entry)
       if (kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf') {
         void (async () => {
+          const loadingKey = `remote-open-${entry.path}`
           try {
             const streaming = await initRemoteStream()
-            if (!streaming) await ensureRemoteBlobUrl(entry.path)
+            if (!streaming) {
+              let lastShown = -1
+              message.loading({
+                key: loadingKey,
+                content: i18n.t('正在加载远程文件…'),
+                duration: 0,
+              })
+              await ensureRemoteBlobUrl(entry.path, (loaded, total) => {
+                const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0
+                if (percent === lastShown) return
+                lastShown = percent
+                message.loading({
+                  key: loadingKey,
+                  content: i18n.t('正在加载远程文件… {{percent}}%', { percent }),
+                  duration: 0,
+                })
+              })
+              message.destroy(loadingKey)
+            }
             openEntryNow(entry)
           } catch (error) {
+            message.destroy(loadingKey)
             message.error(
               i18n.t('无法打开文件：{{error}}', {
                 error: error instanceof Error ? error.message : String(error),
@@ -1467,10 +1487,21 @@ export default function FilesView() {
             pushUnprocessed(index)
             break
           }
+          const reportItemProgress = (progress: { percent: number }) => {
+            if (controller.signal.aborted || !progress) return
+            const within = Math.max(0, Math.min(100, Number(progress.percent) || 0))
+            updateBackgroundTask(taskId, {
+              name: entry.name,
+              percent: Math.max(
+                5,
+                Math.min(99, Math.round(((index + within / 100) / total) * 100)),
+              ),
+            })
+          }
           if (clip.mode === 'cut') {
-            await move(entry.path, target, false, 600_000, controller.signal)
+            await move(entry.path, target, false, 600_000, controller.signal, reportItemProgress)
           } else {
-            await copy(entry.path, target, false, 600_000, controller.signal)
+            await copy(entry.path, target, false, 600_000, controller.signal, reportItemProgress)
           }
           success += 1
           sourceDirs.add(dirname(entry.path))
@@ -2220,8 +2251,22 @@ export default function FilesView() {
                 canceled = true
                 break
               }
-              if (mode === 'move') await move(entry.path, target, false, 600_000, controller.signal)
-              else await copy(entry.path, target, false, 600_000, controller.signal)
+              const reportItemProgress = (progress: { percent: number }) => {
+                if (controller.signal.aborted || !progress) return
+                const within = Math.max(0, Math.min(100, Number(progress.percent) || 0))
+                updateBackgroundTask(taskId, {
+                  name: entry.name,
+                  percent: Math.max(
+                    5,
+                    Math.min(99, Math.round((index / total + (within / 100) / total) * 100)),
+                  ),
+                })
+              }
+              if (mode === 'move') {
+                await move(entry.path, target, false, 600_000, controller.signal, reportItemProgress)
+              } else {
+                await copy(entry.path, target, false, 600_000, controller.signal, reportItemProgress)
+              }
               if (mode === 'move') movedPairs.push({ entry, target })
               completedEntries.push(entry)
               success += 1

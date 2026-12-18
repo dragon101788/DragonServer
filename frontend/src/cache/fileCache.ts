@@ -1,9 +1,4 @@
 import { isDevicePath } from '../api/device'
-import {
-  androidDownloadToDisk,
-  canSaveUrlToDownloads,
-  saveUrlToDownloads,
-} from '../api/androidDownload'
 import { isRemotePath } from '../api/remote'
 import { apiFetch } from '../api/http'
 import { download, fetchFileBytes, webdavPath, webdavUrl } from '../api/webdav'
@@ -230,15 +225,16 @@ export async function fetchPreviewText(
 
 /** 下载文件：符合小文件缓存条件时先从本地缓存/网络取完整 Blob，再触发浏览器下载。 */
 export async function downloadEntry(entry: Entry): Promise<void> {
-  // 远程设备文件统一进入远程下载队列：支持进度/速度、取消、重试，Android 端同时发系统通知。
+  // 远程设备与云盘文件统一进入下载队列（浏览器/Android）：支持进度/速度、取消、重试、
+  // 断点续传与限速；桌面客户端云盘文件仍交给 Electron 原生下载队列处理。
   if (isRemotePath(entry.path)) {
     useDownloadStore.getState().add(entry)
     return
   }
-  if (!isDevicePath(entry.path) && canSaveUrlToDownloads()) {
-    await androidDownloadToDisk(entry.name, (onProgress) =>
-      saveUrlToDownloads(webdavUrl(entry.path), entry.name, '', { onProgress }),
-    )
+  const desktopNative =
+    typeof window !== 'undefined' && Boolean(window.dragonDesktop?.isDesktop)
+  if (!isDevicePath(entry.path) && !desktopNative) {
+    useDownloadStore.getState().add(entry)
     return
   }
   const group = cacheGroupForEntry(entry)

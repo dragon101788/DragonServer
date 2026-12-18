@@ -40,6 +40,8 @@ final class DownloadSaver {
     private static final Map<String, Session> SESSIONS = new ConcurrentHashMap<>();
     private static final Map<String, ResumableSession> RESUMABLE_SESSIONS =
             new ConcurrentHashMap<>();
+    private static final Map<String, HttpURLConnection> URL_CONNECTIONS =
+            new ConcurrentHashMap<>();
 
     interface Callback {
         void onProgress(int percent);
@@ -87,6 +89,7 @@ final class DownloadSaver {
 
     static void startUrl(
             Context rawContext,
+            String requestId,
             String url,
             String rawName,
             String rawMime,
@@ -98,15 +101,28 @@ final class DownloadSaver {
             OutputTarget target = null;
             try {
                 target = openTarget(context, fileName, mime);
-                downloadUrl(url, target.output, callback);
+                downloadUrl(requestId, url, target.output, callback);
                 String savedAs = target.finish();
                 callback.onSuccess("Download/" + savedAs);
             } catch (Exception error) {
                 Log.w(TAG, "url download failed", error);
                 if (target != null) target.abort();
                 callback.onError(shortMessage(error));
+            } finally {
+                URL_CONNECTIONS.remove(requestId);
             }
         }, "dragon-download").start();
+    }
+
+    static void cancelUrl(String requestId) {
+        HttpURLConnection connection = URL_CONNECTIONS.remove(requestId);
+        if (connection != null) {
+            try {
+                connection.disconnect();
+            } catch (Exception ignored) {
+                // 忽略
+            }
+        }
     }
 
     static void beginBlob(
@@ -268,6 +284,7 @@ final class DownloadSaver {
     /** 取消并清理该任务在应用缓存里的断点分片文件（含已暂停/重启后的残留）。 */
     static void discardBlob(Context rawContext, String requestId) {
         cancelBlob(requestId);
+        cancelUrl(requestId);
         try {
             File dir = new File(rawContext.getApplicationContext().getCacheDir(), "download-parts");
             String key = partKey(requestId);
@@ -385,9 +402,11 @@ final class DownloadSaver {
         return new OutputTarget(context, null, target, target.getName(), output);
     }
 
-    private static void downloadUrl(String url, OutputStream output, Callback callback)
+    private static void downloadUrl(
+            String requestId, String url, OutputStream output, Callback callback)
             throws IOException {
         HttpURLConnection connection = Network.open(url);
+        URL_CONNECTIONS.put(requestId, connection);
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(60000);
         try {

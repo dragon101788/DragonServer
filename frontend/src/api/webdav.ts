@@ -1,5 +1,6 @@
 import { apiFetch, ensureApiBase } from './http'
 import { getStoredToken } from './token'
+import { throttleP2P } from '../p2p/transferControl'
 import {
   deviceCopy,
   deviceList,
@@ -30,6 +31,7 @@ import {
   remoteReadArrayBuffer,
   remoteRemove,
   remoteSearch,
+  type RemoteTransferProgressHandler,
 } from './remote'
 import {
   buildRemoteStreamUrl,
@@ -488,11 +490,12 @@ export async function move(
   overwrite = false,
   timeoutMs = 30_000,
   signal?: AbortSignal,
+  onProgress?: RemoteTransferProgressHandler,
 ): Promise<void> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   if (isRemotePath(source) || isRemotePath(destination)) {
     if (isRemotePath(source) && isRemotePath(destination)) {
-      await remoteMove(source, destination, signal)
+      await remoteMove(source, destination, signal, onProgress)
       return
     }
     throw new Error('跨端移动需要使用传输流程')
@@ -524,11 +527,12 @@ export async function copy(
   overwrite = false,
   timeoutMs = 30_000,
   signal?: AbortSignal,
+  onProgress?: RemoteTransferProgressHandler,
 ): Promise<void> {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   if (isRemotePath(source) || isRemotePath(destination)) {
     if (isRemotePath(source) && isRemotePath(destination)) {
-      await remoteCopy(source, destination, signal)
+      await remoteCopy(source, destination, signal, onProgress)
       return
     }
     throw new Error('跨端复制需要使用传输流程')
@@ -573,8 +577,8 @@ export function putFile(
   const url = webdavUrl(path)
   const token = getStoredToken()
   const total = file.size
-  const chunkSize = 4 * 1024 * 1024
-  const chunked = total > 8 * 1024 * 1024
+  const chunkSize = 512 * 1024
+  const chunked = total > chunkSize
   let currentXhr: XMLHttpRequest | null = null
   let aborted = false
 
@@ -638,6 +642,8 @@ export function putFile(
         for (let start = 0; start < total; start += chunkSize) {
           if (aborted) throw new DOMException('上传已取消', 'AbortError')
           const end = Math.min(start + chunkSize, total)
+          await throttleP2P(end - start, signal)
+          if (aborted) throw new DOMException('上传已取消', 'AbortError')
           await sendChunk(file.slice(start, end), start, end)
         }
       }

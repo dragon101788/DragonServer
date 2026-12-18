@@ -1,12 +1,22 @@
 import { create } from 'zustand'
-import { canSaveBlobToDownloads, saveRemoteToDownloads } from '../api/androidDownload'
-import { remoteStream } from '../api/remote'
+import {
+  canSaveBlobToDownloads,
+  canSaveUrlToDownloads,
+  saveRemoteToDownloads,
+  saveUrlToDownloads,
+} from '../api/androidDownload'
+import { isRemotePath, remoteStream } from '../api/remote'
+import { getStoredToken } from '../api/token'
+import { webdavUrl } from '../api/webdav'
+import { throttleP2P } from '../p2p/transferControl'
 import type { Entry } from '../api/types'
 
 export type DownloadStatus = 'queued' | 'downloading' | 'done' | 'error' | 'canceled'
+export type DownloadKind = 'remote' | 'cloud'
 
 export interface DownloadTask {
   id: string
+  kind: DownloadKind
   path: string
   name: string
   loaded: number
@@ -53,6 +63,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** 清理原生端该任务的下载分片/连接（Android 端）。 */
+function discardNativePartial(task: DownloadTask): void {
+  try {
+    if (task.kind === 'cloud') window.DragonAndroid?.cancelUrlDownload?.(task.id)
+    else window.DragonAndroid?.cancelBlobDownload?.(task.id)
+  } catch {
+    /* 原生桥不可用时忽略 */
+  }
+}
+
 function loadPersistedTasks(): DownloadTask[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -73,8 +93,15 @@ function loadPersistedTasks(): DownloadTask[] {
       const interrupted = row.status === 'downloading' || row.status === 'queued'
       const total = Math.max(0, Number(row.total) || 0)
       const loaded = Math.max(0, Number(row.loaded) || 0)
+      const kind: DownloadKind =
+        row.kind === 'cloud' || row.kind === 'remote'
+          ? row.kind
+          : isRemotePath(row.path)
+            ? 'remote'
+            : 'cloud'
       tasks.push({
         id: row.id,
+        kind,
         path: row.path,
         name: row.name,
         loaded: interrupted ? 0 : Math.min(loaded, total > 0 ? total : loaded),
@@ -103,6 +130,7 @@ function persistTasks(tasks: DownloadTask[]): void {
   try {
     const rows = tasks.map((task) => ({
       id: task.id,
+      kind: task.kind,
       path: task.path,
       name: task.name,
       loaded: task.loaded,
@@ -117,6 +145,28 @@ function persistTasks(tasks: DownloadTask[]): void {
   } catch {
     /* 隐私模式等存储不可用时仅本次会话保留 */
   }
+}
+
+/** 把已收集的分片组装成 Blob 并触发浏览器保存。 */
+function saveChunksAsFile(chunks: Uint8Array[], name: string): string {
+  const total = chunks.reduce((sum, item) => sum + item.length, 0)
+  const merged = new Uint8Array(total)
+  let cursor = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, cursor)
+    cursor += chunk.length
+  }
+  const blob = new Blob([merged], { type: 'application/octet-stream' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = name
+  anchor.rel = 'noopener'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  return '浏览器下载目录'
 }
 
 /** 浏览器/桌面端远程下载：分块读取后落成 Blob 再触发保存；中断保留内存分片供续传。 */
@@ -140,25 +190,61 @@ async function downloadRemoteToBrowser(
     },
     { signal, onProgress, startOffset },
   )
-  const total = chunks.reduce((sum, item) => sum + item.length, 0)
-  const merged = new Uint8Array(total)
-  let cursor = 0
-  for (const chunk of chunks) {
-    merged.set(chunk, cursor)
-    cursor += chunk.length
+  partialBuffers.delete(taskId)
+  return saveChunksAsFile(chunks, name)
+}
+
+/** 云盘文件（浏览器端）：fetch 流式读取，支持限速、进度、取消与断点续传。 */
+async function downloadCloudToBrowser(
+  taskId: string,
+  path: string,
+  name: string,
+  knownSize: number,
+  onProgress: (loaded: number, total: number) => void,
+  signal: AbortSignal,
+): Promise<string> {
+  let chunks = partialBuffers.get(taskId)
+  if (!chunks) {
+    chunks = []
+    partialBuffers.set(taskId, chunks)
+  }
+  let startOffset = chunks.reduce((sum, item) => sum + item.length, 0)
+  const headers: Record<string, string> = {}
+  const token = getStoredToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (startOffset > 0) headers.Range = `bytes=${startOffset}-`
+  const response = await fetch(webdavUrl(path), { headers, signal })
+  if (!response.ok) throw new Error(`下载失败（HTTP ${response.status}）`)
+  if (startOffset > 0 && response.status !== 206) {
+    // 服务器不支持 Range，无法从断点续传，只能从头开始。
+    chunks = []
+    partialBuffers.set(taskId, chunks)
+    startOffset = 0
+  }
+  const contentLength = Number(response.headers.get('content-length') || 0)
+  const total =
+    response.status === 206 ? startOffset + contentLength : contentLength || knownSize
+  onProgress(startOffset, total)
+  if (response.body) {
+    const reader = response.body.getReader()
+    let loaded = startOffset
+    for (;;) {
+      if (signal.aborted) throw new DOMException('传输已取消', 'AbortError')
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || !value.length) continue
+      await throttleP2P(value.length, signal)
+      chunks.push(value)
+      loaded += value.length
+      onProgress(loaded, total)
+    }
+  } else {
+    const buffer = new Uint8Array(await response.arrayBuffer())
+    chunks.push(buffer)
+    onProgress(startOffset + buffer.length, total)
   }
   partialBuffers.delete(taskId)
-  const blob = new Blob([merged], { type: 'application/octet-stream' })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = name
-  anchor.rel = 'noopener'
-  document.body.appendChild(anchor)
-  anchor.click()
-  anchor.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
-  return '浏览器下载目录'
+  return saveChunksAsFile(chunks, name)
 }
 
 export const useDownloadStore = create<DownloadState>((set, get) => {
@@ -196,6 +282,29 @@ export const useDownloadStore = create<DownloadState>((set, get) => {
     }
 
     const run = async (): Promise<string> => {
+      if (task.kind === 'cloud') {
+        if (canSaveUrlToDownloads()) {
+          const location = await saveUrlToDownloads(webdavUrl(task.path), task.name, '', {
+            resumeKey: task.id,
+            onNativeCancel: () => get().cancel(id),
+            onProgress: (percent) => {
+              const current = get().tasks.find((item) => item.id === id)
+              const total = current?.total || 0
+              const loaded = total > 0 ? Math.round((total * percent) / 100) : percent
+              onProgress(loaded, total)
+            },
+          })
+          return location || `Download/${task.name}`
+        }
+        return downloadCloudToBrowser(
+          id,
+          task.path,
+          task.name,
+          task.total,
+          onProgress,
+          controller.signal,
+        )
+      }
       if (canSaveBlobToDownloads()) {
         await saveRemoteToDownloads(task.path, task.name, {
           signal: controller.signal,
@@ -227,7 +336,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => {
         if (!current) return
         if (isAbort(error) || controller.signal.aborted) {
           partialBuffers.delete(id)
-          window.DragonAndroid?.cancelBlobDownload?.(id)
+          discardNativePartial(task)
           updateTask(id, {
             status: 'canceled',
             speed: 0,
@@ -262,11 +371,13 @@ export const useDownloadStore = create<DownloadState>((set, get) => {
     add: (entry) => {
       const id = nextId()
       const total = Math.max(0, Number(entry.size) || 0)
+      const kind: DownloadKind = isRemotePath(entry.path) ? 'remote' : 'cloud'
       set((state) => ({
         tasks: [
           ...state.tasks,
           {
             id,
+            kind,
             path: entry.path,
             name: entry.name,
             loaded: 0,
@@ -285,6 +396,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => {
       if (!task) return
       if (task.status === 'downloading') {
         controllers.get(id)?.abort()
+        discardNativePartial(task)
       } else if (task.status === 'queued') {
         updateTask(id, { status: 'canceled', speed: 0 })
       }
@@ -308,12 +420,13 @@ export const useDownloadStore = create<DownloadState>((set, get) => {
     },
 
     remove: (id) => {
+      const task = get().tasks.find((item) => item.id === id)
       controllers.get(id)?.abort()
       controllers.delete(id)
       samples.delete(id)
       partialBuffers.delete(id)
-      window.DragonAndroid?.cancelBlobDownload?.(id)
-      set((state) => ({ tasks: state.tasks.filter((task) => task.id !== id) }))
+      if (task) discardNativePartial(task)
+      set((state) => ({ tasks: state.tasks.filter((item) => item.id !== id) }))
       pump()
     },
 
@@ -321,7 +434,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => {
       for (const task of get().tasks) {
         if (task.status === 'error' || task.status === 'canceled') {
           partialBuffers.delete(task.id)
-          window.DragonAndroid?.cancelBlobDownload?.(task.id)
+          discardNativePartial(task)
         }
       }
       set((state) => ({

@@ -120,34 +120,55 @@ export function saveUrlToDownloads(
   if (!bridge?.saveUrlToDownloads) {
     return Promise.reject(new Error('当前客户端版本不支持保存下载'))
   }
+  if (options.signal?.aborted) {
+    return Promise.reject(new DOMException('下载已取消', 'AbortError'))
+  }
   installCallbacks()
-  const requestId = nextRequestId()
+  const requestId = options.resumeKey || nextRequestId()
+  if (options.onNativeCancel) nativeCancelHandlers.set(requestId, options.onNativeCancel)
+  const onAbort = () => {
+    try {
+      bridge.cancelUrlDownload?.(requestId)
+    } catch {
+      /* 忽略 */
+    }
+  }
+  options.signal?.addEventListener('abort', onAbort, { once: true })
+  const cleanup = () => {
+    nativeCancelHandlers.delete(requestId)
+    options.signal?.removeEventListener('abort', onAbort)
+  }
   return new Promise<string>((resolve, reject) => {
     pendingUrl.set(requestId, {
       onProgress: (percent) => {
         options.onProgress?.(percent)
-        notifyAndroidDownloadProgress(requestId, fileName, percent)
+        notifyAndroidDownloadProgress(requestId, fileName, percent, true)
       },
       resolve: (location) => {
+        cleanup()
         notifyAndroidDownloadFinished(requestId, fileName, true, location || `Download/${fileName}`)
         resolve(location)
       },
       reject: (error) => {
-        notifyAndroidDownloadFinished(requestId, fileName, false, error.message || '下载失败')
+        cleanup()
+        if (options.signal?.aborted) notifyAndroidDownloadCancel(requestId)
+        else notifyAndroidDownloadFinished(requestId, fileName, false, error.message || '下载失败')
         reject(error)
       },
     })
-    notifyAndroidDownloadProgress(requestId, fileName, 0)
+    notifyAndroidDownloadProgress(requestId, fileName, 0, true)
     let started = false
     try {
       started = bridge.saveUrlToDownloads!(requestId, url, fileName, mime)
     } catch (error) {
       pendingUrl.delete(requestId)
+      cleanup()
       reject(error instanceof Error ? error : new Error(String(error)))
       return
     }
     if (!started) {
       pendingUrl.delete(requestId)
+      cleanup()
       reject(new Error('无法开始下载'))
     }
   })
