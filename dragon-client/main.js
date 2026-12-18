@@ -19,6 +19,7 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 
 const client = require('./clipboard');
@@ -916,6 +917,20 @@ ipcMain.on('dragon-client:get-public-url', (event) => {
 
 ipcMain.on('dragon-client:get-server-url', (event) => {
   event.returnValue = frameAllowed(event) ? serverUrl : '';
+});
+
+ipcMain.on('dragon-client:get-device-name', (event) => {
+  if (!frameAllowed(event)) {
+    event.returnValue = '';
+    return;
+  }
+  let name = '';
+  try {
+    name = os.hostname() || process.env.COMPUTERNAME || '';
+  } catch {
+    name = process.env.COMPUTERNAME || '';
+  }
+  event.returnValue = String(name || '').trim();
 });
 
 ipcMain.on('dragon-client:get-default-server-url', (event) => {

@@ -239,6 +239,8 @@ export interface DragonDesktopBridge {
   getApiBaseUrl?: () => string
   /** 配置的云盘站点地址。 */
   getPublicUrl?: () => string
+  /** 本机电脑名称（操作系统主机名），用于设备互联默认名称。 */
+  getDeviceName?: () => string
   /** 检查客户端界面热更新；结果通过 onUiUpdateResult 回传。 */
   checkUiUpdate?: (manual: boolean) => void
   /** 统一检查客户端本体 release 与界面热更新。 */

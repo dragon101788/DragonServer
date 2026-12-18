@@ -159,8 +159,18 @@ function androidDeviceName(): string {
   return ''
 }
 
+function desktopDeviceName(): string {
+  try {
+    const bridgeName = window.dragonDesktop?.getDeviceName?.()
+    if (bridgeName && bridgeName.trim()) return bridgeName.trim()
+  } catch {
+    /* 旧版桌面客户端没有该桥接方法时回退默认名称 */
+  }
+  return ''
+}
+
 function defaultName(platform: string): string {
-  if (platform === 'desktop') return '我的电脑'
+  if (platform === 'desktop') return desktopDeviceName() || '我的电脑'
   if (platform === 'android') return androidDeviceName() || '我的手机'
   return '浏览器'
 }

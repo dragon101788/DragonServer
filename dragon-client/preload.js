@@ -58,6 +58,7 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   offWindowState: () => ipcRenderer.removeAllListeners('dragon-client:window-state'),
   getApiBaseUrl: () => ipcRenderer.sendSync('dragon-client:get-api-base'),
   getPublicUrl: () => ipcRenderer.sendSync('dragon-client:get-public-url'),
+  getDeviceName: () => ipcRenderer.sendSync('dragon-client:get-device-name'),
   getUiVersion: () => ipcRenderer.sendSync('dragon-client:get-ui-version'),
   checkUiUpdate: (manual) => ipcRenderer.send('dragon-client:check-ui-update', Boolean(manual)),
   onUiUpdateResult: (callback) => {
