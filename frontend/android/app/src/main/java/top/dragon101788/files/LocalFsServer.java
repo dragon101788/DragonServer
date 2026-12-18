@@ -134,6 +134,15 @@ public class LocalFsServer extends NanoHTTPD {
                 LocalFs.move(source, target);
                 return cors(json(new JSONObject().put("ok", true)));
             }
+            if ("/replace".equals(route)) {
+                JSONObject body = readJson(session);
+                File source = LocalFs.resolve(context, body.getString("path"));
+                File target = LocalFs.resolve(context, body.getString("target"));
+                if (!source.exists()) throw new IOException("源文件不存在");
+                if (LocalFs.isVolumeRoot(context, source)) throw new IOException("不能替换存储根目录");
+                LocalFs.replace(source, target);
+                return cors(json(new JSONObject().put("ok", true)));
+            }
             if ("/copy".equals(route)) {
                 JSONObject body = readJson(session);
                 File source = LocalFs.resolve(context, body.getString("path"));

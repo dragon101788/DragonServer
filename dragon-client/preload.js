@@ -204,6 +204,8 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
           ipcRenderer.invoke('dragon-client:local:delete', nativePath, Boolean(permanent)),
         move: (nativePath, target) =>
           ipcRenderer.invoke('dragon-client:local:move', nativePath, target),
+        replace: (nativePath, target) =>
+          ipcRenderer.invoke('dragon-client:local:replace', nativePath, target),
         copy: (nativePath, target, overwrite) =>
           ipcRenderer.invoke('dragon-client:local:copy', nativePath, target, Boolean(overwrite)),
         open: (nativePath) => ipcRenderer.invoke('dragon-client:local:open', nativePath),

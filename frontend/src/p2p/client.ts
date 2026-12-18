@@ -16,7 +16,22 @@ import {
 } from '../api/androidKeepAlive'
 import type { P2PConfig, P2PDevice, P2PShare } from '../api/p2p'
 import { handleProviderRequest, providerErrorMessage, type ProviderContext } from './provider'
-import type { RpcRequest, RpcResponse, TunnelMessage } from './protocol'
+import {
+  BINARY_FLAG_LAST,
+  BINARY_FRAGMENT_BYTES,
+  BINARY_FRAME_FRAGMENT,
+  BINARY_FRAME_REQUEST,
+  BINARY_FRAME_RESPONSE,
+  CAP_BINARY,
+  bytesToBase64,
+  decodeBinaryFrame,
+  encodeBinaryFragment,
+  encodeBinaryFrame,
+  isBinaryPayload,
+  type RpcRequest,
+  type RpcResponse,
+  type TunnelMessage,
+} from './protocol'
 
 export type P2PStatus = 'idle' | 'connecting' | 'online' | 'offline' | 'error'
 
@@ -45,9 +60,12 @@ interface PendingRequest {
 interface Link {
   peerId: string
   kind: 'p2p' | 'relay'
-  send: (message: TunnelMessage) => void
+  sendText: (text: string) => void
+  sendBinary: (bytes: Uint8Array) => void
   close: () => void
 }
+
+type ReplySink = (message: RpcResponse, payload?: Uint8Array) => void
 
 interface OfferSession {
   peerId: string
@@ -103,6 +121,29 @@ function sendDataChannelText(dc: RTCDataChannel, text: string): void {
     )
     start = end
   }
+}
+
+/** DataChannel 二进制发送：超过分片大小时按 [magic,ver,FRAGMENT,last] 封头切块，有序通道上顺序到达。 */
+function sendDataChannelBinary(dc: RTCDataChannel, bytes: Uint8Array): void {
+  if (dc.readyState !== 'open') throw new Error('P2P 通道已关闭')
+  if (bytes.length <= BINARY_FRAGMENT_BYTES) {
+    dc.send(bytes as unknown as ArrayBufferView<ArrayBuffer>)
+    return
+  }
+  for (let start = 0; start < bytes.length; start += BINARY_FRAGMENT_BYTES) {
+    const end = Math.min(bytes.length, start + BINARY_FRAGMENT_BYTES)
+    const last = end >= bytes.length
+    const fragment = encodeBinaryFragment(bytes.subarray(start, end), last)
+    dc.send(fragment as unknown as ArrayBufferView<ArrayBuffer>)
+  }
+}
+
+function channelBytes(data: unknown): Uint8Array | null {
+  if (data instanceof ArrayBuffer) return new Uint8Array(data)
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  }
+  return null
 }
 
 /** 返回读取器：处理 DataChannel 文本，必要时把分片重组成完整 JSON 文本（未完成返回 null）。 */
@@ -257,6 +298,8 @@ class P2PClient {
   private lastServerAt = 0
   private lastStartAt = 0
   private links = new Map<string, Link>()
+  private binaryPeers = new Set<string>()
+  private binaryFragments = new Map<string, Uint8Array[]>()
   private connecting = new Map<string, Promise<Link>>()
   private pending = new Map<string, PendingRequest>()
   private requestSeq = 0
@@ -271,6 +314,7 @@ class P2PClient {
     baseUrl: () => serverBase(),
     deviceHeaders: () => this.deviceHeaders(),
     getMe: () => this.me,
+    refreshMe: () => this.refreshMe(),
   }
 
   getState(): P2PState {
@@ -498,6 +542,8 @@ class P2PClient {
       }
     }
     this.links.clear()
+    this.binaryPeers.clear()
+    this.binaryFragments.clear()
     this.connecting.clear()
     for (const pending of this.pending.values()) {
       window.clearTimeout(pending.timer)
@@ -653,6 +699,8 @@ class P2PClient {
       }
     }
     this.links.clear()
+    this.binaryPeers.clear()
+    this.binaryFragments.clear()
     this.connecting.clear()
     for (const pending of this.pending.values()) {
       window.clearTimeout(pending.timer)
@@ -810,16 +858,29 @@ class P2PClient {
 
   // ---------------- 发请求 ----------------
 
+  /**
+   * 发送 RPC 请求。binary 非空时（read/write/thumb 等）优先以二进制帧携带数据；
+   * 对端尚未声明支持二进制帧时自动回退为 JSON + base64，保证新旧客户端互通。
+   */
   async request<T = unknown>(
     peerId: string,
     method: string,
     params: Record<string, unknown> = {},
     timeoutMs = 30000,
+    binary?: Uint8Array,
   ): Promise<T> {
     await this.ensureStarted()
     const link = await this.ensureLink(peerId)
     if (method !== 'ping') notifyAndroidP2PActivity()
     const id = `r${++this.requestSeq}_${Date.now()}`
+    const useBinary = Boolean(binary) && this.binaryPeers.has(peerId)
+    const request: RpcRequest = {
+      kind: 'req',
+      id,
+      method,
+      params,
+      cap: CAP_BINARY,
+    }
     return new Promise<T>((resolve, reject) => {
       const timer = window.setTimeout(() => {
         this.pending.delete(id)
@@ -832,7 +893,15 @@ class P2PClient {
         timer,
       })
       try {
-        link.send({ kind: 'req', id, method, params } as RpcRequest)
+        if (useBinary && binary) {
+          const frame = encodeBinaryFrame(BINARY_FRAME_REQUEST, request as unknown as Record<string, unknown>, binary)
+          link.sendBinary(frame)
+        } else {
+          if (binary) {
+            request.params = { ...params, data: bytesToBase64(binary) }
+          }
+          link.sendText(JSON.stringify(request))
+        }
         this.emit({ transport: link.kind })
       } catch (error) {
         window.clearTimeout(timer)
@@ -1006,12 +1075,18 @@ class P2PClient {
     return {
       peerId,
       kind: 'relay',
-      send: (message) => {
+      sendText: (text) => {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
           throw new Error('互联服务未连接')
         }
-        const payload = encoder.encode(JSON.stringify(message))
+        const payload = encoder.encode(text)
         this.ws.send(new Uint8Array(buildRelayFrame(peerId, payload)))
+      },
+      sendBinary: (bytes) => {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          throw new Error('互联服务未连接')
+        }
+        this.ws.send(new Uint8Array(buildRelayFrame(peerId, bytes)))
       },
       close: () => {
         if (this.links.get(peerId)?.kind === 'relay') this.links.delete(peerId)
@@ -1024,6 +1099,36 @@ class P2PClient {
   private sendSignal(peerId: string, session: string, data: Record<string, unknown>): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
     this.ws.send(JSON.stringify({ type: 'signal', to: peerId, session, data }))
+  }
+
+  /** 绑定 DataChannel 的文本/二进制入站消息，统一交给隧道消息分发。 */
+  private attachDataChannel(
+    peerId: string,
+    dc: RTCDataChannel,
+    getLink: () => Link | null,
+  ): void {
+    dc.binaryType = 'arraybuffer'
+    const readMessage = createDataChannelReader()
+    const reply: ReplySink = (response, payload) => {
+      const link = getLink()
+      if (!link || dc.readyState !== 'open') return
+      try {
+        this.sendReply(link, peerId, response, payload)
+      } catch {
+        /* 通道关闭或已断开，等待对端超时处理 */
+      }
+    }
+    dc.onmessage = (event) => {
+      const data = event.data
+      if (typeof data === 'string') {
+        const text = readMessage(data)
+        if (text === null) return
+        this.handleLinkText(peerId, text, 'p2p', reply)
+        return
+      }
+      const bytes = channelBytes(data)
+      if (bytes) this.handleLinkBinary(peerId, bytes, 'p2p', reply)
+    }
   }
 
   private connectWebRTC(peerId: string): Promise<Link> {
@@ -1049,15 +1154,17 @@ class P2PClient {
           this.sendSignal(peerId, session, { candidate: event.candidate.toJSON() })
         }
       }
+      let link: Link | null = null
       dc.onopen = () => {
         if (entry.settled) return
         entry.settled = true
         window.clearTimeout(entry.timer)
         this.outgoing.delete(session)
-        const link: Link = {
+        const created: Link = {
           peerId,
           kind: 'p2p',
-          send: (message) => sendDataChannelText(dc, JSON.stringify(message)),
+          sendText: (text) => sendDataChannelText(dc, text),
+          sendBinary: (bytes) => sendDataChannelBinary(dc, bytes),
           close: () => {
             try {
               dc.close()
@@ -1065,27 +1172,17 @@ class P2PClient {
             } catch {
               /* 忽略 */
             }
-            if (this.links.get(peerId) === link) this.links.delete(peerId)
+            this.binaryFragments.delete(`p2p:${peerId}`)
+            if (this.links.get(peerId) === created) this.links.delete(peerId)
           },
         }
-        this.links.set(peerId, link)
+        link = created
+        this.links.set(peerId, created)
         this.clearUpgradeTimer(peerId)
         this.upgradeAttempts.delete(peerId)
-        entry.resolve(link)
+        entry.resolve(created)
       }
-      const readMessage = createDataChannelReader()
-      dc.onmessage = (event) => {
-        const text = readMessage(event.data)
-        if (text === null) return
-        this.handleLinkText(peerId, text, 'p2p', (reply) => {
-          if (dc.readyState !== 'open') return
-          try {
-            sendDataChannelText(dc, JSON.stringify(reply))
-          } catch {
-            /* 通道关闭或已断开，等待对端超时处理 */
-          }
-        })
-      }
+      this.attachDataChannel(peerId, dc, () => link)
       dc.onclose = () => {
         if (this.links.get(peerId)?.kind === 'p2p') this.links.delete(peerId)
       }
@@ -1220,13 +1317,14 @@ class P2PClient {
     }
     pc.ondatachannel = (event) => {
       const dc = event.channel
-      const readMessage = createDataChannelReader()
+      let link: Link | null = null
       dc.onopen = () => {
         const previous = this.links.get(from)
-        const link: Link = {
+        const created: Link = {
           peerId: from,
           kind: 'p2p',
-          send: (message) => sendDataChannelText(dc, JSON.stringify(message)),
+          sendText: (text) => sendDataChannelText(dc, text),
+          sendBinary: (bytes) => sendDataChannelBinary(dc, bytes),
           close: () => {
             try {
               dc.close()
@@ -1234,13 +1332,15 @@ class P2PClient {
             } catch {
               /* 忽略 */
             }
-            if (this.links.get(from) === link) this.links.delete(from)
+            this.binaryFragments.delete(`p2p:${from}`)
+            if (this.links.get(from) === created) this.links.delete(from)
           },
         }
-        entry.link = link
+        link = created
+        entry.link = created
         // 对端发起直连时，本端若还停留在中继或尚未建链，直接切到 P2P。
         if (!previous || previous.kind === 'relay') {
-          this.links.set(from, link)
+          this.links.set(from, created)
           if (previous?.kind === 'relay') {
             try {
               previous.close()
@@ -1253,18 +1353,7 @@ class P2PClient {
           this.emit({ transport: 'p2p' })
         }
       }
-      dc.onmessage = (event) => {
-        const text = readMessage(event.data)
-        if (text === null) return
-        this.handleLinkText(from, text, 'p2p', (reply) => {
-          if (dc.readyState !== 'open') return
-          try {
-            sendDataChannelText(dc, JSON.stringify(reply))
-          } catch {
-            /* 通道关闭或已断开，等待对端超时处理 */
-          }
-        })
-      }
+      this.attachDataChannel(from, dc, () => link)
       dc.onclose = () => {
         if (entry.link && this.links.get(from) === entry.link) this.links.delete(from)
       }
@@ -1297,28 +1386,66 @@ class P2PClient {
     const parsed = parseRelayFrame(bytes)
     if (!parsed) return
     const { from, payload } = parsed
+    const reply: ReplySink = (message, binaryPayload) => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+      const wire = this.encodeReply(from, message, binaryPayload)
+      if (wire.binary) {
+        this.ws.send(new Uint8Array(buildRelayFrame(from, wire.binary)))
+      } else if (wire.text !== undefined) {
+        const encoded = new TextEncoder().encode(wire.text)
+        this.ws.send(new Uint8Array(buildRelayFrame(from, encoded)))
+      }
+    }
+    if (isBinaryPayload(payload)) {
+      this.handleLinkBinary(from, payload, 'relay', reply)
+      return
+    }
     let text: string
     try {
       text = new TextDecoder().decode(payload)
     } catch {
       return
     }
-    const reply = (message: TunnelMessage) => {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        const encoded = new TextEncoder().encode(JSON.stringify(message))
-        this.ws.send(new Uint8Array(buildRelayFrame(from, encoded)))
-      }
-    }
     this.handleLinkText(from, text, 'relay', reply)
   }
 
   // ---------------- 隧道消息 ----------------
 
+  private sendReply(link: Link, peerId: string, response: RpcResponse, payload?: Uint8Array): void {
+    const wire = this.encodeReply(peerId, response, payload)
+    if (wire.binary) link.sendBinary(wire.binary)
+    else if (wire.text !== undefined) link.sendText(wire.text)
+  }
+
+  private encodeReply(
+    peerId: string,
+    response: RpcResponse,
+    payload?: Uint8Array,
+  ): { binary?: Uint8Array; text?: string } {
+    if (payload && this.binaryPeers.has(peerId)) {
+      return {
+        binary: encodeBinaryFrame(
+          BINARY_FRAME_RESPONSE,
+          response as unknown as Record<string, unknown>,
+          payload,
+        ),
+      }
+    }
+    if (!payload) return { text: JSON.stringify(response) }
+    const base =
+      response.result && typeof response.result === 'object' && !Array.isArray(response.result)
+        ? (response.result as Record<string, unknown>)
+        : {}
+    return {
+      text: JSON.stringify({ ...response, result: { ...base, data: bytesToBase64(payload) } }),
+    }
+  }
+
   private handleLinkText(
     peerId: string,
     text: string,
     kind: 'p2p' | 'relay',
-    reply: (message: TunnelMessage) => void,
+    reply: ReplySink,
   ): void {
     let message: TunnelMessage
     try {
@@ -1327,31 +1454,135 @@ class P2PClient {
       return
     }
     if (!message || typeof message !== 'object') return
+    if (typeof message.cap === 'number' && (message.cap & CAP_BINARY)) {
+      this.binaryPeers.add(peerId)
+    }
     if (this.state.transport !== kind) this.emit({ transport: kind })
     if (message.kind === 'res') {
-      const pending = this.pending.get(message.id)
-      if (!pending) return
-      window.clearTimeout(pending.timer)
-      this.pending.delete(message.id)
-      if (message.ok) pending.resolve(message.result)
-      else pending.reject(new Error(message.error || '远程操作失败'))
+      this.resolvePending(message)
       return
     }
     if (message.kind === 'req') {
-      if (message.method !== 'ping') notifyAndroidP2PActivity()
-      void (async () => {
-        try {
-          const result = await handleProviderRequest(this.providerContext, peerId, message)
-          reply({ kind: 'res', id: message.id, ok: true, result } as RpcResponse)
-        } catch (error) {
-          reply({
-            kind: 'res',
-            id: message.id,
-            ok: false,
-            error: providerErrorMessage(error),
-          } as RpcResponse)
+      this.dispatchRequest(peerId, message, kind, undefined, reply)
+    }
+  }
+
+  private resolvePending(message: RpcResponse): void {
+    const pending = this.pending.get(message.id)
+    if (!pending) return
+    window.clearTimeout(pending.timer)
+    this.pending.delete(message.id)
+    if (message.ok) pending.resolve(message.result)
+    else pending.reject(new Error(message.error || '远程操作失败'))
+  }
+
+  private dispatchRequest(
+    peerId: string,
+    request: RpcRequest,
+    kind: 'p2p' | 'relay',
+    binary: Uint8Array | undefined,
+    reply: ReplySink,
+  ): void {
+    if (request.method !== 'ping') notifyAndroidP2PActivity()
+    void (async () => {
+      try {
+        const raw = await handleProviderRequest(this.providerContext, peerId, request, binary)
+        let result: unknown = raw
+        let payload: Uint8Array | undefined
+        if (
+          raw &&
+          typeof raw === 'object' &&
+          (raw as { binaryData?: unknown }).binaryData instanceof Uint8Array
+        ) {
+          const { binaryData, ...rest } = raw as { binaryData: Uint8Array } & Record<string, unknown>
+          payload = binaryData
+          result = rest
         }
-      })()
+        reply({ kind: 'res', id: request.id, ok: true, result, cap: CAP_BINARY } as RpcResponse, payload)
+      } catch (error) {
+        reply({
+          kind: 'res',
+          id: request.id,
+          ok: false,
+          error: providerErrorMessage(error),
+          cap: CAP_BINARY,
+        } as RpcResponse)
+      }
+    })()
+    void kind
+  }
+
+  private handleLinkBinary(
+    peerId: string,
+    bytes: Uint8Array,
+    kind: 'p2p' | 'relay',
+    reply: ReplySink,
+  ): void {
+    if (!isBinaryPayload(bytes)) return
+    if (bytes[2] === BINARY_FRAME_FRAGMENT) {
+      const last = (bytes[3] & BINARY_FLAG_LAST) !== 0
+      const key = `${kind}:${peerId}`
+      const chunks = this.binaryFragments.get(key) || []
+      chunks.push(bytes.subarray(8))
+      if (!last) {
+        this.binaryFragments.set(key, chunks)
+        return
+      }
+      this.binaryFragments.delete(key)
+      const total = chunks.reduce((sum, item) => sum + item.length, 0)
+      const merged = new Uint8Array(total)
+      let cursor = 0
+      for (const item of chunks) {
+        merged.set(item, cursor)
+        cursor += item.length
+      }
+      this.handleBinaryFrame(peerId, merged, kind, reply)
+      return
+    }
+    this.handleBinaryFrame(peerId, bytes, kind, reply)
+  }
+
+  private handleBinaryFrame(
+    peerId: string,
+    bytes: Uint8Array,
+    kind: 'p2p' | 'relay',
+    reply: ReplySink,
+  ): void {
+    const frame = decodeBinaryFrame(bytes)
+    if (!frame) return
+    const cap = typeof frame.meta.cap === 'number' ? frame.meta.cap : 0
+    if (cap & CAP_BINARY) this.binaryPeers.add(peerId)
+    if (this.state.transport !== kind) this.emit({ transport: kind })
+    if (frame.type === BINARY_FRAME_RESPONSE) {
+      const id = String(frame.meta.id || '')
+      const pending = this.pending.get(id)
+      if (!pending) return
+      window.clearTimeout(pending.timer)
+      this.pending.delete(id)
+      if (frame.meta.ok === false) {
+        pending.reject(new Error(String(frame.meta.error || '远程操作失败')))
+        return
+      }
+      const base =
+        frame.meta.result && typeof frame.meta.result === 'object' && !Array.isArray(frame.meta.result)
+          ? (frame.meta.result as Record<string, unknown>)
+          : {}
+      pending.resolve({ ...base, data: frame.payload })
+      return
+    }
+    if (frame.type === BINARY_FRAME_REQUEST) {
+      const params =
+        frame.meta.params && typeof frame.meta.params === 'object' && !Array.isArray(frame.meta.params)
+          ? (frame.meta.params as Record<string, unknown>)
+          : {}
+      const request: RpcRequest = {
+        kind: 'req',
+        id: String(frame.meta.id || ''),
+        method: String(frame.meta.method || ''),
+        params,
+        cap,
+      }
+      this.dispatchRequest(peerId, request, kind, frame.payload, reply)
     }
   }
 }

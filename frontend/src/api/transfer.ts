@@ -10,7 +10,7 @@ import {
   toNativePath,
 } from './device'
 import { getStoredToken } from './token'
-import { isRemotePath, remoteReadRange, remoteWriteChunk } from './remote'
+import { isRemotePath, remoteMove, remoteReadRange, remoteRemove, remoteWriteChunk } from './remote'
 import { CHUNK_BYTES } from '../p2p/protocol'
 import { joinPath, listDirectory, mkdir, remove, webdavUrl } from './webdav'
 
@@ -218,9 +218,10 @@ async function copyFile(
   onProgress: (loaded: number) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  // 写入 Windows 本机时先写同目录临时文件，全部完成后再改名；取消或失败不留半成品。
+  // 写入 Windows 本机或远程设备时先写同目录临时文件，全部完成后再改名；取消或失败不留半成品。
   const atomicLocal = isDevicePath(file.target) && isDesktopLocalDevice()
-  const partPath = atomicLocal
+  const atomicRemote = isRemotePath(file.target)
+  const partPath = atomicLocal || atomicRemote
     ? `${file.target}.dragon-part-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     : file.target
   const writeTarget = partPath
@@ -240,10 +241,14 @@ async function copyFile(
     }
     if (atomicLocal) {
       await deviceMove(writeTarget, file.target)
+    } else if (atomicRemote) {
+      await remoteMove(writeTarget, file.target)
     }
   } catch (error) {
     if (atomicLocal) {
       await deviceRemove(writeTarget, true).catch(() => {})
+    } else if (atomicRemote) {
+      await remoteRemove(writeTarget, true).catch(() => {})
     }
     throw error
   }

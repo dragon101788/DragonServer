@@ -73,6 +73,9 @@ export function UploadPanel() {
               }
             />
             {task.error && <div className="upload-error">{task.error}</div>}
+            {task.status === 'uploading' && task.resumedFrom !== undefined && (
+              <div className="upload-hint">已从 {task.resumedFrom}% 继续上传</div>
+            )}
             {task.status === 'queued' && <div className="upload-hint">等待中</div>}
             {task.status === 'canceled' && <div className="upload-hint">已取消</div>}
           </div>

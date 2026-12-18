@@ -49,6 +49,13 @@ import {
   requestStorageAccess,
 } from '../../api/device'
 import { providerPlatform } from '../../p2p/provider'
+import {
+  MAX_UPLOAD_CONCURRENCY,
+  getP2PRateLimitKB,
+  getUploadConcurrency,
+  setP2PRateLimitKB,
+  setUploadConcurrency,
+} from '../../p2p/transferControl'
 import LocalDirectoryPickerModal from './LocalDirectoryPickerModal'
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -107,6 +114,8 @@ export default function P2PDevicesPanel({
   const [diagOpen, setDiagOpen] = useState(false)
   const [transports, setTransports] = useState<Record<string, 'p2p' | 'relay'>>({})
   const [upgrading, setUpgrading] = useState<Record<string, boolean>>({})
+  const [rateLimitKB, setRateLimitKBState] = useState(() => getP2PRateLimitKB())
+  const [uploadConcurrency, setUploadConcurrencyState] = useState(() => getUploadConcurrency())
   const probedRef = useRef<Set<string>>(new Set())
 
   const providerKind = providerPlatform()
@@ -851,6 +860,53 @@ export default function P2PDevicesPanel({
             )
           }}
         />
+      </div>
+
+      <Divider style={{ margin: '4px 0' }} />
+
+      <div>
+        <Typography.Text strong>{t('传输设置')}</Typography.Text>
+        <Space direction="vertical" size={6} style={{ width: '100%', marginTop: 8 }}>
+          <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+            <Typography.Text>{t('传输限速')}</Typography.Text>
+            <Select
+              size="small"
+              style={{ width: 150 }}
+              value={rateLimitKB}
+              options={[
+                { value: 0, label: t('不限速') },
+                { value: 512, label: '512 KB/s' },
+                { value: 1024, label: '1 MB/s' },
+                { value: 2048, label: '2 MB/s' },
+                { value: 5120, label: '5 MB/s' },
+                { value: 10240, label: '10 MB/s' },
+              ]}
+              onChange={(value) => {
+                setP2PRateLimitKB(Number(value))
+                setRateLimitKBState(getP2PRateLimitKB())
+              }}
+            />
+          </Space>
+          <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+            <Typography.Text>{t('上传并发数')}</Typography.Text>
+            <Select
+              size="small"
+              style={{ width: 150 }}
+              value={uploadConcurrency}
+              options={Array.from({ length: MAX_UPLOAD_CONCURRENCY }, (_, index) => ({
+                value: index + 1,
+                label: `${index + 1}`,
+              }))}
+              onChange={(value) => {
+                setUploadConcurrency(Number(value))
+                setUploadConcurrencyState(getUploadConcurrency())
+              }}
+            />
+          </Space>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t('限速作用于远程设备之间的上传与下载；上传并发数控制同时上传的文件数量。')}
+          </Typography.Text>
+        </Space>
       </div>
 
       {audit.length > 0 && (

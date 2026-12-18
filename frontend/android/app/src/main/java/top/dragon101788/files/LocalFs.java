@@ -569,6 +569,38 @@ public final class LocalFs {
         delete(source);
     }
 
+    public static void replace(File source, File target) throws IOException {
+        if (!source.exists()) throw new IOException("源文件不存在");
+        if (source.isDirectory()) throw new IOException("仅支持替换文件");
+        if (samePath(source, target)) return;
+        if (target.isDirectory()) throw new IOException("目标位置是文件夹");
+        File parent = target.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IOException("目标目录不可写");
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                java.nio.file.Files.move(
+                        source.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                return;
+            } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+                java.nio.file.Files.move(
+                        source.toPath(),
+                        target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                return;
+            }
+        }
+        if (target.exists() && !target.delete()) throw new IOException("无法替换目标文件");
+        if (!source.renameTo(target)) {
+            copy(source, target);
+            delete(source);
+        }
+    }
+
     public static void copy(File source, File target) throws IOException {
         if (source.isDirectory()) {
             if (!target.isDirectory() && !target.mkdirs()) throw new IOException("创建目录失败");

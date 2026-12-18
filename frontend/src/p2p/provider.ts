@@ -6,7 +6,6 @@
 import type { P2PDevice } from '../api/p2p'
 import {
   bytesFromUnknown,
-  bytesToBase64,
   base64ToBytes,
   isInsideRoot,
   joinRel,
@@ -22,6 +21,8 @@ export interface ProviderContext {
   baseUrl(): string
   deviceHeaders(): Record<string, string>
   getMe(): P2PDevice | null
+  /** 本机共享目录在其他标签页/终端修改后刷新缓存。 */
+  refreshMe?: () => Promise<P2PDevice | null>
 }
 
 interface AccessCacheEntry {
@@ -158,6 +159,38 @@ function requireField(params: Record<string, unknown>, key: string): string {
   return value
 }
 
+/** 上传临时文件后缀：目录列表/搜索中隐藏，全部写完后再原子替换目标文件。 */
+const UPLOAD_TEMP_MARK = '.dragon-part-'
+
+function isUploadTempName(name: string): boolean {
+  return String(name || '').toLowerCase().includes(UPLOAD_TEMP_MARK)
+}
+
+function sanitizeUploadId(value: unknown): string {
+  const raw = String(value ?? '').trim()
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(raw)) throw new Error('上传标识无效')
+  return raw
+}
+
+function baseName(native: string): string {
+  const index = Math.max(native.lastIndexOf('/'), native.lastIndexOf('\\'))
+  return index >= 0 ? native.slice(index + 1) : native
+}
+
+function parentOf(native: string): string {
+  const index = Math.max(native.lastIndexOf('/'), native.lastIndexOf('\\'))
+  if (index <= 0) return native
+  const parent = native.slice(0, index)
+  if (/^[A-Za-z]:$/.test(parent)) return `${parent}\\`
+  return parent || native.slice(0, 1)
+}
+
+function uploadTempTarget(target: string, accessRoot: string, uploadId: string): string {
+  const temp = `${target}${UPLOAD_TEMP_MARK}${uploadId}`
+  if (!isInsideRoot(accessRoot, temp)) throw new Error('路径超出共享目录范围')
+  return temp
+}
+
 /** 逐级检查路径组件，拒绝通过符号链接/受限目录跳出共享根目录。 */
 async function assertNoSymlink(
   fs: ProviderFs,
@@ -185,17 +218,25 @@ export async function handleProviderRequest(
   ctx: ProviderContext,
   peerId: string,
   request: RpcRequest,
+  binary?: Uint8Array,
 ): Promise<unknown> {
   const method = String(request.method || '')
   const params = (request.params || {}) as Record<string, unknown>
   if (method === 'ping') {
-    return { deviceId: ctx.getMe()?.id || '', ts: Date.now() }
+    return { deviceId: ctx.getMe()?.id || '', ts: Date.now(), caps: ['binary'] }
   }
   const accessId = requireField(params, 'accessId')
   const access = (await fetchAccess(ctx, peerId)).find((item) => item.id === accessId)
   if (!access) throw new Error('无权访问该目录或授权已撤销')
-  const me = ctx.getMe()
-  const share = (me?.shares || []).find((item) => item.id === access.share_id)
+  let me = ctx.getMe()
+  let share = (me?.shares || []).find((item) => item.id === access.share_id)
+  if (!share && ctx.refreshMe) {
+    const fresh = await ctx.refreshMe().catch(() => null)
+    if (fresh) {
+      me = fresh
+      share = (fresh.shares || []).find((item) => item.id === access.share_id)
+    }
+  }
   if (!share) throw new Error('共享目录不存在')
   const fs = localFs()
   if (!fs) throw new Error('当前设备不支持被远程访问')
@@ -209,6 +250,9 @@ export async function handleProviderRequest(
   const canWrite = access.access === 'readwrite'
   const needWrite =
     method === 'write'
+    || method === 'uploadBegin'
+    || method === 'uploadCommit'
+    || method === 'uploadAbort'
     || method === 'mkdir'
     || method === 'delete'
     || method === 'rename'
@@ -222,7 +266,10 @@ export async function handleProviderRequest(
     reportAudit(ctx, peerId, method, access.share_id, rel, 'denied')
     throw new Error('不能删除共享目录本身')
   }
-  if ((method === 'rename' || method === 'move') && !rel) {
+  if (
+    (method === 'rename' || method === 'move' || method === 'uploadBegin' || method === 'uploadCommit' || method === 'uploadAbort')
+    && !rel
+  ) {
     reportAudit(ctx, peerId, method, access.share_id, rel, 'denied')
     throw new Error('不能修改共享目录本身')
   }
@@ -230,7 +277,9 @@ export async function handleProviderRequest(
   switch (method) {
     case 'list': {
       const result = await fs.list(target)
-      const entries = (result?.entries || []).map((item) => mapEntry(rel, item))
+      const entries = (result?.entries || [])
+        .filter((item) => !isUploadTempName(item.name))
+        .map((item) => mapEntry(rel, item))
       const etag = listEtag(entries)
       if (params.ifNoneMatch && String(params.ifNoneMatch) === etag) {
         return { notModified: true, etag }
@@ -258,16 +307,66 @@ export async function handleProviderRequest(
       const raw = await fs.read(target, offset, length)
       const bytes = bytesFromUnknown(raw)
       if (offset === 0) reportAudit(ctx, peerId, 'read', share.id, rel)
-      return { data: bytesToBase64(bytes), length: bytes.length }
+      return { binaryData: bytes, length: bytes.length }
     }
     case 'write': {
       const offset = Number(params.offset ?? 0)
       if (!Number.isFinite(offset) || offset < 0) throw new Error('写入位置无效')
-      const data = base64ToBytes(String(params.data ?? ''))
+      const data = binary ?? base64ToBytes(String(params.data ?? ''))
       if (data.length > 2 * 1024 * 1024) throw new Error('写入分块过大')
-      await fs.write(target, offset, data)
-      if (offset === 0) reportAudit(ctx, peerId, 'write', share.id, rel)
+      const uploadId = params.uploadId ? sanitizeUploadId(params.uploadId) : ''
+      const writeTarget = uploadId ? uploadTempTarget(target, accessRoot, uploadId) : target
+      await fs.write(writeTarget, offset, data)
+      if (!uploadId && offset === 0) reportAudit(ctx, peerId, 'write', share.id, rel)
       return { written: data.length }
+    }
+    case 'uploadBegin': {
+      const uploadId = sanitizeUploadId(params.uploadId)
+      const temp = uploadTempTarget(target, accessRoot, uploadId)
+      const tempName = baseName(temp)
+      const parentNative = parentOf(temp)
+      const listing = await fs.list(parentNative)
+      const found = (listing?.entries || []).find(
+        (item) => item.name.toLowerCase() === tempName.toLowerCase(),
+      )
+      if (found?.restricted) throw new Error('不能访问受限路径')
+      if (found?.dir) throw new Error('上传临时路径冲突')
+      return { uploadId, offset: found ? Math.max(0, Number(found.size) || 0) : 0 }
+    }
+    case 'uploadCommit': {
+      const uploadId = sanitizeUploadId(params.uploadId)
+      const temp = uploadTempTarget(target, accessRoot, uploadId)
+      const info = await fs.stat(temp)
+      if (!info || info.dir) throw new Error('上传临时文件不存在')
+      if (info.restricted) throw new Error('不能访问受限路径')
+      if (fs.replace) {
+        await fs.replace(temp, target)
+      } else {
+        let exists = false
+        try {
+          const current = await fs.stat(target)
+          exists = Boolean(current)
+        } catch {
+          exists = false
+        }
+        if (exists) await fs.remove(target, true)
+        if (fs.move) await fs.move(temp, target)
+        else if (fs.rename) await fs.rename(temp, baseName(target))
+        else throw new Error('当前设备不支持原子替换')
+      }
+      reportAudit(ctx, peerId, 'write', share.id, rel)
+      return { ok: true, size: Math.max(0, Number(info.size) || 0) }
+    }
+    case 'uploadAbort': {
+      const uploadId = sanitizeUploadId(params.uploadId)
+      const temp = uploadTempTarget(target, accessRoot, uploadId)
+      try {
+        const info = await fs.stat(temp)
+        if (info && !info.dir) await fs.remove(temp, true)
+      } catch {
+        /* 临时文件不存在时忽略 */
+      }
+      return { ok: true }
     }
     case 'mkdir': {
       await fs.mkdir(target)
@@ -287,7 +386,7 @@ export async function handleProviderRequest(
         typeof raw?.data === 'string' ? base64ToBytes(raw.data) : bytesFromUnknown(raw?.data)
       if (!data.length) throw new Error('生成缩略图失败')
       if (data.length > 2 * 1024 * 1024) throw new Error('缩略图过大')
-      return { data: bytesToBase64(data), mime: raw?.mime || 'image/jpeg' }
+      return { binaryData: data, mime: raw?.mime || 'image/jpeg' }
     }
     case 'search': {
       if (!fs.search) throw new Error('当前设备不支持搜索')
@@ -296,7 +395,7 @@ export async function handleProviderRequest(
       const result = await fs.search(target, query)
       const entries: ProviderEntry[] = []
       for (const item of result?.entries || []) {
-        if (item.restricted || !item.path) continue
+        if (item.restricted || !item.path || isUploadTempName(item.name)) continue
         const itemRel = relativeFromNative(accessRoot, item.path)
         if (!itemRel) continue
         if (!isInsideRoot(accessRoot, nativeJoin(accessRoot, itemRel))) continue

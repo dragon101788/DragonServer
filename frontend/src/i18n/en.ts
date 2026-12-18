@@ -921,6 +921,18 @@ const en: Record<string, string> = {
   '类型 / 大小': 'Type / size',
   '目录': 'Folder',
   '客户端': 'Client',
+  '传输设置': 'Transfer settings',
+  '传输限速': 'Bandwidth limit',
+  '不限速': 'Unlimited',
+  '上传并发数': 'Concurrent uploads',
+  '限速作用于远程设备之间的上传与下载；上传并发数控制同时上传的文件数量。':
+    'The limit applies to uploads and downloads between remote devices; concurrent uploads controls how many files upload at once.',
+  '存在同名文件': 'Files with the same name already exist',
+  '目标目录中已有：{{names}}{{more}}。覆盖将替换同名文件，保留两者会自动重命名。':
+    'The destination already contains: {{names}}{{more}}. Overwrite will replace existing files; Keep both will rename them automatically.',
+  '覆盖同名文件': 'Overwrite',
+  '保留两者': 'Keep both',
+  ' 等 {{count}} 个': ' and {{count}} in total',
 }
 
 export default en

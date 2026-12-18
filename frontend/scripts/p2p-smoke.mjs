@@ -190,6 +190,13 @@ function mockDesktopScript(readmeText) {
     },
     remove,
     move: moveEntry,
+    replace: async (input, targetInput) => {
+      const file = files.get(keyOf(input))
+      if (!file) throw new Error('[ENOENT] 文件不存在')
+      const target = norm(targetInput)
+      files.delete(keyOf(input))
+      files.set(keyOf(target), { ...file, path: target, mtime: Date.now() })
+    },
     copy: copyEntry,
     open: noop,
     chooseDirectory: async () => 'C:\\Shared',
@@ -203,6 +210,8 @@ function mockDesktopScript(readmeText) {
   addDir('C:\\Shared\\docs')
   addDir('C:\\Shared\\docs\\sub')
   addDir('C:\\Shared\\upload')
+  addDir('C:\\Other')
+  addFile('C:\\Other\\other.txt', 'other share file')
   addFile('C:\\Shared\\docs\\readme.txt', readmeText)
   addFile('C:\\Shared\\docs\\pic.png', 'png')
   addFile('C:\\Shared\\docs\\sub\\note.md', '# note')
@@ -613,6 +622,102 @@ try {
   await openP2PSettings(p2pPage)
   await p2pPage.getByText('P2P 直连', { exact: true }).first().waitFor({ timeout: 10_000 })
   console.log(`✓ WebRTC P2P 直连（访问端 ${p2pDevice.id}）`)
+
+  // 7. 远程下载队列：浏览器经中继分块读取，队列面板显示保存结果
+  await accessorPage.evaluate((hash) => {
+    window.location.hash = hash
+  }, `#/_remote/${peers.desktop.id}/${accessId}/docs`)
+  await tableRow(accessorPage, 'readme.txt').waitFor({ timeout: 15_000 })
+  const downloadPromise = accessorPage.waitForEvent('download', { timeout: 30_000 })
+  await tableRow(accessorPage, 'readme.txt').getByRole('button', { name: '更多操作' }).click()
+  await menuItem(accessorPage, '下载').click()
+  const download = await downloadPromise
+  if (download.suggestedFilename() !== 'readme.txt') {
+    throw new Error(`下载文件名错误: ${download.suggestedFilename()}`)
+  }
+  await accessorPage.getByText('远程下载', { exact: false }).first().waitFor({ timeout: 10_000 })
+  await accessorPage
+    .getByText('已保存到 浏览器下载目录', { exact: false })
+    .first()
+    .waitFor({ timeout: 15_000 })
+  console.log('✓ 远程下载队列（进度/完成状态）')
+
+  // 8. 上传同名文件：弹出冲突选择，选择覆盖后目标内容被替换
+  await accessorPage.evaluate((hash) => {
+    window.location.hash = hash
+  }, `#/_remote/${peers.desktop.id}/${accessId}/upload`)
+  await tableRow(accessorPage, folderName).waitFor({ timeout: 15_000 })
+  const overwriteContent = `overwritten ${suffix}`
+  const overwritePath = join(tmp, copyName)
+  writeFileSync(overwritePath, overwriteContent, 'utf8')
+  await accessorPage.locator('input[type=file]').nth(0).setInputFiles(overwritePath)
+  await accessorPage
+    .locator('.ant-modal-confirm-btns:visible')
+    .getByRole('button', { name: /覆盖同名文件/ })
+    .waitFor({ timeout: 10_000 })
+  await accessorPage
+    .locator('.ant-modal-confirm-btns:visible')
+    .getByRole('button', { name: /覆盖同名文件/ })
+    .click()
+  await waitFor(
+    async () => {
+      const filesInMock = await providerPage.evaluate(() => window.__mockFs.listFiles())
+      const file = filesInMock.find((item) => item.path === `C:\\Shared\\upload\\${copyName}`)
+      return file && file.content === overwriteContent
+    },
+    15_000,
+    '上传覆盖同名文件',
+  )
+  console.log('✓ 上传冲突提示与覆盖')
+
+  // 9. 跨共享目录复制：把 upload 下的文件复制到另一个共享目录 C:\Other
+  const providerIdentity = await readIdentity(providerPage)
+  const deviceHeaders = {
+    'Content-Type': 'application/json',
+    'X-P2P-Device': providerIdentity.deviceId,
+    'X-P2P-Token': providerIdentity.token,
+  }
+  const meResponse = await fetch(`${base}/api/p2p/me`, { headers: deviceHeaders })
+  const meData = await meResponse.json()
+  const shares = Array.isArray(meData.shares) ? meData.shares.slice() : []
+  shares.push({ path: 'C:\\Other', label: 'Other', access: 'readwrite' })
+  const sharesResponse = await fetch(`${base}/api/p2p/me/shares`, {
+    method: 'PUT',
+    headers: deviceHeaders,
+    body: JSON.stringify({ shares }),
+  })
+  if (!sharesResponse.ok) throw new Error(`设置第二个共享目录失败：HTTP ${sharesResponse.status}`)
+  const targetWithTwo = await waitFor(
+    async () => {
+      const peerData = await api('/api/p2p/peers')
+      const target = (peerData.devices || []).find((item) => item.id === providerDeviceId)
+      return target && (target.access || []).length >= 2 ? target : null
+    },
+    15_000,
+    '第二个共享目录生效',
+  )
+  const otherAccess = targetWithTwo.access.find((item) => item.id !== accessId)
+  // 等前端 peers 缓存（2 秒）过期，模拟刷新后看到新增共享目录。
+  await accessorPage.waitForTimeout(2600)
+  await tableRow(accessorPage, copyName).waitFor({ timeout: 15_000 })
+  await tableRow(accessorPage, copyName).getByRole('button', { name: '更多操作' }).click()
+  await menuItem(accessorPage, '复制').click()
+  await accessorPage.evaluate((hash) => {
+    window.location.hash = hash
+  }, `#/_remote/${providerDeviceId}/${otherAccess.id}`)
+  await tableRow(accessorPage, 'other.txt').waitFor({ timeout: 15_000 })
+  await accessorPage.keyboard.press('Control+v')
+  await tableRow(accessorPage, copyName).waitFor({ timeout: 25_000 })
+  await waitFor(
+    async () => {
+      const filesInMock = await providerPage.evaluate(() => window.__mockFs.listFiles())
+      const file = filesInMock.find((item) => item.path === `C:\\Other\\${copyName}`)
+      return file && file.content === overwriteContent
+    },
+    15_000,
+    '跨共享目录复制写入',
+  )
+  console.log('✓ 跨共享目录复制')
 
   if (pageErrors.length) {
     throw new Error(`页面运行时错误：\n${pageErrors.join('\n')}`)

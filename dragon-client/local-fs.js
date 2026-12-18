@@ -901,6 +901,27 @@ function createLocalFs({ getWindow, userData }) {
     }
   }
 
+  async function replace(sourceInput, targetInput) {
+    const source = checked(sourceInput);
+    const target = checked(targetInput);
+    if (source.toLowerCase() === target.toLowerCase()) return;
+    const stats = await fsp.lstat(source);
+    if (!stats.isFile()) throw codedError('EINVAL', '仅支持替换文件');
+    const targetStats = await fsp.stat(target).catch(() => null);
+    if (targetStats && targetStats.isDirectory()) throw codedError('EISDIR', '目标位置是文件夹');
+    try {
+      // 同目录 rename 在 Windows/NTFS 上原子替换目标文件。
+      await fsp.rename(source, target);
+    } catch (error) {
+      if (error && error.code === 'EXDEV') {
+        await copyRecursive(source, target);
+        await fsp.rm(source, { force: true });
+        return;
+      }
+      throw error;
+    }
+  }
+
   async function readChunk(input, offset, length) {
     const native = checked(input);
     const position = Number(offset);
@@ -1233,6 +1254,7 @@ function createLocalFs({ getWindow, userData }) {
     handle('dragon-client:local:rename', (native, name) => rename(native, name));
     handle('dragon-client:local:delete', (native, permanent) => remove(native, Boolean(permanent)));
     handle('dragon-client:local:move', (native, target) => move(native, target));
+    handle('dragon-client:local:replace', (native, target) => replace(native, target));
     handle('dragon-client:local:copy', (native, target, overwrite) => copy(native, target, Boolean(overwrite)));
     handle('dragon-client:local:open', (native) => open(native));
     handle('dragon-client:local:choose-directory', () => chooseDirectory());

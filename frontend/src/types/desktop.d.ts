@@ -199,6 +199,8 @@ export interface DragonLocalFs {
   rename: (nativePath: string, newName: string) => Promise<{ path: string }>
   remove: (nativePath: string, permanent?: boolean) => Promise<{ permanent: boolean }>
   move: (nativePath: string, target: string) => Promise<void>
+  /** 原子替换：把临时文件重命名覆盖目标文件（同目录/同卷）。 */
+  replace?: (nativePath: string, target: string) => Promise<void>
   copy: (nativePath: string, target: string, overwrite?: boolean) => Promise<void>
   open: (nativePath: string) => Promise<void>
   /** 弹出系统目录选择框，返回本机绝对路径；取消时为空字符串。 */
@@ -406,6 +408,15 @@ export interface AndroidBridge {
   appendBlobDownload?: (requestId: string, base64: string) => boolean
   finishBlobDownload?: (requestId: string) => boolean
   cancelBlobDownload?: (requestId: string) => void
+  /** 下载进行中更新系统通知（Android 13+ 需要通知权限）。 */
+  showDownloadNotification?: (requestId: string, fileName: string, percent: number) => void
+  /** 下载结束通知：成功显示保存位置，失败/取消显示原因。 */
+  finishDownloadNotification?: (
+    requestId: string,
+    fileName: string,
+    ok: boolean,
+    detail: string,
+  ) => void
   /** 是否已允许安装 APK（自更新、装包都依赖它）。 */
   canInstallApk?: () => boolean
   requestInstallPermission?: () => boolean

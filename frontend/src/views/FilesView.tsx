@@ -65,6 +65,7 @@ import {
   encodePath,
   getQuota,
   joinPath,
+  listDirectory,
   mkdir,
   move,
   normalizePath,
@@ -98,12 +99,10 @@ import {
 } from '../api/device'
 import {
   REMOTE_ROOT,
-  buildRemotePath,
   ensureRemoteBlobUrl,
   isRemotePath,
   loadRemotePeers,
   parseRemotePath,
-  remoteCrumbLabel,
 } from '../api/remote'
 import { initRemoteStream } from '../api/remoteStream'
 import { transferEntry } from '../api/transfer'
@@ -164,6 +163,7 @@ import ChatApp from '../chat/ChatApp'
 import type { SettingsSection } from '../components/settings/SettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
 import { DesktopDownloadPanel } from '../components/upload/DesktopDownloadPanel'
+import { RemoteDownloadPanel } from '../components/upload/RemoteDownloadPanel'
 import {
   BackgroundTaskPanel,
   type BackgroundTask,
@@ -1654,7 +1654,44 @@ export default function FilesView() {
       return
     }
     try {
-      await addFiles(files, targetPath)
+      const existing =
+        normalizePath(targetPath) === normalizePath(currentPath)
+          ? new Set(entries.map((entry) => normalizePath(entry.path)))
+          : new Set(
+              (await listDirectory(targetPath)).entries.map((entry) =>
+                normalizePath(entry.path),
+              ),
+            )
+      const targets = files.map((file) => {
+        const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath
+        return {
+          name: relative || file.name,
+          path: joinPath(targetPath, relative || file.name),
+        }
+      })
+      const conflicts = targets.filter((item) => existing.has(normalizePath(item.path)))
+      let overwrite = false
+      if (conflicts.length) {
+        const names = conflicts
+          .slice(0, 3)
+          .map((item) => item.name)
+          .join(i18n.t('、'))
+        const more = conflicts.length > 3 ? i18n.t(' 等 {{count}} 个', { count: conflicts.length }) : ''
+        overwrite = await new Promise<boolean>((resolve) => {
+          modal.confirm({
+            title: i18n.t('存在同名文件'),
+            content: i18n.t(
+              '目标目录中已有：{{names}}{{more}}。覆盖将替换同名文件，保留两者会自动重命名。',
+              { names, more },
+            ),
+            okText: i18n.t('覆盖同名文件'),
+            cancelText: i18n.t('保留两者'),
+            onOk: () => resolve(true),
+            onCancel: () => resolve(false),
+          })
+        })
+      }
+      await addFiles(files, targetPath, overwrite)
       message.success(i18n.t('已加入上传队列（{{count}} 个文件）', { count: files.length }))
     } catch (error) {
       message.error(error instanceof Error ? error.message : i18n.t('加入上传队列失败'))
@@ -4167,16 +4204,14 @@ export default function FilesView() {
         {destination && (() => {
           const primaryPath = destination.entries[0]?.path ?? ''
           const remoteParsed = isRemotePath(primaryPath) ? parseRemotePath(primaryPath) : null
-          const remoteRoot =
-            remoteParsed?.deviceId && remoteParsed.accessId
-              ? buildRemotePath(remoteParsed.deviceId, remoteParsed.accessId)
-              : undefined
+          // 远程条目允许浏览「远程设备」根，从而跨共享目录/跨设备移动复制。
+          const remoteRoot = remoteParsed?.deviceId ? REMOTE_ROOT : undefined
           return (
             <DestinationModal
               entries={destination.entries}
               mode={destination.mode}
               rootPath={remoteRoot ?? (!loggedIn ? DEVICE_ROOT : undefined)}
-              rootLabel={remoteParsed?.accessId ? remoteCrumbLabel(remoteParsed.accessId) : undefined}
+              rootLabel={remoteRoot ? t('远程设备') : undefined}
               onCancel={() => setDestination(null)}
               onConfirm={handleDestination}
             />
@@ -4295,6 +4330,7 @@ export default function FilesView() {
       <div className="dragon-task-dock">
         <BackgroundTaskPanel tasks={backgroundTasks} onCancel={cancelBackgroundTask} />
         <UploadPanel />
+        <RemoteDownloadPanel />
         <DesktopDownloadPanel />
       </div>
     </div>

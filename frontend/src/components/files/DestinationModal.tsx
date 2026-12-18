@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Breadcrumb, Button, Empty, Modal, Skeleton, Typography } from 'antd'
 import { ArrowLeft, Folder } from 'lucide-react'
 import { deviceCrumbLabel, isDevicePath } from '../../api/device'
-import { isRemotePath, parseRemotePath, remoteCrumbLabel } from '../../api/remote'
+import { REMOTE_ROOT, isRemotePath, parseRemotePath, remoteCrumbLabel } from '../../api/remote'
 import type { Entry } from '../../api/types'
 import { dirname, joinPath, listDirectory, normalizePath } from '../../api/webdav'
 
@@ -58,9 +58,11 @@ export function DestinationModal({
     const remoteRoot = isRemotePath(root) ? parseRemotePath(root) : null
     const defaultRootLabel = root === '/'
       ? t('我的文件')
-      : remoteRoot
-        ? remoteCrumbLabel(remoteRoot.accessId)
-        : t('本机存储')
+      : root === REMOTE_ROOT
+        ? t('远程设备')
+        : remoteRoot
+          ? remoteCrumbLabel(remoteRoot.accessId)
+          : t('本机存储')
     const items: { title: React.ReactNode }[] = [
       {
         title: (

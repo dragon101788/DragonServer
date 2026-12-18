@@ -5,6 +5,7 @@ import { queryClient } from '../queryClient'
 import { setActiveCacheScope } from '../cache/dirCache'
 import { useClipboardStore } from './clipboard'
 import { useUploadStore } from './uploads'
+import { useDownloadStore } from './downloads'
 
 // 查询缓存按“路径”而不是“用户”做 key，切换账号时必须整体丢弃，
 // 否则新用户会先看到上一个用户的目录树/配额等内容（staleTime 内还不会重新请求）。
@@ -14,6 +15,7 @@ function clearUserScopedCache() {
   void queryClient.cancelQueries()
   queryClient.clear()
   useUploadStore.getState().reset()
+  useDownloadStore.getState().reset()
   useClipboardStore.getState().clear()
   try {
     // 兼容旧版键名，并清掉所有用户命名空间下的展开状态。

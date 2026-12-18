@@ -34,6 +34,8 @@ export interface ProviderFs {
   rename?: (nativePath: string, newName: string) => Promise<unknown>
   move?: (nativePath: string, target: string) => Promise<unknown>
   copy?: (nativePath: string, target: string) => Promise<unknown>
+  /** 原子替换：把 source 文件移动到 target 并覆盖已有文件（同一目录/卷内）。 */
+  replace?: (nativePath: string, target: string) => Promise<unknown>
 }
 
 /** 本机文件服务地址（http://127.0.0.1:<port>/t/<token>），不可用时返回空字符串。 */
@@ -176,6 +178,13 @@ export function createAndroidFs(): ProviderFs | null {
     },
     async copy(nativePath, target) {
       await request(base(), '/copy', {
+        method: 'POST',
+        headers: jsonHeaders,
+        body: JSON.stringify({ path: nativePath, target }),
+      })
+    },
+    async replace(nativePath, target) {
+      await request(base(), '/replace', {
         method: 'POST',
         headers: jsonHeaders,
         body: JSON.stringify({ path: nativePath, target }),

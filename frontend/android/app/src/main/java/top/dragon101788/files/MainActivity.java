@@ -708,6 +708,19 @@ public class MainActivity extends BridgeActivity {
             DownloadSaver.cancelBlob(requestId);
         }
 
+        /** 下载进行中更新系统通知（进度条）。 */
+        @JavascriptInterface
+        public void showDownloadNotification(String requestId, String fileName, int percent) {
+            DownloadNotifier.progress(MainActivity.this, requestId, fileName, percent);
+        }
+
+        /** 下载结束通知：ok 为成功/失败，detail 为保存位置或失败原因。 */
+        @JavascriptInterface
+        public void finishDownloadNotification(
+                String requestId, String fileName, boolean ok, String detail) {
+            DownloadNotifier.finish(MainActivity.this, requestId, fileName, ok, detail);
+        }
+
         /** 当前安装包版本号，形如 "1.6 (7)"，供自更新比较。 */
         @JavascriptInterface
         public String getAppVersion() {

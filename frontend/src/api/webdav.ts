@@ -492,7 +492,7 @@ export async function move(
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   if (isRemotePath(source) || isRemotePath(destination)) {
     if (isRemotePath(source) && isRemotePath(destination)) {
-      await remoteMove(source, destination)
+      await remoteMove(source, destination, signal)
       return
     }
     throw new Error('跨端移动需要使用传输流程')
@@ -528,7 +528,7 @@ export async function copy(
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
   if (isRemotePath(source) || isRemotePath(destination)) {
     if (isRemotePath(source) && isRemotePath(destination)) {
-      await remoteCopy(source, destination)
+      await remoteCopy(source, destination, signal)
       return
     }
     throw new Error('跨端复制需要使用传输流程')
@@ -558,6 +558,8 @@ export interface UploadProgress {
   loaded: number
   total: number
   percent: number
+  /** 远程上传从临时文件断点续传时为 true。 */
+  resumed?: boolean
 }
 
 export function putFile(

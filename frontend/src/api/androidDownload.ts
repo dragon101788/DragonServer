@@ -60,6 +60,30 @@ export function canSaveBlobToDownloads(): boolean {
 
 export interface AndroidDownloadOptions {
   onProgress?: (percent: number) => void
+  /** 精确字节进度（远程分块下载用）。 */
+  onProgressBytes?: (loaded: number, total: number) => void
+  signal?: AbortSignal
+}
+
+function notifyAndroidDownloadProgress(requestId: string, name: string, percent: number): void {
+  try {
+    window.DragonAndroid?.showDownloadNotification?.(requestId, name, percent)
+  } catch {
+    /* 通知失败不影响下载 */
+  }
+}
+
+function notifyAndroidDownloadFinished(
+  requestId: string,
+  name: string,
+  ok: boolean,
+  detail: string,
+): void {
+  try {
+    window.DragonAndroid?.finishDownloadNotification?.(requestId, name, ok, detail)
+  } catch {
+    /* 通知失败不影响下载 */
+  }
 }
 
 /** 原生 URL 流式下载到 Download 目录；成功返回保存位置（如 Download/xxx）。 */
@@ -76,7 +100,21 @@ export function saveUrlToDownloads(
   installCallbacks()
   const requestId = nextRequestId()
   return new Promise<string>((resolve, reject) => {
-    pendingUrl.set(requestId, { onProgress: options.onProgress, resolve, reject })
+    pendingUrl.set(requestId, {
+      onProgress: (percent) => {
+        options.onProgress?.(percent)
+        notifyAndroidDownloadProgress(requestId, fileName, percent)
+      },
+      resolve: (location) => {
+        notifyAndroidDownloadFinished(requestId, fileName, true, location || `Download/${fileName}`)
+        resolve(location)
+      },
+      reject: (error) => {
+        notifyAndroidDownloadFinished(requestId, fileName, false, error.message || '下载失败')
+        reject(error)
+      },
+    })
+    notifyAndroidDownloadProgress(requestId, fileName, 0)
     let started = false
     try {
       started = bridge.saveUrlToDownloads!(requestId, url, fileName, mime)
@@ -107,6 +145,19 @@ export async function saveRemoteToDownloads(
     throw new Error('无法在 Download 目录创建文件')
   }
   let finished = false
+  let lastPercent = -1
+  const report = (loaded: number, total: number) => {
+    options.onProgressBytes?.(loaded, total)
+    if (total > 0) {
+      const percent = Math.min(100, Math.round((loaded / total) * 100))
+      if (percent !== lastPercent) {
+        lastPercent = percent
+        options.onProgress?.(percent)
+        notifyAndroidDownloadProgress(requestId, fileName, percent)
+      }
+    }
+  }
+  report(0, 0)
   try {
     await remoteStream(
       virtualPath,
@@ -114,6 +165,7 @@ export async function saveRemoteToDownloads(
         if (bytes.length === 0) return
         // 隧道单块 512KB，base64 后约 700KB；再切小一些，避免 JS 桥单次传参过大。
         for (let offset = 0; offset < bytes.length; offset += BRIDGE_CHUNK_BYTES) {
+          if (options.signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
           const slice = bytes.subarray(offset, Math.min(offset + BRIDGE_CHUNK_BYTES, bytes.length))
           if (!window.DragonAndroid?.appendBlobDownload?.(requestId, bytesToBase64(slice))) {
             throw new Error('写入下载文件失败')
@@ -121,9 +173,8 @@ export async function saveRemoteToDownloads(
         }
       },
       {
-        onProgress: (loaded, total) => {
-          if (total > 0) options.onProgress?.(Math.min(100, Math.round((loaded / total) * 100)))
-        },
+        signal: options.signal,
+        onProgress: (loaded, total) => report(loaded, total),
       },
     )
     if (!bridge.finishBlobDownload(requestId)) {
@@ -131,6 +182,15 @@ export async function saveRemoteToDownloads(
     }
     finished = true
     options.onProgress?.(100)
+    notifyAndroidDownloadFinished(requestId, fileName, true, `Download/${fileName}`)
+  } catch (error) {
+    notifyAndroidDownloadFinished(
+      requestId,
+      fileName,
+      false,
+      error instanceof Error ? error.message : '下载失败',
+    )
+    throw error
   } finally {
     if (!finished) {
       try {

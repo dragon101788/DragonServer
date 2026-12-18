@@ -4,10 +4,10 @@ import { listP2PPeers, type P2PDevice } from './p2p'
 import { p2pClient } from '../p2p/client'
 import {
   base64ToBytes,
-  bytesToBase64,
   CHUNK_BYTES,
   type AccessEntry,
 } from '../p2p/protocol'
+import { throttleP2P } from '../p2p/transferControl'
 import type { DirectoryListing, Entry } from './types'
 
 export const REMOTE_ROOT = '/_remote'
@@ -97,12 +97,13 @@ async function remoteRequest<T>(
   method: string,
   params: Record<string, unknown>,
   timeoutMs = 30000,
+  binary?: Uint8Array,
 ): Promise<T> {
   const devices = await loadRemotePeers()
   const device = findDevice(devices, deviceId)
   if (!device) throw new Error('设备不存在或无权访问')
   if (!device.online) throw new Error('目标设备离线')
-  return p2pClient.request<T>(deviceId, method, params, timeoutMs)
+  return p2pClient.request<T>(deviceId, method, params, timeoutMs, binary)
 }
 
 function directoryLimits(readwrite: boolean): Entry['limits'] {
@@ -355,8 +356,21 @@ export async function remoteGetEntry(virtualPath: string): Promise<Entry | null>
 }
 
 interface ReadResult {
-  data: string
-  length: number
+  /** 二进制帧返回 Uint8Array；旧版对端 JSON 回退返回 base64 字符串。 */
+  data: Uint8Array | string
+  length?: number
+  mime?: string
+}
+
+/** 统一读取 RPC 返回的数据：二进制帧直接使用，旧版回退按 base64 解码。 */
+function resultBytes(data: unknown): Uint8Array {
+  if (data instanceof Uint8Array) return data
+  if (data instanceof ArrayBuffer) return new Uint8Array(data)
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  }
+  if (typeof data === 'string') return base64ToBytes(data)
+  return new Uint8Array(0)
 }
 
 export interface RemoteReadOptions {
@@ -416,8 +430,10 @@ export async function remoteStream(
 ): Promise<{ mime: string; size: number }> {
   const target = await remoteOpenRead(virtualPath, options)
   if (target.size === 0) {
+    options.onProgress?.(0, 0)
     return { mime: target.mime, size: 0 }
   }
+  options.onProgress?.(0, target.size)
   let offset = 0
   let guard = 0
   while (offset < target.size) {
@@ -430,8 +446,9 @@ export async function remoteStream(
       { accessId: target.accessId, rel: target.rel, offset, length },
       60000,
     )
-    const bytes = base64ToBytes(result.data || '')
+    const bytes = resultBytes(result.data)
     if (!bytes.length) break
+    await throttleP2P(bytes.length, options.signal)
     onChunk(bytes)
     offset += bytes.length
     options.onProgress?.(Math.min(offset, target.size), target.size)
@@ -518,9 +535,10 @@ async function readRemoteTargetRange(
       { accessId: target.accessId, rel: target.rel, offset: cursor, length: want },
       60000,
     )
-    const bytes = base64ToBytes(result.data || '')
+    const bytes = resultBytes(result.data)
     if (!bytes.length) break
     const take = Math.min(bytes.length, want)
+    await throttleP2P(take, signal)
     out.set(bytes.subarray(0, take), filled)
     filled += take
     cursor += take
@@ -568,11 +586,13 @@ export async function remoteWriteChunk(
   if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
   if (bytes.length > CHUNK_BYTES) throw new Error('写入分块过大')
   const target = await resolveRemoteWrite(virtualPath)
+  await throttleP2P(bytes.length, signal)
   await remoteRequest(
     target.deviceId,
     'write',
-    { accessId: target.accessId, rel: target.rel, offset, data: bytesToBase64(bytes) },
+    { accessId: target.accessId, rel: target.rel, offset },
     60000,
+    bytes,
   )
 }
 
@@ -580,8 +600,50 @@ export interface RemoteUploadProgress {
   loaded: number
   total: number
   percent: number
+  /** 从临时文件恢复续传时为 true。 */
+  resumed?: boolean
 }
 
+const UPLOAD_RESUME_PREFIX = 'dragon.p2p.upload:'
+
+function newUploadId(): string {
+  return `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
+}
+
+function resumeStorageKey(virtualPath: string, file: Blob): string {
+  const modified = Number((file as Blob & { lastModified?: number }).lastModified) || 0
+  return `${UPLOAD_RESUME_PREFIX}${virtualPath}:${file.size}:${modified}`
+}
+
+function readResumeId(key: string): string {
+  try {
+    const value = sessionStorage.getItem(key) || ''
+    return /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : ''
+  } catch {
+    return ''
+  }
+}
+
+function writeResumeId(key: string, uploadId: string): void {
+  try {
+    if (uploadId) sessionStorage.setItem(key, uploadId)
+    else sessionStorage.removeItem(key)
+  } catch {
+    /* 隐私模式等存储不可用时无法跨刷新续传 */
+  }
+}
+
+function unsupportedMethod(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.includes('不支持的操作')
+}
+
+/**
+ * 上传文件到远程设备：
+ * - 先写同目录临时文件（*.dragon-part-<uploadId>），写完后原子替换目标，取消/失败不留半成品；
+ * - 临时文件与 uploadId 记在 sessionStorage，断网或重试时从已写入位置继续；
+ * - 旧版被访问端不支持 uploadBegin/uploadCommit 时自动回退为直接分块写入。
+ */
 export async function remotePut(
   virtualPath: string,
   file: Blob,
@@ -590,27 +652,91 @@ export async function remotePut(
 ): Promise<void> {
   const target = await resolveRemoteWrite(virtualPath)
   const total = file.size
-  const chunkSize = Math.min(CHUNK_BYTES, Math.max(1, total))
-  const chunks = total === 0 ? 1 : Math.ceil(total / chunkSize)
-  for (let index = 0; index < chunks; index += 1) {
-    if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
-    const offset = index * chunkSize
-    const end = Math.min(offset + chunkSize, total)
-    const blob = total === 0 ? new Blob([]) : file.slice(offset, end)
-    const bytes = new Uint8Array(await blob.arrayBuffer())
-    await remoteRequest(
+  const storageKey = resumeStorageKey(virtualPath, file)
+  let uploadId = readResumeId(storageKey) || newUploadId()
+
+  let offset = 0
+  let resumable = true
+  try {
+    const begin = await remoteRequest<{ offset?: number }>(
       target.deviceId,
-      'write',
-      { accessId: target.accessId, rel: target.rel, offset, data: bytesToBase64(bytes) },
-      60000,
+      'uploadBegin',
+      { accessId: target.accessId, rel: target.rel, uploadId, size: total },
+      30000,
     )
+    offset = Math.max(0, Math.min(total, Math.floor(Number(begin.offset) || 0)))
+    writeResumeId(storageKey, uploadId)
+  } catch (error) {
+    if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+    if (!unsupportedMethod(error)) throw error
+    resumable = false
+    offset = 0
+    uploadId = ''
+  }
+
+  if (offset > 0) {
     onProgress?.({
-      loaded: total === 0 ? 0 : end,
+      loaded: offset,
       total,
-      percent: total > 0 ? Math.round((end / total) * 100) : 100,
+      percent: total > 0 ? Math.round((offset / total) * 100) : 100,
+      resumed: true,
     })
   }
-  onProgress?.({ loaded: total, total, percent: 100 })
+
+  const writeChunk = async (start: number, bytes: Uint8Array): Promise<void> => {
+    const params: Record<string, unknown> = {
+      accessId: target.accessId,
+      rel: target.rel,
+      offset: start,
+    }
+    if (resumable && uploadId) params.uploadId = uploadId
+    await remoteRequest(target.deviceId, 'write', params, 60000, bytes)
+  }
+
+  try {
+    if (total === 0) {
+      await writeChunk(0, new Uint8Array(0))
+    } else {
+      for (let cursor = offset; cursor < total; cursor += CHUNK_BYTES) {
+        if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+        const end = Math.min(cursor + CHUNK_BYTES, total)
+        const bytes = new Uint8Array(await file.slice(cursor, end).arrayBuffer())
+        await throttleP2P(bytes.length, signal)
+        await writeChunk(cursor, bytes)
+        offset = end
+        onProgress?.({
+          loaded: end,
+          total,
+          percent: Math.round((end / total) * 100),
+        })
+      }
+    }
+    if (resumable && uploadId) {
+      await remoteRequest(
+        target.deviceId,
+        'uploadCommit',
+        { accessId: target.accessId, rel: target.rel, uploadId },
+        60000,
+      )
+      writeResumeId(storageKey, '')
+    }
+    onProgress?.({ loaded: total, total, percent: 100 })
+  } catch (error) {
+    if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+      if (resumable && uploadId) {
+        await remoteRequest(
+          target.deviceId,
+          'uploadAbort',
+          { accessId: target.accessId, rel: target.rel, uploadId },
+          15000,
+        ).catch(() => undefined)
+        writeResumeId(storageKey, '')
+      }
+      throw error instanceof DOMException ? error : new DOMException('上传已取消', 'AbortError')
+    }
+    // 网络/超时等错误保留临时文件与 uploadId，下次上传同一文件可续传。
+    throw error
+  }
 }
 
 export async function remoteMkdir(virtualPath: string): Promise<void> {
@@ -632,48 +758,186 @@ export async function remoteThumb(
     throw new Error('无法读取该远程项目的缩略图')
   }
   const requested = Math.max(64, Math.min(1024, Math.round(size) || 256))
-  const result = await remoteRequest<{ data?: string; mime?: string }>(
+  const result = await remoteRequest<ReadResult>(
     parsed.deviceId,
     'thumb',
     { accessId: parsed.accessId, rel: parsed.rel, size: requested },
     30000,
   )
   return {
-    data: base64ToBytes(result.data || ''),
+    data: resultBytes(result.data),
     mime: result.mime || 'image/jpeg',
   }
 }
 
-function resolveRemotePair(source: string, destination: string, action: string) {
-  const from = parseRemotePath(source)
-  const to = parseRemotePath(destination)
-  if (!from || !to || !from.deviceId || !from.accessId || !from.rel || !to.rel) {
+interface RemoteEndpoint {
+  deviceId: string
+  accessId: string
+  rel: string
+}
+
+function resolveRemoteEndpoint(value: string, action: string): RemoteEndpoint {
+  const parsed = parseRemotePath(value)
+  if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
     throw new Error(`不是可${action}的远程路径`)
   }
-  if (from.deviceId !== to.deviceId || from.accessId !== to.accessId) {
-    throw new Error(`远程文件暂不支持跨共享目录${action}`)
+  return { deviceId: parsed.deviceId, accessId: parsed.accessId, rel: parsed.rel }
+}
+
+async function ensureRemoteEndpoint(endpoint: RemoteEndpoint, needWrite: boolean): Promise<void> {
+  const devices = await loadRemotePeers()
+  const device = findDevice(devices, endpoint.deviceId)
+  if (!device) throw new Error('设备不存在或无权访问')
+  const access = findAccess(device, endpoint.accessId)
+  if (!access) throw new Error('无权访问该目录或授权已撤销')
+  if (!device.online) throw new Error('目标设备离线')
+  if (needWrite && access.access !== 'readwrite') {
+    throw new Error('当前授权为只读，不能修改文件')
   }
-  return { deviceId: from.deviceId, accessId: from.accessId, rel: from.rel, targetRel: to.rel }
 }
 
-export async function remoteMove(source: string, destination: string): Promise<void> {
-  const pair = resolveRemotePair(source, destination, '移动')
-  if (pair.rel === pair.targetRel) return
-  await remoteRequest(pair.deviceId, 'move', {
-    accessId: pair.accessId,
-    rel: pair.rel,
-    targetRel: pair.targetRel,
+/** 跨共享目录/跨设备复制：逐块读取源文件，写入目标同目录临时文件后移动替换。 */
+async function copyRemoteAcross(
+  source: RemoteEndpoint,
+  destination: RemoteEndpoint,
+  signal?: AbortSignal,
+): Promise<void> {
+  await ensureRemoteEndpoint(source, false)
+  await ensureRemoteEndpoint(destination, true)
+
+  const copyFile = async (srcRel: string, dstRel: string, size: number): Promise<void> => {
+    const uploadId = newUploadId()
+    const tempRel = `${dstRel}.dragon-part-${uploadId}`
+    try {
+      if (size <= 0) {
+        await remoteRequest(
+          destination.deviceId,
+          'write',
+          { accessId: destination.accessId, rel: tempRel, offset: 0 },
+          60000,
+          new Uint8Array(0),
+        )
+      } else {
+        let offset = 0
+        while (offset < size) {
+          if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+          const want = Math.min(CHUNK_BYTES, size - offset)
+          const result = await remoteRequest<ReadResult>(
+            source.deviceId,
+            'read',
+            { accessId: source.accessId, rel: srcRel, offset, length: want },
+            60000,
+          )
+          const bytes = resultBytes(result.data)
+          if (!bytes.length) throw new Error('远程文件读取不完整')
+          await throttleP2P(bytes.length, signal)
+          await remoteRequest(
+            destination.deviceId,
+            'write',
+            { accessId: destination.accessId, rel: tempRel, offset },
+            60000,
+            bytes,
+          )
+          offset += bytes.length
+          if (bytes.length < want) throw new Error('远程文件读取不完整')
+        }
+      }
+      if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+      await remoteRequest(
+        destination.deviceId,
+        'move',
+        { accessId: destination.accessId, rel: tempRel, targetRel: dstRel },
+        60000,
+      )
+    } catch (error) {
+      await remoteRequest(
+        destination.deviceId,
+        'delete',
+        { accessId: destination.accessId, rel: tempRel, permanent: true },
+        15000,
+      ).catch(() => undefined)
+      throw error
+    }
+  }
+
+  const copyEntry = async (srcRel: string, dstRel: string): Promise<void> => {
+    if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+    const stat = await remoteRequest<ProviderRawEntry>(
+      source.deviceId,
+      'stat',
+      { accessId: source.accessId, rel: srcRel },
+      15000,
+    )
+    if (stat.dir) {
+      await remoteRequest(destination.deviceId, 'mkdir', {
+        accessId: destination.accessId,
+        rel: dstRel,
+      })
+      const listing = await remoteRequest<{ entries?: ProviderRawEntry[] }>(
+        source.deviceId,
+        'list',
+        { accessId: source.accessId, rel: srcRel },
+        30000,
+      )
+      for (const child of listing.entries || []) {
+        if (child.restricted) continue
+        const childSrc = child.rel || `${srcRel}/${child.name}`
+        await copyEntry(childSrc, `${dstRel}/${child.name}`)
+      }
+      return
+    }
+    await copyFile(srcRel, dstRel, Math.max(0, Number(stat.size) || 0))
+  }
+
+  await copyEntry(source.rel, destination.rel)
+}
+
+export async function remoteMove(
+  source: string,
+  destination: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  const from = resolveRemoteEndpoint(source, '移动')
+  const to = resolveRemoteEndpoint(destination, '移动')
+  if (from.deviceId === to.deviceId && from.accessId === to.accessId) {
+    if (from.rel === to.rel) return
+    await remoteRequest(from.deviceId, 'move', {
+      accessId: from.accessId,
+      rel: from.rel,
+      targetRel: to.rel,
+    })
+    return
+  }
+  // 跨共享目录/跨设备移动：先完整复制到目标（临时文件原子替换），成功后再删除源。
+  await ensureRemoteEndpoint(from, true)
+  await copyRemoteAcross(from, to, signal)
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  await remoteRequest(from.deviceId, 'delete', {
+    accessId: from.accessId,
+    rel: from.rel,
+    permanent: true,
   })
 }
 
-export async function remoteCopy(source: string, destination: string): Promise<void> {
-  const pair = resolveRemotePair(source, destination, '复制')
-  if (pair.rel === pair.targetRel) return
-  await remoteRequest(pair.deviceId, 'copy', {
-    accessId: pair.accessId,
-    rel: pair.rel,
-    targetRel: pair.targetRel,
-  })
+export async function remoteCopy(
+  source: string,
+  destination: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  const from = resolveRemoteEndpoint(source, '复制')
+  const to = resolveRemoteEndpoint(destination, '复制')
+  if (from.deviceId === to.deviceId && from.accessId === to.accessId) {
+    if (from.rel === to.rel) return
+    await remoteRequest(from.deviceId, 'copy', {
+      accessId: from.accessId,
+      rel: from.rel,
+      targetRel: to.rel,
+    })
+    return
+  }
+  await copyRemoteAcross(from, to, signal)
 }
 
 export async function remoteRemove(virtualPath: string, permanent = false): Promise<void> {

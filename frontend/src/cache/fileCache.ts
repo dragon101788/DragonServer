@@ -1,14 +1,13 @@
 import { isDevicePath } from '../api/device'
 import {
   androidDownloadToDisk,
-  canSaveBlobToDownloads,
   canSaveUrlToDownloads,
-  saveRemoteToDownloads,
   saveUrlToDownloads,
 } from '../api/androidDownload'
-import { ensureRemoteBlobUrl, isRemotePath } from '../api/remote'
+import { isRemotePath } from '../api/remote'
 import { apiFetch } from '../api/http'
 import { download, fetchFileBytes, webdavPath, webdavUrl } from '../api/webdav'
+import { useDownloadStore } from '../stores/downloads'
 import type { Entry } from '../api/types'
 import { previewKind } from '../utils/preview'
 import { readContentBlob, writeContentBlob } from './blobCache'
@@ -231,14 +230,12 @@ export async function fetchPreviewText(
 
 /** 下载文件：符合小文件缓存条件时先从本地缓存/网络取完整 Blob，再触发浏览器下载。 */
 export async function downloadEntry(entry: Entry): Promise<void> {
-  // Android 客户端：WebView 里 anchor 下载不可用，统一交给原生桥落盘到系统 Download 目录。
-  if (isRemotePath(entry.path) && canSaveBlobToDownloads()) {
-    await androidDownloadToDisk(entry.name, (onProgress) =>
-      saveRemoteToDownloads(entry.path, entry.name, { onProgress }),
-    )
+  // 远程设备文件统一进入远程下载队列：支持进度/速度、取消、重试，Android 端同时发系统通知。
+  if (isRemotePath(entry.path)) {
+    useDownloadStore.getState().add(entry)
     return
   }
-  if (!isDevicePath(entry.path) && !isRemotePath(entry.path) && canSaveUrlToDownloads()) {
+  if (!isDevicePath(entry.path) && canSaveUrlToDownloads()) {
     await androidDownloadToDisk(entry.name, (onProgress) =>
       saveUrlToDownloads(webdavUrl(entry.path), entry.name, '', { onProgress }),
     )
@@ -261,17 +258,6 @@ export async function downloadEntry(entry: Entry): Promise<void> {
     } catch {
       /* 取缓存/下载失败时回退到原来的直链下载 */
     }
-  }
-  if (isRemotePath(entry.path)) {
-    const url = await ensureRemoteBlobUrl(entry.path)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = entry.name
-    anchor.rel = 'noopener'
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    return
   }
   download(entry.path)
 }

@@ -3,6 +3,82 @@
 export const CHUNK_BYTES = 512 * 1024
 export const MAX_RELAY_FRAME = 8 * 1024 * 1024
 
+/** 二进制隧道帧：用于 read/write/thumb 等携带大块数据的 RPC，避免 JSON + base64 的体积膨胀。 */
+export const BINARY_MAGIC = 0xd5
+export const BINARY_VERSION = 1
+export const BINARY_FRAME_REQUEST = 1
+export const BINARY_FRAME_RESPONSE = 2
+export const BINARY_FRAME_FRAGMENT = 3
+export const BINARY_FLAG_LAST = 1
+/** 单条 DataChannel 二进制消息分片大小（SCTP 常限制在 64KB 以内）。 */
+export const BINARY_FRAGMENT_BYTES = 32 * 1024
+/** 对端能力位：支持二进制帧。 */
+export const CAP_BINARY = 1
+
+export interface BinaryEnvelope {
+  type: number
+  meta: Record<string, unknown>
+  payload: Uint8Array
+}
+
+export function isBinaryPayload(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 8 &&
+    bytes[0] === BINARY_MAGIC &&
+    bytes[1] === BINARY_VERSION
+  )
+}
+
+/** 编码为完整的二进制帧：[magic, ver, type, flags, metaLen(u32), meta, payload]。 */
+export function encodeBinaryFrame(
+  type: number,
+  meta: Record<string, unknown>,
+  payload: Uint8Array = new Uint8Array(0),
+): Uint8Array {
+  const metaBytes = new TextEncoder().encode(JSON.stringify(meta))
+  const out = new Uint8Array(8 + metaBytes.length + payload.length)
+  out[0] = BINARY_MAGIC
+  out[1] = BINARY_VERSION
+  out[2] = type
+  out[3] = 0
+  new DataView(out.buffer).setUint32(4, metaBytes.length, false)
+  out.set(metaBytes, 8)
+  out.set(payload, 8 + metaBytes.length)
+  return out
+}
+
+export function encodeBinaryFragment(chunk: Uint8Array, last: boolean): Uint8Array {
+  const out = new Uint8Array(8 + chunk.length)
+  out[0] = BINARY_MAGIC
+  out[1] = BINARY_VERSION
+  out[2] = BINARY_FRAME_FRAGMENT
+  out[3] = last ? BINARY_FLAG_LAST : 0
+  out.set(chunk, 8)
+  return out
+}
+
+export function decodeBinaryFrame(bytes: Uint8Array): BinaryEnvelope | null {
+  if (!isBinaryPayload(bytes)) return null
+  const type = bytes[2]
+  if (type === BINARY_FRAME_FRAGMENT) return null
+  const metaLen = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, false)
+  if (metaLen > bytes.length - 8) return null
+  let meta: Record<string, unknown>
+  try {
+    const text = new TextDecoder().decode(bytes.subarray(8, 8 + metaLen))
+    const parsed = JSON.parse(text) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    meta = parsed as Record<string, unknown>
+  } catch {
+    return null
+  }
+  return {
+    type,
+    meta,
+    payload: bytes.subarray(8 + metaLen),
+  }
+}
+
 export interface AccessEntry {
   /** 访问入口标识：同账号设备为自己的 share_id，跨用户为 grant id。 */
   id: string
@@ -18,6 +94,8 @@ export interface RpcRequest {
   id: string
   method: string
   params: Record<string, unknown>
+  /** 能力位：告知对端本端支持二进制帧。 */
+  cap?: number
 }
 
 export interface RpcResponse {
@@ -26,6 +104,7 @@ export interface RpcResponse {
   ok: boolean
   result?: unknown
   error?: string
+  cap?: number
 }
 
 export type TunnelMessage = RpcRequest | RpcResponse

@@ -3,6 +3,7 @@ import { dirname, joinPath, putFile } from '../api/webdav'
 import { queryClient } from '../queryClient'
 import { invalidateDirs } from '../cache/dirInvalidation'
 import { uniquePath } from '../utils/paths'
+import { getUploadConcurrency, subscribeTransferSettings } from '../p2p/transferControl'
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'error' | 'canceled'
 
@@ -15,20 +16,23 @@ export interface UploadTask {
   progress: number
   status: UploadStatus
   error?: string
+  /** 断点续传时的起始百分比（>0 时界面显示续传提示）。 */
+  resumedFrom?: number
 }
 
 interface UploadState {
   tasks: UploadTask[]
-  addFiles: (files: File[], destination: string) => Promise<void>
+  addFiles: (files: File[], destination: string, overwrite?: boolean) => Promise<void>
   start: (id: string) => void
   cancel: (id: string) => void
   retry: (id: string) => void
   remove: (id: string) => void
   clearFinished: () => void
+  /** 传输设置变化后唤醒队列（例如调高并发数）。 */
+  wake: () => void
   reset: () => void
 }
 
-const MAX_ACTIVE = 2
 const controllers = new Map<string, AbortController>()
 let sequence = 0
 
@@ -49,7 +53,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
   const pump = () => {
     const state = get()
     const active = state.tasks.filter((task) => task.status === 'uploading').length
-    if (active >= MAX_ACTIVE) return
+    if (active >= getUploadConcurrency()) return
     const next = state.tasks.find((task) => task.status === 'queued')
     if (!next) return
     state.start(next.id)
@@ -59,14 +63,14 @@ export const useUploadStore = create<UploadState>((set, get) => {
   return {
     tasks: [],
 
-    addFiles: async (files, destination) => {
+    addFiles: async (files, destination, overwrite = false) => {
       const queued: UploadTask[] = []
       for (const file of files) {
         const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath
         const rawTarget = relative
           ? joinPath(destination, relative)
           : joinPath(destination, file.name)
-        const path = await uniquePath(rawTarget)
+        const path = overwrite ? rawTarget : await uniquePath(rawTarget)
         queued.push({
           id: nextId(),
           file,
@@ -91,7 +95,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
       set((state) => ({
         tasks: state.tasks.map((item) =>
           item.id === id
-            ? { ...item, status: 'uploading', progress: 0, error: undefined }
+            ? { ...item, status: 'uploading', progress: 0, error: undefined, resumedFrom: undefined }
             : item,
         ),
       }))
@@ -102,7 +106,16 @@ export const useUploadStore = create<UploadState>((set, get) => {
         (progress) => {
           set((state) => ({
             tasks: state.tasks.map((item) =>
-              item.id === id ? { ...item, progress: progress.percent } : item,
+              item.id === id
+                ? {
+                    ...item,
+                    progress: progress.percent,
+                    resumedFrom:
+                      progress.resumed && progress.percent > 0
+                        ? progress.percent
+                        : item.resumedFrom,
+                  }
+                : item,
             ),
           }))
         },
@@ -179,6 +192,10 @@ export const useUploadStore = create<UploadState>((set, get) => {
       }))
     },
 
+    wake: () => {
+      pump()
+    },
+
     // 切换账号时清空：任务里带着上一个用户的文件对象和目标路径。
     reset: () => {
       for (const controller of controllers.values()) controller.abort()
@@ -186,4 +203,8 @@ export const useUploadStore = create<UploadState>((set, get) => {
       set({ tasks: [] })
     },
   }
+})
+
+subscribeTransferSettings(() => {
+  useUploadStore.getState().wake()
 })
