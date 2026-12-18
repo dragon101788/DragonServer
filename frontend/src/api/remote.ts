@@ -377,6 +377,8 @@ export interface RemoteReadOptions {
   maxBytes?: number
   onProgress?: (loaded: number, total: number) => void
   signal?: AbortSignal
+  /** 断点续传：从指定偏移开始读取（默认 0）。 */
+  startOffset?: number
 }
 
 async function remoteOpenRead(
@@ -433,8 +435,8 @@ export async function remoteStream(
     options.onProgress?.(0, 0)
     return { mime: target.mime, size: 0 }
   }
-  options.onProgress?.(0, target.size)
-  let offset = 0
+  let offset = Math.max(0, Math.min(target.size, Math.floor(Number(options.startOffset) || 0)))
+  options.onProgress?.(offset, target.size)
   let guard = 0
   while (offset < target.size) {
     if (options.signal?.aborted) throw new DOMException('已取消', 'AbortError')

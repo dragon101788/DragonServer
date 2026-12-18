@@ -641,6 +641,17 @@ try {
     .first()
     .waitFor({ timeout: 15_000 })
   console.log('✓ 远程下载队列（进度/完成状态）')
+  // 7.1 下载队列跨页面/刷新持久化：新开同源页面仍能看到已完成的下载记录
+  const persistPage = await contextAccessor.newPage()
+  persistPage.on('pageerror', (error) => pageErrors.push(`persist: ${error}`))
+  await persistPage.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await persistPage.waitForSelector('.dragon-list', { timeout: 20_000 })
+  await persistPage.getByText('远程下载', { exact: false }).first().waitFor({ timeout: 10_000 })
+  await persistPage.getByText('readme.txt', { exact: false }).first().waitFor({ timeout: 10_000 })
+  await persistPage.close()
+  console.log('✓ 下载队列持久化')
 
   // 8. 上传同名文件：弹出冲突选择，选择覆盖后目标内容被替换
   await accessorPage.evaluate((hash) => {

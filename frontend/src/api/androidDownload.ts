@@ -16,6 +16,8 @@ interface PendingUrlDownload {
 }
 
 const pendingUrl = new Map<string, PendingUrlDownload>()
+/** 正在下载的远程任务取消句柄（requestId → 中止函数），供通知栏「取消」按钮回调。 */
+const nativeCancelHandlers = new Map<string, () => void>()
 /** 单次传给原生桥的原始字节上限（base64 后约 350KB）。 */
 const BRIDGE_CHUNK_BYTES = 256 * 1024
 let callbacksInstalled = false
@@ -42,6 +44,10 @@ function installCallbacks(): void {
     if (ok) item.resolve(detail || '')
     else item.reject(new Error(detail || '下载失败'))
   }
+  window.__dragonDownloadCancel = (requestId) => {
+    const handler = nativeCancelHandlers.get(requestId)
+    if (handler) handler()
+  }
 }
 
 export function canSaveUrlToDownloads(): boolean {
@@ -63,11 +69,28 @@ export interface AndroidDownloadOptions {
   /** 精确字节进度（远程分块下载用）。 */
   onProgressBytes?: (loaded: number, total: number) => void
   signal?: AbortSignal
+  /** 远程下载任务 id：同 id 重试时从原生缓存分片继续下载。 */
+  resumeKey?: string
+  /** 通知栏点击取消时回调（由调用方中止 AbortController）。 */
+  onNativeCancel?: () => void
 }
 
-function notifyAndroidDownloadProgress(requestId: string, name: string, percent: number): void {
+function notifyAndroidDownloadProgress(
+  requestId: string,
+  name: string,
+  percent: number,
+  cancellable = false,
+): void {
   try {
-    window.DragonAndroid?.showDownloadNotification?.(requestId, name, percent)
+    window.DragonAndroid?.showDownloadNotification?.(requestId, name, percent, cancellable)
+  } catch {
+    /* 通知失败不影响下载 */
+  }
+}
+
+function notifyAndroidDownloadCancel(requestId: string): void {
+  try {
+    window.DragonAndroid?.cancelDownloadNotification?.(requestId)
   } catch {
     /* 通知失败不影响下载 */
   }
@@ -140,11 +163,23 @@ export async function saveRemoteToDownloads(
   if (!bridge?.beginBlobDownload || !bridge.appendBlobDownload || !bridge.finishBlobDownload) {
     throw new Error('当前客户端版本不支持保存下载')
   }
-  const requestId = nextRequestId()
-  if (!bridge.beginBlobDownload(requestId, fileName, '')) {
+  const requestId = options.resumeKey || nextRequestId()
+  const resumableFn = bridge.beginBlobDownloadResumable
+  const resumable = typeof resumableFn === 'function'
+  let startOffset = 0
+  if (resumableFn) {
+    const offset = resumableFn.call(bridge, requestId, fileName, '')
+    if (!Number.isFinite(offset) || offset < 0) {
+      throw new Error('无法在 Download 目录创建文件')
+    }
+    startOffset = Math.floor(offset)
+  } else if (!bridge.beginBlobDownload(requestId, fileName, '')) {
     throw new Error('无法在 Download 目录创建文件')
   }
+  installCallbacks()
+  if (options.onNativeCancel) nativeCancelHandlers.set(requestId, options.onNativeCancel)
   let finished = false
+  let aborted = false
   let lastPercent = -1
   const report = (loaded: number, total: number) => {
     options.onProgressBytes?.(loaded, total)
@@ -153,11 +188,11 @@ export async function saveRemoteToDownloads(
       if (percent !== lastPercent) {
         lastPercent = percent
         options.onProgress?.(percent)
-        notifyAndroidDownloadProgress(requestId, fileName, percent)
+        notifyAndroidDownloadProgress(requestId, fileName, percent, true)
       }
     }
   }
-  report(0, 0)
+  report(startOffset, 0)
   try {
     await remoteStream(
       virtualPath,
@@ -174,6 +209,7 @@ export async function saveRemoteToDownloads(
       },
       {
         signal: options.signal,
+        startOffset,
         onProgress: (loaded, total) => report(loaded, total),
       },
     )
@@ -181,20 +217,30 @@ export async function saveRemoteToDownloads(
       throw new Error('保存下载文件失败')
     }
     finished = true
+    lastPercent = 100
     options.onProgress?.(100)
     notifyAndroidDownloadFinished(requestId, fileName, true, `Download/${fileName}`)
   } catch (error) {
-    notifyAndroidDownloadFinished(
-      requestId,
-      fileName,
-      false,
-      error instanceof Error ? error.message : '下载失败',
-    )
+    aborted =
+      options.signal?.aborted === true ||
+      (error instanceof DOMException && error.name === 'AbortError')
+    if (aborted) notifyAndroidDownloadCancel(requestId)
+    else {
+      notifyAndroidDownloadFinished(
+        requestId,
+        fileName,
+        false,
+        error instanceof Error ? error.message : '下载失败',
+      )
+    }
     throw error
   } finally {
+    nativeCancelHandlers.delete(requestId)
     if (!finished) {
       try {
-        bridge.cancelBlobDownload?.(requestId)
+        if (aborted) bridge.cancelBlobDownload?.(requestId)
+        else if (resumable) bridge.pauseBlobDownload?.(requestId)
+        else bridge.cancelBlobDownload?.(requestId)
       } catch {
         /* 取消失败不影响错误提示 */
       }

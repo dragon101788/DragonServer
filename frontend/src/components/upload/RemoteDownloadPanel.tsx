@@ -100,6 +100,9 @@ export function RemoteDownloadPanel() {
               }
             />
             {task.error && <div className="upload-error">{task.error}</div>}
+            {task.status === 'downloading' && task.resumedFrom !== undefined && (
+              <div className="upload-hint">已从 {task.resumedFrom}% 继续下载</div>
+            )}
             {task.status === 'queued' && <div className="upload-hint">等待中</div>}
             {task.status === 'canceled' && <div className="upload-hint">已取消</div>}
             {task.status === 'done' && task.location && (

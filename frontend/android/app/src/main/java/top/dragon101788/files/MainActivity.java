@@ -680,6 +680,18 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        /** 断点续传下载：返回已写入的字节偏移（失败返回 -1）。 */
+        @JavascriptInterface
+        public long beginBlobDownloadResumable(String requestId, String fileName, String mime) {
+            if (requestId == null || requestId.isEmpty()) return -1;
+            try {
+                return DownloadSaver.beginBlobResumable(MainActivity.this, requestId, fileName, mime);
+            } catch (Exception error) {
+                Log.w("DragonDownload", "begin resumable blob download failed", error);
+                return -1;
+            }
+        }
+
         @JavascriptInterface
         public boolean appendBlobDownload(String requestId, String base64) {
             try {
@@ -705,13 +717,27 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void cancelBlobDownload(String requestId) {
-            DownloadSaver.cancelBlob(requestId);
+            DownloadSaver.discardBlob(MainActivity.this, requestId);
         }
 
-        /** 下载进行中更新系统通知（进度条）。 */
+        /** 暂停/网络中断：保留已下载分片供重试续传。 */
         @JavascriptInterface
-        public void showDownloadNotification(String requestId, String fileName, int percent) {
-            DownloadNotifier.progress(MainActivity.this, requestId, fileName, percent);
+        public void pauseBlobDownload(String requestId) {
+            DownloadSaver.pauseBlob(requestId);
+        }
+
+        /** 下载进行中更新系统通知（进度条），cancellable 时显示取消按钮。 */
+        @JavascriptInterface
+        public void showDownloadNotification(
+                String requestId, String fileName, int percent, boolean cancellable) {
+            DownloadNotifier.progress(
+                    MainActivity.this, requestId, fileName, percent, cancellable);
+        }
+
+        /** 移除下载通知（页面取消/通知栏取消时调用）。 */
+        @JavascriptInterface
+        public void cancelDownloadNotification(String requestId) {
+            DownloadNotifier.cancel(MainActivity.this, requestId);
         }
 
         /** 下载结束通知：ok 为成功/失败，detail 为保存位置或失败原因。 */
@@ -1126,6 +1152,20 @@ public class MainActivity extends BridgeActivity {
     static void evalInPage(final String script) {
         final MainActivity activity = activeInstance;
         if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isDestroyed()) return;
+            WebView webView = activity.getBridge() != null ? activity.getBridge().getWebView() : null;
+            activity.evalJs(webView, script);
+        });
+    }
+
+    /** 通知栏点击「取消」：让页面中止对应远程下载任务（原生侧已调用 cancelBlob）。 */
+    static void cancelDownloadFromNotification(final String requestId) {
+        final MainActivity activity = activeInstance;
+        if (activity == null) return;
+        final String script =
+                "window.__dragonDownloadCancel&&window.__dragonDownloadCancel("
+                        + JSONObject.quote(requestId) + ")";
         activity.runOnUiThread(() -> {
             if (activity.isDestroyed()) return;
             WebView webView = activity.getBridge() != null ? activity.getBridge().getWebView() : null;

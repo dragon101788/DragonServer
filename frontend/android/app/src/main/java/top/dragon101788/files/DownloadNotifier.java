@@ -70,23 +70,44 @@ final class DownloadNotifier {
         return builder;
     }
 
-    static void progress(Context context, String requestId, String fileName, int percent) {
+    static void progress(
+            Context context, String requestId, String fileName, int percent, boolean cancellable) {
         if (!allowed(context)) return;
         ensureChannel(context);
         NotificationManager nm = manager(context);
         if (nm == null) return;
         int safePercent = Math.max(0, Math.min(100, percent));
-        Notification notification = base(context, "正在下载 " + fileName)
+        NotificationCompat.Builder builder = base(context, "正在下载 " + fileName)
                 .setContentText(String.format(Locale.ROOT, "%d%%", safePercent))
                 .setProgress(100, safePercent, false)
                 .setOngoing(true)
                 .setSilent(true)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .build();
+                .setPriority(NotificationCompat.PRIORITY_LOW);
+        if (cancellable) {
+            Intent cancel = new Intent(context, DownloadCancelReceiver.class)
+                    .setAction(DownloadCancelReceiver.ACTION)
+                    .putExtra(DownloadCancelReceiver.EXTRA_REQUEST_ID, requestId);
+            PendingIntent cancelPending = PendingIntent.getBroadcast(
+                    context,
+                    idOf(requestId) + 5000,
+                    cancel,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            builder.addAction(0, "取消", cancelPending);
+        }
         try {
-            nm.notify(idOf(requestId), notification);
+            nm.notify(idOf(requestId), builder.build());
         } catch (Exception ignored) {
             // 通知失败不影响下载
+        }
+    }
+
+    static void cancel(Context context, String requestId) {
+        NotificationManager nm = manager(context);
+        if (nm == null) return;
+        try {
+            nm.cancel(idOf(requestId));
+        } catch (Exception ignored) {
+            // 忽略
         }
     }
 

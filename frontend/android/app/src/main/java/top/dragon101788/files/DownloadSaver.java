@@ -14,7 +14,9 @@ import android.util.Log;
 import android.webkit.MimeTypeMap;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -36,6 +38,8 @@ final class DownloadSaver {
     private static final String TAG = "DragonDownload";
     private static final String DEFAULT_MIME = "application/octet-stream";
     private static final Map<String, Session> SESSIONS = new ConcurrentHashMap<>();
+    private static final Map<String, ResumableSession> RESUMABLE_SESSIONS =
+            new ConcurrentHashMap<>();
 
     interface Callback {
         void onProgress(int percent);
@@ -51,6 +55,31 @@ final class DownloadSaver {
 
         Session(OutputTarget target) {
             this.target = target;
+        }
+    }
+
+    /** 断点续传下载：先写入应用缓存目录的临时分片文件，完成后再转存到 Download。 */
+    private static final class ResumableSession {
+        final Context context;
+        final File partFile;
+        final File metaFile;
+        final String fileName;
+        final String mime;
+        final OutputStream output;
+
+        ResumableSession(
+                Context context,
+                File partFile,
+                File metaFile,
+                String fileName,
+                String mime,
+                OutputStream output) {
+            this.context = context;
+            this.partFile = partFile;
+            this.metaFile = metaFile;
+            this.fileName = fileName;
+            this.mime = mime;
+            this.output = output;
         }
     }
 
@@ -91,14 +120,110 @@ final class DownloadSaver {
         if (previous != null) previous.target.abort();
     }
 
+    private static String partKey(String requestId) {
+        return String.valueOf(requestId).replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    private static File partDir(Context context) throws IOException {
+        File dir = new File(context.getCacheDir(), "download-parts");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("无法创建下载缓存目录");
+        return dir;
+    }
+
+    private static String readMeta(File metaFile) {
+        if (!metaFile.isFile()) return "";
+        try (InputStream in = new FileInputStream(metaFile)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[1024];
+            int read;
+            while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+            return out.toString("UTF-8");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    /** 开始/恢复前端分块下载，返回已写入的字节数（0 表示从头开始）。 */
+    static long beginBlobResumable(
+            Context rawContext, String requestId, String rawName, String rawMime)
+            throws IOException {
+        final Context context = rawContext.getApplicationContext();
+        final String fileName = safeName(rawName);
+        final String mime = resolveMime(fileName, rawMime);
+        final String key = partKey(requestId);
+        final File dir = partDir(context);
+        final File partFile = new File(dir, key + ".part");
+        final File metaFile = new File(dir, key + ".meta");
+        final String wantedMeta = fileName + "\n" + mime;
+        ResumableSession previous = RESUMABLE_SESSIONS.remove(requestId);
+        if (previous != null) {
+            try {
+                previous.output.close();
+            } catch (Exception ignored) {
+                // 忽略旧输出流关闭失败
+            }
+        }
+        if (partFile.isFile() && wantedMeta.equals(readMeta(metaFile))) {
+            // 继续写已有分片
+        } else {
+            // 文件名或类型变化时丢弃旧分片重新开始。
+            //noinspection ResultOfMethodCallIgnored
+            partFile.delete();
+            try (FileOutputStream metaOut = new FileOutputStream(metaFile)) {
+                metaOut.write(wantedMeta.getBytes("UTF-8"));
+            }
+        }
+        long offset = partFile.isFile() ? partFile.length() : 0L;
+        OutputStream output = new FileOutputStream(partFile, true);
+        RESUMABLE_SESSIONS.put(
+                requestId,
+                new ResumableSession(context, partFile, metaFile, fileName, mime, output));
+        return offset;
+    }
+
     static void appendBlob(String requestId, String base64) throws IOException {
+        byte[] bytes = Base64.decode(base64 == null ? "" : base64, Base64.DEFAULT);
+        ResumableSession resumable = RESUMABLE_SESSIONS.get(requestId);
+        if (resumable != null) {
+            resumable.output.write(bytes);
+            return;
+        }
         Session session = SESSIONS.get(requestId);
         if (session == null) throw new IOException("下载会话已失效");
-        byte[] bytes = Base64.decode(base64 == null ? "" : base64, Base64.DEFAULT);
         session.target.output.write(bytes);
     }
 
     static void finishBlob(String requestId) throws IOException {
+        ResumableSession resumable = RESUMABLE_SESSIONS.remove(requestId);
+        if (resumable != null) {
+            try {
+                resumable.output.flush();
+                resumable.output.close();
+            } catch (Exception ignored) {
+                // 关闭失败不影响后续转存
+            }
+            OutputTarget target = null;
+            try {
+                target = openTarget(resumable.context, resumable.fileName, resumable.mime);
+                try (InputStream in = new BufferedInputStream(new FileInputStream(resumable.partFile))) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) > 0) {
+                        target.output.write(buffer, 0, read);
+                    }
+                }
+                target.finish();
+                //noinspection ResultOfMethodCallIgnored
+                resumable.partFile.delete();
+                //noinspection ResultOfMethodCallIgnored
+                resumable.metaFile.delete();
+                return;
+            } catch (Exception error) {
+                if (target != null) target.abort();
+                if (error instanceof IOException) throw (IOException) error;
+                throw new IOException(shortMessage(error), error);
+            }
+        }
         Session session = SESSIONS.remove(requestId);
         if (session == null) throw new IOException("下载会话已失效");
         try {
@@ -110,9 +235,49 @@ final class DownloadSaver {
         }
     }
 
+    /** 暂停：关闭输出流但保留分片，供网络恢复后继续下载。 */
+    static void pauseBlob(String requestId) {
+        ResumableSession resumable = RESUMABLE_SESSIONS.remove(requestId);
+        if (resumable != null) {
+            try {
+                resumable.output.flush();
+                resumable.output.close();
+            } catch (Exception ignored) {
+                // 忽略
+            }
+        }
+    }
+
     static void cancelBlob(String requestId) {
+        ResumableSession resumable = RESUMABLE_SESSIONS.remove(requestId);
+        if (resumable != null) {
+            try {
+                resumable.output.close();
+            } catch (Exception ignored) {
+                // 忽略
+            }
+            //noinspection ResultOfMethodCallIgnored
+            resumable.partFile.delete();
+            //noinspection ResultOfMethodCallIgnored
+            resumable.metaFile.delete();
+        }
         Session session = SESSIONS.remove(requestId);
         if (session != null) session.target.abort();
+    }
+
+    /** 取消并清理该任务在应用缓存里的断点分片文件（含已暂停/重启后的残留）。 */
+    static void discardBlob(Context rawContext, String requestId) {
+        cancelBlob(requestId);
+        try {
+            File dir = new File(rawContext.getApplicationContext().getCacheDir(), "download-parts");
+            String key = partKey(requestId);
+            //noinspection ResultOfMethodCallIgnored
+            new File(dir, key + ".part").delete();
+            //noinspection ResultOfMethodCallIgnored
+            new File(dir, key + ".meta").delete();
+        } catch (Exception ignored) {
+            // 清理失败不影响取消结果
+        }
     }
 
     /** 一个正在写入的下载目标：MediaStore 的 uri 或旧系统上的普通文件。 */

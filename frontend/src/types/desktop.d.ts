@@ -405,11 +405,22 @@ export interface AndroidBridge {
   ) => boolean
   /** 远程/隧道文件下载：由前端分块传入 base64 数据，原生端写入 Download 目录。 */
   beginBlobDownload?: (requestId: string, fileName: string, mime: string) => boolean
+  /** 断点续传下载：开始/恢复分片文件，返回已写入的字节数（失败 -1）。 */
+  beginBlobDownloadResumable?: (requestId: string, fileName: string, mime: string) => number
   appendBlobDownload?: (requestId: string, base64: string) => boolean
   finishBlobDownload?: (requestId: string) => boolean
   cancelBlobDownload?: (requestId: string) => void
-  /** 下载进行中更新系统通知（Android 13+ 需要通知权限）。 */
-  showDownloadNotification?: (requestId: string, fileName: string, percent: number) => void
+  /** 暂停下载：保留已下载分片供重试续传。 */
+  pauseBlobDownload?: (requestId: string) => void
+  /** 下载进行中更新系统通知（Android 13+ 需要通知权限）；cancellable 为 true 时带「取消」按钮。 */
+  showDownloadNotification?: (
+    requestId: string,
+    fileName: string,
+    percent: number,
+    cancellable?: boolean,
+  ) => void
+  /** 移除下载通知（取消/中止时调用）。 */
+  cancelDownloadNotification?: (requestId: string) => void
   /** 下载结束通知：成功显示保存位置，失败/取消显示原因。 */
   finishDownloadNotification?: (
     requestId: string,
@@ -483,5 +494,7 @@ declare global {
     __dragonDownloadProgress?: (requestId: string, percent: number) => void
     /** Android 通用下载结果；成功时 message 为保存位置/文件名。 */
     __dragonDownloadResult?: (requestId: string, ok: boolean, message?: string) => void
+    /** 通知栏点击取消下载：按 requestId 中止页面中的下载任务。 */
+    __dragonDownloadCancel?: (requestId: string) => void
   }
 }
