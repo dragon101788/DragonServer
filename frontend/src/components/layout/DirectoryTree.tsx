@@ -292,6 +292,8 @@ function TreeNode({
         ref={rowRef}
         className={`dragon-tree-row${active ? ' active' : ''}`}
         style={{ paddingLeft: 6 + depth * 14 }}
+        data-drop-path={entry.path}
+        data-drop-allowed={allowsWrites ? '1' : '0'}
         onClick={() => onNavigate(entry.path)}
         onContextMenu={(event) => onContextMenu?.(entry, event)}
         onDragOver={handleDragOver}

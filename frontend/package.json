@@ -16,6 +16,7 @@
     "virtual-smoke": "node scripts/virtual-smoke.mjs",
     "layout-smoke": "node scripts/layout-interact.mjs",
     "drag-drop-smoke": "node scripts/drag-drop-smoke.mjs",
+    "pointer-drag-smoke": "node scripts/pointer-drag-smoke.mjs",
     "desktop-ux-smoke": "node scripts/desktop-ux-smoke.mjs",
     "chat-smoke": "node scripts/chat-smoke.mjs",
     "chat-origin-smoke": "node scripts/chat-origin-smoke.mjs",

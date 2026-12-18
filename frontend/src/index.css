@@ -1586,6 +1586,17 @@ body.dragon-marquee-active * {
   pointer-events: none;
 }
 
+/* 指针拖拽的浮动标签（跟随光标） */
+.dragon-drag-ghost-pointer {
+  transform: translate(-50%, -50%);
+}
+
+body.dragon-pointer-dragging,
+body.dragon-pointer-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dragon-file-card.drop-target .dragon-card-visual,
   .dragon-file-card.drop-target::after,

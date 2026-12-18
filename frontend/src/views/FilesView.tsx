@@ -2450,20 +2450,27 @@ export default function FilesView() {
     const session = dragOutSessionRef.current + 1
     dragOutSessionRef.current = session
     nativeDragRef.current = true
-    setDragOutTask({
-      name:
-        items.length > 1
-          ? i18n.t('{{count}} 个文件', { count: items.length })
-          : items[0].name,
-      percent: 0,
-    })
+    const displayName =
+      items.length > 1
+        ? i18n.t('{{count}} 个文件', { count: items.length })
+        : items[0].name
+    let preparedDone = false
+    // 缓存命中或小文件很快就绪时不弹进度框；超过 250ms 仍未就绪才显示。
+    const showTimer = window.setTimeout(() => {
+      if (dragOutSessionRef.current !== session || preparedDone) return
+      setDragOutTask({ name: displayName, percent: 0 })
+    }, 250)
     void startDragOut(items).then(async (prepared) => {
+      preparedDone = true
+      window.clearTimeout(showTimer)
       try {
         if (dragOutSessionRef.current !== session) return
         if (!prepared.ok) {
           if (!prepared.canceled) message.error(prepared.error || i18n.t('拖出文件失败'))
           return
         }
+        // 下载完成，马上进入原生拖拽，收起进度框。
+        setDragOutTask(null)
         const result = await startDragOutSession()
         if (dragOutSessionRef.current !== session) return
         if (result.released || (result.ok && result.dragged === false)) {
@@ -2472,6 +2479,7 @@ export default function FilesView() {
           message.error(result.error || i18n.t('拖出文件失败'))
         }
       } finally {
+        window.clearTimeout(showTimer)
         if (dragOutSessionRef.current === session) {
           nativeDragRef.current = false
           setDragOutTask(null)
@@ -2481,10 +2489,22 @@ export default function FilesView() {
     return true
   }
 
+  // 云盘文件在桌面端由网格的指针拖拽接管：窗口内松手走站内移动/复制，
+  // 指针真正移出窗口时才调 beginDragOut 下载并发起原生拖出。
+  const isCloudDragOutItems = (items: Entry[]): boolean =>
+    isDesktopDragOutAvailable()
+    && items.length > 0
+    && items.every((entry) => entry.type === 'file')
+    && !items.some((entry) => isDevicePath(entry.path))
+
   const handleGridDragStart = (
     items: Entry[],
     event: DragEvent<HTMLDivElement>,
   ): 'native' | void => {
+    if (isCloudDragOutItems(items)) {
+      event.preventDefault()
+      return
+    }
     if (!beginDragOut(items)) return
     event.preventDefault()
     return 'native'
@@ -3543,8 +3563,18 @@ export default function FilesView() {
           onContextMenu={openGridContextMenu}
           onColumnsChange={setGridColumns}
           onDragStartItems={handleGridDragStart}
+          isPointerDragItems={isCloudDragOutItems}
+          onPointerDragOut={(items) => {
+            beginDragOut(items)
+          }}
+          onPointerDragOutCancel={() => {
+            void window.dragonDesktop?.cancelDragOut?.()
+          }}
           onDropEntries={(items, folder, mode) => {
             void transferEntriesTo(items, folder.path, mode, folder)
+          }}
+          onDropToPath={(items, targetPath, mode) => {
+            void transferEntriesTo(items, targetPath, mode)
           }}
           onDropFiles={(files, folder, copy) => {
             void handleDroppedFiles(files, folder, copy)

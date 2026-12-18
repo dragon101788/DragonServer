@@ -31,8 +31,16 @@ export interface DragDropHandlers {
     items: Entry[],
     event: DragEvent<HTMLDivElement>,
   ) => 'native' | void
+  /** 桌面端指针拖拽判定：返回 true 的条目由指针拖拽接管（窗口内松手走站内放置）。 */
+  isPointerDragItems?: (items: Entry[]) => boolean
+  /** 指针移出窗口：交给桌面客户端下载并发起原生拖出（此时才开始走进度）。 */
+  onPointerDragOut?: (items: Entry[]) => void
+  /** 指针出窗后、准备完成前松手/取消：中断原生拖出下载。 */
+  onPointerDragOutCancel?: () => void
   /** 应用内拖到文件夹：默认移动，按住 Ctrl/⌘ 复制。 */
   onDropEntries?: (items: Entry[], folder: Entry, mode: 'move' | 'copy') => void
+  /** 指针拖到目录树节点：按目标路径移动/复制（目标由目录树节点校验过可写）。 */
+  onDropToPath?: (items: Entry[], targetPath: string, mode: 'move' | 'copy') => void
   /** 从系统拖入文件到文件夹；folder 为空表示拖到当前目录。 */
   onDropFiles?: (files: File[], folder: Entry | null, copy: boolean) => void
 }
@@ -64,11 +72,14 @@ interface CardProps {
   selected: boolean
   selectMode: boolean
   openOnDoubleClick: boolean
+  /** 由指针拖拽接管：关闭 HTML5 draggable，避免触发浏览器原生/系统拖拽。 */
+  pointerDraggable: boolean
   onToggleSelect: (entry: Entry) => void
   onActivate: (entry: Entry) => void
   onRangeSelect: (entry: Entry) => void
   onOpen: (entry: Entry) => void
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLDivElement>) => void
+  onCardPointerDown: (entry: Entry, event: ReactPointerEvent<HTMLDivElement>) => void
   onDragStart: (entry: Entry, event: DragEvent<HTMLDivElement>) => void
   onDragOver: (entry: Entry, event: DragEvent<HTMLDivElement>) => void
   onDragLeave: (entry: Entry, event: DragEvent<HTMLDivElement>) => void
@@ -88,11 +99,13 @@ function Card({
   selected,
   selectMode,
   openOnDoubleClick,
+  pointerDraggable,
   onToggleSelect,
   onActivate,
   onRangeSelect,
   onOpen,
   onContextMenu,
+  onCardPointerDown,
   onDragStart,
   onDragOver,
   onDragLeave,
@@ -106,8 +119,9 @@ function Card({
       className={`dragon-file-card clickable${active ? ' active' : ''}${selected ? ' selected' : ''}`}
       role="button"
       tabIndex={0}
-      draggable
+      draggable={!pointerDraggable}
       data-path={entry.path}
+      onPointerDown={(event) => onCardPointerDown(entry, event)}
       onDragStart={(event) => onDragStart(entry, event)}
       onDragOver={(event) => onDragOver(entry, event)}
       onDragLeave={(event) => onDragLeave(entry, event)}
@@ -189,7 +203,11 @@ export function VirtualFileGrid({
   onContextMenu,
   onColumnsChange,
   onDragStartItems,
+  isPointerDragItems,
+  onPointerDragOut,
+  onPointerDragOutCancel,
   onDropEntries,
+  onDropToPath,
   onDropFiles,
   renderActions,
 }: VirtualFileGridProps) {
@@ -197,11 +215,13 @@ export function VirtualFileGrid({
   const parentRef = useRef<HTMLDivElement>(null)
   const [metrics, setMetrics] = useState({ columns: 3, cardWidth: 140 })
   const selected = new Set(selectedKeys.map(String))
+  const selectedItems = entries.filter((item) => selected.has(item.path))
   // 拖拽期间只改 DOM class，不触发 React 重渲染：重渲染可能在拖拽途中换掉
   // 光标下的卡片节点，导致 drop 收不到。
   const dragRef = useRef<Entry[] | null>(null)
   const dropCardRef = useRef<HTMLElement | null>(null)
   const marqueeStopRef = useRef<(() => void) | null>(null)
+  const pointerDragStopRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     const element = parentRef.current
@@ -278,6 +298,11 @@ export function VirtualFileGrid({
       ? entries.filter((item) => selected.has(item.path))
       : [entry]
     if (!items.length) return
+    // 指针拖拽接管的条目不应进入 HTML5 拖拽（含卡片内 img 触发的原生拖拽）。
+    if (isPointerDragItems?.(items)) {
+      event.preventDefault()
+      return
+    }
 
     if (onDragStartItems?.(items, event) === 'native') {
       clearDragSource()
@@ -395,6 +420,217 @@ export function VirtualFileGrid({
     setCurrentDragEntries(null)
     clearDragSource()
     clearDropTarget()
+  }
+
+  const isBlockedDropTarget = (items: Entry[], targetPath: string) =>
+    items.some(
+      (item) =>
+        item.path === targetPath
+        || (item.type === 'directory' && isSameOrInside(targetPath, item.path))
+        || dirname(item.path) === targetPath,
+    )
+
+  // 桌面端云盘文件的指针拖拽：窗口内松手走站内移动/复制（不下载、不弹进度条）；
+  // 指针移出窗口才交给原生拖出（下载 + 进度条 + 系统拖拽）。
+  const handleCardPointerDown = (
+    entry: Entry,
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (!isPointerDragItems || event.pointerType !== 'mouse' || event.button !== 0) return
+    const target = event.target
+    if (
+      target instanceof Element
+      && target.closest('button, a, input, textarea, select, [role="menu"], .dragon-card-check')
+    ) {
+      return
+    }
+    const items = selected.has(entry.path)
+      ? entries.filter((item) => selected.has(item.path))
+      : [entry]
+    if (!items.length || !isPointerDragItems(items)) return
+
+    pointerDragStopRef.current?.()
+
+    const startX = event.clientX
+    const startY = event.clientY
+    const pointerId = event.pointerId
+    let active = false
+    let committedOut = false
+    let ghost: HTMLDivElement | null = null
+    let captureContainer: HTMLElement | null = null
+    let dropEl: HTMLElement | null = null
+    let dropEntry: Entry | null = null
+    let dropPath = ''
+
+    const clearTarget = () => {
+      if (dropEl || dropCardRef.current) clearDropTarget()
+      dropEl = null
+      dropEntry = null
+      dropPath = ''
+    }
+
+    const resolveTarget = (
+      x: number,
+      y: number,
+    ): { el: HTMLElement; entry: Entry | null; path: string } | null => {
+      const hit = document.elementFromPoint(x, y)
+      if (!(hit instanceof Element)) return null
+      const card = hit.closest<HTMLElement>('.dragon-file-card')
+      if (card) {
+        const path = card.dataset.path || ''
+        const folder = entries.find((item) => item.path === path)
+        if (!folder || folder.type !== 'directory') return null
+        if (isBlockedDropTarget(items, folder.path)) return null
+        return { el: card, entry: folder, path: folder.path }
+      }
+      const row = hit.closest<HTMLElement>('.dragon-tree-row[data-drop-path]')
+      if (row) {
+        if (row.dataset.dropAllowed !== '1') return null
+        const path = row.dataset.dropPath || ''
+        if (!path || isBlockedDropTarget(items, path)) return null
+        return { el: row, entry: null, path }
+      }
+      return null
+    }
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove, true)
+      window.removeEventListener('pointerup', onUp, true)
+      window.removeEventListener('pointercancel', onCancel, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('blur', onBlur)
+      try {
+        if (captureContainer?.hasPointerCapture?.(pointerId)) {
+          captureContainer.releasePointerCapture(pointerId)
+        }
+      } catch {
+        /* 已经释放 */
+      }
+      captureContainer = null
+      if (ghost) {
+        ghost.remove()
+        ghost = null
+      }
+      clearDropTarget()
+      clearDragSource()
+      document.body.classList.remove('dragon-pointer-dragging')
+      if (pointerDragStopRef.current === cleanup) pointerDragStopRef.current = null
+    }
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return
+      const x = moveEvent.clientX
+      const y = moveEvent.clientY
+      if (!active) {
+        if (Math.hypot(x - startX, y - startY) < 5) return
+        active = true
+        const container = parentRef.current
+        if (container) {
+          try {
+            // 捕获指针，指针移出窗口后仍能收到 move/up。
+            container.setPointerCapture(pointerId)
+            captureContainer = container
+          } catch {
+            /* 个别环境不支持指针捕获 */
+          }
+        }
+        parentRef.current
+          ?.querySelectorAll<HTMLElement>('.dragon-file-card')
+          .forEach((card) => {
+            if (items.some((item) => item.path === card.dataset.path)) {
+              card.classList.add('drag-source')
+            }
+          })
+        ghost = document.createElement('div')
+        ghost.className = 'dragon-drag-ghost dragon-drag-ghost-pointer'
+        ghost.textContent =
+          items.length > 1 ? t('拖动 {{count}} 项', { count: items.length }) : entry.name
+        document.body.appendChild(ghost)
+        document.body.classList.add('dragon-pointer-dragging')
+      }
+
+      const inside =
+        x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight
+      if (!inside) {
+        if (committedOut) return
+        committedOut = true
+        if (ghost) {
+          ghost.remove()
+          ghost = null
+        }
+        clearDropTarget()
+        clearDragSource()
+        dropEl = null
+        dropEntry = null
+        dropPath = ''
+        document.body.classList.remove('dragon-pointer-dragging')
+        onPointerDragOut?.(items)
+        return
+      }
+      if (committedOut) return
+
+      if (ghost) {
+        ghost.style.left = `${x}px`
+        ghost.style.top = `${y}px`
+      }
+      const hit = resolveTarget(x, y)
+      if (!hit) {
+        clearTarget()
+        return
+      }
+      const copy = moveEvent.ctrlKey || moveEvent.metaKey
+      dropEl = hit.el
+      dropEntry = hit.entry
+      dropPath = hit.path
+      markDropTarget(hit.el, copy ? t('复制到这里') : t('移动到这里'))
+    }
+
+    const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return
+      if (committedOut) {
+        cleanup()
+        onPointerDragOutCancel?.()
+        return
+      }
+      if (!active) {
+        cleanup()
+        return
+      }
+      const copy = upEvent.ctrlKey || upEvent.metaKey
+      const targetEl = dropEl
+      const targetEntry = dropEntry
+      const targetPath = dropPath
+      cleanup()
+      if (!targetEl || !targetPath) return
+      if (targetEntry) {
+        onDropEntries?.(items, targetEntry, copy ? 'copy' : 'move')
+      } else {
+        onDropToPath?.(items, targetPath, copy ? 'copy' : 'move')
+      }
+    }
+
+    const onCancel = () => {
+      const wasOut = committedOut
+      cleanup()
+      if (wasOut) onPointerDragOutCancel?.()
+    }
+
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key !== 'Escape') return
+      keyEvent.preventDefault()
+      onCancel()
+    }
+
+    const onBlur = () => {
+      onCancel()
+    }
+
+    window.addEventListener('pointermove', onMove, true)
+    window.addEventListener('pointerup', onUp, true)
+    window.addEventListener('pointercancel', onCancel, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('blur', onBlur)
+    pointerDragStopRef.current = cleanup
   }
 
   const fallbackSelect = (entry: Entry) => {
@@ -557,7 +793,13 @@ export function VirtualFileGrid({
     marqueeStopRef.current = cleanup
   }
 
-  useEffect(() => () => marqueeStopRef.current?.(), [])
+  useEffect(
+    () => () => {
+      marqueeStopRef.current?.()
+      pointerDragStopRef.current?.()
+    },
+    [],
+  )
 
   return (
     <div
@@ -599,11 +841,17 @@ export function VirtualFileGrid({
                   selected={selected.has(entry.path)}
                   selectMode={selectMode}
                   openOnDoubleClick={openOnDoubleClick}
+                  pointerDraggable={Boolean(
+                    isPointerDragItems?.(
+                      selected.has(entry.path) ? selectedItems : [entry],
+                    ),
+                  )}
                   onToggleSelect={onToggleSelect}
                   onActivate={onActivate ?? fallbackSelect}
                   onRangeSelect={onRangeSelect ?? fallbackSelect}
                   onOpen={onOpen}
                   onContextMenu={onContextMenu}
+                  onCardPointerDown={handleCardPointerDown}
                   onDragStart={handleDragStart}
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
