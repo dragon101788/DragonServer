@@ -809,10 +809,10 @@ try {
       await androidPage.goto(`${base}/files/?token=${encodeURIComponent(token)}`, {
         waitUntil: 'domcontentloaded',
       })
-      await row(androidPage, '本机存储').waitFor({ timeout: 15_000 })
       await androidPage
         .locator('.dragon-offline-banner', { hasText: '云盘暂时不可用' })
-        .waitFor({ state: 'visible', timeout: 8000 })
+        .waitFor({ state: 'visible', timeout: 15000 })
+      assert(!(await rowExists(androidPage, '本机存储')), '根目录不再插入「本机存储」虚拟行')
       await androidPage.waitForTimeout(300)
       const offlineRecord = await getRecord(androidPage, guest.name, '/')
       assert(offlineRecord === null, 'serverOffline 合成清单不应写入缓存')
@@ -824,13 +824,12 @@ try {
         .getByRole('button', { name: '重试' })
         .click()
       await row(androidPage, folderName).waitFor({ timeout: 15_000 })
-      await waitForNames(androidPage, guest.name, '/', [folderName, '本机存储'])
+      await waitForNames(androidPage, guest.name, '/', [folderName])
 
-      // 再次断网重载：应展示缓存（含测试目录），而不是只剩「本机存储」
+      // 再次断网重载：应展示缓存（含测试目录），而不是空占位列表
       androidNet.mode = 'abort'
       await androidPage.reload({ waitUntil: 'domcontentloaded' })
-      await row(androidPage, folderName).waitFor({ timeout: 3000 })
-      await row(androidPage, '本机存储').waitFor({ timeout: 3000 })
+      await row(androidPage, folderName).waitFor({ timeout: 5000 })
       await offlineBanner(androidPage).waitFor({ state: 'visible', timeout: 8000 })
       const noSyntheticBanner = !(await androidPage
         .locator('.dragon-offline-banner', { hasText: '云盘暂时不可用' })

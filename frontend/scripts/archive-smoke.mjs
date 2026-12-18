@@ -56,6 +56,9 @@ with zipfile.ZipFile(os.path.join(base_dir, "demo.zip"), "w", zipfile.ZIP_DEFLAT
     zf.writestr("readme.txt", "hello 压缩包\\n第二行")
     zf.writestr("data/nested.csv", "a,b\\n1,2\\n")
     zf.writestr("images/pic.png", png)
+# 未打开过的压缩包：清单不会命中本地预览缓存，用来验证接口失败时的降级提示。
+with zipfile.ZipFile(os.path.join(base_dir, "offline.zip"), "w", zipfile.ZIP_DEFLATED) as zf:
+    zf.writestr("readme.txt", "offline fallback")
 with py7zr.SevenZipFile(os.path.join(base_dir, "secret.7z"), "w", password="secret-pass", header_encryption=True) as zf:
     zf.writestr("secret data", "inside.txt")
 `)
@@ -192,7 +195,7 @@ try {
 
   // ---------- 6. 列表加载失败的降级提示 ----------
   await page.route('**/api/archive/list', (route) => route.abort())
-  await openArchive('demo.zip')
+  await openArchive('offline.zip')
   await page.waitForFunction(
     () => document.querySelector('.dragon-archive-state .ant-empty-description')?.textContent?.includes('无法加载压缩包内容'),
     null,

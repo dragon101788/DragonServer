@@ -260,14 +260,24 @@ async function contentSnapshot(target) {
   )
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// 文件夹缩略图键带独立策略版本号（folder-3 等），匹配时按前缀处理。
+function thumbKeyMatcher(path, size, kind = 'file') {
+  const kindPart = kind === 'folder' ? 'folder-\\d+' : 'file'
+  return new RegExp(`\\|${size}\\|${kindPart}\\|${escapeRegExp(path)}\\|`)
+}
+
 function hasKeyFor(snapshot, path, size, kind = 'file') {
-  const needle = `|${size}|${kind}|${path}|`
-  return snapshot.cacheKeys.some((key) => key.includes(needle))
+  const matcher = thumbKeyMatcher(path, size, kind)
+  return snapshot.cacheKeys.some((key) => matcher.test(key))
 }
 
 function keysFor(snapshot, path, size, kind = 'file') {
-  const needle = `|${size}|${kind}|${path}|`
-  return snapshot.cacheKeys.filter((key) => key.includes(needle))
+  const matcher = thumbKeyMatcher(path, size, kind)
+  return snapshot.cacheKeys.filter((key) => matcher.test(key))
 }
 
 async function waitForKeys(target, predicate, timeout = 15000, label = '') {
@@ -340,9 +350,12 @@ async function ensureListView(target) {
 async function selectLimit(panel, target, label) {
   const select = panel.locator('.ant-select').first()
   await select.click()
-  await target
+  const option = target
     .locator('.ant-select-dropdown:visible .ant-select-item-option', { hasText: label })
-    .click()
+    .first()
+  await option.waitFor({ state: 'visible', timeout: 10_000 })
+  await option.scrollIntoViewIfNeeded()
+  await option.click()
   await waitUntil(
     async () => {
       const prefs = await readPrefs(target)
@@ -527,7 +540,7 @@ try {
       15_000,
       '照片墙缩略图缓存写入',
     )
-    const sized = snap.cacheKeys.filter((key) => /\|(256|512)\|(file|folder)\|/.test(key))
+    const sized = snap.cacheKeys.filter((key) => /\|(256|512)\|(file|folder-\d+)\|/.test(key))
     assert(sized.length > 0, '没有 256/512 尺寸的缓存键')
     await waitUntil(
       async () => {

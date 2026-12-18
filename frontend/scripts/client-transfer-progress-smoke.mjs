@@ -173,6 +173,8 @@ try {
     },
   })
   const page = await app.firstWindow()
+  // 测试机小屏/缩放时真实窗口可能窄于 992px 而进入移动端布局，固定视口保证走桌面端列表。
+  await page.setViewportSize({ width: 1280, height: 860 })
   const pageErrors = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.goto(`${proxyBase}/files/?token=${encodeURIComponent(token)}#/${enc(demo)}`, {
@@ -181,54 +183,39 @@ try {
   await page.waitForSelector('.dragon-list-row', { timeout: 30_000 })
 
   const row = (name) => page.locator('.dragon-list-row', { hasText: name }).first()
-  const taskVisible = async () =>
+  // 进度任务统一显示在右下角「后台任务」面板（.dragon-background-task-panel）中。
+  const taskItemVisible = async () =>
     page.evaluate(() =>
-      Array.from(document.querySelectorAll('.dragon-transfer-body')).some((el) => {
+      Array.from(document.querySelectorAll('.dragon-background-task-panel .upload-item')).some((el) => {
         const rect = el.getBoundingClientRect()
         const style = getComputedStyle(el)
         return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
       }),
     )
+  const taskVisible = taskItemVisible
   const waitForTaskVisible = async (title, timeout = 8000) => {
-    await page.getByText(title, { exact: true }).first().waitFor({ state: 'visible', timeout })
-    await page.waitForFunction(
-      () =>
-        Array.from(document.querySelectorAll('.dragon-transfer-body')).some((el) => {
-          const rect = el.getBoundingClientRect()
-          return rect.width > 0 && rect.height > 0
-        }),
-      null,
-      { timeout },
-    )
+    await page
+      .locator('.dragon-background-task-panel .upload-item', { hasText: title })
+      .first()
+      .waitFor({ state: 'visible', timeout })
   }
   const waitForTasksIdle = async (timeout = 20_000) => {
     await page.waitForFunction(
-      () =>
-        !Array.from(document.querySelectorAll('.dragon-transfer-body')).some((el) => {
-          const rect = el.getBoundingClientRect()
-          const style = getComputedStyle(el)
-          return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
-        }),
+      () => !document.querySelector('.dragon-background-task-panel'),
       null,
       { timeout },
     )
   }
   const cancelVisibleTask = async () => {
     await page.evaluate(() => {
-      const visible = Array.from(document.querySelectorAll('.dragon-transfer-body')).filter((el) => {
+      const visible = Array.from(
+        document.querySelectorAll('.dragon-background-task-panel .upload-item'),
+      ).filter((el) => {
         const rect = el.getBoundingClientRect()
         const style = getComputedStyle(el)
-        const wrap = el.closest('.ant-modal-wrap')
-        const wrapStyle = wrap ? getComputedStyle(wrap) : null
-        return (
-          rect.width > 0
-          && rect.height > 0
-          && style.display !== 'none'
-          && style.visibility !== 'hidden'
-          && (!wrapStyle || wrapStyle.display !== 'none')
-        )
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
       })
-      const button = visible.at(-1)?.querySelector('.dragon-transfer-actions button')
+      const button = visible.at(-1)?.querySelector('button[aria-label="取消"]')
       if (!button) throw new Error('未找到可见任务的取消按钮')
       button.click()
     })
@@ -244,7 +231,10 @@ try {
   await waitForTaskVisible('正在准备系统剪贴板…')
   check('拷贝到系统剪贴板显示进度弹窗', true)
   await page.waitForTimeout(500)
-  const copyTaskText = await page.locator('.dragon-transfer-body:visible').last().innerText()
+  const copyTaskText = await page
+    .locator('.dragon-background-task-panel .upload-item')
+    .last()
+    .innerText()
   check(
     '拷贝弹窗显示当前文件与百分比',
     copyTaskText.includes('big-download.bin') && /%/.test(copyTaskText),
@@ -299,7 +289,10 @@ try {
   await waitForTaskVisible('正在处理系统剪贴板…')
   check('系统剪贴板粘贴显示进度弹窗', true)
   await page.waitForTimeout(500)
-  const pasteTaskText = await page.locator('.dragon-transfer-body:visible').last().innerText()
+  const pasteTaskText = await page
+    .locator('.dragon-background-task-panel .upload-item')
+    .last()
+    .innerText()
   check(
     '粘贴弹窗显示文件名与百分比',
     pasteTaskText.includes('upload-cancel-local.bin') && /%/.test(pasteTaskText),
@@ -446,7 +439,7 @@ try {
   check('多项目复制显示进度弹窗', true)
   await page.waitForFunction(
     () =>
-      Array.from(document.querySelectorAll('.dragon-transfer-body')).some((el) => {
+      Array.from(document.querySelectorAll('.dragon-background-task-panel .upload-item')).some((el) => {
         const rect = el.getBoundingClientRect()
         return rect.width > 0 && rect.height > 0 && /multi-b\.txt/.test(el.innerText)
       }),

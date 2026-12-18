@@ -65,6 +65,18 @@ async function mobilePage(extraInit) {
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(String(error)))
+  // 移动端默认布局是网格；本套用例针对列表视图的剪切/粘贴/多选流程，先固定为列表。
+  await page.addInitScript(() => {
+    try {
+      const raw = localStorage.getItem('dragon.files')
+      const parsed = raw ? JSON.parse(raw) : {}
+      parsed.state = { ...(parsed.state || {}), mobileViewMode: 'list' }
+      parsed.version = parsed.version ?? 0
+      localStorage.setItem('dragon.files', JSON.stringify(parsed))
+    } catch {
+      /* 忽略持久化读取失败 */
+    }
+  })
   if (extraInit) await page.addInitScript(extraInit)
   return { context, page, errors }
 }

@@ -6,6 +6,9 @@ import { chromium } from 'playwright'
 const base = process.env.APP_BASE || 'http://127.0.0.1:8800'
 const username = process.env.TEST_USER || 'guest'
 const password = process.env.TEST_PASS || 'guest'
+// 分享功能只允许普通账号（guest 被后端拒绝），分享用例单独用另一个普通账号。
+const shareUsername = process.env.SHARE_TEST_USER || 'phoebe'
+const sharePassword = process.env.SHARE_TEST_PASS || 'phoebe'
 const chromePath =
   process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
 const suffix = Date.now()
@@ -14,6 +17,7 @@ const renamed = `${folderName}-2`
 const uploadName = `ui-upload-${suffix}.txt`
 const previewName = `ui-preview-${suffix}.txt`
 const previewText = `dragon preview ${suffix}`
+const shareName = `ui-share-${suffix}.txt`
 const imageName = `ui-image-${suffix}.png`
 const htmlName = `ui-html-${suffix}.html`
 const htmlMarkup = `<!doctype html><html><body><div id="ok">html-ok</div><script>try{parent.document.body.dataset.pwned='1'}catch(e){};document.title='html-ok'</script></body></html>`
@@ -161,44 +165,117 @@ try {
   await searchInput.fill('')
   await searchInput.press('Enter')
 
-  // 分享
-  await tableRow(previewName).getByRole('button', { name: '更多操作' }).click()
-  await menuItem('分享').click()
-  const shareDialog = page.getByRole('dialog', { name: /分享「/ })
-  await shareDialog.waitFor({ timeout: 15_000 })
-  const shareInput = shareDialog.locator('input.ant-input').first()
-  await shareInput.waitFor({ state: 'visible', timeout: 20_000 })
-  let shareLink = ''
-  for (let index = 0; index < 20; index += 1) {
-    shareLink = await shareInput.inputValue()
-    if (shareLink) break
-    await page.waitForTimeout(250)
+  // 分享（guest 不能创建分享，使用独立普通账号、独立页面测试）
+  const shareAuth = await fetch(`${base}/api/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: shareUsername, password: sharePassword }),
+  })
+  if (!shareAuth.ok) {
+    throw new Error(`分享测试账号登录失败：HTTP ${shareAuth.status}`)
   }
-  if (!shareLink.includes('/files/?token=')) {
-    const errorText = await shareDialog
-      .locator('.ant-alert-error')
-      .innerText()
-      .catch(() => '')
-    throw new Error(`分享链接格式不正确：${shareLink} ${errorText}`)
+  const { access_token: shareToken } = await shareAuth.json()
+  const shareFileResponse = await fetch(`${base}/WEBDAV/${encodeURIComponent(shareName)}`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${shareToken}`,
+      'Content-Type': 'text/plain; charset=utf-8',
+    },
+    body: previewText,
+  })
+  if (!shareFileResponse.ok) {
+    throw new Error(`准备分享文件失败：HTTP ${shareFileResponse.status}`)
   }
-  await shareDialog
-    .locator('.ant-modal-footer')
-    .getByRole('button', { name: /关\s*闭/ })
-    .click()
-  console.log('✓ 分享')
+  const sharePage = await browser.newPage({ viewport: { width: 1280, height: 2200 } })
+  const shareErrors = []
+  sharePage.on('pageerror', (error) => shareErrors.push(String(error)))
+  try {
+    await sharePage.goto(`${base}/files/?token=${encodeURIComponent(shareToken)}`, {
+      waitUntil: 'domcontentloaded',
+    })
+    await sharePage.waitForSelector('.dragon-list-row', { timeout: 20_000 })
+    const shareRow = sharePage.locator('.dragon-list-row', { hasText: shareName }).first()
+    await shareRow.waitFor({ timeout: 20_000 })
+    await shareRow.getByRole('button', { name: '更多操作' }).click()
+    await sharePage
+      .locator('.ant-dropdown:visible')
+      .getByText('分享', { exact: true })
+      .last()
+      .click()
+    const shareDialog = sharePage.getByRole('dialog', { name: /分享「/ })
+    await shareDialog.waitFor({ timeout: 15_000 })
+    // 当前分享弹窗先展示有效期/权限表单，点击「创建分享」后才生成链接。
+    await shareDialog.getByRole('button', { name: /创建分享/ }).click()
+    const shareInput = shareDialog.locator('input.ant-input').first()
+    await shareInput.waitFor({ state: 'visible', timeout: 20_000 })
+    let shareLink = ''
+    for (let index = 0; index < 20; index += 1) {
+      shareLink = await shareInput.inputValue()
+      if (shareLink) break
+      await sharePage.waitForTimeout(250)
+    }
+    if (!shareLink.includes('/s/')) {
+      const errorText = await shareDialog
+        .locator('.ant-alert-error')
+        .innerText()
+        .catch(() => '')
+      throw new Error(`分享链接格式不正确：${shareLink} ${errorText}`)
+    }
+    await shareDialog
+      .locator('.ant-modal-footer')
+      .getByRole('button', { name: /关\s*闭/ })
+      .click()
+    if (shareErrors.length) throw new Error(`分享页面异常：${shareErrors.join(' | ')}`)
+    console.log('✓ 分享')
 
-  // 分享链接在全新会话中打开并直接预览
-  const sharedContext = await browser.newContext()
-  const sharedPage = await sharedContext.newPage()
-  await sharedPage.goto(shareLink, { waitUntil: 'domcontentloaded' })
-  await sharedPage.getByRole('dialog', { name: previewName }).waitFor({ timeout: 20_000 })
-  await sharedPage.waitForFunction(
-    (text) => document.querySelector('.dragon-text-viewer')?.textContent?.includes(text),
-    previewText,
-    { timeout: 15_000 },
-  )
-  await sharedContext.close()
-  console.log('✓ 分享链接打开')
+    // 分享链接是独立的分享域名页面；本地测试把分享域名解析到本机并使用自签证书。
+    const shareUrl = new URL(shareLink)
+    const shareBrowser = await chromium.launch({
+      headless: true,
+      executablePath: chromePath,
+      args: [`--host-resolver-rules=MAP ${shareUrl.hostname} 127.0.0.1`],
+    })
+    try {
+      const sharedContext = await shareBrowser.newContext({ ignoreHTTPSErrors: true })
+      const sharedPage = await sharedContext.newPage()
+      await sharedPage.goto(shareLink, { waitUntil: 'domcontentloaded' })
+      await sharedPage.waitForSelector('.single-page', { timeout: 20_000 })
+      await sharedPage.waitForFunction(
+        (text) => document.body.innerText.includes(text),
+        previewText,
+        { timeout: 15_000 },
+      )
+      await sharedContext.close()
+    } finally {
+      await shareBrowser.close()
+    }
+    console.log('✓ 分享链接打开')
+  } finally {
+    await sharePage.close()
+    // 清理本次创建的分享记录和测试文件，避免残留。
+    try {
+      const listResponse = await fetch(`${base}/api/shares`, {
+        headers: { Authorization: `Bearer ${shareToken}` },
+      })
+      if (listResponse.ok) {
+        const { shares = [] } = await listResponse.json()
+        for (const item of shares) {
+          if (item.path === `/${shareName}`) {
+            await fetch(`${base}/api/shares/${encodeURIComponent(item.id)}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${shareToken}` },
+            })
+          }
+        }
+      }
+    } catch {
+      /* 清理失败不影响主流程 */
+    }
+    await fetch(`${base}/WEBDAV/${encodeURIComponent(shareName)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${shareToken}` },
+    }).catch(() => {})
+  }
 
   // 大文件走 Content-Range 分块上传
   const bigPath = join(dir, bigName)

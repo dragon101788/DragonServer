@@ -70,8 +70,15 @@ page.on('console', (msg) => {
   const text = msg.text()
   // 没有可用子图的文件夹，缩略图接口按约定返回 404。
   if (text.includes('Failed to load resource') && text.includes('404')) return
+  // 浏览器端 P2P 设备注册在账号设备数达上限时返回 409，由设置面板提示，与布局无关。
+  if (text.includes('Failed to load resource') && text.includes('409')) return
   errors.push(`console: ${text}`)
 })
+if (process.env.DEBUG_HTTP) {
+  page.on('response', (response) => {
+    if (response.status() >= 400) console.log('HTTP', response.status(), response.url())
+  })
+}
 
 await page.goto(url, { waitUntil: 'domcontentloaded' })
 await page.waitForSelector('.dragon-list-row', { timeout: 20_000 })
@@ -81,10 +88,10 @@ await page.getByRole('button', { name: '网格' }).click()
 await page.waitForSelector('.dragon-file-card')
 check('视图切换写入 URL', page.url().includes('view=grid'), page.url().split('#')[1])
 
-// 网格多选：不再有旧的多选/复选框模式，统一用 Ctrl/⌘ 点选、框选和右键。
+// 网格多选同时支持工具栏多选按钮与 Ctrl/⌘ 点选、框选和右键。
 check(
-  '网格不显示旧的多选按钮',
-  (await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).count()) === 0,
+  '网格视图保留多选按钮',
+  (await page.locator('.dragon-pathbar').getByRole('button', { name: '多选', exact: true }).count()) === 1,
 )
 
 // Ctrl+点击卡片直接加选
@@ -100,7 +107,7 @@ await page.locator('.dragon-selection-bar').getByRole('button', { name: /取\s*�
 
 await page.getByRole('button', { name: '照片墙' }).click()
 await page.waitForSelector('.dragon-photo-card')
-check('照片墙无侧栏', (await page.locator('.dragon-tree').count()) === 0)
+check('照片墙保留目录树侧栏', (await page.locator('.dragon-tree').count()) === 1)
 await page.waitForTimeout(1500)
 const folderCards = await page.locator('.dragon-photo-card.folder').count()
 const folderPlain = await page
@@ -203,7 +210,8 @@ await page.waitForFunction(
   { timeout: 15_000 },
 )
 check('进入目录保留视图参数', page.url().includes('view=grid'), page.url().split('#')[1])
-await page.getByRole('button', { name: '返回上级目录' }).click()
+// 桌面端没有独立「返回上级目录」按钮，通过面包屑返回上级目录。
+await page.locator('.dragon-crumbs').getByRole('button', { name: demo, exact: true }).click()
 await page.waitForFunction(
   (name) => decodeURIComponent(location.hash).includes(name),
   demo,
@@ -317,8 +325,8 @@ await mobile.waitForFunction(
 const deepCrumb = await mobile.locator('.dragon-crumb.current').innerText()
 check('移动端深层目录面包屑', deepCrumb.includes('相册'), deepCrumb)
 
-// 移动端视图切换（顶部栏单按钮轮询：列表 -> 网格 -> 照片墙）
-await mobile.locator('.dragon-pathbar').getByRole('button', { name: '切换视图', exact: true }).click()
+// 移动端视图切换：再次点击底部「文件」按钮在当前文件布局上轮询（列表 -> 网格 -> 照片墙）
+await mobile.locator('.dragon-mobile-nav').getByRole('button', { name: '文件', exact: true }).click()
 await mobile.waitForSelector('.dragon-m-grid-card')
 check('移动端独立网格', (await mobile.locator('.dragon-m-grid-card').count()) > 0)
 check(
