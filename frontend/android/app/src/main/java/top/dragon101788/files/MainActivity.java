@@ -54,6 +54,8 @@ import fi.iki.elonen.NanoHTTPD;
 public class MainActivity extends BridgeActivity {
     private static final int REQUEST_STORAGE = 1001;
     private static final int REQUEST_NOTIFICATIONS = 1002;
+    /** 通知点击后要打开的应用内虚拟路径（上传目标目录/下载文件夹）。 */
+    static final String EXTRA_OPEN_PATH = "dragon_open_path";
 
     private static MainActivity activeInstance;
     // 进程级单例：Activity 被销毁（切后台/划掉任务）时，音乐服务仍能读本机文件。
@@ -75,6 +77,58 @@ public class MainActivity extends BridgeActivity {
             musicHandler.postDelayed(this, 500);
         }
     };
+    private String pendingOpenPath;
+    private int openPathAttempts;
+    private final Runnable openPathTask = new Runnable() {
+        @Override
+        public void run() {
+            final String path = pendingOpenPath;
+            if (path == null) return;
+            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            if (webView == null) {
+                scheduleOpenPathRetry();
+                return;
+            }
+            openPathAttempts += 1;
+            String script = "(function(){try{if(typeof window.__dragonOpenPath==='function')"
+                    + "{window.__dragonOpenPath(" + JSONObject.quote(path) + ");return 'ok'}"
+                    + "return 'missing'}catch(e){return 'error:'+e}})()";
+            try {
+                webView.evaluateJavascript(script, value -> {
+                    if (value != null && value.contains("ok")) {
+                        pendingOpenPath = null;
+                        openPathAttempts = 0;
+                    } else if (pendingOpenPath != null) {
+                        scheduleOpenPathRetry();
+                    }
+                });
+            } catch (Exception ignored) {
+                scheduleOpenPathRetry();
+            }
+        }
+    };
+
+    private void scheduleOpenPathRetry() {
+        if (pendingOpenPath == null) return;
+        if (openPathAttempts >= 80) {
+            pendingOpenPath = null;
+            openPathAttempts = 0;
+            return;
+        }
+        musicHandler.removeCallbacks(openPathTask);
+        musicHandler.postDelayed(openPathTask, 500);
+    }
+
+    private void handleOpenPathIntent(Intent intent) {
+        if (intent == null) return;
+        String path = intent.getStringExtra(EXTRA_OPEN_PATH);
+        if (path == null || path.isEmpty()) return;
+        intent.removeExtra(EXTRA_OPEN_PATH);
+        pendingOpenPath = path;
+        openPathAttempts = 0;
+        musicHandler.removeCallbacks(openPathTask);
+        musicHandler.post(openPathTask);
+    }
     private final Player.Listener musicListener = new Player.Listener() {
         @Override
         public void onEvents(Player player, Player.Events events) {
@@ -105,6 +159,14 @@ public class MainActivity extends BridgeActivity {
         }
         connectMusicController();
         musicHandler.post(musicTick);
+        if (pendingOpenPath == null) handleOpenPathIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null) setIntent(intent);
+        handleOpenPathIntent(intent);
     }
 
     /**
@@ -753,6 +815,32 @@ public class MainActivity extends BridgeActivity {
             DownloadNotifier.finish(MainActivity.this, requestId, fileName, ok, detail);
         }
 
+        /** 上传进行中更新系统通知（进度条），cancellable 时显示取消按钮。 */
+        @JavascriptInterface
+        public void showUploadNotification(
+                String requestId, String fileName, int percent, boolean cancellable) {
+            DownloadNotifier.uploadProgress(
+                    MainActivity.this, requestId, fileName, percent, cancellable);
+        }
+
+        /** 移除上传通知（页面取消/通知栏取消/重新入队时调用）。 */
+        @JavascriptInterface
+        public void cancelUploadNotification(String requestId) {
+            DownloadNotifier.cancelUpload(MainActivity.this, requestId);
+        }
+
+        /** 上传结束通知：ok 成功/失败，detail 为结果/失败原因，openPath 为点击后打开的目标目录。 */
+        @JavascriptInterface
+        public void finishUploadNotification(
+                String requestId,
+                String fileName,
+                boolean ok,
+                String detail,
+                String openPath) {
+            DownloadNotifier.uploadFinish(
+                    MainActivity.this, requestId, fileName, ok, detail, openPath);
+        }
+
         /** 当前安装包版本号，形如 "1.6 (7)"，供自更新比较。 */
         @JavascriptInterface
         public String getAppVersion() {
@@ -1171,6 +1259,20 @@ public class MainActivity extends BridgeActivity {
         if (activity == null) return;
         final String script =
                 "window.__dragonDownloadCancel&&window.__dragonDownloadCancel("
+                        + JSONObject.quote(requestId) + ")";
+        activity.runOnUiThread(() -> {
+            if (activity.isDestroyed()) return;
+            WebView webView = activity.getBridge() != null ? activity.getBridge().getWebView() : null;
+            activity.evalJs(webView, script);
+        });
+    }
+
+    /** 通知栏点击上传进度上的「取消」：让页面中止对应上传任务。 */
+    static void cancelUploadFromNotification(final String requestId) {
+        final MainActivity activity = activeInstance;
+        if (activity == null) return;
+        final String script =
+                "window.__dragonUploadCancel&&window.__dragonUploadCancel("
                         + JSONObject.quote(requestId) + ")";
         activity.runOnUiThread(() -> {
             if (activity.isDestroyed()) return;

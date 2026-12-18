@@ -381,6 +381,100 @@ export interface RemoteReadOptions {
   startOffset?: number
 }
 
+/** 单条设备链路上同时在途的 512KB 分块数（流水线窗口）。 */
+const REMOTE_PIPELINE_WINDOW = 4
+
+function abortError(): DOMException {
+  return new DOMException('已取消', 'AbortError')
+}
+
+function waitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(abortError())
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
+interface RemoteReadTarget {
+  deviceId: string
+  accessId: string
+  rel: string
+}
+
+/**
+ * 带窗口流水线的远程分块读取：最多 REMOTE_PIPELINE_WINDOW 个 read RPC 同时在途，
+ * 响应按偏移顺序交给 onChunk，保持原有顺序语义并支持取消；返回已读取字节数。
+ */
+async function readRemoteChunksPipelined(
+  target: RemoteReadTarget,
+  startOffset: number,
+  endOffset: number,
+  onChunk: (offset: number, bytes: Uint8Array) => void | Promise<void>,
+  signal?: AbortSignal,
+  onProgress?: (loaded: number, total: number) => void,
+  progressTotal?: number,
+): Promise<number> {
+  if (signal?.aborted) throw abortError()
+  interface Slot {
+    offset: number
+    length: number
+    promise: Promise<ReadResult>
+  }
+  const slots: Slot[] = []
+  let nextOffset = startOffset
+  let delivered = startOffset
+  let stopped = false
+  const fill = (): void => {
+    while (!stopped && slots.length < REMOTE_PIPELINE_WINDOW && nextOffset < endOffset) {
+      const offset = nextOffset
+      const length = Math.min(CHUNK_BYTES, endOffset - offset)
+      nextOffset += length
+      const promise = remoteRequest<ReadResult>(
+        target.deviceId,
+        'read',
+        { accessId: target.accessId, rel: target.rel, offset, length },
+        60000,
+      )
+      // 提前拦截被丢弃请求的异常，避免取消/短读时出现未处理拒绝。
+      void promise.catch(() => undefined)
+      slots.push({ offset, length, promise })
+    }
+  }
+  fill()
+  try {
+    while (slots.length) {
+      if (signal?.aborted) throw abortError()
+      const slot = slots.shift() as Slot
+      const result = await waitWithAbort(slot.promise, signal)
+      if (signal?.aborted) throw abortError()
+      const bytes = resultBytes(result.data)
+      if (!bytes.length) break
+      const take = Math.min(bytes.length, slot.length)
+      const chunk = take === bytes.length ? bytes : bytes.subarray(0, take)
+      await onChunk(delivered, chunk)
+      delivered += take
+      onProgress?.(delivered, progressTotal ?? endOffset)
+      if (take < slot.length) break
+      fill()
+    }
+  } finally {
+    stopped = true
+  }
+  return delivered - startOffset
+}
+
 async function remoteOpenRead(
   virtualPath: string,
   options: RemoteReadOptions,
@@ -435,27 +529,20 @@ export async function remoteStream(
     options.onProgress?.(0, 0)
     return { mime: target.mime, size: 0 }
   }
-  let offset = Math.max(0, Math.min(target.size, Math.floor(Number(options.startOffset) || 0)))
+  const offset = Math.max(0, Math.min(target.size, Math.floor(Number(options.startOffset) || 0)))
   options.onProgress?.(offset, target.size)
-  let guard = 0
-  while (offset < target.size) {
-    if (options.signal?.aborted) throw new DOMException('已取消', 'AbortError')
-    if (++guard > 100000) throw new Error('文件传输次数过多')
-    const length = Math.min(CHUNK_BYTES, target.size - offset)
-    const result = await remoteRequest<ReadResult>(
-      target.deviceId,
-      'read',
-      { accessId: target.accessId, rel: target.rel, offset, length },
-      60000,
-    )
-    const bytes = resultBytes(result.data)
-    if (!bytes.length) break
-    await throttleP2P(bytes.length, options.signal)
-    onChunk(bytes)
-    offset += bytes.length
-    options.onProgress?.(Math.min(offset, target.size), target.size)
-    if (bytes.length < length) break
-  }
+  await readRemoteChunksPipelined(
+    target,
+    offset,
+    target.size,
+    async (_chunkOffset, bytes) => {
+      await throttleP2P(bytes.length, options.signal)
+      onChunk(bytes)
+    },
+    options.signal,
+    options.onProgress,
+    target.size,
+  )
   return { mime: target.mime, size: target.size }
 }
 
@@ -526,26 +613,19 @@ async function readRemoteTargetRange(
   const end = Math.min(target.size, start + Math.max(0, Math.floor(length)))
   if (end <= start) return new Uint8Array(0)
   const out = new Uint8Array(end - start)
-  let cursor = start
   let filled = 0
-  while (cursor < end) {
-    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
-    const want = Math.min(CHUNK_BYTES, end - cursor)
-    const result = await remoteRequest<ReadResult>(
-      target.deviceId,
-      'read',
-      { accessId: target.accessId, rel: target.rel, offset: cursor, length: want },
-      60000,
-    )
-    const bytes = resultBytes(result.data)
-    if (!bytes.length) break
-    const take = Math.min(bytes.length, want)
-    await throttleP2P(take, signal)
-    out.set(bytes.subarray(0, take), filled)
-    filled += take
-    cursor += take
-    if (bytes.length < want) break
-  }
+  await readRemoteChunksPipelined(
+    target,
+    start,
+    end,
+    async (offset, bytes) => {
+      await throttleP2P(bytes.length, signal)
+      const at = offset - start
+      out.set(bytes, at)
+      filled = Math.max(filled, at + bytes.length)
+    },
+    signal,
+  )
   return filled === out.length ? out : out.slice(0, filled)
 }
 
@@ -659,14 +739,16 @@ export async function remotePut(
 
   let offset = 0
   let resumable = true
+  let supportsPipeline = false
   try {
-    const begin = await remoteRequest<{ offset?: number }>(
+    const begin = await remoteRequest<{ offset?: number; pipeline?: boolean }>(
       target.deviceId,
       'uploadBegin',
       { accessId: target.accessId, rel: target.rel, uploadId, size: total },
       30000,
     )
     offset = Math.max(0, Math.min(total, Math.floor(Number(begin.offset) || 0)))
+    supportsPipeline = begin.pipeline === true
     writeResumeId(storageKey, uploadId)
   } catch (error) {
     if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
@@ -699,18 +781,65 @@ export async function remotePut(
     if (total === 0) {
       await writeChunk(0, new Uint8Array(0))
     } else {
-      for (let cursor = offset; cursor < total; cursor += CHUNK_BYTES) {
-        if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
-        const end = Math.min(cursor + CHUNK_BYTES, total)
-        const bytes = new Uint8Array(await file.slice(cursor, end).arrayBuffer())
-        await throttleP2P(bytes.length, signal)
-        await writeChunk(cursor, bytes)
-        offset = end
+      const pipelineWindow = resumable && supportsPipeline ? REMOTE_PIPELINE_WINDOW : 1
+      const reportProgress = (loaded: number): void => {
         onProgress?.({
-          loaded: end,
+          loaded,
           total,
-          percent: Math.round((end / total) * 100),
+          percent: total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 100,
         })
+      }
+      const queue: Promise<void>[] = []
+      const inFlight = new Set<Promise<void>>()
+      let nextCursor = offset
+      let completedBytes = offset
+      let failed: unknown = null
+      let hasFailed = false
+      const recordFailure = (error: unknown): void => {
+        if (!hasFailed) {
+          hasFailed = true
+          failed = error
+        }
+      }
+      try {
+        while (nextCursor < total) {
+          if (hasFailed) throw failed ?? new Error('上传失败')
+          if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+          while (queue.length >= pipelineWindow) {
+            await queue.shift()
+          }
+          if (hasFailed) throw failed ?? new Error('上传失败')
+          if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+          const start = nextCursor
+          const end = Math.min(start + CHUNK_BYTES, total)
+          nextCursor = end
+          const bytes = new Uint8Array(await file.slice(start, end).arrayBuffer())
+          if (hasFailed) throw failed ?? new Error('上传失败')
+          if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+          await throttleP2P(bytes.length, signal)
+          if (hasFailed) throw failed ?? new Error('上传失败')
+          if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+          const task = writeChunk(start, bytes).then(() => {
+            completedBytes += bytes.length
+            reportProgress(completedBytes)
+          })
+          void task.catch((error: unknown) => {
+            recordFailure(error)
+          })
+          queue.push(task)
+          inFlight.add(task)
+          void task.then(
+            () => inFlight.delete(task),
+            () => inFlight.delete(task),
+          )
+        }
+        while (queue.length) await queue.shift()
+        if (hasFailed) throw failed ?? new Error('上传失败')
+      } catch (error) {
+        recordFailure(error)
+        // 等已在途写入结束，避免 uploadAbort 删除临时文件后又被晚到的写入重建。
+        await Promise.allSettled([...inFlight])
+        throw failed ?? error
       }
     }
     if (resumable && uploadId) {
@@ -881,31 +1010,26 @@ async function copyRemoteAcross(
           new Uint8Array(0),
         )
       } else {
-        let offset = 0
-        while (offset < size) {
-          if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
-          const want = Math.min(CHUNK_BYTES, size - offset)
-          const result = await remoteRequest<ReadResult>(
-            source.deviceId,
-            'read',
-            { accessId: source.accessId, rel: srcRel, offset, length: want },
-            60000,
-          )
-          const bytes = resultBytes(result.data)
-          if (!bytes.length) throw new Error('远程文件读取不完整')
-          await throttleP2P(bytes.length, signal)
-          await remoteRequest(
-            destination.deviceId,
-            'write',
-            { accessId: destination.accessId, rel: tempRel, offset },
-            60000,
-            bytes,
-          )
-          offset += bytes.length
-          loadedBytes += bytes.length
-          report()
-          if (bytes.length < want) throw new Error('远程文件读取不完整')
-        }
+        const bytesRead = await readRemoteChunksPipelined(
+          { deviceId: source.deviceId, accessId: source.accessId, rel: srcRel },
+          0,
+          size,
+          async (offset, bytes) => {
+            if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+            await throttleP2P(bytes.length, signal)
+            await remoteRequest(
+              destination.deviceId,
+              'write',
+              { accessId: destination.accessId, rel: tempRel, offset },
+              60000,
+              bytes,
+            )
+            loadedBytes += bytes.length
+            report()
+          },
+          signal,
+        )
+        if (bytesRead !== size) throw new Error('远程文件读取不完整')
       }
       if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
       await remoteRequest(

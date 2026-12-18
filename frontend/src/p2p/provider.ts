@@ -32,6 +32,23 @@ interface AccessCacheEntry {
 
 const ACCESS_TTL = 1500
 const accessCache = new Map<string, AccessCacheEntry>()
+/** 同一文件/上传临时文件的写入串行化，避免并发写乱序或提交/中止竞争。 */
+const writeQueues = new Map<string, Promise<unknown>>()
+
+function serializeWrite<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = writeQueues.get(key) ?? Promise.resolve()
+  const run = previous.catch(() => undefined).then(task)
+  const tail = run.catch(() => undefined)
+  writeQueues.set(key, tail)
+  void tail.then(() => {
+    if (writeQueues.get(key) === tail) writeQueues.delete(key)
+  })
+  return run
+}
+
+function writeQueueKey(nativePath: string): string {
+  return nativePath.replace(/\\/g, '/').toLowerCase()
+}
 
 export function clearProviderAccessCache(): void {
   accessCache.clear()
@@ -316,7 +333,9 @@ export async function handleProviderRequest(
       if (data.length > 2 * 1024 * 1024) throw new Error('写入分块过大')
       const uploadId = params.uploadId ? sanitizeUploadId(params.uploadId) : ''
       const writeTarget = uploadId ? uploadTempTarget(target, accessRoot, uploadId) : target
-      await fs.write(writeTarget, offset, data)
+      await serializeWrite(writeQueueKey(writeTarget), () =>
+        fs.write(writeTarget, offset, data),
+      )
       if (!uploadId && offset === 0) reportAudit(ctx, peerId, 'write', share.id, rel)
       return { written: data.length }
     }
@@ -331,41 +350,50 @@ export async function handleProviderRequest(
       )
       if (found?.restricted) throw new Error('不能访问受限路径')
       if (found?.dir) throw new Error('上传临时路径冲突')
-      return { uploadId, offset: found ? Math.max(0, Number(found.size) || 0) : 0 }
+      return {
+        uploadId,
+        offset: found ? Math.max(0, Number(found.size) || 0) : 0,
+        pipeline: true,
+      }
     }
     case 'uploadCommit': {
       const uploadId = sanitizeUploadId(params.uploadId)
       const temp = uploadTempTarget(target, accessRoot, uploadId)
-      const info = await fs.stat(temp)
-      if (!info || info.dir) throw new Error('上传临时文件不存在')
-      if (info.restricted) throw new Error('不能访问受限路径')
-      if (fs.replace) {
-        await fs.replace(temp, target)
-      } else {
-        let exists = false
-        try {
-          const current = await fs.stat(target)
-          exists = Boolean(current)
-        } catch {
-          exists = false
+      const result = await serializeWrite(writeQueueKey(temp), async () => {
+        const info = await fs.stat(temp)
+        if (!info || info.dir) throw new Error('上传临时文件不存在')
+        if (info.restricted) throw new Error('不能访问受限路径')
+        if (fs.replace) {
+          await fs.replace(temp, target)
+        } else {
+          let exists = false
+          try {
+            const current = await fs.stat(target)
+            exists = Boolean(current)
+          } catch {
+            exists = false
+          }
+          if (exists) await fs.remove(target, true)
+          if (fs.move) await fs.move(temp, target)
+          else if (fs.rename) await fs.rename(temp, baseName(target))
+          else throw new Error('当前设备不支持原子替换')
         }
-        if (exists) await fs.remove(target, true)
-        if (fs.move) await fs.move(temp, target)
-        else if (fs.rename) await fs.rename(temp, baseName(target))
-        else throw new Error('当前设备不支持原子替换')
-      }
+        return { ok: true, size: Math.max(0, Number(info.size) || 0) }
+      })
       reportAudit(ctx, peerId, 'write', share.id, rel)
-      return { ok: true, size: Math.max(0, Number(info.size) || 0) }
+      return result
     }
     case 'uploadAbort': {
       const uploadId = sanitizeUploadId(params.uploadId)
       const temp = uploadTempTarget(target, accessRoot, uploadId)
-      try {
-        const info = await fs.stat(temp)
-        if (info && !info.dir) await fs.remove(temp, true)
-      } catch {
-        /* 临时文件不存在时忽略 */
-      }
+      await serializeWrite(writeQueueKey(temp), async () => {
+        try {
+          const info = await fs.stat(temp)
+          if (info && !info.dir) await fs.remove(temp, true)
+        } catch {
+          /* 临时文件不存在时忽略 */
+        }
+      })
       return { ok: true }
     }
     case 'mkdir': {

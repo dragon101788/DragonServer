@@ -19,7 +19,7 @@ const chromePath =
 const suffix = Date.now()
 const readmeText = `hello from mock pc ${suffix}`
 const uploadName = `p2p-upload-${suffix}.txt`
-const uploadContent = `uploaded through p2p ${suffix}`
+const uploadContent = `uploaded through p2p ${suffix}\n${'u'.repeat(1300 * 1024)}`
 const folderName = `p2p-dir-${suffix}`
 const copyName = `p2p-copy-${suffix}.txt`
 const copyContent = `copied from cloud to remote ${suffix}
@@ -28,6 +28,14 @@ ${'x'.repeat(700 * 1024)}`
 function mockDesktopScript(readmeText) {
   const dirs = new Map()
   const files = new Map()
+  const stats = {
+    reads: 0,
+    readActive: 0,
+    readMax: 0,
+    writes: 0,
+    writeActive: 0,
+    writeMax: 0,
+  }
   const norm = (value) => {
     const text = String(value ?? '').replace(/\//g, '\\')
     if (/^[A-Za-z]:\\?$/.test(text)) return `${text.slice(0, 2)}\\`
@@ -85,23 +93,30 @@ function mockDesktopScript(readmeText) {
     const path = norm(input)
     const key = keyOf(path)
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
-    let file = files.get(key)
-    if (!file) {
-      file = { path, data: new Uint8Array(0), mtime: Date.now() }
-      files.set(key, file)
+    stats.writes += 1
+    stats.writeActive += 1
+    stats.writeMax = Math.max(stats.writeMax, stats.writeActive)
+    try {
+      let file = files.get(key)
+      if (!file) {
+        file = { path, data: new Uint8Array(0), mtime: Date.now() }
+        files.set(key, file)
+      }
+      if (offset === 0) {
+        const copy = new Uint8Array(bytes.length)
+        copy.set(bytes)
+        file.data = copy
+      } else {
+        if (offset > file.data.length + 1) throw new Error('[EINVAL] 写入位置超出文件范围')
+        const next = new Uint8Array(Math.max(file.data.length, offset + bytes.length))
+        next.set(file.data)
+        next.set(bytes, offset)
+        file.data = next
+      }
+      file.mtime = Date.now()
+    } finally {
+      stats.writeActive -= 1
     }
-    if (offset === 0) {
-      const copy = new Uint8Array(bytes.length)
-      copy.set(bytes)
-      file.data = copy
-    } else {
-      if (offset > file.data.length + 1) throw new Error('[EINVAL] 写入位置超出文件范围')
-      const next = new Uint8Array(Math.max(file.data.length, offset + bytes.length))
-      next.set(file.data)
-      next.set(bytes, offset)
-      file.data = next
-    }
-    file.mtime = Date.now()
   }
   const remove = async (input) => {
     const key = keyOf(input)
@@ -177,7 +192,16 @@ function mockDesktopScript(readmeText) {
     read: async (input, offset, length) => {
       const file = files.get(keyOf(input))
       if (!file) throw new Error(`[ENOENT] 文件不存在: ${input}`)
-      return file.data.slice(Number(offset), Number(offset) + Number(length))
+      stats.reads += 1
+      stats.readActive += 1
+      stats.readMax = Math.max(stats.readMax, stats.readActive)
+      try {
+        // 模拟磁盘/网络延迟，便于观察分块流水线的并发窗口。
+        await new Promise((resolve) => setTimeout(resolve, 12))
+        return file.data.slice(Number(offset), Number(offset) + Number(length))
+      } finally {
+        stats.readActive -= 1
+      }
     },
     write,
     rename: async (input, newName) => {
@@ -213,6 +237,7 @@ function mockDesktopScript(readmeText) {
   addDir('C:\\Other')
   addFile('C:\\Other\\other.txt', 'other share file')
   addFile('C:\\Shared\\docs\\readme.txt', readmeText)
+  addFile('C:\\Shared\\docs\\big.txt', 'B'.repeat(1300 * 1024))
   addFile('C:\\Shared\\docs\\pic.png', 'png')
   addFile('C:\\Shared\\docs\\sub\\note.md', '# note')
   Object.defineProperty(window, 'dragonDesktop', {
@@ -226,6 +251,7 @@ function mockDesktopScript(readmeText) {
         content: new TextDecoder().decode(file.data),
       })),
     dirs: () => Array.from(dirs.values()),
+    stats: () => ({ ...stats }),
   }
 }
 
@@ -406,6 +432,35 @@ try {
   }
   console.log('✓ 远程 Range 流式读取')
 
+  // 3.1.1 远程大 Range 流式读取：验证分块读取流水线并发
+  const bigStreamUrl = `${base}/files/__dragon_remote_stream__?path=${encodeURIComponent(`${docsRemote}/big.txt`)}`
+  const bigRangeResult = await waitFor(
+    async () => {
+      const value = await accessorPage
+        .evaluate(async (url) => {
+          if (!('serviceWorker' in navigator)) return null
+          if (!navigator.serviceWorker.controller) return null
+          const response = await fetch(url, { headers: { Range: 'bytes=0-1299999' } })
+          const text = await response.text()
+          return {
+            status: response.status,
+            length: text.length,
+            head: text.slice(0, 4),
+          }
+        }, bigStreamUrl)
+        .catch(() => null)
+      return value && value.status === 206 && value.length === 1300000 ? value : null
+    },
+    20_000,
+    '远程大 Range 流式读取',
+  )
+  if (bigRangeResult.head !== 'BBBB') throw new Error('远程大 Range 流内容不一致')
+  const readStats = await providerPage.evaluate(() => window.__mockFs.stats())
+  if (readStats.readMax < 2) {
+    throw new Error(`远程读取未启用分块流水线并发：${JSON.stringify(readStats)}`)
+  }
+  console.log(`✓ 远程读取分块流水线（并发峰值 ${readStats.readMax}）`)
+
   // 3.2 远程缩略图：列表行加载远端生成的图片
   await accessorPage.waitForFunction(
     () => {
@@ -456,7 +511,11 @@ try {
     '上传文件写入被访问端',
   )
   if (written.content !== uploadContent) throw new Error('上传内容不一致')
-  console.log('✓ 远程上传写入被访问端')
+  const uploadStats = await providerPage.evaluate(() => window.__mockFs.stats())
+  if (uploadStats.writes < 3) {
+    throw new Error(`远程上传未按分块流水线写入：${JSON.stringify(uploadStats)}`)
+  }
+  console.log('✓ 远程上传写入被访问端（多块流水线顺序写入）')
 
   await openMore(accessorPage)
   await accessorPage
@@ -783,6 +842,15 @@ try {
     waitUntil: 'domcontentloaded',
   })
   await uploadPage.waitForSelector('.dragon-list', { timeout: 20_000 })
+  const uploadDeviceId = await waitFor(
+    async () => {
+      const me = await readIdentity(uploadPage)
+      return me?.deviceId || null
+    },
+    8000,
+    '上传页注册设备',
+  )
+  createdDeviceIds.push(uploadDeviceId)
   await uploadPage.evaluate(() => localStorage.setItem('dragon.p2p.rateLimitKB', '1024'))
   const persistUploadName = `cloud-upload-${suffix}.bin`
   const persistUploadSize = 2 * 1024 * 1024 + 128 * 1024

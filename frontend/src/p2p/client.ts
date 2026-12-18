@@ -90,9 +90,18 @@ const RELAY_FORCE_KEY = 'dragon.p2p.relay'
 const RELAY_UP = 0x01
 const RELAY_DOWN = 0x02
 const WEBRTC_TIMEOUT = 4000
-/** 降级中继后自动重试 P2P：首次 10 秒，失败后指数退避，最长 5 分钟一次。 */
-const P2P_UPGRADE_BASE_MS = 10_000
-const P2P_UPGRADE_MAX_MS = 5 * 60_000
+/** 降级中继后自动重试 P2P：首次 1 秒，失败后指数退避，最长 30 秒一次。 */
+const P2P_UPGRADE_BASE_MS = 1_000
+const P2P_UPGRADE_MAX_MS = 30_000
+/** P2P 短暂 disconnected 的恢复宽限；超时仍未恢复则切换中继并快速重试直连。 */
+const P2P_DISCONNECT_GRACE_MS = 2500
+/** 设备链路心跳：每 4 秒探测一次，单次 2.5 秒超时，连续 2 次失败判定死链。 */
+const PEER_HEARTBEAT_INTERVAL_MS = 4_000
+const PEER_HEARTBEAT_TIMEOUT_MS = 2_500
+const PEER_HEARTBEAT_MAX_MISSES = 2
+/** 主服务器 WebSocket 超过该时间无任何消息即判定半开连接并重建。 */
+const SERVER_STALE_MS = 45_000
+const SERVER_PING_INTERVAL_MS = 15_000
 /** DataChannel 单条消息上限通常为 256KB（部分环境 64KB），大消息按字符数分片后重组。 */
 const P2P_FRAGMENT_CHARS = 8192
 const P2P_FRAGMENT_MARKER = '__dragonP2PFrag'
@@ -302,6 +311,7 @@ class P2PClient {
   private binaryFragments = new Map<string, Uint8Array[]>()
   private connecting = new Map<string, Promise<Link>>()
   private pending = new Map<string, PendingRequest>()
+  private providerOrderChains = new Map<string, Promise<void>>()
   private requestSeq = 0
   private outgoing = new Map<string, OfferSession>()
   private incoming = new Map<string, IncomingSession>()
@@ -309,6 +319,7 @@ class P2PClient {
   private upgradeNextAt = new Map<string, number>()
   private upgradeAttempts = new Map<string, number>()
   private upgrading = new Map<string, Promise<'p2p' | 'relay' | ''>>()
+  private linkHeartbeatTimers = new Map<string, number>()
   private signalChain: Promise<void> = Promise.resolve()
   private providerContext: ProviderContext = {
     baseUrl: () => serverBase(),
@@ -534,13 +545,8 @@ class P2PClient {
       this.pingTimer = null
     }
     this.clearUpgradeScheduling()
-    for (const link of this.links.values()) {
-      try {
-        link.close()
-      } catch {
-        /* 忽略 */
-      }
-    }
+    this.clearAllLinkHeartbeats()
+    const links = [...this.links.values()]
     this.links.clear()
     this.binaryPeers.clear()
     this.binaryFragments.clear()
@@ -550,6 +556,13 @@ class P2PClient {
       pending.reject(new Error('连接已重置'))
     }
     this.pending.clear()
+    for (const link of links) {
+      try {
+        link.close()
+      } catch {
+        /* 忽略 */
+      }
+    }
     for (const session of this.outgoing.values()) {
       window.clearTimeout(session.timer)
       try {
@@ -691,13 +704,8 @@ class P2PClient {
 
   private closeTransports(reason: string): void {
     this.clearUpgradeScheduling()
-    for (const link of this.links.values()) {
-      try {
-        link.close()
-      } catch {
-        /* 忽略 */
-      }
-    }
+    this.clearAllLinkHeartbeats()
+    const links = [...this.links.values()]
     this.links.clear()
     this.binaryPeers.clear()
     this.binaryFragments.clear()
@@ -707,14 +715,27 @@ class P2PClient {
       pending.reject(new Error(reason))
     }
     this.pending.clear()
+    for (const link of links) {
+      try {
+        link.close()
+      } catch {
+        /* 忽略 */
+      }
+    }
   }
 
   private startPing(): void {
     if (this.pingTimer !== null) window.clearInterval(this.pingTimer)
     this.pingTimer = window.setInterval(() => {
+      const ws = this.ws
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
+      if (this.lastServerAt > 0 && Date.now() - this.lastServerAt > SERVER_STALE_MS) {
+        this.forceReconnect(true)
+        return
+      }
       this.sendPing()
       this.retryDueRelayUpgrades()
-    }, 25000)
+    }, SERVER_PING_INTERVAL_MS)
   }
 
   private sendPing(): void {
@@ -741,7 +762,7 @@ class P2PClient {
     const ws = this.ws
     if (ws && ws.readyState === WebSocket.OPEN) {
       // 连续多次心跳没有收到服务端任何响应，判定连接已失效并强制重连。
-      if (this.lastServerAt > 0 && now - this.lastServerAt > 90_000) {
+      if (this.lastServerAt > 0 && now - this.lastServerAt > SERVER_STALE_MS) {
         this.forceReconnect(true)
         return
       }
@@ -935,6 +956,7 @@ class P2PClient {
       }
       const relay = this.createRelayLink(peerId)
       this.links.set(peerId, relay)
+      this.startLinkHeartbeat(peerId, relay)
       // 可能是偶发网络异常导致的降级，稍后自动重试 P2P 直连。
       this.scheduleP2PUpgrade(peerId)
       return relay
@@ -977,6 +999,89 @@ class P2PClient {
     this.upgradeTimers.clear()
     this.upgradeNextAt.clear()
     this.upgradeAttempts.clear()
+  }
+
+  private failPendingForPeer(peerId: string, error: Error): void {
+    for (const [id, pending] of [...this.pending]) {
+      if (pending.peerId !== peerId) continue
+      window.clearTimeout(pending.timer)
+      this.pending.delete(id)
+      pending.reject(error)
+    }
+  }
+
+  private clearLinkHeartbeat(peerId: string): void {
+    const timer = this.linkHeartbeatTimers.get(peerId)
+    if (timer !== undefined) {
+      window.clearInterval(timer)
+      this.linkHeartbeatTimers.delete(peerId)
+    }
+  }
+
+  private clearAllLinkHeartbeats(): void {
+    for (const timer of this.linkHeartbeatTimers.values()) window.clearInterval(timer)
+    this.linkHeartbeatTimers.clear()
+  }
+
+  /** 为当前链路启动轻量心跳：连续失败判定死链并立即失败该设备的挂起请求。 */
+  private startLinkHeartbeat(peerId: string, link: Link): void {
+    this.clearLinkHeartbeat(peerId)
+    let misses = 0
+    let probing = false
+    const timer = window.setInterval(() => {
+      if (this.stopped || this.links.get(peerId) !== link) {
+        this.clearLinkHeartbeat(peerId)
+        return
+      }
+      if (probing) return
+      probing = true
+      void this.request(peerId, 'ping', {}, PEER_HEARTBEAT_TIMEOUT_MS)
+        .then(() => {
+          misses = 0
+        })
+        .catch(() => {
+          if (this.stopped || this.links.get(peerId) !== link) return
+          misses += 1
+          if (misses >= PEER_HEARTBEAT_MAX_MISSES) {
+            this.handleLinkLost(peerId, link, '远程设备连接无响应')
+          }
+        })
+        .finally(() => {
+          probing = false
+        })
+    }, PEER_HEARTBEAT_INTERVAL_MS)
+    this.linkHeartbeatTimers.set(peerId, timer)
+  }
+
+  private handleLinkLost(peerId: string, link: Link, reason: string): void {
+    if (this.links.get(peerId) !== link) return
+    this.links.delete(peerId)
+    this.clearLinkHeartbeat(peerId)
+    this.binaryFragments.delete(`p2p:${peerId}`)
+    for (const [key, entry] of [...this.incoming]) {
+      if (entry.link === link) this.incoming.delete(key)
+    }
+    try {
+      link.close()
+    } catch {
+      /* 忽略 */
+    }
+    this.failPendingForPeer(peerId, new Error(reason))
+    if (
+      link.kind === 'p2p'
+      && !this.stopped
+      && this.ws
+      && this.ws.readyState === WebSocket.OPEN
+    ) {
+      // 直连断开后立刻切回中继保持可用，并按快速退避重新尝试打洞。
+      const relay = this.createRelayLink(peerId)
+      this.links.set(peerId, relay)
+      this.startLinkHeartbeat(peerId, relay)
+      this.upgradeAttempts.set(peerId, 0)
+      this.clearUpgradeTimer(peerId)
+      this.scheduleP2PUpgrade(peerId)
+      this.emit({ transport: 'relay' })
+    }
   }
 
   private scheduleP2PUpgrade(peerId: string): void {
@@ -1155,6 +1260,16 @@ class P2PClient {
         }
       }
       let link: Link | null = null
+      let graceTimer: number | null = null
+      const clearGrace = () => {
+        if (graceTimer !== null) {
+          window.clearTimeout(graceTimer)
+          graceTimer = null
+        }
+      }
+      const failBeforeOpen = (error: Error) => {
+        if (!entry.settled) this.failOffer(session, error)
+      }
       dc.onopen = () => {
         if (entry.settled) return
         entry.settled = true
@@ -1166,6 +1281,7 @@ class P2PClient {
           sendText: (text) => sendDataChannelText(dc, text),
           sendBinary: (bytes) => sendDataChannelBinary(dc, bytes),
           close: () => {
+            clearGrace()
             try {
               dc.close()
               pc.close()
@@ -1178,17 +1294,45 @@ class P2PClient {
         }
         link = created
         this.links.set(peerId, created)
+        this.startLinkHeartbeat(peerId, created)
         this.clearUpgradeTimer(peerId)
         this.upgradeAttempts.delete(peerId)
         entry.resolve(created)
       }
       this.attachDataChannel(peerId, dc, () => link)
       dc.onclose = () => {
-        if (this.links.get(peerId)?.kind === 'p2p') this.links.delete(peerId)
+        clearGrace()
+        if (!link) {
+          failBeforeOpen(new Error('P2P 通道已关闭'))
+          return
+        }
+        this.handleLinkLost(peerId, link, 'P2P 通道已关闭')
       }
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'failed') {
-          this.failOffer(session, new Error('P2P 连接失败'))
+        const state = pc.connectionState
+        if (!link) {
+          if (state === 'failed' || state === 'closed') {
+            failBeforeOpen(new Error('P2P 连接失败'))
+          }
+          return
+        }
+        if (state === 'connected') {
+          clearGrace()
+          return
+        }
+        if (state === 'disconnected') {
+          if (graceTimer !== null) return
+          graceTimer = window.setTimeout(() => {
+            graceTimer = null
+            if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+              if (link) this.handleLinkLost(peerId, link, 'P2P 连接中断')
+            }
+          }, P2P_DISCONNECT_GRACE_MS)
+          return
+        }
+        if (state === 'failed' || state === 'closed') {
+          clearGrace()
+          this.handleLinkLost(peerId, link, 'P2P 连接失败')
         }
       }
       void pc
@@ -1245,13 +1389,7 @@ class P2PClient {
     if (type === 'relay-error') {
       const target = String(message.to || '')
       const error = new Error(String(message.error || '中继失败'))
-      for (const [id, pending] of [...this.pending]) {
-        if (pending.peerId === target) {
-          window.clearTimeout(pending.timer)
-          this.pending.delete(id)
-          pending.reject(error)
-        }
-      }
+      this.failPendingForPeer(target, error)
     }
   }
 
@@ -1297,6 +1435,8 @@ class P2PClient {
     session: string,
     sdp: { type?: string; sdp?: string },
   ): Promise<void> {
+    // 浏览器端/强制中继模式只走主服务器中继，不接受对端发起的直连邀请。
+    if (!this.canUseP2P()) return
     const key = `${from}:${session}`
     const existing = this.incoming.get(key)
     if (existing) {
@@ -1309,6 +1449,13 @@ class P2PClient {
     }
     const pc = new RTCPeerConnection({ iceServers: this.config?.stun_servers || [] })
     const entry: IncomingSession = { peerId: from, session, pc, link: null }
+    let graceTimer: number | null = null
+    const clearGrace = () => {
+      if (graceTimer !== null) {
+        window.clearTimeout(graceTimer)
+        graceTimer = null
+      }
+    }
     this.incoming.set(key, entry)
     pc.onicecandidate = (event) => {
       if (event.candidate) {
@@ -1326,6 +1473,7 @@ class P2PClient {
           sendText: (text) => sendDataChannelText(dc, text),
           sendBinary: (bytes) => sendDataChannelBinary(dc, bytes),
           close: () => {
+            clearGrace()
             try {
               dc.close()
               pc.close()
@@ -1350,18 +1498,45 @@ class P2PClient {
           }
           this.clearUpgradeTimer(from)
           this.upgradeAttempts.delete(from)
+          this.startLinkHeartbeat(from, created)
           this.emit({ transport: 'p2p' })
         }
       }
       this.attachDataChannel(from, dc, () => link)
       dc.onclose = () => {
-        if (entry.link && this.links.get(from) === entry.link) this.links.delete(from)
+        clearGrace()
+        if (entry.link) {
+          this.handleLinkLost(from, entry.link, 'P2P 通道已关闭')
+        }
       }
     }
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'closed' || pc.connectionState === 'failed') {
+      const state = pc.connectionState
+      if (!entry.link) {
+        if (state === 'closed' || state === 'failed') {
+          this.incoming.delete(key)
+        }
+        return
+      }
+      if (state === 'connected') {
+        clearGrace()
+        return
+      }
+      if (state === 'disconnected') {
+        if (graceTimer !== null) return
+        graceTimer = window.setTimeout(() => {
+          graceTimer = null
+          if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+            this.incoming.delete(key)
+            if (entry.link) this.handleLinkLost(from, entry.link, 'P2P 连接中断')
+          }
+        }, P2P_DISCONNECT_GRACE_MS)
+        return
+      }
+      if (state === 'failed' || state === 'closed') {
+        clearGrace()
         this.incoming.delete(key)
-        if (entry.link && this.links.get(from) === entry.link) this.links.delete(from)
+        if (entry.link) this.handleLinkLost(from, entry.link, 'P2P 连接失败')
       }
     }
     try {
@@ -1476,15 +1651,13 @@ class P2PClient {
     else pending.reject(new Error(message.error || '远程操作失败'))
   }
 
-  private dispatchRequest(
+  private executeProviderRequest(
     peerId: string,
     request: RpcRequest,
-    kind: 'p2p' | 'relay',
     binary: Uint8Array | undefined,
     reply: ReplySink,
-  ): void {
-    if (request.method !== 'ping') notifyAndroidP2PActivity()
-    void (async () => {
+  ): Promise<void> {
+    return (async () => {
       try {
         const raw = await handleProviderRequest(this.providerContext, peerId, request, binary)
         let result: unknown = raw
@@ -1509,6 +1682,37 @@ class P2PClient {
         } as RpcResponse)
       }
     })()
+  }
+
+  private dispatchRequest(
+    peerId: string,
+    request: RpcRequest,
+    kind: 'p2p' | 'relay',
+    binary: Uint8Array | undefined,
+    reply: ReplySink,
+  ): void {
+    const method = String(request.method || '')
+    if (method !== 'ping') notifyAndroidP2PActivity()
+    const orderedWrite =
+      method === 'write' || method === 'uploadCommit' || method === 'uploadAbort'
+    if (!orderedWrite) {
+      void this.executeProviderRequest(peerId, request, binary, reply)
+      void kind
+      return
+    }
+    // 同一上传临时文件的写/提交/中止必须严格按到达顺序执行：
+    // 既保证分块流水线写入顺序，也兼容旧版桌面端 offset===0 截断语义。
+    const params = (request.params || {}) as Record<string, unknown>
+    const key = `${peerId}|${String(params.accessId ?? '')}|${String(params.rel ?? '')}|${String(params.uploadId ?? '')}`
+    const previous = this.providerOrderChains.get(key) ?? Promise.resolve()
+    const task = previous
+      .catch(() => undefined)
+      .then(() => this.executeProviderRequest(peerId, request, binary, reply))
+    const tail = task.catch(() => undefined)
+    this.providerOrderChains.set(key, tail)
+    void tail.then(() => {
+      if (this.providerOrderChains.get(key) === tail) this.providerOrderChains.delete(key)
+    })
     void kind
   }
 

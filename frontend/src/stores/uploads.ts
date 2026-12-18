@@ -1,4 +1,9 @@
 import { create } from 'zustand'
+import {
+  notifyAndroidUploadCancel,
+  notifyAndroidUploadFinished,
+  notifyAndroidUploadProgress,
+} from '../api/androidUpload'
 import { dirname, joinPath, putFile } from '../api/webdav'
 import { queryClient } from '../queryClient'
 import { invalidateDirs } from '../cache/dirInvalidation'
@@ -135,6 +140,8 @@ export const useUploadStore = create<UploadState>((set, get) => {
 
       const controller = new AbortController()
       controllers.set(id, controller)
+      let lastNativePercent = 0
+      notifyAndroidUploadProgress(id, task.name, 0, true)
       set((state) => ({
         tasks: state.tasks.map((item) =>
           item.id === id
@@ -147,6 +154,11 @@ export const useUploadStore = create<UploadState>((set, get) => {
         task.path,
         task.file,
         (progress) => {
+          const safePercent = Math.max(0, Math.min(99, Math.round(progress.percent)))
+          if (safePercent !== lastNativePercent) {
+            lastNativePercent = safePercent
+            notifyAndroidUploadProgress(id, task.name, safePercent, true)
+          }
           set((state) => ({
             tasks: state.tasks.map((item) =>
               item.id === id
@@ -172,6 +184,8 @@ export const useUploadStore = create<UploadState>((set, get) => {
                 : item,
             ),
           }))
+          const folder = dirname(task.path)
+          notifyAndroidUploadFinished(id, task.name, true, `已上传到 ${folder}`, folder)
           // 已上传完成，释放 IndexedDB 中保存的文件内容。
           void deleteUploadFile(id)
           invalidateDirs([task.destination, dirname(task.path)])
@@ -179,6 +193,17 @@ export const useUploadStore = create<UploadState>((set, get) => {
         })
         .catch((error: unknown) => {
           const canceled = isAbort(error)
+          if (canceled) {
+            notifyAndroidUploadCancel(id)
+          } else {
+            notifyAndroidUploadFinished(
+              id,
+              task.name,
+              false,
+              errorMessage(error),
+              dirname(task.path),
+            )
+          }
           set((state) => ({
             tasks: state.tasks.map((item) =>
               item.id === id
@@ -200,6 +225,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
     cancel: (id) => {
       const task = get().tasks.find((item) => item.id === id)
       if (!task) return
+      notifyAndroidUploadCancel(id)
       if (task.status === 'uploading') {
         controllers.get(id)?.abort()
       } else if (task.status === 'queued') {
@@ -212,6 +238,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
     },
 
     retry: (id) => {
+      notifyAndroidUploadCancel(id)
       set((state) => ({
         tasks: state.tasks.map((item) =>
           item.id === id
@@ -223,6 +250,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
     },
 
     remove: (id) => {
+      notifyAndroidUploadCancel(id)
       controllers.get(id)?.abort()
       controllers.delete(id)
       void deleteUploadFile(id)
@@ -234,7 +262,10 @@ export const useUploadStore = create<UploadState>((set, get) => {
       const removed = get().tasks.filter(
         (task) => task.status !== 'queued' && task.status !== 'uploading',
       )
-      for (const task of removed) void deleteUploadFile(task.id)
+      for (const task of removed) {
+        notifyAndroidUploadCancel(task.id)
+        void deleteUploadFile(task.id)
+      }
       set((state) => ({
         tasks: state.tasks.filter(
           (task) => task.status === 'queued' || task.status === 'uploading',
@@ -248,6 +279,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
 
     // 切换账号时清空：任务里带着上一个用户的文件对象和目标路径。
     reset: () => {
+      for (const task of get().tasks) notifyAndroidUploadCancel(task.id)
       for (const controller of controllers.values()) controller.abort()
       controllers.clear()
       set({ tasks: [] })
@@ -256,6 +288,13 @@ export const useUploadStore = create<UploadState>((set, get) => {
     },
   }
 })
+
+if (typeof window !== 'undefined') {
+  // 通知栏上传进度上的「取消」按钮：原生层回调这里中止对应任务。
+  window.__dragonUploadCancel = (requestId) => {
+    useUploadStore.getState().cancel(requestId)
+  }
+}
 
 // 从 IndexedDB + localStorage 恢复上传队列。
 uploadsReady = (async () => {
@@ -266,6 +305,7 @@ uploadsReady = (async () => {
     if (!row || typeof row.id !== 'string' || !row.id) continue
     if (typeof row.path !== 'string' || !row.path || typeof row.name !== 'string') continue
     const status = row.status as UploadStatus
+    if (status === 'uploading') notifyAndroidUploadCancel(row.id)
     const size = Math.max(0, Number(row.size) || 0)
     const type = String(row.type || '')
     const lastModified = Number(row.lastModified) || Date.now()

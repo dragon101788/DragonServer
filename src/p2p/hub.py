@@ -12,12 +12,15 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections import deque
 from typing import Optional
 
 from . import store
 
 MAX_TEXT_BYTES = 512 * 1024
 MAX_RELAY_FRAME = 8 * 1024 * 1024
+MAX_SEND_QUEUE_FRAMES = 256
+MAX_SEND_QUEUE_BYTES = 16 * 1024 * 1024
 RELAY_UP = 0x01
 RELAY_DOWN = 0x02
 ALLOWED_CACHE_TTL = 3.0
@@ -27,34 +30,86 @@ class Connection:
     def __init__(self, device_id: str, websocket):
         self.device_id = device_id
         self.websocket = websocket
-        self._send_lock = asyncio.Lock()
         self.closed = False
+        self._socket_closed = False
+        self._queue: deque[tuple[str, object]] = deque()
+        self._queued_bytes = 0
+        self._wakeup = asyncio.Event()
+        self._writer_task: Optional[asyncio.Task] = None
+
+    def start(self) -> None:
+        if self._writer_task is None and not self.closed:
+            self._writer_task = asyncio.create_task(self._writer())
+
+    def _enqueue(self, kind: str, payload) -> bool:
+        if self.closed:
+            return False
+        size = len(payload)
+        # 慢设备/断开设备的发送队列有界，避免阻塞其它设备的中继转发。
+        if len(self._queue) >= MAX_SEND_QUEUE_FRAMES or self._queued_bytes + size > MAX_SEND_QUEUE_BYTES:
+            self.closed = True
+            self._queue.clear()
+            self._queued_bytes = 0
+            self._wakeup.set()
+            try:
+                asyncio.create_task(self.close(4008))
+            except RuntimeError:
+                pass
+            return False
+        self._queue.append((kind, payload))
+        self._queued_bytes += size
+        self._wakeup.set()
+        return True
+
+    async def _writer(self) -> None:
+        try:
+            while True:
+                await self._wakeup.wait()
+                self._wakeup.clear()
+                while self._queue and not self.closed:
+                    kind, payload = self._queue.popleft()
+                    self._queued_bytes -= len(payload)
+                    if kind == "text":
+                        await self.websocket.send_text(payload)
+                    else:
+                        await self.websocket.send_bytes(payload)
+                if self.closed:
+                    self._queue.clear()
+                    self._queued_bytes = 0
+                    return
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            self.closed = True
+            self._queue.clear()
+            self._queued_bytes = 0
 
     async def send_json(self, payload: dict) -> bool:
         if self.closed:
             return False
         try:
             text = json.dumps(payload, ensure_ascii=False)
-            async with self._send_lock:
-                await self.websocket.send_text(text)
-            return True
         except Exception:
-            self.closed = True
             return False
+        return self._enqueue("text", text)
 
     async def send_bytes(self, payload: bytes) -> bool:
-        if self.closed:
-            return False
-        try:
-            async with self._send_lock:
-                await self.websocket.send_bytes(payload)
-            return True
-        except Exception:
-            self.closed = True
-            return False
+        return self._enqueue("bytes", payload)
+
+    def shutdown(self) -> None:
+        self.closed = True
+        self._queue.clear()
+        self._queued_bytes = 0
+        self._wakeup.set()
+        task = self._writer_task
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
 
     async def close(self, code: int = 4001) -> None:
-        self.closed = True
+        self.shutdown()
+        if self._socket_closed:
+            return
+        self._socket_closed = True
         try:
             await self.websocket.close(code=code)
         except Exception:
@@ -67,6 +122,8 @@ class Hub:
         self._allowed_cache: dict[tuple[str, str], tuple[float, bool]] = {}
 
     def clear(self) -> None:
+        for conn in self._connections.values():
+            conn.shutdown()
         self._connections.clear()
         self._allowed_cache.clear()
 
@@ -86,6 +143,7 @@ class Hub:
     async def register(self, device_id: str, websocket) -> Connection:
         previous = self._connections.get(device_id)
         conn = Connection(device_id, websocket)
+        conn.start()
         self._connections[device_id] = conn
         if previous is not None and not previous.closed:
             asyncio.create_task(previous.close(4001))
@@ -96,7 +154,7 @@ class Hub:
         current = self._connections.get(device_id)
         if current is conn:
             self._connections.pop(device_id, None)
-        conn.closed = True
+        conn.shutdown()
 
     # ---------------- 关系校验 ----------------
 

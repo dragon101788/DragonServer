@@ -20,8 +20,13 @@ export function UploadPanel() {
     <div className="dragon-upload-panel" role="region" aria-label="上传队列">
       <div className="upload-head">
         <span>上传队列{active ? ` · ${active} 进行中` : ''}</span>
-        <Button size="small" type="text" onClick={clearFinished}>
-          清理已结束
+        <Button
+          size="small"
+          type="text"
+          title="从列表中移除已完成、失败和已取消的任务"
+          onClick={clearFinished}
+        >
+          清除已结束任务
         </Button>
       </div>
       <div className="upload-list">

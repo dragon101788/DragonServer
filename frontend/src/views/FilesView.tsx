@@ -763,6 +763,18 @@ export default function FilesView() {
     [ensureDeviceAccess, loggedIn, navigate, searchParams, viewerPipActive],
   )
 
+  // Android 通知点击后由原生层调用：在文件管理器中打开指定虚拟路径。
+  useEffect(() => {
+    const openFromNative = (path: string) => {
+      if (typeof path !== 'string' || !path.startsWith('/')) return
+      goTo(path)
+    }
+    window.__dragonOpenPath = openFromNative
+    return () => {
+      if (window.__dragonOpenPath === openFromNative) delete window.__dragonOpenPath
+    }
+  }, [goTo])
+
   // 正在浏览远程设备目录时轮询目标设备在线状态：一旦离线立即弹出提示并退回远程设备列表，
   // 避免面包屑和目录内容停留在离线前的过期节点。
   useEffect(() => {

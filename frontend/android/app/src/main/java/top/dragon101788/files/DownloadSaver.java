@@ -1,5 +1,6 @@
 package top.dragon101788.files;
 
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -42,6 +43,84 @@ final class DownloadSaver {
             new ConcurrentHashMap<>();
     private static final Map<String, HttpURLConnection> URL_CONNECTIONS =
             new ConcurrentHashMap<>();
+    /** 最近保存完成的文件，供完成通知点击后直接打开文件或所在目录。 */
+    private static final Map<String, SavedFile> SAVED = new ConcurrentHashMap<>();
+
+    /** 已保存到 Download 的文件信息（MediaStore uri 或旧系统上的普通文件）。 */
+    static final class SavedFile {
+        final Uri uri;
+        final File file;
+        final String name;
+        final String mime;
+
+        SavedFile(Uri uri, File file, String name, String mime) {
+            this.uri = uri;
+            this.file = file;
+            this.name = name;
+            this.mime = mime;
+        }
+
+        Uri contentUri(Context context) throws IOException {
+            if (uri != null) return uri;
+            if (file == null) return null;
+            return androidx.core.content.FileProvider.getUriForFile(
+                    context, context.getPackageName() + ".fileprovider", file);
+        }
+
+        /** 系统查看器打开该文件的 Intent；无法生成时返回 null。 */
+        Intent viewIntent(Context context) {
+            try {
+                Uri target = contentUri(context);
+                if (target == null) return null;
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(target, mime);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_ACTIVITY_NEW_TASK);
+                // Android 11+ 通过 PendingIntent 授予 URI 权限时还需要 ClipData 携带同一个 URI。
+                intent.setClipData(ClipData.newRawUri("", target));
+                return intent;
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+
+        /** 文件所在目录对应的应用内虚拟路径（本机存储视图可直接打开）。 */
+        String folderVirtualPath() {
+            if (uri != null) return "/_device/Download";
+            if (file != null) {
+                try {
+                    File primary = Environment.getExternalStorageDirectory();
+                    String root = primary.getCanonicalPath();
+                    File parentFile = file.getParentFile();
+                    String parent = parentFile == null ? "" : parentFile.getCanonicalPath();
+                    if (parent.equals(root)) return "/_device";
+                    if (parent.startsWith(root + File.separator)) {
+                        return "/_device/" + parent.substring(root.length() + 1)
+                                .replace(File.separatorChar, '/');
+                    }
+                } catch (Exception ignored) {
+                    // 取不到真实目录时回退到公共 Download
+                }
+            }
+            return "/_device/Download";
+        }
+    }
+
+    static SavedFile savedFile(String requestId) {
+        return requestId == null ? null : SAVED.get(requestId);
+    }
+
+    private static void rememberSaved(String requestId, SavedFile saved) {
+        if (requestId == null || saved == null) return;
+        if (SAVED.size() > 80) {
+            java.util.Iterator<String> iterator = SAVED.keySet().iterator();
+            if (iterator.hasNext()) {
+                iterator.next();
+                iterator.remove();
+            }
+        }
+        SAVED.put(requestId, saved);
+    }
 
     interface Callback {
         void onProgress(int percent);
@@ -97,13 +176,15 @@ final class DownloadSaver {
         final Context context = rawContext.getApplicationContext();
         final String fileName = safeName(rawName);
         final String mime = resolveMime(fileName, rawMime);
+        SAVED.remove(requestId);
         new Thread(() -> {
             OutputTarget target = null;
             try {
                 target = openTarget(context, fileName, mime);
                 downloadUrl(requestId, url, target.output, callback);
-                String savedAs = target.finish();
-                callback.onSuccess("Download/" + savedAs);
+                SavedFile saved = target.finish();
+                rememberSaved(requestId, saved);
+                callback.onSuccess("Download/" + saved.name);
             } catch (Exception error) {
                 Log.w(TAG, "url download failed", error);
                 if (target != null) target.abort();
@@ -131,6 +212,7 @@ final class DownloadSaver {
         final Context context = rawContext.getApplicationContext();
         final String fileName = safeName(rawName);
         final String mime = resolveMime(fileName, rawMime);
+        SAVED.remove(requestId);
         OutputTarget target = openTarget(context, fileName, mime);
         Session previous = SESSIONS.put(requestId, new Session(target));
         if (previous != null) previous.target.abort();
@@ -171,6 +253,7 @@ final class DownloadSaver {
         final File partFile = new File(dir, key + ".part");
         final File metaFile = new File(dir, key + ".meta");
         final String wantedMeta = fileName + "\n" + mime;
+        SAVED.remove(requestId);
         ResumableSession previous = RESUMABLE_SESSIONS.remove(requestId);
         if (previous != null) {
             try {
@@ -228,7 +311,8 @@ final class DownloadSaver {
                         target.output.write(buffer, 0, read);
                     }
                 }
-                target.finish();
+                SavedFile saved = target.finish();
+                rememberSaved(requestId, saved);
                 //noinspection ResultOfMethodCallIgnored
                 resumable.partFile.delete();
                 //noinspection ResultOfMethodCallIgnored
@@ -243,7 +327,8 @@ final class DownloadSaver {
         Session session = SESSIONS.remove(requestId);
         if (session == null) throw new IOException("下载会话已失效");
         try {
-            session.target.finish();
+            SavedFile saved = session.target.finish();
+            rememberSaved(requestId, saved);
         } catch (Exception error) {
             session.target.abort();
             if (error instanceof IOException) throw (IOException) error;
@@ -303,18 +388,26 @@ final class DownloadSaver {
         final Uri uri;
         final File file;
         final String displayName;
+        final String mime;
         final OutputStream output;
 
-        OutputTarget(Context context, Uri uri, File file, String displayName, OutputStream output) {
+        OutputTarget(
+                Context context,
+                Uri uri,
+                File file,
+                String displayName,
+                String mime,
+                OutputStream output) {
             this.context = context;
             this.uri = uri;
             this.file = file;
             this.displayName = displayName;
+            this.mime = mime;
             this.output = output;
         }
 
-        /** 刷盘并结束写入，返回最终保存的文件名。 */
-        String finish() throws IOException {
+        /** 刷盘并结束写入，返回最终保存的文件信息。 */
+        SavedFile finish() throws IOException {
             output.flush();
             output.close();
             if (uri != null) {
@@ -322,7 +415,8 @@ final class DownloadSaver {
                 done.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 int updated = context.getContentResolver().update(uri, done, null, null);
                 if (updated <= 0) throw new IOException("保存下载文件失败");
-                return actualDisplayName(context, uri, displayName);
+                return new SavedFile(
+                        uri, null, actualDisplayName(context, uri, displayName), mime);
             }
             if (file != null) {
                 try {
@@ -331,9 +425,9 @@ final class DownloadSaver {
                 } catch (Exception ignored) {
                     // 扫描失败只影响相册/文件管理器索引，不影响文件本身
                 }
-                return file.getName();
+                return new SavedFile(null, file, file.getName(), mime);
             }
-            return displayName;
+            return new SavedFile(null, null, displayName, mime);
         }
 
         void abort() {
@@ -389,7 +483,7 @@ final class DownloadSaver {
                 resolver.delete(uri, null, null);
                 throw new IOException("无法写入下载文件");
             }
-            return new OutputTarget(context, uri, null, name, output);
+            return new OutputTarget(context, uri, null, name, mime, output);
         }
         File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
         if (!dir.isDirectory() && !dir.mkdirs()) dir = null;
@@ -399,7 +493,7 @@ final class DownloadSaver {
         if (dir == null) dir = context.getDir("downloads", Context.MODE_PRIVATE);
         File target = uniqueFile(dir, name);
         OutputStream output = new FileOutputStream(target);
-        return new OutputTarget(context, null, target, target.getName(), output);
+        return new OutputTarget(context, null, target, target.getName(), mime, output);
     }
 
     private static void downloadUrl(

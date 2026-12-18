@@ -430,6 +430,23 @@ export interface AndroidBridge {
     ok: boolean,
     detail: string,
   ) => void
+  /** 上传进行中更新系统通知（进度条），cancellable 时带「取消」按钮。 */
+  showUploadNotification?: (
+    requestId: string,
+    fileName: string,
+    percent: number,
+    cancellable?: boolean,
+  ) => void
+  /** 移除上传通知（取消/中止/重新入队时调用）。 */
+  cancelUploadNotification?: (requestId: string) => void
+  /** 上传结束通知：成功显示结果，失败显示原因；openPath 为点击后打开的应用内目录。 */
+  finishUploadNotification?: (
+    requestId: string,
+    fileName: string,
+    ok: boolean,
+    detail: string,
+    openPath: string,
+  ) => void
   /** 是否已允许安装 APK（自更新、装包都依赖它）。 */
   canInstallApk?: () => boolean
   requestInstallPermission?: () => boolean
@@ -498,5 +515,9 @@ declare global {
     __dragonDownloadResult?: (requestId: string, ok: boolean, message?: string) => void
     /** 通知栏点击取消下载：按 requestId 中止页面中的下载任务。 */
     __dragonDownloadCancel?: (requestId: string) => void
+    /** 通知栏点击取消上传：按 requestId 中止页面中的上传任务。 */
+    __dragonUploadCancel?: (requestId: string) => void
+    /** Android 通知点击后在文件管理器中打开指定虚拟路径。 */
+    __dragonOpenPath?: (path: string) => void
   }
 }
