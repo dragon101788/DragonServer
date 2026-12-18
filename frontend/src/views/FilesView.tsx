@@ -101,6 +101,7 @@ import {
   buildRemotePath,
   ensureRemoteBlobUrl,
   isRemotePath,
+  loadRemotePeers,
   parseRemotePath,
   remoteCrumbLabel,
 } from '../api/remote'
@@ -141,6 +142,7 @@ import {
   useOpenWithApps,
 } from '../utils/openWith'
 import { downloadEntry } from '../cache/fileCache'
+import { p2pClient } from '../p2p/client'
 import type { Conversation } from '../chat/types'
 import { isLightboxMedia, isVideoPreview, previewKind } from '../utils/preview'
 import { isTouchContextMenu } from '../utils/touch'
@@ -497,6 +499,7 @@ export default function FilesView() {
 
   const deviceMode = isDevicePath(currentPath)
   const remoteMode = isRemotePath(currentPath)
+  const remoteDeviceId = remoteMode ? parseRemotePath(currentPath)?.deviceId || '' : ''
   const setSourcePath = useFilesStore((state) => state.setSourcePath)
 
   // 记住每个来源最后浏览的目录，切换来源时回到原路径。
@@ -584,6 +587,34 @@ export default function FilesView() {
   const contentLoading = searchActive ? searchQuery.isLoading : isLoading
   const contentError = searchActive ? searchQuery.isError : isError
   const contentErrorMessage = searchActive ? searchQuery.error : error
+
+  // 远程设备不做离线浏览：目录请求失败/断连时直接弹出错误提示。
+  useEffect(() => {
+    if (!remoteMode || searchActive || !isError) return
+    const raw = error instanceof Error ? error.message : String(error || '')
+    message.error({
+      content: raw || i18n.t('远程设备连接已断开'),
+      key: 'remote-dir-error',
+    })
+  }, [remoteMode, searchActive, isError, error, message])
+
+  // 正在浏览远程设备时互联通道断开，立即弹出提示并刷新目录（不再退回过期缓存）。
+  useEffect(() => {
+    if (!remoteMode) return
+    let last = p2pClient.getState().status
+    return p2pClient.subscribe((state) => {
+      if (state.status === last) return
+      last = state.status
+      if (state.status === 'offline' || state.status === 'error') {
+        message.error({
+          content: state.error || i18n.t('远程设备连接已断开'),
+          key: 'remote-dir-error',
+        })
+        void refetch()
+      }
+    })
+  }, [remoteMode, message, refetch])
+
   const contentRefetch = () => {
     if (searchActive) {
       void searchQuery.refetch()
@@ -731,6 +762,42 @@ export default function FilesView() {
     },
     [ensureDeviceAccess, loggedIn, navigate, searchParams, viewerPipActive],
   )
+
+  // 正在浏览远程设备目录时轮询目标设备在线状态：一旦离线立即弹出提示并退回远程设备列表，
+  // 避免面包屑和目录内容停留在离线前的过期节点。
+  useEffect(() => {
+    if (!remoteMode || !remoteDeviceId) return
+    let cancelled = false
+    let reportedOffline = false
+    const check = async () => {
+      try {
+        const devices = await loadRemotePeers(true)
+        if (cancelled) return
+        const device = devices.find((item) => item.id === remoteDeviceId)
+        const offline = !device || !device.online
+        if (offline) {
+          if (!reportedOffline) {
+            reportedOffline = true
+            message.error({
+              content: i18n.t('目标设备离线，已退回远程设备列表'),
+              key: 'remote-dir-error',
+            })
+            goTo(REMOTE_ROOT)
+          }
+        } else {
+          reportedOffline = false
+        }
+      } catch {
+        /* 查询失败时等待下次轮询 */
+      }
+    }
+    void check()
+    const timer = window.setInterval(() => void check(), 4000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [remoteMode, remoteDeviceId, goTo, message])
 
   /**
    * 点击“AI 任务已完成”提示：退出全屏/关闭预览与弹窗、收起全屏音乐播放器，
@@ -3605,7 +3672,7 @@ export default function FilesView() {
       <div className="dragon-main">
         {showTree && treeSidebar}
         <div className="dragon-file-area" onContextMenu={openBlankMenu}>
-          {offline && !(data?.serverOffline && currentPath === '/') && (
+          {!remoteMode && offline && !(data?.serverOffline && currentPath === '/') && (
             <div className="dragon-offline-banner">
               <span>{t('离线，显示上次缓存的内容')}</span>
               <Button size="small" type="text" onClick={contentRefetch}>

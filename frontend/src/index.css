@@ -429,13 +429,29 @@ html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
   opacity: 0.7;
 }
 
+.dragon-source-refresh.refreshing {
+  background: var(--dragon-hover);
+  color: var(--dragon-text);
+}
+
 .dragon-source-refresh .spinning {
-  animation: dragon-source-spin 0.9s linear infinite;
+  transform-origin: center;
+  animation: dragon-source-spin 0.7s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.dragon-source-list.refreshing {
+  animation: dragon-source-pulse 1.2s ease-in-out infinite;
 }
 
 @keyframes dragon-source-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@keyframes dragon-source-pulse {
+  50% {
+    opacity: 0.55;
   }
 }
 
@@ -542,6 +558,18 @@ html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
   color: #0891b2;
 }
 
+/* 中继徽标可点击，手动重试 P2P 直连。 */
+.dragon-source-transport.clickable {
+  color: var(--dragon-primary);
+  background: var(--dragon-selected);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dragon-source-transport.clickable:active {
+  opacity: 0.7;
+}
+
 .dragon-source-row-sub {
   font-size: 11.5px;
   color: var(--dragon-muted);
@@ -575,6 +603,72 @@ html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
 
 .dragon-source-manage .dragon-source-row-icon {
   background: transparent;
+}
+
+/* 来源面板内的后台保活下拉（仅 Android 显示）。 */
+.dragon-source-keepalive {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 4px 4px;
+}
+
+.dragon-source-keepalive-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dragon-source-keepalive-head .dragon-source-title {
+  padding: 0 4px;
+}
+
+.dragon-source-keepalive-state {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--dragon-icon-bg);
+  color: var(--dragon-muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.dragon-source-keepalive-state.running {
+  background: rgba(34, 197, 94, 0.14);
+  color: #16a34a;
+}
+
+.dragon-source-keepalive-sub {
+  padding: 0 4px;
+  color: var(--dragon-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.dragon-source-keepalive-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 4px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.dragon-source-keepalive-warn button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .dragon-crumb:hover {

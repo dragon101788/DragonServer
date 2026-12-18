@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { App as AntdApp } from 'antd'
 import { useTranslation } from 'react-i18next'
 import {
   Check,
@@ -11,7 +12,18 @@ import {
   Settings2,
   Smartphone,
 } from 'lucide-react'
-import { isDesktopLocalDevice, isDevicePath, isLocalDevice } from '../../api/device'
+import {
+  isAndroidDevice,
+  isDesktopLocalDevice,
+  isDevicePath,
+  isLocalDevice,
+} from '../../api/device'
+import {
+  isAndroidKeepAliveSupported,
+  keepAliveTimeoutLabel,
+  requestAndroidIgnoreBatteryOptimizations,
+} from '../../api/androidKeepAlive'
+import { KeepAliveSelect, useAndroidKeepAlive } from '../settings/KeepAliveSelect'
 import type { P2PDevice } from '../../api/p2p'
 import {
   buildRemotePath,
@@ -62,12 +74,36 @@ export function SourceSwitcher({
   onOpenSettings,
 }: SourceSwitcherProps) {
   const { t } = useTranslation()
+  const { message } = AntdApp.useApp()
   const loggedIn = useAuthStore((state) => Boolean(state.token))
   const [peers, setPeers] = useState<P2PDevice[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [selfId, setSelfId] = useState(() => p2pClient.getMe()?.id || '')
   const [transports, setTransports] = useState<Record<string, 'p2p' | 'relay'>>({})
+  const [upgrading, setUpgrading] = useState<Record<string, boolean>>({})
+
+  const upgradeToP2P = useCallback(
+    async (peerId: string) => {
+      if (upgrading[peerId]) return
+      setUpgrading((prev) => ({ ...prev, [peerId]: true }))
+      try {
+        const kind = await p2pClient.retryP2P(peerId)
+        setTransports((prev) => ({ ...prev, [peerId]: kind === 'p2p' ? 'p2p' : 'relay' }))
+        if (kind === 'p2p') message.success(t('已切换为 P2P 直连'))
+        else message.warning(t('仍未连上 P2P 直连，继续使用主服务器中继'))
+      } finally {
+        setUpgrading((prev) => {
+          const next = { ...prev }
+          delete next[peerId]
+          return next
+        })
+      }
+    },
+    [message, t, upgrading],
+  )
+  const androidKeepAlive = isAndroidDevice() && isAndroidKeepAliveSupported()
+  const { keepAlive, apply: applyKeepAlive } = useAndroidKeepAlive(androidKeepAlive && active)
 
   useEffect(
     () =>
@@ -85,6 +121,7 @@ export function SourceSwitcher({
       return
     }
     if (!silent) setLoading(true)
+    const startedAt = Date.now()
     try {
       const devices = await loadRemotePeers(true)
       setPeers(devices)
@@ -92,7 +129,14 @@ export function SourceSwitcher({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      if (!silent) setLoading(false)
+      if (!silent) {
+        // 请求很快返回时也让刷新图标至少转一圈半，避免一闪而过。
+        const elapsed = Date.now() - startedAt
+        if (elapsed < 650) {
+          await new Promise((resolve) => window.setTimeout(resolve, 650 - elapsed))
+        }
+        setLoading(false)
+      }
     }
   }, [loggedIn])
 
@@ -194,12 +238,12 @@ export function SourceSwitcher({
             <span className="dragon-source-title">{t('远程设备')}</span>
             <button
               type="button"
-              className="dragon-source-refresh"
+              className={`dragon-source-refresh${loading ? ' refreshing' : ''}`}
               aria-label={t('刷新')}
               title={t('刷新')}
               disabled={loading}
               onClick={() => {
-                void refresh(true)
+                void refresh()
               }}
             >
               <RefreshCw size={13} className={loading ? 'spinning' : undefined} />
@@ -210,7 +254,7 @@ export function SourceSwitcher({
               {loading ? t('加载中…') : error || t('暂无可访问的设备')}
             </div>
           ) : (
-            <div className="dragon-source-list">
+            <div className={`dragon-source-list${loading ? ' refreshing' : ''}`}>
               {remoteDevices.map((device) => {
                 const online = Boolean(device.online)
                 const isCurrent = remoteMode && remoteParsed?.deviceId === device.id
@@ -240,9 +284,31 @@ export function SourceSwitcher({
                       <span className="dragon-source-row-label">
                         <span className="dragon-source-row-name">{label}</span>
                         {online && transports[device.id] && (
-                          <span className={`dragon-source-transport ${transports[device.id]}`}>
-                            {transports[device.id] === 'p2p' ? 'P2P' : t('中继')}
-                          </span>
+                          transports[device.id] === 'p2p' ? (
+                            <span className="dragon-source-transport p2p">P2P</span>
+                          ) : !p2pClient.canUseP2P() ? (
+                            <span className="dragon-source-transport relay">{t('中继')}</span>
+                          ) : (
+                            <span
+                              className={`dragon-source-transport relay clickable${upgrading[device.id] ? ' upgrading' : ''}`}
+                              role="button"
+                              tabIndex={0}
+                              title={t('重试 P2P 直连')}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                void upgradeToP2P(device.id)
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter' || event.key === ' ') {
+                                  event.preventDefault()
+                                  event.stopPropagation()
+                                  void upgradeToP2P(device.id)
+                                }
+                              }}
+                            >
+                              {upgrading[device.id] ? t('重试中…') : `${t('中继')} · ${t('重试')}`}
+                            </span>
+                          )
                         )}
                       </span>
                       <span className="dragon-source-row-sub">
@@ -263,6 +329,52 @@ export function SourceSwitcher({
               })}
             </div>
           )}
+        </>
+      )}
+
+      {androidKeepAlive && (
+        <>
+          <div className="dragon-source-sep" />
+          <div className="dragon-source-keepalive">
+            <div className="dragon-source-keepalive-head">
+              <span className="dragon-source-title">{t('后台保活')}</span>
+              <span
+                className={`dragon-source-keepalive-state${keepAlive.running ? ' running' : ''}`}
+              >
+                {keepAlive.running ? t('运行中') : t('未开启')}
+              </span>
+            </div>
+            <KeepAliveSelect
+              state={keepAlive}
+              onChange={applyKeepAlive}
+              size="small"
+              style={{ width: '100%' }}
+              getPopupContainer={(node) => node.parentElement || document.body}
+            />
+            <div className="dragon-source-keepalive-sub">
+              {keepAlive.running
+                ? t('约 {{duration}}无远程访问后自动结束', {
+                    duration: t(keepAliveTimeoutLabel(keepAlive.idleTimeoutMs)),
+                  })
+                : t('选择时间后在后台或息屏时保持设备互联在线')}
+            </div>
+            {keepAlive.running && !keepAlive.batteryIgnored && (
+              <div className="dragon-source-keepalive-warn">
+                <span>{t('未加入电池优化白名单，息屏后可能掉线')}</span>
+                <button
+                  type="button"
+                  onClick={requestAndroidIgnoreBatteryOptimizations}
+                >
+                  {t('去设置')}
+                </button>
+              </div>
+            )}
+            {keepAlive.running && (!keepAlive.wakeLockHeld || !keepAlive.wifiLockHeld) && (
+              <div className="dragon-source-keepalive-warn">
+                <span>{t('后台唤醒锁未生效，息屏后可能掉线')}</span>
+              </div>
+            )}
+          </div>
         </>
       )}
 

@@ -15,7 +15,8 @@ import { getCachePreferences } from './settings'
  * 目录清单持久化缓存（IndexedDB）。
  * - 缓存只是服务端目录的镜像：打开目录时先展示缓存，再后台校验替换。
  * - key 带缓存版本、服务器源、用户名和路径，多账号 / 换服务器互不串数据。
- * - 安卓本机路径不缓存；离线兜底的合成清单（serverOffline）不写入缓存。
+ * - 安卓本机路径不缓存；远程设备目录照常缓存以加快再次打开速度；
+ *   离线兜底的合成清单（serverOffline）不写入缓存。
  */
 
 const CACHE_VERSION = 1

@@ -760,9 +760,27 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        /** 以指定空闲超时（毫秒）开启保活；运行中调用可更新时长并重置计时。 */
+        @JavascriptInterface
+        public boolean startKeepAliveWithTimeout(long idleTimeoutMs) {
+            try {
+                KeepAliveService.start(MainActivity.this, idleTimeoutMs);
+                return true;
+            } catch (Exception error) {
+                Log.w("DragonKeepAlive", "start keepalive with timeout failed", error);
+                return false;
+            }
+        }
+
         @JavascriptInterface
         public void stopKeepAlive() {
             KeepAliveService.stop(MainActivity.this);
+        }
+
+        /** 页面把 P2P 状态变化写入保活诊断日志，方便排查息屏掉线。 */
+        @JavascriptInterface
+        public void keepAliveEvent(String name, String detail) {
+            KeepAliveService.recordEvent(MainActivity.this, name, detail);
         }
 
         /** 页面有远程访问/传输时上报，用于重置保活空闲计时。 */
@@ -1102,11 +1120,34 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    /** 驱动页面 P2P 心跳，并在 JS 真正执行后回调，用于诊断 WebView 是否被系统冻结。 */
+    static void evalTick(final Runnable onAck) {
+        final MainActivity activity = activeInstance;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isDestroyed()) return;
+            WebView webView = activity.getBridge() != null ? activity.getBridge().getWebView() : null;
+            if (webView == null) return;
+            try {
+                webView.evaluateJavascript(
+                        "(function(){try{if(window.__dragonP2pTick){window.__dragonP2pTick();return 'ok'}"
+                                + "return 'missing'}catch(e){return 'error:'+e}})()",
+                        value -> {
+                            if (value != null && value.contains("ok") && onAck != null) {
+                                onAck.run();
+                            }
+                        });
+            } catch (Exception ignored) {
+                // WebView 已销毁时保持静默
+            }
+        });
+    }
+
     @Override
     public void onDestroy() {
         // Activity 销毁后 WebView 里的 P2P 链路随之结束，保活服务没有意义，避免留下僵尸通知。
         if (!isChangingConfigurations()) {
-            KeepAliveService.stop(getApplicationContext());
+            KeepAliveService.stopForActivity(getApplicationContext());
         }
         NotificationSoundPlayer.stop();
         musicHandler.removeCallbacks(musicTick);

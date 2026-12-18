@@ -12,6 +12,7 @@ import {
   installAndroidBridgeHooks,
   notifyAndroidP2PActivity,
   onAndroidResume,
+  reportAndroidKeepAliveEvent,
 } from '../api/androidKeepAlive'
 import type { P2PConfig, P2PDevice, P2PShare } from '../api/p2p'
 import { handleProviderRequest, providerErrorMessage, type ProviderContext } from './provider'
@@ -71,6 +72,9 @@ const RELAY_FORCE_KEY = 'dragon.p2p.relay'
 const RELAY_UP = 0x01
 const RELAY_DOWN = 0x02
 const WEBRTC_TIMEOUT = 4000
+/** 降级中继后自动重试 P2P：首次 10 秒，失败后指数退避，最长 5 分钟一次。 */
+const P2P_UPGRADE_BASE_MS = 10_000
+const P2P_UPGRADE_MAX_MS = 5 * 60_000
 /** DataChannel 单条消息上限通常为 256KB（部分环境 64KB），大消息按字符数分片后重组。 */
 const P2P_FRAGMENT_CHARS = 8192
 const P2P_FRAGMENT_MARKER = '__dragonP2PFrag'
@@ -241,6 +245,10 @@ class P2PClient {
   private config: P2PConfig | null = null
   private startedFor = ''
   private starting: Promise<void> | null = null
+  private startingSince = 0
+  private startAbort: AbortController | null = null
+  private startGen = 0
+  private connectingSince = 0
   private stopped = false
   private wsOpenWaiters: (() => void)[] = []
   private reconnectTimer: number | null = null
@@ -254,6 +262,10 @@ class P2PClient {
   private requestSeq = 0
   private outgoing = new Map<string, OfferSession>()
   private incoming = new Map<string, IncomingSession>()
+  private upgradeTimers = new Map<string, number>()
+  private upgradeNextAt = new Map<string, number>()
+  private upgradeAttempts = new Map<string, number>()
+  private upgrading = new Map<string, Promise<'p2p' | 'relay' | ''>>()
   private signalChain: Promise<void> = Promise.resolve()
   private providerContext: ProviderContext = {
     baseUrl: () => serverBase(),
@@ -288,6 +300,19 @@ class P2PClient {
     return this.getTransport(peerId)
   }
 
+  /** 手动重试某设备的 P2P 直连；成功后替换当前中继链路并返回 'p2p'。 */
+  async retryP2P(peerId: string): Promise<'p2p' | 'relay' | ''> {
+    if (this.links.get(peerId)?.kind !== 'relay') return this.getTransport(peerId)
+    try {
+      await this.ensureStarted()
+    } catch {
+      return this.getTransport(peerId)
+    }
+    this.upgradeAttempts.set(peerId, 0)
+    this.clearUpgradeTimer(peerId)
+    return this.tryUpgradeToP2P(peerId)
+  }
+
   getIdentity(): Identity | null {
     return this.identity
   }
@@ -307,7 +332,14 @@ class P2PClient {
   }
 
   private emit(patch: Partial<P2PState>): void {
+    const previousStatus = this.state.status
     this.state = { ...this.state, ...patch }
+    if (patch.status !== undefined && patch.status !== previousStatus) {
+      reportAndroidKeepAliveEvent(
+        `p2p_${patch.status}`,
+        this.state.error || this.state.transport || '',
+      )
+    }
     for (const listener of [...this.listeners]) {
       try {
         listener(this.getState())
@@ -341,13 +373,42 @@ class P2PClient {
     this.username = username
     if (previousUser && previousUser !== username) this.resetSession()
 
-    this.starting = this.doStart(token, username).finally(() => {
-      this.starting = null
+    const gen = ++this.startGen
+    const abort = typeof AbortController !== 'undefined' ? new AbortController() : null
+    this.startAbort = abort
+    this.startingSince = Date.now()
+    let task: Promise<void>
+    task = this.doStart(token, username, gen, abort?.signal).finally(() => {
+      if (this.starting === task) {
+        this.starting = null
+        this.startingSince = 0
+        this.startAbort = null
+      }
     })
+    this.starting = task
     return this.starting
   }
 
-  private async doStart(token: string, username: string): Promise<void> {
+  /** 取消仍在进行的启动流程（后台卡死在注册/建链时由原生心跳触发重来）。 */
+  private abortStarting(): void {
+    this.startGen += 1
+    try {
+      this.startAbort?.abort()
+    } catch {
+      /* 忽略 */
+    }
+    this.startAbort = null
+    this.starting = null
+    this.startingSince = 0
+  }
+
+  private async doStart(
+    token: string,
+    username: string,
+    gen: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const stale = () => gen !== this.startGen
     this.lastStartAt = Date.now()
     this.emit({ status: 'connecting', error: '' })
     try {
@@ -365,6 +426,7 @@ class P2PClient {
             name: defaultName(platform),
             platform,
           }),
+          signal,
         })
         if (!response.ok) {
           const text = await response.text().catch(() => '')
@@ -395,18 +457,23 @@ class P2PClient {
       saveIdentity(username, identity)
       this.identity = identity
       this.me = { ...registered.device, shares: registered.device.shares || [] }
+      if (stale()) return
 
       try {
         const configResponse = await fetch(`${serverBase()}/api/p2p/config`, {
           cache: 'no-store',
+          signal,
         })
         if (configResponse.ok) this.config = (await configResponse.json()) as P2PConfig
       } catch {
         /* 配置获取失败时使用默认设置 */
       }
-      await this.refreshMe()
+      if (stale()) return
+      await this.refreshMe(signal)
+      if (stale()) return
       await this.connectSocket(identity)
     } catch (error) {
+      if (stale()) return
       const message = error instanceof Error ? error.message : String(error)
       this.emit({ status: 'error', error: message })
       throw error instanceof Error ? error : new Error(message)
@@ -422,6 +489,7 @@ class P2PClient {
       window.clearInterval(this.pingTimer)
       this.pingTimer = null
     }
+    this.clearUpgradeScheduling()
     for (const link of this.links.values()) {
       try {
         link.close()
@@ -442,6 +510,10 @@ class P2PClient {
         session.pc.close()
       } catch {
         /* 忽略 */
+      }
+      if (!session.settled) {
+        session.settled = true
+        session.reject(new Error('连接已重置'))
       }
     }
     this.outgoing.clear()
@@ -469,6 +541,7 @@ class P2PClient {
     this.stopped = true
     this.startedFor = ''
     this.username = ''
+    this.abortStarting()
     this.resetSession()
     this.identity = null
     this.me = null
@@ -501,6 +574,7 @@ class P2PClient {
       }
       ws.binaryType = 'arraybuffer'
       this.ws = ws
+      this.connectingSince = Date.now()
       const timer = window.setTimeout(() => {
         if (settled) return
         settled = true
@@ -510,6 +584,7 @@ class P2PClient {
         window.clearTimeout(timer)
         if (this.ws !== ws) return
         this.reconnectAttempt = 0
+        this.connectingSince = 0
         this.lastServerAt = Date.now()
         this.emit({ status: 'online', error: '', deviceId: identity.deviceId })
         this.startPing()
@@ -533,6 +608,7 @@ class P2PClient {
         window.clearTimeout(timer)
         if (this.ws !== ws) return
         this.ws = null
+        this.connectingSince = 0
         if (this.pingTimer !== null) {
           window.clearInterval(this.pingTimer)
           this.pingTimer = null
@@ -568,6 +644,7 @@ class P2PClient {
   }
 
   private closeTransports(reason: string): void {
+    this.clearUpgradeScheduling()
     for (const link of this.links.values()) {
       try {
         link.close()
@@ -588,6 +665,7 @@ class P2PClient {
     if (this.pingTimer !== null) window.clearInterval(this.pingTimer)
     this.pingTimer = window.setInterval(() => {
       this.sendPing()
+      this.retryDueRelayUpgrades()
     }, 25000)
   }
 
@@ -603,18 +681,33 @@ class P2PClient {
   /** 原生保活服务每约 20 秒触发一次，绕过 WebView 后台定时器节流。 */
   handleNativeTick(): void {
     if (this.stopped || !this.username) return
+    const now = Date.now()
+    // 息屏后 WebView 定时器会被节流，启动流程（注册/拉配置）卡住时由原生心跳兜底重来。
+    if (this.starting) {
+      if (this.startingSince && now - this.startingSince > 20_000) {
+        this.abortStarting()
+        this.forceReconnect(true)
+      }
+      return
+    }
     const ws = this.ws
     if (ws && ws.readyState === WebSocket.OPEN) {
-      const now = Date.now()
       // 连续多次心跳没有收到服务端任何响应，判定连接已失效并强制重连。
       if (this.lastServerAt > 0 && now - this.lastServerAt > 90_000) {
-        this.forceReconnect()
+        this.forceReconnect(true)
         return
       }
       this.sendPing()
+      this.retryDueRelayUpgrades()
       return
     }
-    if (ws && ws.readyState === WebSocket.CONNECTING) return
+    if (ws && ws.readyState === WebSocket.CONNECTING) {
+      // 半开网络下 socket 可能长时间停在 CONNECTING，超时后强制重建。
+      if (!this.connectingSince || now - this.connectingSince > 15_000) {
+        this.forceReconnect(true)
+      }
+      return
+    }
     this.forceReconnect()
   }
 
@@ -626,6 +719,8 @@ class P2PClient {
     if (ws && ws.readyState === WebSocket.OPEN) {
       const before = this.lastServerAt
       this.sendPing()
+      // 息屏/切后台再回来常见临时网络异常，立即重试一次中继设备的 P2P。
+      this.retryRelayLinksNow()
       window.setTimeout(() => {
         if (this.ws === ws && this.lastServerAt === before) {
           this.forceReconnect()
@@ -651,7 +746,11 @@ class P2PClient {
   }
 
   private forceReconnect(immediate = false): void {
-    if (this.stopped || !this.username || this.starting) return
+    if (this.stopped || !this.username) return
+    if (this.starting) {
+      if (!this.startingSince || Date.now() - this.startingSince < 15_000) return
+      this.abortStarting()
+    }
     if (!immediate && Date.now() - this.lastStartAt < 8000) return
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer)
@@ -665,11 +764,12 @@ class P2PClient {
     })
   }
 
-  async refreshMe(): Promise<P2PDevice | null> {
+  async refreshMe(signal?: AbortSignal): Promise<P2PDevice | null> {
     if (!this.identity) return this.me
     const response = await fetch(`${serverBase()}/api/p2p/me`, {
       headers: this.deviceHeaders(),
       cache: 'no-store',
+      signal,
     })
     if (!response.ok) return this.me
     this.me = (await response.json()) as P2PDevice
@@ -766,11 +866,138 @@ class P2PClient {
       }
       const relay = this.createRelayLink(peerId)
       this.links.set(peerId, relay)
+      // 可能是偶发网络异常导致的降级，稍后自动重试 P2P 直连。
+      this.scheduleP2PUpgrade(peerId)
       return relay
     })().finally(() => {
       this.connecting.delete(peerId)
     })
     this.connecting.set(peerId, task)
+    return task
+  }
+
+  /** 当前环境是否具备 P2P 直连能力（浏览器端、强制中继或未配置 STUN 时为否）。 */
+  canUseP2P(): boolean {
+    if (detectPlatform() === 'web') return false
+    try {
+      if (localStorage.getItem(RELAY_FORCE_KEY) === '1') return false
+    } catch {
+      /* 无法读取本地设置时按默认允许直连 */
+    }
+    if (typeof RTCPeerConnection === 'undefined') return false
+    return Boolean(this.config?.stun_servers?.length)
+  }
+
+  private canAttemptP2P(): boolean {
+    if (!this.canUseP2P()) return false
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    return true
+  }
+
+  private clearUpgradeTimer(peerId: string): void {
+    const timer = this.upgradeTimers.get(peerId)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      this.upgradeTimers.delete(peerId)
+    }
+    this.upgradeNextAt.delete(peerId)
+  }
+
+  private clearUpgradeScheduling(): void {
+    for (const timer of this.upgradeTimers.values()) window.clearTimeout(timer)
+    this.upgradeTimers.clear()
+    this.upgradeNextAt.clear()
+    this.upgradeAttempts.clear()
+  }
+
+  private scheduleP2PUpgrade(peerId: string): void {
+    if (!this.canAttemptP2P()) return
+    if (this.upgradeTimers.has(peerId) || this.upgrading.has(peerId)) return
+    if (this.links.get(peerId)?.kind !== 'relay') return
+    const attempts = this.upgradeAttempts.get(peerId) ?? 0
+    const delay = Math.min(
+      P2P_UPGRADE_MAX_MS,
+      P2P_UPGRADE_BASE_MS * 2 ** Math.min(attempts, 5),
+    )
+    this.upgradeNextAt.set(peerId, Date.now() + delay)
+    const timer = window.setTimeout(() => {
+      this.upgradeTimers.delete(peerId)
+      this.upgradeNextAt.delete(peerId)
+      void this.tryUpgradeToP2P(peerId)
+    }, delay)
+    this.upgradeTimers.set(peerId, timer)
+  }
+
+  /** 前台定时/原生保活 tick 触发：到期的中继链路重新尝试打洞。 */
+  private retryDueRelayUpgrades(): void {
+    if (!this.canAttemptP2P()) return
+    const now = Date.now()
+    for (const [peerId, link] of [...this.links]) {
+      if (link.kind !== 'relay' || this.upgrading.has(peerId)) continue
+      const nextAt = this.upgradeNextAt.get(peerId)
+      if (nextAt === undefined) {
+        this.scheduleP2PUpgrade(peerId)
+        continue
+      }
+      if (now < nextAt) continue
+      this.clearUpgradeTimer(peerId)
+      void this.tryUpgradeToP2P(peerId)
+    }
+  }
+
+  /** 回到前台/网络切换时立即重试所有中继设备，不再等退避计时。 */
+  private retryRelayLinksNow(): void {
+    if (!this.canAttemptP2P()) return
+    for (const [peerId, link] of [...this.links]) {
+      if (link.kind !== 'relay' || this.upgrading.has(peerId)) continue
+      this.upgradeAttempts.set(peerId, 0)
+      this.clearUpgradeTimer(peerId)
+      void this.tryUpgradeToP2P(peerId)
+    }
+  }
+
+  /** 尝试把某设备的中继链路升级为 P2P；失败保持中继并按退避继续重试。 */
+  private tryUpgradeToP2P(peerId: string): Promise<'p2p' | 'relay' | ''> {
+    const running = this.upgrading.get(peerId)
+    if (running) return running
+    const previous = this.links.get(peerId)
+    if (!previous || previous.kind !== 'relay') {
+      return Promise.resolve(this.getTransport(peerId))
+    }
+    if (!this.canAttemptP2P()) return Promise.resolve(this.getTransport(peerId))
+    let failed = false
+    const task = (async (): Promise<'p2p' | 'relay' | ''> => {
+      try {
+        const link = await this.connectWebRTC(peerId)
+        if (this.stopped || this.links.get(peerId) !== link) {
+          try {
+            link.close()
+          } catch {
+            /* 忽略 */
+          }
+          return this.getTransport(peerId)
+        }
+        try {
+          previous.close()
+        } catch {
+          /* 忽略 */
+        }
+        this.clearUpgradeTimer(peerId)
+        this.upgradeAttempts.delete(peerId)
+        this.emit({ transport: 'p2p' })
+        return 'p2p'
+      } catch {
+        failed = true
+        return this.getTransport(peerId)
+      }
+    })().finally(() => {
+      this.upgrading.delete(peerId)
+      if (failed && this.links.get(peerId)?.kind === 'relay') {
+        this.upgradeAttempts.set(peerId, (this.upgradeAttempts.get(peerId) ?? 0) + 1)
+        this.scheduleP2PUpgrade(peerId)
+      }
+    })
+    this.upgrading.set(peerId, task)
     return task
   }
 
@@ -842,6 +1069,8 @@ class P2PClient {
           },
         }
         this.links.set(peerId, link)
+        this.clearUpgradeTimer(peerId)
+        this.upgradeAttempts.delete(peerId)
         entry.resolve(link)
       }
       const readMessage = createDataChannelReader()
@@ -993,6 +1222,7 @@ class P2PClient {
       const dc = event.channel
       const readMessage = createDataChannelReader()
       dc.onopen = () => {
+        const previous = this.links.get(from)
         const link: Link = {
           peerId: from,
           kind: 'p2p',
@@ -1004,9 +1234,24 @@ class P2PClient {
             } catch {
               /* 忽略 */
             }
+            if (this.links.get(from) === link) this.links.delete(from)
           },
         }
         entry.link = link
+        // 对端发起直连时，本端若还停留在中继或尚未建链，直接切到 P2P。
+        if (!previous || previous.kind === 'relay') {
+          this.links.set(from, link)
+          if (previous?.kind === 'relay') {
+            try {
+              previous.close()
+            } catch {
+              /* 忽略 */
+            }
+          }
+          this.clearUpgradeTimer(from)
+          this.upgradeAttempts.delete(from)
+          this.emit({ transport: 'p2p' })
+        }
       }
       dc.onmessage = (event) => {
         const text = readMessage(event.data)
@@ -1020,10 +1265,14 @@ class P2PClient {
           }
         })
       }
+      dc.onclose = () => {
+        if (entry.link && this.links.get(from) === entry.link) this.links.delete(from)
+      }
     }
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'closed' || pc.connectionState === 'failed') {
         this.incoming.delete(key)
+        if (entry.link && this.links.get(from) === entry.link) this.links.delete(from)
       }
     }
     try {

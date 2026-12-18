@@ -30,18 +30,16 @@ import {
   type P2PShare,
 } from '../../api/p2p'
 import {
-  getKeepAliveState,
+  DEFAULT_KEEP_ALIVE_TIMEOUT_MS,
   isAndroidKeepAliveSupported,
+  keepAliveTimeoutLabel,
   onAndroidResume,
-  onKeepAliveChanged,
   openAndroidAppDetailsSettings,
   openAndroidNotificationSettings,
   requestAndroidIgnoreBatteryOptimizations,
   requestAndroidNotificationPermission,
-  startAndroidKeepAlive,
-  stopAndroidKeepAlive,
-  type KeepAliveState,
 } from '../../api/androidKeepAlive'
+import { KeepAliveSelect, useAndroidKeepAlive } from './KeepAliveSelect'
 import { p2pClient, type P2PState } from '../../p2p/client'
 import { buildRemotePath, invalidateRemotePeers } from '../../api/remote'
 import {
@@ -99,9 +97,16 @@ export default function P2PDevicesPanel({
   const [grantAccess, setGrantAccess] = useState<'readonly' | 'readwrite'>('readonly')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [storageGranted, setStorageGranted] = useState(true)
-  const [keepAlive, setKeepAlive] = useState<KeepAliveState>(() => getKeepAliveState())
+  const androidKeepAlive = isAndroidDevice() && isAndroidKeepAliveSupported()
+  const {
+    keepAlive,
+    refresh: refreshKeepAlive,
+    apply: applyKeepAlive,
+  } = useAndroidKeepAlive(androidKeepAlive && active)
   const [bgGuideOpen, setBgGuideOpen] = useState(false)
+  const [diagOpen, setDiagOpen] = useState(false)
   const [transports, setTransports] = useState<Record<string, 'p2p' | 'relay'>>({})
+  const [upgrading, setUpgrading] = useState<Record<string, boolean>>({})
   const probedRef = useRef<Set<string>>(new Set())
 
   const providerKind = providerPlatform()
@@ -110,6 +115,40 @@ export default function P2PDevicesPanel({
   const shares = me?.shares || []
 
   useEffect(() => p2pClient.subscribe(setP2pState), [])
+
+  // 诊断弹窗打开时定时刷新原生保活状态与事件日志。
+  useEffect(() => {
+    if (!diagOpen) return
+    refreshKeepAlive()
+    const timer = window.setInterval(refreshKeepAlive, 1500)
+    return () => window.clearInterval(timer)
+  }, [diagOpen, refreshKeepAlive])
+
+  const stopReasonLabel = (reason: string): string => {
+    switch (reason) {
+      case 'idle':
+        return t('空闲超时自动结束')
+      case 'task':
+        return t('从最近任务划掉')
+      case 'page':
+        return t('页面已关闭')
+      case 'activity':
+        return t('Activity 销毁')
+      case 'user':
+        return t('手动关闭')
+      case 'stopped':
+        return t('进程被系统结束')
+      default:
+        return reason || t('暂无记录')
+    }
+  }
+
+  const formatTickAge = (ts: number): string => {
+    if (!ts) return t('暂无')
+    const seconds = Math.max(0, Math.round((Date.now() - ts) / 1000))
+    if (seconds < 60) return t('{{count}} 秒前', { count: seconds })
+    return t('{{count}} 分钟前', { count: Math.round(seconds / 60) })
+  }
 
   const load = useCallback(async () => {
     try {
@@ -149,7 +188,7 @@ export default function P2PDevicesPanel({
       }
       if (isAndroidDevice()) {
         setStorageGranted(hasStorageAccess())
-        if (isAndroidKeepAliveSupported()) setKeepAlive(getKeepAliveState())
+        if (isAndroidKeepAliveSupported()) refreshKeepAlive()
       }
       setError('')
     } catch (err) {
@@ -157,7 +196,7 @@ export default function P2PDevicesPanel({
     } finally {
       setLoading(false)
     }
-  }, [p2pState.status])
+  }, [p2pState.status, refreshKeepAlive])
 
   useEffect(() => {
     if (!active) return
@@ -168,26 +207,16 @@ export default function P2PDevicesPanel({
     return () => window.clearInterval(timer)
   }, [active, load])
 
-  // Android 从系统设置/权限弹窗返回，或保活服务自动停止时刷新状态。
+  // Android 从系统设置/权限弹窗返回时刷新存储权限与保活状态。
   useEffect(() => {
     if (!isAndroidDevice()) return
     const refresh = () => {
       clearStorageAccessCache()
       setStorageGranted(hasStorageAccess())
-      setKeepAlive(getKeepAliveState())
+      refreshKeepAlive()
     }
-    const offResume = onAndroidResume(refresh)
-    const offKeepAlive = onKeepAliveChanged((reason) => {
-      setKeepAlive(getKeepAliveState())
-      if (reason === 'idle') {
-        message.info(t('约 30 分钟无远程访问，后台保活已自动结束'))
-      }
-    })
-    return () => {
-      offResume()
-      offKeepAlive()
-    }
-  }, [message, t])
+    return onAndroidResume(refresh)
+  }, [refreshKeepAlive])
 
   const updateCurrentDevice = async (patch: { allow_remote?: boolean; name?: string }) => {
     setBusy(true)
@@ -315,31 +344,6 @@ export default function P2PDevicesPanel({
     }
   }
 
-  const toggleKeepAlive = (next: boolean) => {
-    if (next) {
-      const state = getKeepAliveState()
-      if (!state.notificationGranted) requestAndroidNotificationPermission()
-      const ok = startAndroidKeepAlive()
-      if (!ok) {
-        message.error(t('启动后台保活失败，请稍后重试'))
-        return
-      }
-      setKeepAlive({ ...state, running: true })
-      message.success(t('已开启后台保活'))
-    } else {
-      stopAndroidKeepAlive()
-      setKeepAlive((prev) => ({ ...prev, running: false }))
-      message.info(t('已关闭后台保活'))
-    }
-    window.setTimeout(() => {
-      const latest = getKeepAliveState()
-      setKeepAlive(latest)
-      if (next && !latest.running) {
-        message.error(t('后台保活启动失败，请检查系统限制后重试'))
-      }
-    }, 500)
-  }
-
   const toggleDeviceRemote = async (device: P2PDevice, value: boolean) => {
     if (device.id === me?.id) {
       await updateCurrentDevice({ allow_remote: value })
@@ -435,6 +439,23 @@ export default function P2PDevicesPanel({
     return <Tag>{t('离线')}</Tag>
   }, [p2pState.status, t])
 
+  const retryP2P = async (peerId: string) => {
+    if (upgrading[peerId]) return
+    setUpgrading((prev) => ({ ...prev, [peerId]: true }))
+    try {
+      const kind = await p2pClient.retryP2P(peerId)
+      setTransports((prev) => ({ ...prev, [peerId]: kind === 'p2p' ? 'p2p' : 'relay' }))
+      if (kind === 'p2p') message.success(t('已切换为 P2P 直连'))
+      else message.warning(t('仍未连上 P2P 直连，继续使用主服务器中继'))
+    } finally {
+      setUpgrading((prev) => {
+        const next = { ...prev }
+        delete next[peerId]
+        return next
+      })
+    }
+  }
+
   const transportTag = (device: P2PDevice) => {
     if (!device.online) return null
     const kind =
@@ -442,11 +463,25 @@ export default function P2PDevicesPanel({
         ? p2pState.transport
         : transports[device.id] || p2pClient.getTransport(device.id)
     if (!kind) return null
-    return (
-      <Tag color={kind === 'p2p' ? 'cyan' : 'default'}>
-        {kind === 'p2p' ? 'P2P 直连' : t('主服务器中继')}
-      </Tag>
-    )
+    if (kind === 'relay') {
+      return (
+        <Space size={4}>
+          <Tag style={{ marginInlineEnd: 0 }}>{t('主服务器中继')}</Tag>
+          {device.id !== me?.id && p2pClient.canUseP2P() && (
+            <Button
+              size="small"
+              type="link"
+              style={{ padding: 0, height: 'auto' }}
+              loading={Boolean(upgrading[device.id])}
+              onClick={() => void retryP2P(device.id)}
+            >
+              {t('重试直连')}
+            </Button>
+          )}
+        </Space>
+      )
+    }
+    return <Tag color="cyan">P2P 直连</Tag>
   }
 
   if (loading && !me) {
@@ -511,15 +546,23 @@ export default function P2PDevicesPanel({
               <Button size="small" type="link" onClick={() => setBgGuideOpen(true)}>
                 {t('各品牌后台设置说明')}
               </Button>
+              <Button
+                size="small"
+                type="link"
+                onClick={() => {
+                  refreshKeepAlive()
+                  setDiagOpen(true)
+                }}
+              >
+                {t('保活诊断')}
+              </Button>
             </Space>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {t('手动开启后，App 切到后台或息屏时仍保持设备互联在线；约 {{minutes}} 分钟没有远程访问或传输后会自动结束。', {
-                minutes: Math.max(1, Math.round(keepAlive.idleTimeoutMs / 60000)),
-              })}
+              {t('手动开启后，App 切到后台或息屏时仍保持设备互联在线；在所选时长内没有远程访问或传输后会自动结束。')}
             </Typography.Text>
             <Space wrap>
-              <Switch checked={keepAlive.running} onChange={toggleKeepAlive} />
-              <Typography.Text>{t('允许后台保持在线')}</Typography.Text>
+              <KeepAliveSelect state={keepAlive} onChange={applyKeepAlive} />
+              <Typography.Text>{t('选择保活时长（关闭即停止保活）')}</Typography.Text>
             </Space>
             <Space wrap size={[8, 4]}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -571,17 +614,38 @@ export default function P2PDevicesPanel({
                 message={t('未加入电池优化白名单时，部分系统仍可能在息屏后限制网络。')}
               />
             )}
+            {keepAlive.running && (!keepAlive.wakeLockHeld || !keepAlive.wifiLockHeld) && (
+              <Alert
+                type="warning"
+                showIcon
+                message={t('后台唤醒锁未生效，息屏后可能掉线。')}
+              />
+            )}
             {!keepAlive.running && shares.length > 0 && (
               <Alert
                 type="info"
                 showIcon
                 message={t('当前共享了目录但未开启后台保活，锁屏或切到后台后其他设备会显示离线。')}
                 action={
-                  <Button size="small" type="primary" onClick={() => toggleKeepAlive(true)}>
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() =>
+                      applyKeepAlive(keepAlive.idleTimeoutMs || DEFAULT_KEEP_ALIVE_TIMEOUT_MS)
+                    }
+                  >
                     {t('开启保活')}
                   </Button>
                 }
               />
+            )}
+            {!keepAlive.running && keepAlive.lastStopReason && (
+              <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                {t('上次停止原因')}: {stopReasonLabel(keepAlive.lastStopReason)}
+                {keepAlive.lastTickAt > 0
+                  ? ` · ${t('最近心跳')}: ${formatTickAge(keepAlive.lastTickAt)}`
+                  : ''}
+              </Typography.Text>
             )}
           </Space>
         </div>
@@ -898,6 +962,76 @@ export default function P2PDevicesPanel({
       </Modal>
 
       <Modal
+        open={diagOpen}
+        title={t('保活诊断')}
+        onCancel={() => setDiagOpen(false)}
+        footer={[
+          <Button key="refresh" onClick={refreshKeepAlive}>
+            {t('刷新')}
+          </Button>,
+          <Button key="close" type="primary" onClick={() => setDiagOpen(false)}>
+            {t('知道了')}
+          </Button>,
+        ]}
+      >
+        <Space direction="vertical" size={6} style={{ width: '100%' }}>
+          <Typography.Text style={{ fontSize: 12 }}>
+            {t('设备')}: {keepAlive.manufacturer} {keepAlive.model}
+            {keepAlive.sdkInt ? ` · Android SDK ${keepAlive.sdkInt}` : ''}
+          </Typography.Text>
+          <Typography.Text style={{ fontSize: 12 }}>
+            {t('后台保活')}: {keepAlive.running ? t('运行中') : t('未开启')}
+            {keepAlive.running
+              ? ` · ${t(keepAliveTimeoutLabel(keepAlive.idleTimeoutMs))}`
+              : ''}
+            {' · '}
+            {t('电池优化')}: {keepAlive.batteryIgnored ? t('已忽略') : t('未加入白名单')}
+            {' · '}
+            {t('通知权限')}: {keepAlive.notificationGranted ? t('已允许') : t('未允许')}
+          </Typography.Text>
+          <Typography.Text style={{ fontSize: 12 }}>
+            {t('唤醒锁')}: {keepAlive.wakeLockHeld ? t('持有') : t('未持有')}
+            {' · '}
+            {t('Wi-Fi 锁')}: {keepAlive.wifiLockHeld ? t('持有') : t('未持有')}
+            {(!keepAlive.wakeLockHeld || !keepAlive.wifiLockHeld) &&
+              ` · ${t('后台唤醒锁未生效，息屏后可能掉线。')}`}
+          </Typography.Text>
+          <Typography.Text style={{ fontSize: 12 }}>
+            {t('最近心跳')}: {formatTickAge(keepAlive.lastTickAt)} · {t('心跳次数')}:{' '}
+            {keepAlive.tickCount} · {t('上次停止原因')}: {stopReasonLabel(keepAlive.lastStopReason)}
+          </Typography.Text>
+          <Typography.Text style={{ fontSize: 12 }}>
+            {t('JS 心跳确认')}: {formatTickAge(keepAlive.lastTickAckAt)} ·{' '}
+            {keepAlive.jsStalled ? t('WebView 无响应') : t('正常')}
+          </Typography.Text>
+          <Typography.Text style={{ fontSize: 12 }}>
+            P2P: {p2pState.status}
+            {p2pState.error ? ` · ${p2pState.error}` : ''}
+            {p2pState.transport ? ` · ${p2pState.transport}` : ''}
+          </Typography.Text>
+          <pre
+            style={{
+              margin: 0,
+              padding: 8,
+              maxHeight: 240,
+              overflow: 'auto',
+              borderRadius: 6,
+              background: 'rgba(127, 127, 127, 0.1)',
+              fontSize: 11,
+              lineHeight: 1.5,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-all',
+            }}
+          >
+            {keepAlive.events || t('暂无记录')}
+          </pre>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            {t('诊断日志同时写入手机 Download/DragonKeepAlive.log')}
+          </Typography.Text>
+        </Space>
+      </Modal>
+
+      <Modal
         open={bgGuideOpen}
         title={t('Android 后台保活说明')}
         onCancel={() => setBgGuideOpen(false)}
@@ -914,7 +1048,7 @@ export default function P2PDevicesPanel({
         ]}
       >
         <Typography.Paragraph>
-          {t('保活只在手动开启后生效，适用于按 Home 键/返回键退到后台、锁屏等场景；开启保活后按返回键只会回到桌面而不会退出 App。从最近任务划掉 App、点击通知栏「停止保活」或退出登录会停止保活；约 30 分钟无远程访问/传输后也会自动结束，再次需要时重新开启即可。')}
+          {t('保活只在手动开启后生效，适用于按 Home 键/返回键退到后台、锁屏等场景；开启保活后按返回键只会回到桌面而不会退出 App。从最近任务划掉 App、点击通知栏「停止保活」、在下方下拉菜单选择「关闭」或退出登录会停止保活；超过所选保活时长没有远程访问/传输后也会自动结束，再次需要时重新开启即可。')}
         </Typography.Paragraph>
         <Typography.Paragraph>
           {t('如果锁屏一段时间后仍掉线，请在系统设置中允许本应用后台运行：')}

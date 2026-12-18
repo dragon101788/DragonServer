@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { listDirectory } from '../api/webdav'
 import type { DirectoryListing } from '../api/types'
+import { isRemotePath } from '../api/remote'
 import { cacheScope, getCachedListing, putCachedListing } from '../cache/dirCache'
 import { useAuthStore } from '../stores/auth'
 
@@ -23,6 +24,8 @@ export interface UseDirectoryListingOptions {
  * 命中后复用缓存数据，不重新传输/解析 XML。
  * 每次挂载/切换目录都会重新校验（staleTime: 0），保证能看到其它设备或 AI 的改动。
  * 校验失败但有缓存时继续展示缓存并标记 offline，而不是整页报错。
+ * 远程设备路径（/_remote）同样读写缓存用于加速首屏，但请求失败时不做离线兜底：
+ * 直接进入错误态并由页面弹出提示。
  */
 export function useDirectoryListing(
   path: string,
@@ -30,6 +33,7 @@ export function useDirectoryListing(
 ) {
   const username = useAuthStore((state) => state.username)
   const scope = useMemo(() => cacheScope(username), [username])
+  const remotePath = isRemotePath(path)
   const [cached, setCached] = useState<CachedEntry | null>(null)
   const [cacheChecked, setCacheChecked] = useState(false)
   const cachedRef = useRef<CachedEntry | null>(null)
@@ -71,6 +75,8 @@ export function useDirectoryListing(
     },
     enabled: enabled && cacheChecked,
     staleTime: 0,
+    // 远程设备断连时立即暴露错误，不做自动重试，避免界面长时间停在旧内容/转圈。
+    retry: remotePath ? false : 1,
   })
 
   const usableCached =
@@ -82,7 +88,17 @@ export function useDirectoryListing(
   let fromCache = false
   let offline = false
 
-  if (fresh && !freshIsOfflinePlaceholder) {
+  if (remotePath) {
+    // 远程设备：缓存只用于加速首屏；请求失败直接进入错误态，不展示过期缓存。
+    if (query.isError) {
+      data = null
+    } else if (fresh) {
+      data = fresh
+    } else if (usableCached) {
+      data = usableCached
+      fromCache = true
+    }
+  } else if (fresh && !freshIsOfflinePlaceholder) {
     data = fresh
     // 之前成功过但最近一次后台校验失败：继续展示旧数据并提示离线。
     if (query.isError) {

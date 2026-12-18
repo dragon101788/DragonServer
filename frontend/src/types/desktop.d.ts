@@ -378,9 +378,13 @@ export interface AndroidBridge {
   /** 后台保活：状态 JSON（running/idleTimeoutMs/batteryIgnored/notificationGranted/storageGranted）。 */
   getKeepAliveState?: () => string
   startKeepAlive?: () => boolean
+  /** 以指定空闲超时（毫秒）开启或更新后台保活。 */
+  startKeepAliveWithTimeout?: (timeoutMs: number) => boolean
   stopKeepAlive?: () => void
   /** 远程访问/传输发生时上报，重置保活空闲计时。 */
   p2pActivity?: () => void
+  /** 页面把 P2P 状态变化写入保活诊断日志。 */
+  keepAliveEvent?: (name: string, detail: string) => void
   hasNotificationPermission?: () => boolean
   requestNotificationPermission?: () => boolean
   openNotificationSettings?: () => void

@@ -7,6 +7,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Folder, FolderOpen } from 'lucide-react'
 import {
   DEVICE_ROOT,
@@ -14,7 +15,7 @@ import {
   isDesktopLocalDevice,
   isDevicePath,
 } from '../../api/device'
-import { REMOTE_ROOT, isRemotePath } from '../../api/remote'
+import { REMOTE_ROOT, isRemotePath, loadRemotePeers } from '../../api/remote'
 import { dirname } from '../../api/webdav'
 import type { Entry } from '../../api/types'
 import { useAuthStore } from '../../stores/auth'
@@ -362,7 +363,46 @@ export function DirectoryTree({
   const { t } = useTranslation()
   const username = useAuthStore((state) => state.username)
   const loggedIn = useAuthStore((state) => Boolean(state.token))
+  const queryClient = useQueryClient()
   const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded(username))
+
+  // 定时查询远程设备在线状态，设备上线/离线后刷新侧栏里的「远程设备」节点。
+  useEffect(() => {
+    if (!loggedIn) return
+    let cancelled = false
+    let signature = ''
+    const poll = async () => {
+      try {
+        const devices = await loadRemotePeers(true)
+        if (cancelled) return
+        const next = devices
+          .map(
+            (device) =>
+              `${device.id}:${device.online ? 1 : 0}:${device.name || ''}:${device.access?.length ?? 0}`,
+          )
+          .sort()
+          .join('|')
+        if (signature && next !== signature) {
+          void queryClient.invalidateQueries({
+            predicate: (query) => {
+              const [scope, path] = query.queryKey
+              if (typeof path !== 'string' || !isRemotePath(path)) return false
+              return scope === 'tree' || (scope === 'dir' && path === REMOTE_ROOT)
+            },
+          })
+        }
+        signature = next
+      } catch {
+        /* 查询失败时等待下次轮询 */
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 4000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [loggedIn, queryClient])
 
   // 拖拽结束/取消/窗口失焦时统一清理高亮，避免残留。
   useEffect(() => {
