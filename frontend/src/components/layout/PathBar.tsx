@@ -26,7 +26,7 @@ import {
 import { REMOTE_ROOT, isRemotePath, remoteCrumbLabel } from '../../api/remote'
 import type { ViewMode } from '../../stores/files'
 import { SourceSwitcher } from './SourceSwitcher'
-import { FILE_VIEW_ORDER, VIEW_META, VIEW_ORDER } from './viewMeta'
+import { VIEW_META, VIEW_ORDER } from './viewMeta'
 
 interface PathBarProps {
   currentPath: string
@@ -411,21 +411,6 @@ export function PathBar({
           <Pencil size={15} />
         </button>
       )}
-
-      {isMobile && viewMode !== 'chat' ? (
-        <button
-          type="button"
-          className="dragon-icon-btn"
-          aria-label={t('切换视图')}
-          title={`${t('切换视图')}：${t(VIEW_META[viewMode].label)}`}
-          onClick={() => {
-            const index = FILE_VIEW_ORDER.indexOf(viewMode)
-            onViewMode(FILE_VIEW_ORDER[(index + 1) % FILE_VIEW_ORDER.length])
-          }}
-        >
-          {VIEW_META[viewMode].icon}
-        </button>
-      ) : null}
 
       {isMobile ? (
         <button

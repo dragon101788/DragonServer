@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
-import { Folder, MessageCircle } from 'lucide-react'
+import { Images, LayoutGrid, List, MessageCircle } from 'lucide-react'
 import type { ViewMode } from '../../stores/files'
+import { FILE_VIEW_ORDER } from './viewMeta'
 
 interface MobileViewNavProps {
   /** 当前处于文件视图（list/grid/photos）还是 AI 对话。 */
@@ -12,7 +13,7 @@ interface MobileViewNavProps {
   showChat?: boolean
 }
 
-/** 移动端底部模块导航：文件 / AI 对话；文件布局在顶部栏切换。 */
+/** 移动端底部模块导航：文件 / AI 对话；在文件页再次点击「文件」切换布局。 */
 export function MobileViewNav({
   viewMode,
   fileView,
@@ -24,16 +25,25 @@ export function MobileViewNav({
   const backToFiles = fileView === 'list' || fileView === 'grid' || fileView === 'photos'
     ? fileView
     : 'grid'
+  const nextFileView = (): ViewMode => {
+    const index = FILE_VIEW_ORDER.indexOf(viewMode)
+    return FILE_VIEW_ORDER[(index + 1) % FILE_VIEW_ORDER.length]
+  }
+  const activeFileView = inChat ? backToFiles : viewMode
+  const fileIcon = activeFileView === 'list'
+    ? <List size={18} />
+    : activeFileView === 'photos'
+      ? <Images size={18} />
+      : <LayoutGrid size={18} />
   const items = [
     {
       key: 'files',
       label: t('文件'),
-      icon: <Folder size={18} />,
+      icon: fileIcon,
       active: !inChat,
       ariaCurrent: !inChat ? ('page' as const) : undefined,
       onClick: () => {
-        if (!inChat) return
-        onChange(backToFiles)
+        onChange(inChat ? backToFiles : nextFileView())
       },
     },
     ...(showChat
