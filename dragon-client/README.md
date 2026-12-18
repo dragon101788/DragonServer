@@ -50,6 +50,24 @@ npm start
 并写入 `release/client-release.json` 的桌面端版本/SHA256 元数据。
 构建目录 `dist/`、依赖 `node_modules/` 和运行时目录 `DragonClient/` 都不入库。
 
+## 热更新与主程序边界
+
+前端界面（`dragon-client/ui`，经 `/client_ui` 下发）可以在不重装客户端的情况下热更新；
+涉及主进程窗口/系统能力/新桥接 API 的改动才需要发布新的客户端 zip。
+
+为减少发版次数，`preload.js` 已预置一批通用能力（`dragonDesktop.apiVersion = 2`），
+前端新功能直接调用即可，前端需用可选链 `bridge?.method` 兼容旧客户端：
+
+- **通用辅助窗口（浮窗/小窗）**：`openAuxWindow / updateAuxWindow / closeAuxWindow /
+  focusAuxWindow / listAuxWindows`，子窗口调用 `getAuxWindowInfo()` 读取载荷并监听
+  `onAuxWindowData`，主窗口监听 `onAuxWindowClosed`；高频状态同步直接使用同源
+  `BroadcastChannel`。新增小窗功能（音乐小窗、图片/文档浮窗、聊天小窗等）只需前端热更新
+  新增 `?xxx=1` 页面路由，无需改 `main.js`。窗口只加载 `dragon://ui/`，始终置顶窗口会在
+  主窗口聚焦/最大化/全屏时自动重新置顶。
+- **窗口与系统集成**：`setMainWindowAlwaysOnTop`、`openExternal`、`showItemInFolder`、
+  `openPath`、`notify`（系统通知，点击唤起主窗口）、`showOpenDialog / showSaveDialog`。
+- 现有的 `videoPip` 系列接口保持兼容；后续同类功能优先使用通用辅助窗口。
+
 ## 检查更新
 
 文件管理器右上角「更多 → 检查更新」会同时检查：

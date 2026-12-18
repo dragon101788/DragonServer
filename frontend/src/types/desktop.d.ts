@@ -247,8 +247,89 @@ export interface DragonVideoPipState {
   muted: boolean
 }
 
+export interface DragonAuxWindowOptions {
+  /** 主窗口自定义的窗口标识，同一 id 重复打开会复用已有窗口。 */
+  id: string
+  /** 附加到 dragon://ui/?... 的查询参数（不要在页面里依赖任意路径）。 */
+  query?: Record<string, string | number | boolean>
+  /** 初始载荷，子窗口通过 getAuxWindowInfo() 读取，之后可用 updateAuxWindow 推送。 */
+  data?: unknown
+  title?: string
+  width?: number
+  height?: number
+  minWidth?: number
+  minHeight?: number
+  resizable?: boolean
+  frame?: boolean
+  alwaysOnTop?: boolean
+  minimizable?: boolean
+  maximizable?: boolean
+  skipTaskbar?: boolean
+  backgroundColor?: string
+}
+
+export interface DragonAuxWindowPatch {
+  data?: unknown
+  title?: string
+  alwaysOnTop?: boolean
+}
+
+export interface DragonAuxWindowInfo {
+  id: string
+  title: string
+  data: unknown
+}
+
+export interface DragonAuxWindowSummary {
+  id: string
+  title: string
+  alwaysOnTop: boolean
+  visible: boolean
+  focused: boolean
+}
+
+export interface DragonDialogFilter {
+  name: string
+  extensions: string[]
+}
+
+export interface DragonOpenDialogOptions {
+  title?: string
+  defaultPath?: string
+  filters?: DragonDialogFilter[]
+  properties?: Array<'openFile' | 'openDirectory' | 'multiSelections' | 'showHiddenFiles' | 'createDirectory'>
+}
+
+export interface DragonOpenDialogResult {
+  ok: boolean
+  canceled?: boolean
+  filePaths?: string[]
+  error?: string
+}
+
+export interface DragonSaveDialogOptions {
+  title?: string
+  defaultPath?: string
+  filters?: DragonDialogFilter[]
+}
+
+export interface DragonSaveDialogResult {
+  ok: boolean
+  canceled?: boolean
+  filePath?: string
+  error?: string
+}
+
+export interface DragonNotifyOptions {
+  title: string
+  body?: string
+  silent?: boolean
+}
+
 export interface DragonDesktopBridge {
   isDesktop: true
+  /** 桥接 API 版本（2 起带通用辅助窗口与系统能力）。 */
+  apiVersion?: number
   /** 远程设备流式预览桥：主进程通过它向渲染进程请求远程文件片段/缩略图。 */
   remoteStream?: {
     onRequest: (
@@ -288,6 +369,42 @@ export interface DragonDesktopBridge {
   offVideoPipPayload?: () => void
   onVideoPipClosed?: (callback: () => void) => void
   offVideoPipClosed?: () => void
+  /** 通用辅助窗口：主窗口打开/更新/关闭置顶浮窗，子窗口读取载荷并接收更新。 */
+  openAuxWindow?: (
+    options: DragonAuxWindowOptions,
+  ) => Promise<{ ok: boolean; id?: string; reused?: boolean; error?: string }>
+  updateAuxWindow?: (
+    id: string,
+    patch: DragonAuxWindowPatch,
+  ) => Promise<{ ok: boolean; error?: string }>
+  closeAuxWindow?: (id: string) => Promise<{ ok: boolean; error?: string }>
+  focusAuxWindow?: (id: string) => Promise<{ ok: boolean; error?: string }>
+  listAuxWindows?: () => Promise<{
+    ok: boolean
+    windows: DragonAuxWindowSummary[]
+    error?: string
+  }>
+  /** 在辅助窗口内调用，读取自身 id / 标题 / 初始载荷；非辅助窗口返回 null。 */
+  getAuxWindowInfo?: () => Promise<DragonAuxWindowInfo | null>
+  onAuxWindowData?: (callback: (data: unknown) => void) => void
+  offAuxWindowData?: () => void
+  /** 主窗口订阅：某个辅助窗口已关闭。 */
+  onAuxWindowClosed?: (callback: (info: { id: string }) => void) => void
+  offAuxWindowClosed?: () => void
+  /** 主窗口置顶（吸顶）开关。 */
+  setMainWindowAlwaysOnTop?: (
+    flag: boolean,
+  ) => Promise<{ ok: boolean; alwaysOnTop?: boolean; error?: string }>
+  /** 用系统默认程序打开外部链接（仅 http/https/mailto/tel）。 */
+  openExternal?: (url: string) => Promise<{ ok: boolean; error?: string }>
+  /** 在资源管理器中定位本机文件。 */
+  showItemInFolder?: (fullPath: string) => Promise<{ ok: boolean; error?: string }>
+  /** 用系统默认程序打开本机文件或目录。 */
+  openPath?: (targetPath: string) => Promise<{ ok: boolean; error?: string }>
+  /** 系统通知（点击后唤起主窗口）。 */
+  notify?: (payload: DragonNotifyOptions) => Promise<{ ok: boolean; error?: string }>
+  showOpenDialog?: (options?: DragonOpenDialogOptions) => Promise<DragonOpenDialogResult>
+  showSaveDialog?: (options?: DragonSaveDialogOptions) => Promise<DragonSaveDialogResult>
   /** 主窗口自绘标题栏按钮（无边框窗口）。 */
   minimizeWindow?: () => void
   toggleMaximizeWindow?: () => void

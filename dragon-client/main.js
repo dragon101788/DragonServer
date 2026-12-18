@@ -14,6 +14,8 @@ const {
   session,
   shell,
   globalShortcut,
+  dialog,
+  Notification,
 } = require('electron');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
@@ -30,6 +32,7 @@ const { createLocalFs, SCHEME: LOCAL_SCHEME } = require('./local-fs');
 const windowState = require('./window-state');
 const { UiUpdater } = require('./ui-updater');
 const { ClientUpdater } = require('./client-updater');
+const { createAuxWindows } = require('./aux-window');
 
 const APP_SCHEME = 'dragon';
 const APP_HOST = 'ui';
@@ -38,6 +41,10 @@ const APP_URL = 'dragon://ui/';
 
 // Windows 的媒体键 / 系统媒体控制走 Chromium 的 MediaSession。
 app.commandLine.appendSwitch('enable-features', 'HardwareMediaKeyHandling,MediaSessionService');
+if (process.platform === 'win32') {
+  // 让系统通知（托盘/操作中心）归属于 DragonClient。
+  app.setAppUserModelId('com.dragon.dragonclient');
+}
 
 // 自定义协议必须是 standard/secure，localStorage、fetch、CORS 才会按正常源处理。
 protocol.registerSchemesAsPrivileged([
@@ -226,6 +233,17 @@ let settingsWindow = null;
 let videoPipWindow = null;
 let videoPipPayload = null;
 let videoPipTopMostTimer = null;
+// 通用辅助窗口管理器（浮窗/小窗）：未预先在主进程实现的窗口类功能可只靠前端热更新接入。
+const auxWindows = createAuxWindows({
+  BrowserWindow,
+  ipcMain,
+  preloadPath: path.join(__dirname, 'preload.js'),
+  getMainWindow: () => mainWindow,
+  getAppUrl: () => APP_URL,
+  getAppOrigin: () => APP_ORIGIN,
+  originKey,
+});
+const activeNotifications = new Set();
 let tray = null;
 let trayHintShown = false;
 let isQuitting = false;
@@ -950,6 +968,186 @@ ipcMain.handle('dragon-client:video-pip:close', (event) => {
   return { ok: true };
 });
 
+// ---- 通用系统能力：后续小功能直接热更新前端调用，无需再改主进程 ----
+
+function isAppContentSender(event) {
+  if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) {
+    return true;
+  }
+  try {
+    const url = (event.senderFrame && event.senderFrame.url) || event.sender.getURL();
+    return originKey(url) === APP_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDialogFilters(filters) {
+  if (!Array.isArray(filters)) return undefined;
+  const out = [];
+  for (const item of filters.slice(0, 12)) {
+    if (!item || typeof item !== 'object') continue;
+    const name = typeof item.name === 'string' ? item.name.trim().slice(0, 60) : '';
+    const extensions = Array.isArray(item.extensions)
+      ? item.extensions
+          .filter((ext) => typeof ext === 'string' && /^[a-zA-Z0-9*]{1,16}$/.test(ext))
+          .slice(0, 30)
+      : [];
+    if (name && extensions.length) out.push({ name, extensions });
+  }
+  return out.length ? out : undefined;
+}
+
+ipcMain.handle('dragon-client:main-window:always-on-top', (event, flag) => {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    event.sender !== mainWindow.webContents
+  ) {
+    return { ok: false, error: 'forbidden' };
+  }
+  const on = Boolean(flag);
+  mainWindow.setAlwaysOnTop(on);
+  return { ok: true, alwaysOnTop: on };
+});
+
+ipcMain.handle('dragon-client:system:open-external', async (event, rawUrl) => {
+  if (!isAppContentSender(event)) return { ok: false, error: 'forbidden' };
+  try {
+    const url = new URL(String(rawUrl || ''));
+    if (!['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
+      return { ok: false, error: '不支持的外部链接类型' };
+    }
+    await shell.openExternal(url.href);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: '无效的外部链接' };
+  }
+});
+
+ipcMain.handle('dragon-client:system:show-item-in-folder', (event, fullPath) => {
+  if (!isAppContentSender(event)) return { ok: false, error: 'forbidden' };
+  if (typeof fullPath !== 'string' || !fullPath.trim()) {
+    return { ok: false, error: '无效的路径' };
+  }
+  try {
+    const target = path.resolve(fullPath);
+    if (!fs.existsSync(target)) return { ok: false, error: '文件不存在' };
+    shell.showItemInFolder(target);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: '无法在文件夹中显示' };
+  }
+});
+
+ipcMain.handle('dragon-client:system:open-path', async (event, targetPath) => {
+  if (!isAppContentSender(event)) return { ok: false, error: 'forbidden' };
+  if (typeof targetPath !== 'string' || !targetPath.trim()) {
+    return { ok: false, error: '无效的路径' };
+  }
+  try {
+    const resolved = path.resolve(targetPath);
+    if (!fs.existsSync(resolved)) return { ok: false, error: '文件不存在' };
+    const error = await shell.openPath(resolved);
+    return error ? { ok: false, error } : { ok: true };
+  } catch {
+    return { ok: false, error: '打开失败' };
+  }
+});
+
+ipcMain.handle('dragon-client:system:notify', (event, payload) => {
+  if (!isAppContentSender(event)) return { ok: false, error: 'forbidden' };
+  if (!Notification.isSupported()) return { ok: false, error: '当前系统不支持通知' };
+  const info = payload && typeof payload === 'object' ? payload : {};
+  const title = typeof info.title === 'string' ? info.title.trim().slice(0, 120) : '';
+  const body = typeof info.body === 'string' ? info.body.trim().slice(0, 500) : '';
+  if (!title && !body) return { ok: false, error: '通知内容为空' };
+  try {
+    const iconPath = path.join(__dirname, 'assets', 'icon.ico');
+    const notification = new Notification({
+      title: title || 'DragonClient',
+      body,
+      silent: info.silent === true,
+      icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    });
+    activeNotifications.add(notification);
+    const release = () => {
+      activeNotifications.delete(notification);
+    };
+    notification.on('click', () => {
+      showMainWindow();
+      release();
+    });
+    notification.on('close', release);
+    notification.on('failed', release);
+    notification.show();
+    return { ok: true };
+  } catch {
+    return { ok: false, error: '发送通知失败' };
+  }
+});
+
+ipcMain.handle('dragon-client:dialog:open', async (event, options) => {
+  if (!isAppContentSender(event)) return { ok: false, error: 'forbidden' };
+  const opts = options && typeof options === 'object' ? options : {};
+  const requested = Array.isArray(opts.properties) ? opts.properties : [];
+  const wantDirectory = requested.includes('openDirectory') && !requested.includes('openFile');
+  const properties = wantDirectory ? ['openDirectory'] : ['openFile'];
+  if (requested.includes('multiSelections')) properties.push('multiSelections');
+  if (requested.includes('showHiddenFiles')) properties.push('showHiddenFiles');
+  if (wantDirectory && requested.includes('createDirectory')) {
+    properties.push('createDirectory');
+  }
+  const title = typeof opts.title === 'string' ? opts.title.trim().slice(0, 120) : undefined;
+  const defaultPath =
+    typeof opts.defaultPath === 'string' && opts.defaultPath.trim()
+      ? path.resolve(opts.defaultPath).slice(0, 1000)
+      : undefined;
+  const filters = sanitizeDialogFilters(opts.filters);
+  try {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const result = await dialog.showOpenDialog(parent || undefined, {
+      title,
+      defaultPath,
+      filters,
+      properties,
+    });
+    return {
+      ok: true,
+      canceled: result.canceled,
+      filePaths: Array.isArray(result.filePaths) ? result.filePaths : [],
+    };
+  } catch {
+    return { ok: false, error: '打开文件选择框失败' };
+  }
+});
+
+ipcMain.handle('dragon-client:dialog:save', async (event, options) => {
+  if (!isAppContentSender(event)) return { ok: false, error: 'forbidden' };
+  const opts = options && typeof options === 'object' ? options : {};
+  const title = typeof opts.title === 'string' ? opts.title.trim().slice(0, 120) : undefined;
+  const defaultPath =
+    typeof opts.defaultPath === 'string' && opts.defaultPath.trim()
+      ? path.resolve(opts.defaultPath).slice(0, 1000)
+      : undefined;
+  const filters = sanitizeDialogFilters(opts.filters);
+  try {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const result = await dialog.showSaveDialog(parent || undefined, {
+      title,
+      defaultPath,
+      filters,
+    });
+    return {
+      ok: true,
+      canceled: result.canceled,
+      filePath: result.canceled ? '' : result.filePath || '',
+    };
+  } catch {
+    return { ok: false, error: '打开保存对话框失败' };
+  }
+});
+
 function applyServerUrl(nextUrl) {
   const origin = originOf(nextUrl);
   if (!origin) return;
@@ -1514,6 +1712,7 @@ function createWindow() {
   }
 
   mainWindow = new BrowserWindow(options);
+  auxWindows.bindMainWindow(mainWindow);
 
   let shown = false;
   const reveal = () => {
@@ -1633,6 +1832,7 @@ function createWindow() {
     if (saveTimer) clearTimeout(saveTimer);
     mainWindow = null;
     closeVideoPipWindow();
+    auxWindows.closeAll();
   });
 
   loadApp();
@@ -1836,6 +2036,7 @@ if (!gotLock) {
 
   app.on('will-quit', () => {
     closeVideoPipWindow();
+    auxWindows.closeAll();
     try {
       globalShortcut.unregisterAll();
     } catch {

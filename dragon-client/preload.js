@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 // 只暴露“复制/粘贴系统文件”两个动作；下载、上传、路径校验都在主进程完成。
 contextBridge.exposeInMainWorld('dragonDesktop', {
   isDesktop: true,
+  // 桥接 API 版本：前端可据此判断客户端是否具备某批通用能力（旧客户端为 undefined）。
+  apiVersion: 2,
   // 远程设备流式预览：主进程 dragon-local://remote-stream 协议请求，由渲染进程经 P2P 隧道读取。
   remoteStream: {
     onRequest: (handler) => {
@@ -165,6 +167,47 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
     });
   },
   offVideoPipClosed: () => ipcRenderer.removeAllListeners('dragon-client:video-pip:closed'),
+  // 通用辅助窗口（浮窗/小窗）：前端新增 ?xxx=1 路由页面即可，无需再改主进程。
+  // options: { id, query, data, title, width, height, minWidth, minHeight,
+  //   resizable, frame, alwaysOnTop, minimizable, maximizable, skipTaskbar, backgroundColor }
+  openAuxWindow: (options) => ipcRenderer.invoke('dragon-client:aux-window:open', options),
+  updateAuxWindow: (id, patch) => ipcRenderer.invoke('dragon-client:aux-window:update', { id, patch }),
+  closeAuxWindow: (id) => ipcRenderer.invoke('dragon-client:aux-window:close', id),
+  focusAuxWindow: (id) => ipcRenderer.invoke('dragon-client:aux-window:focus', id),
+  listAuxWindows: () => ipcRenderer.invoke('dragon-client:aux-window:list'),
+  getAuxWindowInfo: () => ipcRenderer.invoke('dragon-client:aux-window:info'),
+  onAuxWindowData: (callback) => {
+    ipcRenderer.removeAllListeners('dragon-client:aux-window:data');
+    ipcRenderer.on('dragon-client:aux-window:data', (_event, data) => {
+      try {
+        callback(data);
+      } catch {
+        /* 渲染进程异常不影响浮窗 */
+      }
+    });
+  },
+  offAuxWindowData: () => ipcRenderer.removeAllListeners('dragon-client:aux-window:data'),
+  onAuxWindowClosed: (callback) => {
+    ipcRenderer.removeAllListeners('dragon-client:aux-window:closed');
+    ipcRenderer.on('dragon-client:aux-window:closed', (_event, info) => {
+      try {
+        callback(info);
+      } catch {
+        /* 渲染进程异常不影响浮窗关闭 */
+      }
+    });
+  },
+  offAuxWindowClosed: () => ipcRenderer.removeAllListeners('dragon-client:aux-window:closed'),
+  setMainWindowAlwaysOnTop: (flag) =>
+    ipcRenderer.invoke('dragon-client:main-window:always-on-top', Boolean(flag)),
+  // 通用系统集成：外部链接、资源管理器定位、默认应用打开、系统通知、文件对话框。
+  openExternal: (url) => ipcRenderer.invoke('dragon-client:system:open-external', url),
+  showItemInFolder: (fullPath) =>
+    ipcRenderer.invoke('dragon-client:system:show-item-in-folder', fullPath),
+  openPath: (targetPath) => ipcRenderer.invoke('dragon-client:system:open-path', targetPath),
+  notify: (payload) => ipcRenderer.invoke('dragon-client:system:notify', payload),
+  showOpenDialog: (options) => ipcRenderer.invoke('dragon-client:dialog:open', options),
+  showSaveDialog: (options) => ipcRenderer.invoke('dragon-client:dialog:save', options),
   listOpenWithApps: (extension) =>
     ipcRenderer.invoke('dragon-client:open-with:list', { extension }),
   getOpenWithPrefs: () => ipcRenderer.sendSync('dragon-client:open-with:prefs'),
