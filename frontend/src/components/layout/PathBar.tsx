@@ -437,6 +437,19 @@ export function PathBar({
         </button>
       )}
 
+      {!isMobile && showSelectToggle && (
+        <button
+          type="button"
+          className={`dragon-icon-btn${selectMode ? ' active' : ''}`}
+          aria-label={selectMode ? t('退出多选') : t('多选')}
+          aria-pressed={selectMode}
+          title={selectMode ? t('退出多选') : t('多选')}
+          onClick={onToggleSelectMode}
+        >
+          <CheckSquare size={17} />
+        </button>
+      )}
+
       {!isMobile && (
         <div className="dragon-view-switch" role="group" aria-label={t('切换视图')}>
           {(showChat ? VIEW_ORDER : FILE_VIEW_ORDER).map((mode) => (
@@ -453,19 +466,6 @@ export function PathBar({
             </button>
           ))}
         </div>
-      )}
-
-      {!isMobile && showSelectToggle && (
-        <button
-          type="button"
-          className={`dragon-icon-btn${selectMode ? ' active' : ''}`}
-          aria-label={selectMode ? t('退出多选') : t('多选')}
-          aria-pressed={selectMode}
-          title={selectMode ? t('退出多选') : t('多选')}
-          onClick={onToggleSelectMode}
-        >
-          <CheckSquare size={17} />
-        </button>
       )}
 
       {isMobile && onMoreClick ? (
