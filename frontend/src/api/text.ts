@@ -1,4 +1,3 @@
-import iconv from 'iconv-lite'
 import {
   desktopLocalStat,
   desktopLocalWriteFile,
@@ -79,7 +78,79 @@ function encodeUtf16(text: string, bigEndian: boolean, bom: boolean): Uint8Array
   return out
 }
 
-/** 按指定编码保存桌面本机文本；UTF-8/UTF-16 原生编码，GB18030/Big5 走 iconv-lite。 */
+type LegacyEncoding = 'gb18030' | 'big5'
+
+const legacyEncodeMaps = new Map<LegacyEncoding, Map<number, number>>()
+
+/**
+ * 用浏览器内置 TextDecoder 反推双字节编码表（charCode → 两个字节）。
+ * 不依赖 Node Buffer，浏览器/Electron 渲染进程都能直接运行；首次编码时构建并缓存。
+ */
+function legacyEncodeMap(encoding: LegacyEncoding): Map<number, number> {
+  const cached = legacyEncodeMaps.get(encoding)
+  if (cached) return cached
+  const map = new Map<number, number>()
+  const decoder = new TextDecoder(encoding)
+  const trails: number[] = []
+  if (encoding === 'gb18030') {
+    for (let trail = 0x40; trail <= 0xfe; trail += 1) {
+      if (trail !== 0x7f) trails.push(trail)
+    }
+  } else {
+    for (let trail = 0x40; trail <= 0x7e; trail += 1) trails.push(trail)
+    for (let trail = 0xa1; trail <= 0xfe; trail += 1) trails.push(trail)
+  }
+  for (let lead = 0x81; lead <= 0xfe; lead += 1) {
+    const bytes = new Uint8Array(trails.length * 2)
+    for (let index = 0; index < trails.length; index += 1) {
+      bytes[index * 2] = lead
+      bytes[index * 2 + 1] = trails[index]
+    }
+    const decoded = decoder.decode(bytes)
+    if (decoded.length === trails.length) {
+      for (let index = 0; index < trails.length; index += 1) {
+        const code = decoded.charCodeAt(index)
+        if (code !== 0xfffd && !map.has(code)) {
+          map.set(code, (lead << 8) | trails[index])
+        }
+      }
+      continue
+    }
+    // 某些环境下无效字节序列长度不稳定，退回逐对解码。
+    for (const trail of trails) {
+      const pair = decoder.decode(new Uint8Array([lead, trail]))
+      if (pair.length !== 1) continue
+      const code = pair.charCodeAt(0)
+      if (code !== 0xfffd && !map.has(code)) map.set(code, (lead << 8) | trail)
+    }
+  }
+  legacyEncodeMaps.set(encoding, map)
+  return map
+}
+
+function encodeLegacyText(
+  text: string,
+  encoding: LegacyEncoding,
+  originalEncoding: string,
+): Uint8Array {
+  const map = legacyEncodeMap(encoding)
+  const out: number[] = []
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    if (code < 0x80) {
+      out.push(code)
+      continue
+    }
+    const packed = map.get(code)
+    if (packed === undefined) {
+      throw new ApiError(400, `当前编码（${originalEncoding.toUpperCase()}）无法保存这些字符`)
+    }
+    out.push(packed >> 8, packed & 0xff)
+  }
+  return Uint8Array.from(out)
+}
+
+/** 按指定编码保存桌面本机文本；UTF-8/UTF-16 原生编码，GB18030/Big5 用内置编码表。 */
 function encodeLocalText(text: string, encoding: string): Uint8Array {
   const normalized = encoding.trim().toLowerCase().replace(/_/g, '-')
   if (normalized === 'utf-8' || normalized === 'utf8') {
@@ -100,18 +171,17 @@ function encodeLocalText(text: string, encoding: string): Uint8Array {
   if (normalized === 'utf-16le-bom') return encodeUtf16(text, false, true)
   if (normalized === 'utf-16be') return encodeUtf16(text, true, false)
   if (normalized === 'utf-16be-bom') return encodeUtf16(text, true, true)
-  const aliases: Record<string, string> = {
-    gb2312: 'gbk',
-    'gb-2312': 'gbk',
-    cp936: 'gbk',
-    'utf-16': 'utf-16le',
+  if (
+    normalized === 'gb18030' ||
+    normalized === 'gbk' ||
+    normalized === 'gb2312' ||
+    normalized === 'gb-2312' ||
+    normalized === 'cp936'
+  ) {
+    return encodeLegacyText(text, 'gb18030', encoding)
   }
-  const target = aliases[normalized] ?? normalized
-  if (!iconv.encodingExists(target)) {
-    throw new ApiError(400, `不支持的编码：${encoding}`)
-  }
-  const encoded = iconv.encode(text, target)
-  return new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.byteLength)
+  if (normalized === 'big5') return encodeLegacyText(text, 'big5', encoding)
+  throw new ApiError(400, `不支持的编码：${encoding}`)
 }
 
 async function readLocalTextFile(path: string): Promise<TextFileContent> {
