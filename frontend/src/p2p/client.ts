@@ -66,6 +66,59 @@ const RELAY_FORCE_KEY = 'dragon.p2p.relay'
 const RELAY_UP = 0x01
 const RELAY_DOWN = 0x02
 const WEBRTC_TIMEOUT = 4000
+/** DataChannel 单条消息上限通常为 256KB（部分环境 64KB），大消息按字符数分片后重组。 */
+const P2P_FRAGMENT_CHARS = 8192
+const P2P_FRAGMENT_MARKER = '__dragonP2PFrag'
+
+/** 超过 DataChannel 单条上限的 JSON 文本分片发送；小消息保持原样发送。 */
+function sendDataChannelText(dc: RTCDataChannel, text: string): void {
+  if (dc.readyState !== 'open') throw new Error('P2P 通道已关闭')
+  if (text.length <= P2P_FRAGMENT_CHARS) {
+    dc.send(text)
+    return
+  }
+  let start = 0
+  while (start < text.length) {
+    let end = Math.min(text.length, start + P2P_FRAGMENT_CHARS)
+    // 不要从代理对中间切开，避免单条消息出现孤立代理项。
+    if (end < text.length) {
+      const code = text.charCodeAt(end - 1)
+      if (code >= 0xd800 && code <= 0xdbff) end -= 1
+    }
+    dc.send(
+      JSON.stringify({
+        [P2P_FRAGMENT_MARKER]: 1,
+        d: text.slice(start, end),
+        last: end >= text.length,
+      }),
+    )
+    start = end
+  }
+}
+
+/** 返回读取器：处理 DataChannel 文本，必要时把分片重组成完整 JSON 文本（未完成返回 null）。 */
+function createDataChannelReader(): (data: unknown) => string | null {
+  let buffer = ''
+  return (data) => {
+    if (typeof data !== 'string') return null
+    let parsed: Record<string, unknown> | null = null
+    try {
+      parsed = JSON.parse(data) as Record<string, unknown>
+    } catch {
+      // 不是分片信封时按原始文本处理
+    }
+    if (parsed && parsed[P2P_FRAGMENT_MARKER] === 1 && typeof parsed.d === 'string') {
+      buffer += parsed.d
+      if (parsed.last === true) {
+        const complete = buffer
+        buffer = ''
+        return complete
+      }
+      return null
+    }
+    return data
+  }
+}
 
 function serverBase(): string {
   return ensureApiBase() || window.location.origin
@@ -264,7 +317,11 @@ class P2PClient {
         })
         if (!response.ok) {
           const text = await response.text().catch(() => '')
-          throw new Error(text || `设备注册失败（HTTP ${response.status}）`)
+          const error = new Error(text || `设备注册失败（HTTP ${response.status}）`) as Error & {
+            status?: number
+          }
+          error.status = response.status
+          throw error
         }
         return (await response.json()) as { device: P2PDevice; token: string }
       }
@@ -272,7 +329,11 @@ class P2PClient {
       try {
         registered = await register(identity?.deviceId)
       } catch (error) {
-        if (identity?.deviceId) {
+        const status = (error as { status?: number }).status
+        // 只有服务端明确返回 404（设备已被解绑/不存在）时才重新注册新设备；
+        // 网络抖动、服务器重启等临时错误保留本机设备标识，稍后重试复用同一设备，
+        // 避免每次失败都多出一个「我的手机」。
+        if (identity?.deviceId && status === 404) {
           identity = null
           registered = await register()
         } else {
@@ -641,10 +702,7 @@ class P2PClient {
         const link: Link = {
           peerId,
           kind: 'p2p',
-          send: (message) => {
-            if (dc.readyState !== 'open') throw new Error('P2P 通道已关闭')
-            dc.send(JSON.stringify(message))
-          },
+          send: (message) => sendDataChannelText(dc, JSON.stringify(message)),
           close: () => {
             try {
               dc.close()
@@ -658,10 +716,17 @@ class P2PClient {
         this.links.set(peerId, link)
         entry.resolve(link)
       }
+      const readMessage = createDataChannelReader()
       dc.onmessage = (event) => {
-        if (typeof event.data !== 'string') return
-        this.handleLinkText(peerId, event.data, (reply) => {
-          if (dc.readyState === 'open') dc.send(JSON.stringify(reply))
+        const text = readMessage(event.data)
+        if (text === null) return
+        this.handleLinkText(peerId, text, 'p2p', (reply) => {
+          if (dc.readyState !== 'open') return
+          try {
+            sendDataChannelText(dc, JSON.stringify(reply))
+          } catch {
+            /* 通道关闭或已断开，等待对端超时处理 */
+          }
         })
       }
       dc.onclose = () => {
@@ -798,14 +863,12 @@ class P2PClient {
     }
     pc.ondatachannel = (event) => {
       const dc = event.channel
+      const readMessage = createDataChannelReader()
       dc.onopen = () => {
         const link: Link = {
           peerId: from,
           kind: 'p2p',
-          send: (message) => {
-            if (dc.readyState !== 'open') throw new Error('P2P 通道已关闭')
-            dc.send(JSON.stringify(message))
-          },
+          send: (message) => sendDataChannelText(dc, JSON.stringify(message)),
           close: () => {
             try {
               dc.close()
@@ -818,9 +881,15 @@ class P2PClient {
         entry.link = link
       }
       dc.onmessage = (event) => {
-        if (typeof event.data !== 'string') return
-        this.handleLinkText(from, event.data, (reply) => {
-          if (dc.readyState === 'open') dc.send(JSON.stringify(reply))
+        const text = readMessage(event.data)
+        if (text === null) return
+        this.handleLinkText(from, text, 'p2p', (reply) => {
+          if (dc.readyState !== 'open') return
+          try {
+            sendDataChannelText(dc, JSON.stringify(reply))
+          } catch {
+            /* 通道关闭或已断开，等待对端超时处理 */
+          }
         })
       }
     }
@@ -863,7 +932,7 @@ class P2PClient {
         this.ws.send(new Uint8Array(buildRelayFrame(from, encoded)))
       }
     }
-    this.handleLinkText(from, text, reply)
+    this.handleLinkText(from, text, 'relay', reply)
   }
 
   // ---------------- 隧道消息 ----------------
@@ -871,6 +940,7 @@ class P2PClient {
   private handleLinkText(
     peerId: string,
     text: string,
+    kind: 'p2p' | 'relay',
     reply: (message: TunnelMessage) => void,
   ): void {
     let message: TunnelMessage
@@ -880,6 +950,7 @@ class P2PClient {
       return
     }
     if (!message || typeof message !== 'object') return
+    if (this.state.transport !== kind) this.emit({ transport: kind })
     if (message.kind === 'res') {
       const pending = this.pending.get(message.id)
       if (!pending) return

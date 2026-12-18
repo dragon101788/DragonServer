@@ -1,4 +1,11 @@
 import { isDevicePath } from '../api/device'
+import {
+  androidDownloadToDisk,
+  canSaveBlobToDownloads,
+  canSaveUrlToDownloads,
+  saveRemoteToDownloads,
+  saveUrlToDownloads,
+} from '../api/androidDownload'
 import { ensureRemoteBlobUrl, isRemotePath } from '../api/remote'
 import { apiFetch } from '../api/http'
 import { download, fetchFileBytes, webdavPath, webdavUrl } from '../api/webdav'
@@ -224,6 +231,19 @@ export async function fetchPreviewText(
 
 /** 下载文件：符合小文件缓存条件时先从本地缓存/网络取完整 Blob，再触发浏览器下载。 */
 export async function downloadEntry(entry: Entry): Promise<void> {
+  // Android 客户端：WebView 里 anchor 下载不可用，统一交给原生桥落盘到系统 Download 目录。
+  if (isRemotePath(entry.path) && canSaveBlobToDownloads()) {
+    await androidDownloadToDisk(entry.name, (onProgress) =>
+      saveRemoteToDownloads(entry.path, entry.name, { onProgress }),
+    )
+    return
+  }
+  if (!isDevicePath(entry.path) && !isRemotePath(entry.path) && canSaveUrlToDownloads()) {
+    await androidDownloadToDisk(entry.name, (onProgress) =>
+      saveUrlToDownloads(webdavUrl(entry.path), entry.name, '', { onProgress }),
+    )
+    return
+  }
   const group = cacheGroupForEntry(entry)
   if (group && canCachePreview(entry, group)) {
     try {

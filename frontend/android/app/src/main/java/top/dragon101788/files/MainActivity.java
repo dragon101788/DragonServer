@@ -606,6 +606,92 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
 
+        /** 通用下载：把云盘直链文件保存到系统 Download 目录，进度与结果经 JSON 回调。 */
+        @JavascriptInterface
+        public boolean saveUrlToDownloads(
+                final String requestId, final String url, final String fileName, final String mime) {
+            if (requestId == null
+                    || requestId.isEmpty()
+                    || url == null
+                    || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                return false;
+            }
+            final WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            DownloadSaver.startUrl(MainActivity.this, url, fileName, mime, new DownloadSaver.Callback() {
+                @Override
+                public void onProgress(int percent) {
+                    evalJs(
+                            webView,
+                            "window.__dragonDownloadProgress&&window.__dragonDownloadProgress("
+                                    + JSONObject.quote(requestId) + "," + percent + ")");
+                }
+
+                @Override
+                public void onSuccess(String location) {
+                    evalJs(
+                            webView,
+                            "window.__dragonDownloadResult&&window.__dragonDownloadResult("
+                                    + JSONObject.quote(requestId)
+                                    + ",true,"
+                                    + JSONObject.quote(location)
+                                    + ")");
+                }
+
+                @Override
+                public void onError(String message) {
+                    evalJs(
+                            webView,
+                            "window.__dragonDownloadResult&&window.__dragonDownloadResult("
+                                    + JSONObject.quote(requestId)
+                                    + ",false,"
+                                    + JSONObject.quote(message)
+                                    + ")");
+                }
+            });
+            return true;
+        }
+
+        /** 远程/隧道文件下载：前端分块写入，原生端写入 Download 目录。 */
+        @JavascriptInterface
+        public boolean beginBlobDownload(String requestId, String fileName, String mime) {
+            if (requestId == null || requestId.isEmpty()) return false;
+            try {
+                DownloadSaver.beginBlob(MainActivity.this, requestId, fileName, mime);
+                return true;
+            } catch (Exception error) {
+                Log.w("DragonDownload", "begin blob download failed", error);
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean appendBlobDownload(String requestId, String base64) {
+            try {
+                DownloadSaver.appendBlob(requestId, base64);
+                return true;
+            } catch (Exception error) {
+                Log.w("DragonDownload", "append blob download failed", error);
+                DownloadSaver.cancelBlob(requestId);
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean finishBlobDownload(String requestId) {
+            try {
+                DownloadSaver.finishBlob(requestId);
+                return true;
+            } catch (Exception error) {
+                Log.w("DragonDownload", "finish blob download failed", error);
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void cancelBlobDownload(String requestId) {
+            DownloadSaver.cancelBlob(requestId);
+        }
+
         /** 当前安装包版本号，形如 "1.6 (7)"，供自更新比较。 */
         @JavascriptInterface
         public String getAppVersion() {

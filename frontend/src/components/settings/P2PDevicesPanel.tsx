@@ -29,7 +29,15 @@ import {
   type P2PGrant,
 } from '../../api/p2p'
 import { p2pClient, type P2PState } from '../../p2p/client'
-import { invalidateRemotePeers } from '../../api/remote'
+import { buildRemotePath, invalidateRemotePeers } from '../../api/remote'
+import {
+  clearStorageAccessCache,
+  hasStorageAccess,
+  isAndroidDevice,
+  requestStorageAccess,
+} from '../../api/device'
+import { providerPlatform } from '../../p2p/provider'
+import LocalDirectoryPickerModal from './LocalDirectoryPickerModal'
 
 const PLATFORM_LABELS: Record<string, string> = {
   desktop: 'Windows 电脑',
@@ -51,7 +59,14 @@ function formatTime(ts: number): string {
   }
 }
 
-export default function P2PDevicesPanel({ active }: { active: boolean }) {
+export default function P2PDevicesPanel({
+  active,
+  onOpenPath,
+}: {
+  active: boolean
+  /** 关闭设置并直接打开远程设备目录。 */
+  onOpenPath?: (path: string) => void
+}) {
   const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const [p2pState, setP2pState] = useState<P2PState>(() => p2pClient.getState())
@@ -68,8 +83,12 @@ export default function P2PDevicesPanel({ active }: { active: boolean }) {
   const [grantShare, setGrantShare] = useState('')
   const [grantPrefix, setGrantPrefix] = useState('')
   const [grantAccess, setGrantAccess] = useState<'readonly' | 'readwrite'>('readonly')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [storageGranted, setStorageGranted] = useState(true)
 
-  const isDesktopProvider = typeof window !== 'undefined' && Boolean(window.dragonDesktop?.localFs)
+  const providerKind = providerPlatform()
+  const isAndroidProvider = providerKind === 'android'
+  const canShare = providerKind !== ''
   const shares = me?.shares || []
 
   useEffect(() => p2pClient.subscribe(setP2pState), [])
@@ -89,6 +108,7 @@ export default function P2PDevicesPanel({ active }: { active: boolean }) {
       setDevices(deviceData.devices || [])
       setPeers(peerData.devices || [])
       setAudit(auditData.events || [])
+      if (isAndroidDevice()) setStorageGranted(hasStorageAccess())
       setError('')
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -120,21 +140,18 @@ export default function P2PDevicesPanel({ active }: { active: boolean }) {
     }
   }
 
-  const addShare = async () => {
-    const fs = window.dragonDesktop?.localFs
-    if (!fs) {
-      message.warning(t('仅 Windows 桌面客户端支持共享本机目录'))
+  const saveShare = async (nativePath: string, label?: string) => {
+    if (shares.some((item) => item.path.toLowerCase() === nativePath.toLowerCase())) {
+      message.info(t('该目录已在共享列表中'))
       return
     }
     setBusy(true)
     try {
-      const selected = await fs.chooseDirectory()
-      if (!selected) return
-      if (shares.some((item) => item.path.toLowerCase() === selected.toLowerCase())) {
-        message.info(t('该目录已在共享列表中'))
-        return
-      }
-      const next = [...shares.map((item) => ({ path: item.path, label: item.label })), { path: selected }]
+      const next: { path: string; label?: string }[] = shares.map((item) => ({
+        path: item.path,
+        label: item.label,
+      }))
+      next.push(label ? { path: nativePath, label } : { path: nativePath })
       await p2pClient.setShares(next)
       await p2pClient.refreshMe()
       invalidateRemotePeers()
@@ -145,6 +162,42 @@ export default function P2PDevicesPanel({ active }: { active: boolean }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  const addShare = async () => {
+    if (isAndroidProvider) {
+      clearStorageAccessCache()
+      if (!hasStorageAccess()) {
+        setStorageGranted(false)
+        message.warning(t('请先授予「所有文件访问权限」，再添加共享文件夹'))
+        requestStorageAccess()
+        return
+      }
+      setStorageGranted(true)
+      setPickerOpen(true)
+      return
+    }
+    const fs = window.dragonDesktop?.localFs
+    if (!fs) {
+      message.warning(t('当前客户端不支持共享本机目录'))
+      return
+    }
+    setBusy(true)
+    let selected = ''
+    try {
+      selected = await fs.chooseDirectory()
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err))
+      setBusy(false)
+      return
+    }
+    setBusy(false)
+    if (selected) await saveShare(selected)
+  }
+
+  const selectShareFolder = async (nativePath: string, label: string) => {
+    setPickerOpen(false)
+    await saveShare(nativePath, label)
   }
 
   const removeShare = async (shareId: string) => {
@@ -313,20 +366,45 @@ export default function P2PDevicesPanel({ active }: { active: boolean }) {
       <div>
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Typography.Text strong>{t('共享目录（被访问）')}</Typography.Text>
-          {isDesktopProvider && (
+          {canShare && (
             <Button size="small" type="primary" loading={busy} onClick={() => void addShare()}>
-              {t('添加共享文件夹')}
+              {isAndroidProvider ? t('选择共享文件夹') : t('添加共享文件夹')}
             </Button>
           )}
         </Space>
-        {!isDesktopProvider && (
+        {!canShare && (
           <Typography.Paragraph type="secondary" style={{ marginTop: 6 }}>
-            {t('当前平台仅作为访问方；共享本机目录需要在 Windows 桌面客户端中设置。')}
+            {t('当前平台仅作为访问方；共享本机目录需要在 Windows 或 Android 客户端中设置。')}
           </Typography.Paragraph>
         )}
-        {isDesktopProvider && shares.length === 0 && (
+        {isAndroidProvider && !storageGranted && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginTop: 6 }}
+            message={t('共享手机目录需要「所有文件访问权限」')}
+            action={
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => {
+                  clearStorageAccessCache()
+                  requestStorageAccess()
+                }}
+              >
+                {t('去授权')}
+              </Button>
+            }
+          />
+        )}
+        {canShare && shares.length === 0 && (
           <Typography.Paragraph type="secondary" style={{ marginTop: 6 }}>
             {t('默认不暴露任何目录，请手动选择要共享的文件夹。')}
+          </Typography.Paragraph>
+        )}
+        {isAndroidProvider && shares.length > 0 && (
+          <Typography.Paragraph type="secondary" style={{ marginTop: 6, fontSize: 12 }}>
+            {t('被访问时请保持客户端在线；手机息屏或后台休眠可能导致连接中断。')}
           </Typography.Paragraph>
         )}
         <List
@@ -410,18 +488,7 @@ export default function P2PDevicesPanel({ active }: { active: boolean }) {
       <Divider style={{ margin: '4px 0' }} />
 
       <div>
-        <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-          <Typography.Text strong>{t('可访问的设备')}</Typography.Text>
-          <Button
-            size="small"
-            type="link"
-            onClick={() => {
-              window.location.hash = '#/_remote'
-            }}
-          >
-            {t('打开远程文件')}
-          </Button>
-        </Space>
+        <Typography.Text strong>{t('可访问的设备')}</Typography.Text>
         <List
           size="small"
           dataSource={peers}
@@ -433,8 +500,28 @@ export default function P2PDevicesPanel({ active }: { active: boolean }) {
               />
             ),
           }}
-          renderItem={(device) => (
-            <List.Item>
+          renderItem={(device) => {
+            const accesses = device.access || []
+            const target = accesses.length === 1
+              ? buildRemotePath(device.id, accesses[0].id)
+              : buildRemotePath(device.id)
+            return (
+            <List.Item
+              actions={
+                device.online && onOpenPath
+                  ? [
+                      <Button
+                        key="open"
+                        size="small"
+                        type="link"
+                        onClick={() => onOpenPath(target)}
+                      >
+                        {t('打开')}
+                      </Button>,
+                    ]
+                  : undefined
+              }
+            >
               <List.Item.Meta
                 title={
                   <Space wrap>
@@ -457,7 +544,8 @@ export default function P2PDevicesPanel({ active }: { active: boolean }) {
                 }
               />
             </List.Item>
-          )}
+            )
+          }}
         />
       </div>
 
@@ -555,6 +643,15 @@ export default function P2PDevicesPanel({ active }: { active: boolean }) {
           />
         </Space>
       </Modal>
+
+      {isAndroidProvider && (
+        <LocalDirectoryPickerModal
+          open={pickerOpen}
+          busy={busy}
+          onCancel={() => setPickerOpen(false)}
+          onSelect={(nativePath, label) => void selectShareFolder(nativePath, label)}
+        />
+      )}
     </div>
   )
 }

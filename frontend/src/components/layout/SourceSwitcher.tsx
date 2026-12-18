@@ -1,0 +1,240 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  Check,
+  Cloud,
+  Globe,
+  HardDrive,
+  Laptop,
+  Monitor,
+  RefreshCw,
+  Settings2,
+  Smartphone,
+} from 'lucide-react'
+import { isDesktopLocalDevice, isDevicePath, isLocalDevice } from '../../api/device'
+import type { P2PDevice } from '../../api/p2p'
+import {
+  buildRemotePath,
+  isRemotePath,
+  loadRemotePeers,
+  parseRemotePath,
+} from '../../api/remote'
+import { p2pClient } from '../../p2p/client'
+import { useAuthStore } from '../../stores/auth'
+import { useFilesStore } from '../../stores/files'
+
+interface SourceSwitcherProps {
+  currentPath: string
+  /** 面板是否展开；展开时刷新远程设备在线状态。 */
+  active: boolean
+  onPick: (path: string) => void
+  onOpenSettings?: () => void
+}
+
+function platformIcon(platform: string): ReactNode {
+  if (platform === 'android') return <Smartphone size={16} />
+  if (platform === 'desktop') return <Laptop size={16} />
+  if (platform === 'web') return <Globe size={16} />
+  return <Monitor size={16} />
+}
+
+/** 只共享了一个目录时直接进入该目录，减少一层点击。 */
+function deviceTargetPath(device: P2PDevice): string {
+  const accesses = device.access || []
+  if (accesses.length === 1) return buildRemotePath(device.id, accesses[0].id)
+  return buildRemotePath(device.id)
+}
+
+function deviceSummary(device: P2PDevice, labels: { offline: string; readonly: string; readwrite: string }): string {
+  if (!device.online) return labels.offline
+  const accesses = device.access || []
+  if (accesses.some((item) => item.access === 'readwrite')) return labels.readwrite
+  return labels.readonly
+}
+
+/**
+ * 左上角来源切换面板：云盘 / 本机存储 / 远程设备，一步直达其他设备的共享目录。
+ */
+export function SourceSwitcher({
+  currentPath,
+  active,
+  onPick,
+  onOpenSettings,
+}: SourceSwitcherProps) {
+  const { t } = useTranslation()
+  const loggedIn = useAuthStore((state) => Boolean(state.token))
+  const [peers, setPeers] = useState<P2PDevice[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [selfId, setSelfId] = useState(() => p2pClient.getMe()?.id || '')
+
+  useEffect(
+    () =>
+      p2pClient.subscribe(() => {
+        const next = p2pClient.getMe()?.id || ''
+        setSelfId((previous) => (previous === next ? previous : next))
+      }),
+    [],
+  )
+
+  const refresh = useCallback(async () => {
+    if (!loggedIn) {
+      setPeers([])
+      setError('')
+      return
+    }
+    setLoading(true)
+    try {
+      const devices = await loadRemotePeers(true)
+      setPeers(devices)
+      setError('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
+    }
+  }, [loggedIn])
+
+  useEffect(() => {
+    if (!active) return
+    void refresh()
+  }, [active, refresh])
+
+  const remoteDevices = useMemo(() => {
+    return peers
+      .filter((device) => device.id !== selfId && (device.access?.length ?? 0) > 0)
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.online)) - Number(Boolean(a.online))
+          || Number(Boolean(b.is_own)) - Number(Boolean(a.is_own))
+          || a.name.localeCompare(b.name, 'zh-CN'),
+      )
+  }, [peers, selfId])
+
+  const deviceMode = isDevicePath(currentPath)
+  const remoteMode = isRemotePath(currentPath)
+  const cloudActive = !deviceMode && !remoteMode
+  const remoteParsed = remoteMode ? parseRemotePath(currentPath) : null
+  const desktopLocal = isDesktopLocalDevice()
+  const localLabel = desktopLocal ? t('此电脑') : t('本机存储')
+
+  return (
+    <div className="dragon-source-panel">
+      <div className="dragon-source-title">{t('位置')}</div>
+      <button
+        type="button"
+        className={`dragon-source-row${cloudActive ? ' active' : ''}`}
+        onClick={() => onPick(loggedIn ? useFilesStore.getState().lastCloudPath : '/')}
+      >
+        <span className="dragon-source-row-icon">
+          <Cloud size={16} />
+        </span>
+        <span className="dragon-source-row-text">
+          <span className="dragon-source-row-label">
+            {loggedIn ? t('云盘') : t('登录云盘')}
+          </span>
+          {loggedIn && <span className="dragon-source-row-sub">{t('我的文件')}</span>}
+        </span>
+        {cloudActive && <Check size={15} className="dragon-source-check" />}
+      </button>
+
+      {isLocalDevice() && (
+        <button
+          type="button"
+          className={`dragon-source-row${deviceMode ? ' active' : ''}`}
+          onClick={() => onPick(useFilesStore.getState().lastDevicePath)}
+        >
+          <span className="dragon-source-row-icon">
+            {desktopLocal ? <HardDrive size={16} /> : <Smartphone size={16} />}
+          </span>
+          <span className="dragon-source-row-text">
+            <span className="dragon-source-row-label">{localLabel}</span>
+          </span>
+          {deviceMode && <Check size={15} className="dragon-source-check" />}
+        </button>
+      )}
+
+      {loggedIn && (
+        <>
+          <div className="dragon-source-head">
+            <span className="dragon-source-title">{t('远程设备')}</span>
+            <button
+              type="button"
+              className="dragon-source-refresh"
+              aria-label={t('刷新')}
+              title={t('刷新')}
+              disabled={loading}
+              onClick={() => {
+                void refresh()
+              }}
+            >
+              <RefreshCw size={13} className={loading ? 'spinning' : undefined} />
+            </button>
+          </div>
+          {remoteDevices.length === 0 ? (
+            <div className="dragon-source-empty">
+              {loading ? t('加载中…') : error || t('暂无可访问的设备')}
+            </div>
+          ) : (
+            <div className="dragon-source-list">
+              {remoteDevices.map((device) => {
+                const online = Boolean(device.online)
+                const isCurrent = remoteMode && remoteParsed?.deviceId === device.id
+                const label = device.is_own === false
+                  ? `${device.name} · ${device.username}`
+                  : device.name
+                return (
+                  <button
+                    key={device.id}
+                    type="button"
+                    className={`dragon-source-row${isCurrent ? ' active' : ''}${online ? '' : ' offline'}`}
+                    disabled={!online}
+                    title={label}
+                    onClick={() => onPick(deviceTargetPath(device))}
+                  >
+                    <span className="dragon-source-row-icon">
+                      {platformIcon(device.platform)}
+                    </span>
+                    <span className="dragon-source-row-text">
+                      <span className="dragon-source-row-label">{label}</span>
+                      <span className="dragon-source-row-sub">
+                        {deviceSummary(device, {
+                          offline: t('离线'),
+                          readonly: t('只读'),
+                          readwrite: t('可读写'),
+                        })}
+                      </span>
+                    </span>
+                    <span
+                      className={`dragon-source-status${online ? ' online' : ''}`}
+                      aria-hidden
+                    />
+                    {isCurrent && <Check size={15} className="dragon-source-check" />}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {onOpenSettings && (
+        <>
+          <div className="dragon-source-sep" />
+          <button
+            type="button"
+            className="dragon-source-row dragon-source-manage"
+            onClick={onOpenSettings}
+          >
+            <span className="dragon-source-row-icon">
+              <Settings2 size={16} />
+            </span>
+            <span className="dragon-source-row-text">
+              <span className="dragon-source-row-label">{t('设备互联设置')}</span>
+            </span>
+          </button>
+        </>
+      )}
+    </div>
+  )
+}

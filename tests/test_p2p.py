@@ -106,6 +106,13 @@ class P2PControlPlaneTests(P2PTestBase):
             headers=self.bob_auth,
         )
         self.assertEqual(hijack.status_code, 409)
+        # 未知/已解绑的设备 ID 明确返回 404，而不是静默新建重复设备
+        unknown = self.client.post(
+            "/api/p2p/devices/register",
+            json={"device_id": "dev_doesnotexist", "name": "x", "platform": "android"},
+            headers=self.alice_auth,
+        )
+        self.assertEqual(unknown.status_code, 404)
 
     def test_shares_validation_and_preserve_ids(self):
         device, token = self.register(self.alice_auth, "书房电脑")

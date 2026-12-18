@@ -186,8 +186,8 @@ async function waitTransferIdle(page) {
     await page.waitForSelector('.dragon-crumb-root-slash', { timeout: 20_000 })
     const rootIcon = page.locator('.dragon-crumb-home')
     check(
-      '安卓本机目录的根图标保持「切换到云盘」',
-      (await rootIcon.getAttribute('aria-label')) === '切换到云盘',
+      '安卓本机目录的根图标提示切换位置',
+      (await rootIcon.getAttribute('aria-label')) === '本机存储 · 切换位置',
       await rootIcon.getAttribute('aria-label'),
     )
     await page.locator('.dragon-crumb-root-slash').click()
@@ -198,18 +198,21 @@ async function waitTransferIdle(page) {
       null,
       { timeout: 15_000 },
     )
-    await page.waitForSelector('.dragon-m-list-row', { timeout: 15_000 })
+    await page.waitForSelector('.dragon-m-grid-card, .dragon-m-list-row', { timeout: 15_000 })
     const atDeviceRoot =
-      (await page.locator('.dragon-crumb-home').getAttribute('aria-label')) === '切换到云盘' &&
-      (await page.locator('.dragon-m-list-row', { hasText: 'a' }).count()) > 0
+      (await page.locator('.dragon-crumb-home').getAttribute('aria-label')) === '本机存储 · 切换位置' &&
+      (await page.locator('.dragon-m-grid-card, .dragon-m-list-row', { hasText: 'a' }).count()) > 0
     check('点击第一个 / 回到本机存储根 /_device', atDeviceRoot)
     await page.locator('.dragon-crumb-home').click()
+    await page.waitForSelector('.dragon-source-panel', { timeout: 15_000 })
+    check('点击根图标打开来源切换面板', (await page.locator('.dragon-source-panel').count()) === 1)
+    await page.locator('.dragon-source-row', { hasText: '云盘' }).first().click()
     await page.waitForFunction(
-      () => document.querySelector('.dragon-crumb-home')?.getAttribute('aria-label') === '切换到本机存储',
+      () => document.querySelector('.dragon-crumb-home')?.getAttribute('aria-label') === '云盘 · 切换位置',
       null,
       { timeout: 15_000 },
     )
-    check('根图标仍可切换来源到云盘', true)
+    check('来源切换面板可切换到云盘', true)
   } finally {
     check('本机面包屑测试无页面异常', errors.length === 0, errors.join('; '))
     await context.close()

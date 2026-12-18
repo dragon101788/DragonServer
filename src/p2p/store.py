@@ -247,15 +247,18 @@ def register_device(
     with _LOCK, _connect() as conn:
         if device_id:
             existing = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
-            if existing is not None:
-                if existing["username"] != username:
-                    raise P2PError("设备标识已被其他账号占用", 409)
-                conn.execute(
-                    "UPDATE devices SET name = ?, platform = ?, token_hash = ?, last_seen = ? WHERE id = ?",
-                    (clean_name, clean_platform, token_hash, now, device_id),
-                )
-                row = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
-                return {"device": _row_device(row), "token": token}
+            if existing is None:
+                # 明确告知客户端该设备已被解绑/不存在，由客户端决定是否重新注册；
+                # 不能静默新建，否则并发/重试注册会产生重复设备。
+                raise P2PError("设备不存在或已解绑，请重新注册", 404)
+            if existing["username"] != username:
+                raise P2PError("设备标识已被其他账号占用", 409)
+            conn.execute(
+                "UPDATE devices SET name = ?, platform = ?, token_hash = ?, last_seen = ? WHERE id = ?",
+                (clean_name, clean_platform, token_hash, now, device_id),
+            )
+            row = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
+            return {"device": _row_device(row), "token": token}
         count = conn.execute(
             "SELECT COUNT(*) AS n FROM devices WHERE username = ?", (username,)
         ).fetchone()["n"]

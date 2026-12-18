@@ -21,6 +21,9 @@ const readmeText = `hello from mock pc ${suffix}`
 const uploadName = `p2p-upload-${suffix}.txt`
 const uploadContent = `uploaded through p2p ${suffix}`
 const folderName = `p2p-dir-${suffix}`
+const copyName = `p2p-copy-${suffix}.txt`
+const copyContent = `copied from cloud to remote ${suffix}
+${'x'.repeat(700 * 1024)}`
 
 function mockDesktopScript(readmeText) {
   const dirs = new Map()
@@ -212,6 +215,11 @@ const openMore = async (page) => {
 }
 const menuItem = (page, text) =>
   page.locator('.ant-dropdown:visible').getByText(text, { exact: true }).last()
+// 设备互联设置入口已移到左上角来源切换面板里。
+const openP2PSettings = async (page) => {
+  await page.locator('.dragon-crumb-home').first().click()
+  await page.locator('.dragon-source-manage').click()
+}
 
 const browser = await chromium.launch({ headless: true, executablePath: chromePath })
 const pageErrors = []
@@ -266,8 +274,7 @@ try {
     '浏览器端注册设备',
   )
   createdDeviceIds.push(providerDeviceId, accessorDeviceId)
-  await openMore(providerPage)
-  await menuItem(providerPage, '设备互联').click()
+  await openP2PSettings(providerPage)
   await providerPage.getByRole('button', { name: '添加共享文件夹' }).waitFor({ timeout: 10_000 })
   await providerPage.getByRole('button', { name: '添加共享文件夹' }).click()
   await providerPage.getByText('C:\\Shared', { exact: false }).first().waitFor({ timeout: 10_000 })
@@ -388,9 +395,45 @@ try {
   )
   console.log('✓ 远程删除文件')
 
+  // 4.1 云盘 → 远程设备：复制粘贴（跨后端传输，经 P2P 隧道分块写入）
+  const cloudPut = await fetch(`${base}/WEBDAV/${encodeURIComponent(copyName)}`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'text/plain; charset=utf-8' },
+    body: copyContent,
+  })
+  if (!cloudPut.ok) throw new Error(`创建云盘测试文件失败：HTTP ${cloudPut.status}`)
+  await accessorPage.evaluate(() => {
+    window.location.hash = '#/'
+  })
+  await tableRow(accessorPage, copyName).waitFor({ timeout: 15_000 })
+  await tableRow(accessorPage, copyName).getByRole('button', { name: '更多操作' }).click()
+  await menuItem(accessorPage, '复制').click()
+  await accessorPage.evaluate(
+    (hash) => {
+      window.location.hash = hash
+    },
+    `#/_remote/${peers.desktop.id}/${accessId}/upload`,
+  )
+  await tableRow(accessorPage, folderName).waitFor({ timeout: 15_000 })
+  await accessorPage.keyboard.press('Control+v')
+  await tableRow(accessorPage, copyName).waitFor({ timeout: 20_000 })
+  const copied = await waitFor(
+    async () => {
+      const filesInMock = await providerPage.evaluate(() => window.__mockFs.listFiles())
+      return filesInMock.find((item) => item.path === `C:\\Shared\\upload\\${copyName}`)
+    },
+    10_000,
+    '云盘文件复制到远程设备',
+  )
+  if (copied.content !== copyContent) throw new Error('复制到远程设备的内容不一致')
+  await fetch(`${base}/WEBDAV/${encodeURIComponent(copyName)}`, {
+    method: 'DELETE',
+    headers: authHeaders,
+  }).catch(() => {})
+  console.log('✓ 云盘文件复制到远程设备')
+
   // 5. 浏览器端设置面板：显示可访问设备与中继传输标记
-  await openMore(accessorPage)
-  await menuItem(accessorPage, '设备互联').click()
+  await openP2PSettings(accessorPage)
   await accessorPage.getByText('可访问的设备', { exact: true }).waitFor({ timeout: 10_000 })
   await accessorPage.getByText('Shared', { exact: false }).first().waitFor({ timeout: 10_000 })
   await accessorPage.getByText('主服务器中继', { exact: true }).first().waitFor({ timeout: 10_000 })
@@ -438,8 +481,7 @@ try {
     { timeout: 20_000 },
   )
   await p2pPage.keyboard.press('Escape')
-  await openMore(p2pPage)
-  await menuItem(p2pPage, '设备互联').click()
+  await openP2PSettings(p2pPage)
   await p2pPage.getByText('P2P 直连', { exact: true }).first().waitFor({ timeout: 10_000 })
   console.log(`✓ WebRTC P2P 直连（访问端 ${p2pDevice.id}）`)
 

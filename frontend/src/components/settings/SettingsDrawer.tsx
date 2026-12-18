@@ -102,6 +102,7 @@ export default function SettingsDrawer({
   backRef,
   currentPath,
   sitePrefill,
+  onNavigate,
 }: {
   open: boolean
   onClose: () => void
@@ -109,6 +110,8 @@ export default function SettingsDrawer({
   backRef?: MutableRefObject<(() => boolean) | null>
   currentPath?: string
   sitePrefill?: string | null
+  /** 从设置面板内直接跳转到文件管理器中的路径（会同时关闭设置）。 */
+  onNavigate?: (path: string) => void
 }) {
   const { t } = useTranslation()
   const isMobile = useIsMobile()
@@ -236,7 +239,17 @@ export default function SettingsDrawer({
     if (currentSection === 'p2p') {
       return (
         <div className="ss-panel">
-          <P2PDevicesPanel active={open} />
+          <P2PDevicesPanel
+            active={open}
+            onOpenPath={
+              onNavigate
+                ? (path) => {
+                    onClose()
+                    onNavigate(path)
+                  }
+                : undefined
+            }
+          />
         </div>
       )
     }

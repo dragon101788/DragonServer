@@ -10,6 +10,8 @@ import {
   toNativePath,
 } from './device'
 import { getStoredToken } from './token'
+import { isRemotePath, remoteReadRange, remoteWriteChunk } from './remote'
+import { CHUNK_BYTES } from '../p2p/protocol'
 import { joinPath, listDirectory, mkdir, remove, webdavUrl } from './webdav'
 
 /**
@@ -162,34 +164,76 @@ async function putDeviceChunk(
   }
 }
 
+async function fetchRange(
+  source: string,
+  start: number,
+  end: number,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  if (isRemotePath(source)) {
+    const expected = end - start + 1
+    const bytes = await remoteReadRange(source, start, expected, signal)
+    if (bytes.length !== expected) throw new Error('远程文件读取不完整')
+    const buffer = new ArrayBuffer(bytes.byteLength)
+    new Uint8Array(buffer).set(bytes)
+    return new Blob([buffer])
+  }
+  if (isDevicePath(source)) return fetchDeviceRange(source, start, end, signal)
+  return fetchServerRange(source, start, end, signal)
+}
+
+async function putRemoteChunk(
+  target: string,
+  blob: Blob,
+  start: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (blob.size === 0) {
+    await remoteWriteChunk(target, start, new Uint8Array(0), signal)
+    return
+  }
+  // 传输层按 4MB 搬运，隧道单次写入上限只有 512KB，这里再切片写入。
+  for (let offset = 0; offset < blob.size; offset += CHUNK_BYTES) {
+    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+    const end = Math.min(offset + CHUNK_BYTES, blob.size)
+    const bytes = new Uint8Array(await blob.slice(offset, end).arrayBuffer())
+    await remoteWriteChunk(target, start + offset, bytes, signal)
+  }
+}
+
+async function putChunk(
+  target: string,
+  blob: Blob,
+  start: number,
+  total: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (isRemotePath(target)) return putRemoteChunk(target, blob, start, signal)
+  if (isDevicePath(target)) return putDeviceChunk(target, blob, start, signal)
+  return putServerChunk(target, blob, start, total, signal)
+}
+
 async function copyFile(
   file: FileTask,
   onProgress: (loaded: number) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const toDevice = isDevicePath(file.target)
   // 写入 Windows 本机时先写同目录临时文件，全部完成后再改名；取消或失败不留半成品。
-  const atomicLocal = toDevice && isDesktopLocalDevice()
+  const atomicLocal = isDevicePath(file.target) && isDesktopLocalDevice()
   const partPath = atomicLocal
     ? `${file.target}.dragon-part-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     : file.target
   const writeTarget = partPath
   try {
     if (file.size === 0) {
-      if (toDevice) await putDeviceChunk(writeTarget, new Blob([]), 0, signal)
-      else await putServerChunk(file.target, new Blob([]), 0, 0, signal)
+      await putChunk(writeTarget, new Blob([]), 0, 0, signal)
     } else {
       let loaded = 0
       for (let start = 0; start < file.size; start += CHUNK) {
         if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
         const end = Math.min(start + CHUNK, file.size)
-        if (toDevice) {
-          const blob = await fetchServerRange(file.source, start, end - 1, signal)
-          await putDeviceChunk(writeTarget, blob, start, signal)
-        } else {
-          const blob = await fetchDeviceRange(file.source, start, end - 1, signal)
-          await putServerChunk(file.target, blob, start, file.size, signal)
-        }
+        const blob = await fetchRange(file.source, start, end - 1, signal)
+        await putChunk(writeTarget, blob, start, file.size, signal)
         loaded += end - start
         onProgress(loaded)
       }

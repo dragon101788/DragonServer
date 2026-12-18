@@ -227,6 +227,20 @@ function clampMenu(x: number, y: number, width: number, height: number) {
   }
 }
 
+// 判断路径所属后端：云盘 / 本机存储 / 远程设备，跨后端复制与移动走传输流程。
+function backendKind(path: string): 'cloud' | 'device' | 'remote' {
+  if (isRemotePath(path)) return 'remote'
+  if (isDevicePath(path)) return 'device'
+  return 'cloud'
+}
+
+function targetBackendLabel(path: string): string {
+  const kind = backendKind(path)
+  if (kind === 'remote') return i18n.t('远程设备')
+  if (kind === 'device') return isAndroidDevice() ? i18n.t('手机') : i18n.t('此电脑')
+  return i18n.t('云盘')
+}
+
 // 云盘根、本机根都回到「位置」首页；SD 卡根回到本机存储。
 function parentPath(path: string): string {
   // 本机根、云盘根、远程设备根都停留在自身；SD 卡根回到本机根。
@@ -720,16 +734,6 @@ export default function FilesView() {
     changeView('chat')
   }
 
-  // 点击来源图标：切到另一个来源最后浏览的目录，而不是回到根目录。
-  const switchSource = useCallback(() => {
-    const { lastDevicePath, lastCloudPath } = useFilesStore.getState()
-    if (deviceMode) {
-      goTo(loggedIn ? lastCloudPath : '/')
-    } else {
-      goTo(lastDevicePath)
-    }
-  }, [deviceMode, goTo, loggedIn])
-
   const sharedPreviewEntry = useMemo(() => {
     if (!previewName) return null
     return entries.find((entry) => entry.type === 'file' && entry.name === previewName) ?? null
@@ -1202,9 +1206,7 @@ export default function FilesView() {
           remaining.push(entry)
         }
       }
-      const targetLabel = isDevicePath(currentPath)
-        ? (isAndroidDevice() ? i18n.t('手机') : i18n.t('此电脑'))
-        : i18n.t('云盘')
+      const targetLabel = targetBackendLabel(currentPath)
       const result = items.length
         ? await runTransfers(
           i18n.t('正在{{action}}到{{target}}', { action, target: targetLabel }),
@@ -1261,7 +1263,7 @@ export default function FilesView() {
       message.warning(i18n.t('当前目录不允许写入'))
       return
     }
-    if (isDevicePath(clip.sourcePath) !== isDevicePath(currentPath)) {
+    if (backendKind(clip.sourcePath) !== backendKind(currentPath)) {
       await pasteAcrossBackends(entriesToPaste)
       return
     }
@@ -1981,7 +1983,7 @@ export default function FilesView() {
       return
     }
 
-    const cross = isDevicePath(targetPath) !== isDevicePath(valid[0].path)
+    const cross = backendKind(targetPath) !== backendKind(valid[0].path)
     const movedPairs: { entry: Entry; target: string }[] = []
     const completedEntries: Entry[] = []
     try {
@@ -1994,9 +1996,7 @@ export default function FilesView() {
           )
           rows.push({ entry, target, mode: mode === 'move' ? 'cut' : 'copy' })
         }
-        const targetLabel = isDevicePath(targetPath)
-          ? (isAndroidDevice() ? i18n.t('手机') : i18n.t('此电脑'))
-          : i18n.t('云盘')
+        const targetLabel = targetBackendLabel(targetPath)
         const result = await runTransfers(
           i18n.t('正在{{action}}到{{target}}', { action, target: targetLabel }),
           rows,
@@ -2950,9 +2950,6 @@ export default function FilesView() {
       case 'remote-cloud':
         goTo(loggedIn ? useFilesStore.getState().lastCloudPath : '/')
         break
-      case 'p2p':
-        openSettings('p2p')
-        break
       case 'ui-update':
         window.dispatchEvent(new Event('dragon:check-updates'))
         break
@@ -3103,11 +3100,6 @@ export default function FilesView() {
               icon: <User size={14} />,
               label: username ? t('账号：{{name}}', { name: username }) : t('账号'),
               disabled: true,
-            },
-            {
-              key: 'p2p',
-              icon: <Share2 size={14} />,
-              label: t('设备互联'),
             },
             {
               key: 'settings',
@@ -3374,12 +3366,14 @@ export default function FilesView() {
     <aside className="dragon-tree">
       <div className="dragon-tree-head">
         <span className="dragon-brand-mark">
-          {deviceMode ? <HardDrive size={14} /> : 'D'}
+          {remoteMode ? <Share2 size={14} /> : deviceMode ? <HardDrive size={14} /> : 'D'}
         </span>
         <span className="dragon-tree-brand">
-          {deviceMode
-            ? (isDesktopLocalDevice() ? t('此电脑') : t('本机存储'))
-            : t('Dragon 云盘')}
+          {remoteMode
+            ? t('远程设备')
+            : deviceMode
+              ? (isDesktopLocalDevice() ? t('此电脑') : t('本机存储'))
+              : t('Dragon 云盘')}
         </span>
         {isMobile && (
           <button
@@ -3466,7 +3460,7 @@ export default function FilesView() {
       onNavigate={goTo}
       isMobile={isMobile}
       homePath={remoteMode ? REMOTE_ROOT : deviceMode ? DEVICE_ROOT : '/'}
-      onToggleSource={isLocalDevice() && !remoteMode ? switchSource : undefined}
+      onOpenP2PSettings={() => openSettings('p2p')}
       resolvePathInput={isDesktopLocalDevice() ? localVirtualPathFromInput : undefined}
       searchOpen={searchOpen}
       onSearchOpenChange={setSearchOpen}
@@ -4131,6 +4125,7 @@ export default function FilesView() {
             backRef={settingsBackRef}
             currentPath={currentPath}
             sitePrefill={sitePrefill}
+            onNavigate={goTo}
           />
         </Suspense>
       )}

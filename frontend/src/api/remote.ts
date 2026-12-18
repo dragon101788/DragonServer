@@ -299,10 +299,16 @@ export interface RemoteReadOptions {
   signal?: AbortSignal
 }
 
-export async function remoteReadAll(
+async function remoteOpenRead(
   virtualPath: string,
-  options: RemoteReadOptions = {},
-): Promise<{ bytes: Uint8Array; mime: string; size: number }> {
+  options: RemoteReadOptions,
+): Promise<{
+  deviceId: string
+  accessId: string
+  rel: string
+  size: number
+  mime: string
+}> {
   const parsed = parseRemotePath(virtualPath)
   if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
     throw new Error('不是可读取的远程文件')
@@ -324,29 +330,62 @@ export async function remoteReadAll(
   if (options.maxBytes !== undefined && size > options.maxBytes) {
     throw new Error('文件过大，无法在线预览，请下载后查看')
   }
-  if (size === 0) {
-    return { bytes: new Uint8Array(0), mime: stat.mime || 'application/octet-stream', size: 0 }
+  return {
+    deviceId: device.id,
+    accessId: access.id,
+    rel: parsed.rel,
+    size,
+    mime: stat.mime || 'application/octet-stream',
   }
-  const chunks: Uint8Array[] = []
+}
+
+/**
+ * 流式读取远程文件：每收到一块就交给 onChunk，不在内存里合并整文件，
+ * 适合下载落盘等大文件场景。返回 MIME 与文件大小。
+ */
+export async function remoteStream(
+  virtualPath: string,
+  onChunk: (bytes: Uint8Array) => void,
+  options: RemoteReadOptions = {},
+): Promise<{ mime: string; size: number }> {
+  const target = await remoteOpenRead(virtualPath, options)
+  if (target.size === 0) {
+    return { mime: target.mime, size: 0 }
+  }
   let offset = 0
   let guard = 0
-  while (offset < size) {
+  while (offset < target.size) {
     if (options.signal?.aborted) throw new DOMException('已取消', 'AbortError')
     if (++guard > 100000) throw new Error('文件传输次数过多')
-    const length = Math.min(CHUNK_BYTES, size - offset)
+    const length = Math.min(CHUNK_BYTES, target.size - offset)
     const result = await remoteRequest<ReadResult>(
-      device.id,
+      target.deviceId,
       'read',
-      { accessId: access.id, rel: parsed.rel, offset, length },
+      { accessId: target.accessId, rel: target.rel, offset, length },
       60000,
     )
     const bytes = base64ToBytes(result.data || '')
     if (!bytes.length) break
-    chunks.push(bytes)
+    onChunk(bytes)
     offset += bytes.length
-    options.onProgress?.(Math.min(offset, size), size)
+    options.onProgress?.(Math.min(offset, target.size), target.size)
     if (bytes.length < length) break
   }
+  return { mime: target.mime, size: target.size }
+}
+
+export async function remoteReadAll(
+  virtualPath: string,
+  options: RemoteReadOptions = {},
+): Promise<{ bytes: Uint8Array; mime: string; size: number }> {
+  const chunks: Uint8Array[] = []
+  const { mime, size } = await remoteStream(
+    virtualPath,
+    (bytes) => {
+      chunks.push(bytes)
+    },
+    options,
+  )
   const total = chunks.reduce((sum, item) => sum + item.length, 0)
   const merged = new Uint8Array(total)
   let cursor = 0
@@ -354,11 +393,7 @@ export async function remoteReadAll(
     merged.set(chunk, cursor)
     cursor += chunk.length
   }
-  return {
-    bytes: merged,
-    mime: stat.mime || 'application/octet-stream',
-    size,
-  }
+  return { bytes: merged, mime, size }
 }
 
 export async function remoteReadArrayBuffer(virtualPath: string, maxBytes: number): Promise<ArrayBuffer> {
@@ -366,6 +401,83 @@ export async function remoteReadArrayBuffer(virtualPath: string, maxBytes: numbe
   const copy = new Uint8Array(bytes.length)
   copy.set(bytes)
   return copy.buffer
+}
+
+interface RemoteTarget {
+  deviceId: string
+  accessId: string
+  rel: string
+}
+
+async function resolveRemoteWrite(virtualPath: string): Promise<RemoteTarget> {
+  const parsed = parseRemotePath(virtualPath)
+  if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
+    throw new Error('不是可写入的远程路径')
+  }
+  const devices = await loadRemotePeers()
+  const device = findDevice(devices, parsed.deviceId)
+  if (!device) throw new Error('设备不存在或无权访问')
+  const access = findAccess(device, parsed.accessId)
+  if (!access) throw new Error('无权访问该目录或授权已撤销')
+  if (access.access !== 'readwrite') throw new Error('当前授权为只读，不能上传文件')
+  if (!device.online) throw new Error('目标设备离线')
+  return { deviceId: device.id, accessId: access.id, rel: parsed.rel }
+}
+
+/**
+ * 读取远程文件的一段字节（跨端复制/移动用），自动按隧道分块上限循环拉取。
+ * 偏移超出文件末尾时返回空数组。
+ */
+export async function remoteReadRange(
+  virtualPath: string,
+  offset: number,
+  length: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+  const target = await remoteOpenRead(virtualPath, {})
+  const start = Math.max(0, Math.floor(offset))
+  const end = Math.min(target.size, start + Math.max(0, Math.floor(length)))
+  if (end <= start) return new Uint8Array(0)
+  const out = new Uint8Array(end - start)
+  let cursor = start
+  let filled = 0
+  while (cursor < end) {
+    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+    const want = Math.min(CHUNK_BYTES, end - cursor)
+    const result = await remoteRequest<ReadResult>(
+      target.deviceId,
+      'read',
+      { accessId: target.accessId, rel: target.rel, offset: cursor, length: want },
+      60000,
+    )
+    const bytes = base64ToBytes(result.data || '')
+    if (!bytes.length) break
+    const take = Math.min(bytes.length, want)
+    out.set(bytes.subarray(0, take), filled)
+    filled += take
+    cursor += take
+    if (bytes.length < want) break
+  }
+  return filled === out.length ? out : out.slice(0, filled)
+}
+
+/** 把一块数据写入远程文件指定偏移（跨端复制/移动用），单块不超过隧道分块上限。 */
+export async function remoteWriteChunk(
+  virtualPath: string,
+  offset: number,
+  bytes: Uint8Array,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+  if (bytes.length > CHUNK_BYTES) throw new Error('写入分块过大')
+  const target = await resolveRemoteWrite(virtualPath)
+  await remoteRequest(
+    target.deviceId,
+    'write',
+    { accessId: target.accessId, rel: target.rel, offset, data: bytesToBase64(bytes) },
+    60000,
+  )
 }
 
 export interface RemoteUploadProgress {
@@ -380,17 +492,7 @@ export async function remotePut(
   onProgress?: (progress: RemoteUploadProgress) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const parsed = parseRemotePath(virtualPath)
-  if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
-    throw new Error('不是可写入的远程路径')
-  }
-  const devices = await loadRemotePeers()
-  const device = findDevice(devices, parsed.deviceId)
-  if (!device) throw new Error('设备不存在或无权访问')
-  const access = findAccess(device, parsed.accessId)
-  if (!access) throw new Error('无权访问该目录或授权已撤销')
-  if (access.access !== 'readwrite') throw new Error('当前授权为只读，不能上传文件')
-  if (!device.online) throw new Error('目标设备离线')
+  const target = await resolveRemoteWrite(virtualPath)
   const total = file.size
   const chunkSize = Math.min(CHUNK_BYTES, Math.max(1, total))
   const chunks = total === 0 ? 1 : Math.ceil(total / chunkSize)
@@ -401,9 +503,9 @@ export async function remotePut(
     const blob = total === 0 ? new Blob([]) : file.slice(offset, end)
     const bytes = new Uint8Array(await blob.arrayBuffer())
     await remoteRequest(
-      device.id,
+      target.deviceId,
       'write',
-      { accessId: access.id, rel: parsed.rel, offset, data: bytesToBase64(bytes) },
+      { accessId: target.accessId, rel: target.rel, offset, data: bytesToBase64(bytes) },
       60000,
     )
     onProgress?.({

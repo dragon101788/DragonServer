@@ -1,4 +1,7 @@
-/** 被访问端（桌面端）：在渲染进程里通过 preload 暴露的 localFs 读写本机共享目录。 */
+/**
+ * 被访问端：桌面端通过 preload 暴露的 localFs 读写本机共享目录；
+ * Android 复用本机 LocalFsServer（androidFs.ts），接口与 localFs 一致。
+ */
 
 import type { P2PDevice } from '../api/p2p'
 import {
@@ -13,6 +16,7 @@ import {
   type RpcRequest,
 } from './protocol'
 import { CHUNK_BYTES } from './protocol'
+import { createAndroidFs, hasAndroidLocalFs, type ProviderFs } from './androidFs'
 
 export interface ProviderContext {
   baseUrl(): string
@@ -32,8 +36,20 @@ export function clearProviderAccessCache(): void {
   accessCache.clear()
 }
 
-function localFs() {
-  return typeof window !== 'undefined' ? window.dragonDesktop?.localFs : undefined
+function localFs(): ProviderFs | undefined {
+  if (typeof window === 'undefined') return undefined
+  const desktopFs = window.dragonDesktop?.localFs
+  if (desktopFs) return desktopFs as unknown as ProviderFs
+  if (hasAndroidLocalFs()) return createAndroidFs() || undefined
+  return undefined
+}
+
+/** 当前平台是否可以作为被访问方共享本机目录。 */
+export function providerPlatform(): 'desktop' | 'android' | '' {
+  if (typeof window === 'undefined') return ''
+  if (window.dragonDesktop?.localFs) return 'desktop'
+  if (hasAndroidLocalFs()) return 'android'
+  return ''
 }
 
 function friendlyError(error: unknown): string {
@@ -117,7 +133,7 @@ function requireField(params: Record<string, unknown>, key: string): string {
 
 /** 逐级检查路径组件，拒绝通过符号链接/受限目录跳出共享根目录。 */
 async function assertNoSymlink(
-  fs: NonNullable<ReturnType<typeof localFs>>,
+  fs: ProviderFs,
   accessRoot: string,
   rel: string,
 ): Promise<void> {
@@ -166,6 +182,7 @@ export async function handleProviderRequest(
   const canWrite = access.access === 'readwrite'
   const needWrite = method === 'write' || method === 'mkdir' || method === 'delete'
   if (needWrite && !canWrite) throw new Error('当前授权为只读，不能修改文件')
+  if (method === 'delete' && !rel) throw new Error('不能删除共享目录本身')
 
   switch (method) {
     case 'list': {

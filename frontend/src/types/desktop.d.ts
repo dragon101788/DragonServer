@@ -328,6 +328,18 @@ export interface AndroidBridge {
   shareLocalFile?: (absolutePath: string) => void
   /** 下载云盘 APK 到 Download 目录并打开安装器；进度回调 window.__dragonApkProgress。 */
   downloadAndInstallApk?: (url: string, fileName: string) => boolean
+  /** 下载云盘直链文件到系统 Download 目录；结果回调 window.__dragonDownloadResult。 */
+  saveUrlToDownloads?: (
+    requestId: string,
+    url: string,
+    fileName: string,
+    mime: string,
+  ) => boolean
+  /** 远程/隧道文件下载：由前端分块传入 base64 数据，原生端写入 Download 目录。 */
+  beginBlobDownload?: (requestId: string, fileName: string, mime: string) => boolean
+  appendBlobDownload?: (requestId: string, base64: string) => boolean
+  finishBlobDownload?: (requestId: string) => boolean
+  cancelBlobDownload?: (requestId: string) => void
   /** 是否已允许安装 APK（自更新、装包都依赖它）。 */
   canInstallApk?: () => boolean
   requestInstallPermission?: () => boolean
@@ -382,5 +394,9 @@ declare global {
     __dragonApkProgress?: (percent: number) => void
     /** 云盘 APK 下载/安装结果。 */
     __dragonApkResult?: (ok: boolean, message?: string) => void
+    /** Android 通用下载进度（0~100）。 */
+    __dragonDownloadProgress?: (requestId: string, percent: number) => void
+    /** Android 通用下载结果；成功时 message 为保存位置/文件名。 */
+    __dragonDownloadResult?: (requestId: string, ok: boolean, message?: string) => void
   }
 }

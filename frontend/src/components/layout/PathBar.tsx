@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Dropdown, Input, Spin } from 'antd'
+import { Dropdown, Input, Popover, Spin } from 'antd'
 import type { InputRef, MenuProps } from 'antd'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowLeft,
   CheckSquare,
+  ChevronDown,
   Cloud,
   HardDrive,
   MoreHorizontal,
@@ -23,6 +24,7 @@ import {
 } from '../../api/device'
 import { REMOTE_ROOT, isRemotePath, remoteCrumbLabel } from '../../api/remote'
 import type { ViewMode } from '../../stores/files'
+import { SourceSwitcher } from './SourceSwitcher'
 import { FILE_VIEW_ORDER, VIEW_META, VIEW_ORDER } from './viewMeta'
 
 interface PathBarProps {
@@ -33,8 +35,8 @@ interface PathBarProps {
   isMobile: boolean
   /** 根目录按钮目标；离线本机模式指向 /_device。 */
   homePath?: string
-  /** 安卓端点击来源图标时在本地/云盘之间切换。 */
-  onToggleSource?: () => void
+  /** 打开「设备互联」设置面板。 */
+  onOpenP2PSettings?: () => void
   /** Windows 地址栏：把用户输入的路径转成可导航路径。 */
   resolvePathInput?: (raw: string) => string | null
 
@@ -70,7 +72,7 @@ export function PathBar({
   onNavigate,
   isMobile,
   homePath = '/',
-  onToggleSource,
+  onOpenP2PSettings,
   resolvePathInput,
   searchOpen,
   onSearchOpenChange,
@@ -96,6 +98,7 @@ export function PathBar({
   const crumbsRef = useRef<HTMLElement>(null)
   const [editingPath, setEditingPath] = useState(false)
   const [pathDraft, setPathDraft] = useState('')
+  const [sourceOpen, setSourceOpen] = useState(false)
 
   useEffect(() => {
     if (!searchOpen) return
@@ -111,7 +114,7 @@ export function PathBar({
     element.scrollLeft = element.scrollWidth
   }, [currentPath, isMobile])
 
-  // 根入口按来源显示：本机存储 / 云盘 / 远程设备，切换来源时 header 能一眼看出当前在哪。
+  // 根入口按来源显示：本机存储 / 云盘 / 远程设备，点击图标打开来源切换面板。
   const deviceSource = isDevicePath(currentPath)
   const remoteSource = isRemotePath(currentPath)
   const desktopLocal = isDesktopLocalDevice()
@@ -120,14 +123,7 @@ export function PathBar({
     : deviceSource
       ? (desktopLocal ? t('此电脑') : t('本机存储'))
       : t('云盘')
-  // 安卓端图标兼作来源切换：点本机图标去云盘，点云盘图标去本机存储。
-  const rootTitle = onToggleSource
-    ? (deviceSource
-        ? t('切换到云盘')
-        : desktopLocal
-          ? t('切换到本机')
-          : t('切换到本机存储'))
-    : rootLabel
+  const rootTitle = `${rootLabel} · ${t('切换位置')}`
   const rootNavTitle = remoteSource
     ? t('回到远程设备列表')
     : deviceSource
@@ -140,6 +136,11 @@ export function PathBar({
   ) : (
     <Cloud size={isMobile ? 16 : 15} />
   )
+
+  const pickSource = (path: string) => {
+    setSourceOpen(false)
+    onNavigate(path)
+  }
 
   const segments = currentPath.split('/').filter(Boolean)
   const crumbs: { name: string; path: string }[] = []
@@ -275,15 +276,41 @@ export function PathBar({
         />
       ) : (
       <nav className="dragon-crumbs" aria-label={t('当前路径')} ref={crumbsRef}>
-        <button
-          type="button"
-          className={`dragon-crumb dragon-crumb-home${currentPath === homePath ? ' current' : ''}`}
-          aria-label={rootTitle}
-          title={rootTitle}
-          onClick={() => (onToggleSource ? onToggleSource() : onNavigate(homePath))}
+        <Popover
+          open={sourceOpen}
+          onOpenChange={setSourceOpen}
+          trigger="click"
+          placement="bottomLeft"
+          arrow={false}
+          styles={{ content: { padding: 8 } }}
+          content={(
+            <SourceSwitcher
+              currentPath={currentPath}
+              active={sourceOpen}
+              onPick={pickSource}
+              onOpenSettings={
+                onOpenP2PSettings
+                  ? () => {
+                      setSourceOpen(false)
+                      onOpenP2PSettings()
+                    }
+                  : undefined
+              }
+            />
+          )}
         >
-          {rootIcon}
-        </button>
+          <button
+            type="button"
+            className={`dragon-crumb dragon-crumb-home${currentPath === homePath ? ' current' : ''}${sourceOpen ? ' open' : ''}`}
+            aria-label={rootTitle}
+            aria-haspopup="menu"
+            aria-expanded={sourceOpen}
+            title={rootTitle}
+          >
+            {rootIcon}
+            <ChevronDown size={11} className="dragon-crumb-caret" />
+          </button>
+        </Popover>
         {crumbs.length > 0 && (
           <button
             type="button"
