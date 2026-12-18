@@ -222,6 +222,10 @@ const dragOut = createDragOut({
 
 let mainWindow = null;
 let settingsWindow = null;
+// 视频画中画浮窗：独立的置顶小窗口，内部渲染同一个前端的主播放器。
+let videoPipWindow = null;
+let videoPipPayload = null;
+let videoPipTopMostTimer = null;
 let tray = null;
 let trayHintShown = false;
 let isQuitting = false;
@@ -728,6 +732,222 @@ ipcMain.on('dragon-client:window:close', (event) => {
 ipcMain.on('dragon-client:window:is-maximized', (event) => {
   const win = mainWindowForEvent(event);
   event.returnValue = Boolean(win && win.isMaximized());
+});
+
+// ---- 视频画中画浮窗（桌面客户端） ----
+// Electron 不支持浏览器的 Document Picture-in-Picture 浮窗展示，这里用独立的置顶
+// BrowserWindow 加载同一个前端页面（?videoPip=1），复用完整的主播放器控件。
+// 画中画必须压在普通窗口之上；主窗口获得焦点/最大化/全屏时再顶一次，
+// 避免浮窗被主窗口盖住。moveTop 不抢焦点，只调整最上层窗口间的堆叠顺序。
+function raiseVideoPipWindow() {
+  const win = videoPipWindow;
+  if (!win || win.isDestroyed()) return;
+  try {
+    win.setAlwaysOnTop(true, 'screen-saver');
+  } catch {
+    try {
+      win.setAlwaysOnTop(true);
+    } catch {
+      /* 窗口可能正在关闭 */
+    }
+  }
+  try {
+    win.moveTop();
+  } catch {
+    /* 窗口可能正在关闭 */
+  }
+}
+
+function stopVideoPipTopMostWatch() {
+  if (!videoPipTopMostTimer) return;
+  clearInterval(videoPipTopMostTimer);
+  videoPipTopMostTimer = null;
+}
+
+// 兜底巡检：置顶标记被外部重置（例如浮窗内切全屏）时立即补回；
+// 主窗口处于焦点时重新抬到最上层窗口的顶部。
+function startVideoPipTopMostWatch() {
+  stopVideoPipTopMostWatch();
+  videoPipTopMostTimer = setInterval(() => {
+    const win = videoPipWindow;
+    if (!win || win.isDestroyed()) {
+      stopVideoPipTopMostWatch();
+      return;
+    }
+    try {
+      if (!win.isAlwaysOnTop()) {
+        raiseVideoPipWindow();
+      } else if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
+        win.moveTop();
+      }
+    } catch {
+      /* 窗口可能正在关闭 */
+    }
+  }, 800);
+  if (typeof videoPipTopMostTimer.unref === 'function') videoPipTopMostTimer.unref();
+}
+
+function closeVideoPipWindow() {
+  const win = videoPipWindow;
+  videoPipWindow = null;
+  videoPipPayload = null;
+  stopVideoPipTopMostWatch();
+  if (!win) return;
+  try {
+    if (!win.isDestroyed()) win.destroy();
+  } catch {
+    /* 窗口可能已销毁 */
+  }
+}
+
+ipcMain.handle('dragon-client:video-pip:open', async (event, payload) => {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    event.sender !== mainWindow.webContents
+  ) {
+    return { ok: false, error: 'forbidden' };
+  }
+  const entry = payload && typeof payload === 'object' ? payload.entry : null;
+  if (
+    !entry ||
+    typeof entry.path !== 'string' ||
+    typeof entry.name !== 'string' ||
+    !entry.path
+  ) {
+    return { ok: false, error: '无效的视频信息' };
+  }
+  if (videoPipWindow && !videoPipWindow.isDestroyed()) {
+    videoPipPayload = payload;
+    try {
+      videoPipWindow.setTitle(entry.name ? `画中画 - ${entry.name}` : '画中画');
+      videoPipWindow.webContents.send('dragon-client:video-pip:payload', payload);
+    } catch {
+      /* 窗口可能正在关闭 */
+    }
+    videoPipWindow.show();
+    videoPipWindow.focus();
+    raiseVideoPipWindow();
+    return { ok: true };
+  }
+  videoPipPayload = payload;
+  const win = new BrowserWindow({
+    width: 480,
+    height: 270,
+    minWidth: 320,
+    minHeight: 180,
+    title: payload.entry.name ? `画中画 - ${payload.entry.name}` : '画中画',
+    frame: false,
+    thickFrame: true,
+    resizable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    backgroundColor: '#000000',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  videoPipWindow = win;
+  raiseVideoPipWindow();
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return;
+    win.show();
+    win.focus();
+    raiseVideoPipWindow();
+    startVideoPipTopMostWatch();
+  });
+  win.on('show', raiseVideoPipWindow);
+  win.on('restore', raiseVideoPipWindow);
+  win.on('enter-full-screen', raiseVideoPipWindow);
+  win.on('leave-full-screen', raiseVideoPipWindow);
+  win.on('blur', () => {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
+      raiseVideoPipWindow();
+    }
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (navEvent, url) => {
+    if (originKey(url) !== APP_ORIGIN) navEvent.preventDefault();
+  });
+  win.on('closed', () => {
+    if (videoPipWindow === win) videoPipWindow = null;
+    videoPipPayload = null;
+    stopVideoPipTopMostWatch();
+    const target = mainWindow;
+    // 留一点时间让浮窗 beforeunload 发送的进度经 BroadcastChannel 到达主窗口。
+    setTimeout(() => {
+      try {
+        if (target && !target.isDestroyed()) {
+          target.webContents.send('dragon-client:video-pip:closed');
+        }
+      } catch {
+        /* 主窗口已销毁 */
+      }
+    }, 120);
+  });
+  try {
+    await win.loadURL(`${APP_URL}?videoPip=1`);
+    return { ok: true };
+  } catch {
+    if (!win.isDestroyed()) win.destroy();
+    if (videoPipWindow === win) videoPipWindow = null;
+    videoPipPayload = null;
+    return { ok: false, error: '打开画中画窗口失败' };
+  }
+});
+
+// 主窗口在画中画打开时切换到其他视频：更新载荷并通知浮窗换片。
+ipcMain.handle('dragon-client:video-pip:update', (event, payload) => {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    event.sender !== mainWindow.webContents
+  ) {
+    return { ok: false, error: 'forbidden' };
+  }
+  if (!videoPipWindow || videoPipWindow.isDestroyed()) {
+    return { ok: false, error: 'not-open' };
+  }
+  const entry = payload && typeof payload === 'object' ? payload.entry : null;
+  if (
+    !entry ||
+    typeof entry.path !== 'string' ||
+    typeof entry.name !== 'string' ||
+    !entry.path
+  ) {
+    return { ok: false, error: '无效的视频信息' };
+  }
+  videoPipPayload = payload;
+  try {
+    videoPipWindow.setTitle(entry.name ? `画中画 - ${entry.name}` : '画中画');
+    videoPipWindow.webContents.send('dragon-client:video-pip:payload', payload);
+  } catch {
+    return { ok: false, error: '画中画窗口不可用' };
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('dragon-client:video-pip:get', (event) => {
+  if (!videoPipWindow || videoPipWindow.isDestroyed()) return null;
+  if (event.sender !== videoPipWindow.webContents) return null;
+  return videoPipPayload;
+});
+
+ipcMain.handle('dragon-client:video-pip:close', (event) => {
+  const win = videoPipWindow;
+  if (!win || win.isDestroyed()) return { ok: true };
+  const fromPip = event.sender === win.webContents;
+  const fromMain =
+    mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+  if (!fromPip && !fromMain) return { ok: false, error: 'forbidden' };
+  win.close();
+  return { ok: true };
 });
 
 function applyServerUrl(nextUrl) {
@@ -1329,6 +1549,22 @@ function createWindow() {
   mainWindow.on('leave-full-screen', sendWindowState);
   mainWindow.webContents.on('did-finish-load', sendWindowState);
 
+  // 主窗口获得焦点/恢复/最大化/全屏时，把画中画浮窗重新顶到最上层，避免被主窗口盖住。
+  const keepVideoPipOnTop = () => {
+    if (videoPipWindow && !videoPipWindow.isDestroyed()) raiseVideoPipWindow();
+  };
+  for (const eventName of [
+    'focus',
+    'show',
+    'restore',
+    'maximize',
+    'unmaximize',
+    'enter-full-screen',
+    'leave-full-screen',
+  ]) {
+    mainWindow.on(eventName, keepVideoPipOnTop);
+  }
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const target = new URL(url, APP_URL);
@@ -1396,6 +1632,7 @@ function createWindow() {
     clearTimeout(revealTimer);
     if (saveTimer) clearTimeout(saveTimer);
     mainWindow = null;
+    closeVideoPipWindow();
   });
 
   loadApp();
@@ -1598,6 +1835,7 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    closeVideoPipWindow();
     try {
       globalShortcut.unregisterAll();
     } catch {

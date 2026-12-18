@@ -213,6 +213,40 @@ export interface DragonLocalFs {
   removeNetwork: (networkPath: string) => Promise<{ path: string; label: string }[]>
 }
 
+export interface DragonVideoPipEntry {
+  name: string
+  path: string
+  size?: number
+  modified?: string
+}
+
+export interface DragonVideoPipSubtitle {
+  url: string
+  type: 'vtt' | 'srt' | 'ass'
+  label: string
+}
+
+export interface DragonVideoPipPayload {
+  entry: DragonVideoPipEntry
+  subtitles?: DragonVideoPipSubtitle[]
+  currentTime: number
+  paused: boolean
+  ended?: boolean
+  playbackRate?: number
+  volume?: number
+  muted?: boolean
+  loop?: boolean
+}
+
+export interface DragonVideoPipState {
+  currentTime: number
+  paused: boolean
+  ended: boolean
+  playbackRate: number
+  volume: number
+  muted: boolean
+}
+
 export interface DragonDesktopBridge {
   isDesktop: true
   /** 远程设备流式预览桥：主进程通过它向渲染进程请求远程文件片段/缩略图。 */
@@ -245,6 +279,15 @@ export interface DragonDesktopBridge {
   getClientSettings?: () => Promise<DragonClientSettingsState>
   /** 保存本机客户端偏好，返回最新状态。 */
   saveClientSettings?: (patch: DragonClientSettingsPatch) => Promise<DragonClientSettingsState>
+  /** 视频画中画浮窗：打开置顶小窗复用主播放器；旧版客户端没有这些方法。 */
+  openVideoPip?: (payload: DragonVideoPipPayload) => Promise<{ ok: boolean; error?: string }>
+  getVideoPipPayload?: () => Promise<DragonVideoPipPayload | null>
+  updateVideoPip?: (payload: DragonVideoPipPayload) => Promise<{ ok: boolean; error?: string }>
+  closeVideoPip?: () => Promise<{ ok: boolean; error?: string }>
+  onVideoPipPayload?: (callback: (payload: DragonVideoPipPayload) => void) => void
+  offVideoPipPayload?: () => void
+  onVideoPipClosed?: (callback: () => void) => void
+  offVideoPipClosed?: () => void
   /** 主窗口自绘标题栏按钮（无边框窗口）。 */
   minimizeWindow?: () => void
   toggleMaximizeWindow?: () => void

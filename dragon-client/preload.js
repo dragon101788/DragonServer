@@ -138,6 +138,33 @@ contextBridge.exposeInMainWorld('dragonDesktop', {
   quitApp: () => ipcRenderer.send('dragon-client:quit-app'),
   syncAuthToken: (token) => ipcRenderer.send('dragon-client:sync-auth', token),
   clearAuthToken: () => ipcRenderer.send('dragon-client:clear-auth'),
+  // 视频画中画浮窗：主窗口开/关浮窗，浮窗读取载荷并通知关闭。
+  openVideoPip: (payload) => ipcRenderer.invoke('dragon-client:video-pip:open', payload),
+  getVideoPipPayload: () => ipcRenderer.invoke('dragon-client:video-pip:get'),
+  updateVideoPip: (payload) => ipcRenderer.invoke('dragon-client:video-pip:update', payload),
+  closeVideoPip: () => ipcRenderer.invoke('dragon-client:video-pip:close'),
+  onVideoPipPayload: (callback) => {
+    ipcRenderer.removeAllListeners('dragon-client:video-pip:payload');
+    ipcRenderer.on('dragon-client:video-pip:payload', (_event, payload) => {
+      try {
+        callback(payload);
+      } catch {
+        /* 渲染进程异常不影响浮窗换片 */
+      }
+    });
+  },
+  offVideoPipPayload: () => ipcRenderer.removeAllListeners('dragon-client:video-pip:payload'),
+  onVideoPipClosed: (callback) => {
+    ipcRenderer.removeAllListeners('dragon-client:video-pip:closed');
+    ipcRenderer.on('dragon-client:video-pip:closed', () => {
+      try {
+        callback();
+      } catch {
+        /* 渲染进程异常不影响浮窗关闭 */
+      }
+    });
+  },
+  offVideoPipClosed: () => ipcRenderer.removeAllListeners('dragon-client:video-pip:closed'),
   listOpenWithApps: (extension) =>
     ipcRenderer.invoke('dragon-client:open-with:list', { extension }),
   getOpenWithPrefs: () => ipcRenderer.sendSync('dragon-client:open-with:prefs'),

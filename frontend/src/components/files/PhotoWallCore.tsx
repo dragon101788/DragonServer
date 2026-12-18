@@ -4,14 +4,27 @@ import {
   useReducer,
   useRef,
   useState,
+  type DragEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type TouchEvent,
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Checkbox, Popover, Slider } from 'antd'
+import { useTranslation } from 'react-i18next'
 import { SlidersHorizontal } from 'lucide-react'
+import type { Entry } from '../../api/types'
+import { dirname } from '../../api/webdav'
+import { usePointerDrag } from '../../hooks/usePointerDrag'
 import { usePullToRefresh, type PullPhase } from '../../hooks/usePullToRefresh'
+import {
+  DRAG_ENTRIES_MIME,
+  parseDragEntries,
+  serializeDragEntries,
+  setCurrentDragEntries,
+} from '../../utils/dragDrop'
+import { isSameOrInside } from '../../utils/paths'
 import { isTouchContextMenu } from '../../utils/touch'
 import './photoWall.css'
 
@@ -140,6 +153,24 @@ export interface PhotoWallCoreProps<T> {
   onContextMenu?: (item: T, event: MouseEvent<HTMLElement>) => void
   onRefresh?: () => Promise<unknown> | void
   renderRefreshIndicator?: (state: { pull: number; phase: PullPhase }) => ReactNode
+  /** 拖拽开始时调用；返回 'native' 表示已交给桌面客户端发起系统拖拽。 */
+  onDragStartItems?: (items: T[], event: DragEvent<HTMLDivElement>) => 'native' | void
+  /** 桌面端指针拖拽判定：返回 true 的条目由指针拖拽接管（窗口内松手走站内放置）。 */
+  isPointerDragItems?: (items: T[]) => boolean
+  /** 指针移出窗口：交给桌面客户端下载并发起原生拖出。 */
+  onPointerDragOut?: (items: T[]) => void
+  /** 指针出窗后、准备完成前松手/取消：中断原生拖出下载。 */
+  onPointerDragOutCancel?: () => void
+  /** 应用内拖到文件夹：默认移动，按住 Ctrl/⌘ 复制。 */
+  onDropEntries?: (items: T[], folder: T, mode: 'move' | 'copy') => void
+  /** 指针拖到目录树节点：按目标路径移动/复制。 */
+  onDropToPath?: (items: T[], targetPath: string, mode: 'move' | 'copy') => void
+  /** 从系统拖入文件到文件夹。 */
+  onDropFiles?: (files: File[], folder: T | null, copy: boolean) => void
+  /** 外部文件是否允许放进该文件夹（默认允许）。 */
+  canDropFiles?: (folder: T) => boolean
+  /** 拖拽载荷需要完整 Entry（含 limits），供目录树校验权限。 */
+  toDragEntry?: (item: T) => Entry
   gap: number
   photoWidth: number
   onGapChange: (value: number) => void
@@ -174,12 +205,21 @@ interface PhotoCardProps<T> extends Pick<
   radius: number
   active: boolean
   selected: boolean
+  /** 由指针拖拽接管：关闭 HTML5 draggable，避免触发浏览器原生/系统拖拽。 */
+  pointerDraggable: boolean
   onMediaRatio: (item: T, ratio: number, element: HTMLElement | null) => void
   /** 与下拉刷新共用：下拉松手后的短时间内忽略点击。 */
   suppressClickUntil: { current: number }
+  onCardPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
+  onCardDragStart: (event: DragEvent<HTMLDivElement>) => void
+  onCardDragOver: (event: DragEvent<HTMLDivElement>) => void
+  onCardDragLeave: (event: DragEvent<HTMLDivElement>) => void
+  onCardDrop: (event: DragEvent<HTMLDivElement>) => void
+  onCardDragEnd: () => void
 }
 
 const LONG_PRESS_MS = 480
+const CARD_SELECTOR = '.dragon-photo-card'
 
 function PhotoCard<T>({
   item,
@@ -203,6 +243,13 @@ function PhotoCard<T>({
   onContextMenu,
   onMediaRatio,
   suppressClickUntil,
+  pointerDraggable,
+  onCardPointerDown,
+  onCardDragStart,
+  onCardDragOver,
+  onCardDragLeave,
+  onCardDrop,
+  onCardDragEnd,
 }: PhotoCardProps<T>) {
   const [failed, setFailed] = useState(false)
   const folder = Boolean(isFolder?.(item))
@@ -259,6 +306,14 @@ function PhotoCard<T>({
       style={{ aspectRatio: ratio, borderRadius: radius }}
       role="button"
       tabIndex={0}
+      draggable={!pointerDraggable}
+      data-path={key}
+      onPointerDown={onCardPointerDown}
+      onDragStart={onCardDragStart}
+      onDragOver={onCardDragOver}
+      onDragLeave={onCardDragLeave}
+      onDrop={onCardDrop}
+      onDragEnd={onCardDragEnd}
       onClick={(event) => {
         if (Date.now() < suppressClickUntil.current) return
         if (event.ctrlKey || event.metaKey) {
@@ -348,6 +403,15 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
     onContextMenu,
     onRefresh,
     renderRefreshIndicator,
+    onDragStartItems,
+    isPointerDragItems,
+    onPointerDragOut,
+    onPointerDragOutCancel,
+    onDropEntries,
+    onDropToPath,
+    onDropFiles,
+    canDropFiles,
+    toDragEntry,
     gap,
     photoWidth,
     onGapChange,
@@ -358,10 +422,202 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
     ratioStorageKey = DEFAULT_RATIO_STORAGE_KEY,
     className,
   } = props
+  const { t } = useTranslation()
   const parentRef = useRef<HTMLDivElement>(null)
   const suppressClickUntil = useRef(0)
   const { pull, dragging, phase } = usePullToRefresh(parentRef, onRefresh, {
     suppressClickUntil,
+  })
+  // 拖拽期间只改 DOM class，不触发 React 重渲染（与网格一致）。
+  const dragRef = useRef<T[] | null>(null)
+  const dropCardRef = useRef<HTMLElement | null>(null)
+
+  const clearDropTarget = () => {
+    const card = dropCardRef.current
+    if (!card) return
+    card.classList.remove('drop-target')
+    card.removeAttribute('data-drop-hint')
+    dropCardRef.current = null
+  }
+
+  const markDropTarget = (card: HTMLElement, hint: string) => {
+    if (dropCardRef.current && dropCardRef.current !== card) {
+      dropCardRef.current.classList.remove('drop-target')
+      dropCardRef.current.removeAttribute('data-drop-hint')
+    }
+    dropCardRef.current = card
+    card.classList.add('drop-target')
+    card.setAttribute('data-drop-hint', hint)
+  }
+
+  const clearDragSource = () => {
+    parentRef.current
+      ?.querySelectorAll<HTMLElement>(`${CARD_SELECTOR}.drag-source`)
+      .forEach((card) => card.classList.remove('drag-source'))
+  }
+
+  const selectedDragItems = (item: T): T[] => {
+    const key = getKey(item)
+    return selectedKeys.has(key)
+      ? items.filter((entry) => selectedKeys.has(getKey(entry)))
+      : [item]
+  }
+
+  const isBlockedDropTarget = (dragItems: T[], targetPath: string) =>
+    dragItems.some((entry) => {
+      const itemPath = getKey(entry)
+      return (
+        itemPath === targetPath
+        || (Boolean(isFolder?.(entry)) && isSameOrInside(targetPath, itemPath))
+        || dirname(itemPath) === targetPath
+      )
+    })
+
+  const asDragEntry = (item: T): Entry =>
+    toDragEntry?.(item) ?? {
+      path: getKey(item),
+      name: getName(item),
+      type: isFolder?.(item) ? 'directory' : 'file',
+      readonly: false,
+      contentType: '',
+      size: 0,
+      created: '',
+      modified: '',
+      limits: [],
+    }
+
+  const handleCardDragStart = (item: T, event: DragEvent<HTMLDivElement>) => {
+    const dragItems = selectedDragItems(item)
+    if (!dragItems.length) return
+    if (isPointerDragItems?.(dragItems)) {
+      event.preventDefault()
+      return
+    }
+    if (onDragStartItems?.(dragItems, event) === 'native') {
+      clearDragSource()
+      clearDropTarget()
+      dragRef.current = null
+      setCurrentDragEntries(null)
+      return
+    }
+    dragRef.current = dragItems
+    const entries = dragItems.map(asDragEntry)
+    setCurrentDragEntries(entries)
+    event.dataTransfer.effectAllowed = 'copyMove'
+    event.dataTransfer.setData(DRAG_ENTRIES_MIME, serializeDragEntries(entries))
+    event.dataTransfer.setData('text/plain', dragItems.map((entry) => getName(entry)).join('\n'))
+
+    parentRef.current?.querySelectorAll<HTMLElement>(`${CARD_SELECTOR}[data-path]`).forEach((card) => {
+      if (dragItems.some((entry) => getKey(entry) === card.dataset.path)) {
+        card.classList.add('drag-source')
+      }
+    })
+
+    const ghost = document.createElement('div')
+    ghost.className = 'dragon-drag-ghost'
+    ghost.textContent =
+      dragItems.length > 1
+        ? t('拖动 {{count}} 项', { count: dragItems.length })
+        : getName(item)
+    document.body.appendChild(ghost)
+    try {
+      event.dataTransfer.setDragImage(ghost, 18, 18)
+    } catch {
+      /* 个别环境不支持自定义拖拽图 */
+    }
+    window.setTimeout(() => ghost.remove(), 0)
+  }
+
+  const handleCardDragOver = (item: T, event: DragEvent<HTMLDivElement>) => {
+    const types = Array.from(event.dataTransfer.types)
+    const internal = types.includes(DRAG_ENTRIES_MIME)
+    const external = types.includes('Files')
+    const dragItems = internal ? dragRef.current : null
+
+    if (internal) {
+      if (!dragItems?.length || !isFolder?.(item)) return
+      if (isBlockedDropTarget(dragItems, getKey(item))) {
+        if (dropCardRef.current === event.currentTarget) clearDropTarget()
+        event.dataTransfer.dropEffect = 'none'
+        return
+      }
+    } else if (external) {
+      if (!isFolder?.(item) || (canDropFiles && !canDropFiles(item))) return
+    } else {
+      return
+    }
+
+    event.preventDefault()
+    event.stopPropagation()
+    const copy = event.ctrlKey || event.metaKey
+    event.dataTransfer.dropEffect = internal ? (copy ? 'copy' : 'move') : 'copy'
+    markDropTarget(
+      event.currentTarget,
+      internal
+        ? copy
+          ? t('复制到这里')
+          : t('移动到这里')
+        : t('上传到这里'),
+    )
+  }
+
+  const handleCardDragLeave = (_item: T, event: DragEvent<HTMLDivElement>) => {
+    const related = event.relatedTarget
+    if (related instanceof Node && event.currentTarget.contains(related)) return
+    if (dropCardRef.current === event.currentTarget) clearDropTarget()
+  }
+
+  const handleCardDrop = (item: T, event: DragEvent<HTMLDivElement>) => {
+    const types = Array.from(event.dataTransfer.types)
+    const internal = types.includes(DRAG_ENTRIES_MIME)
+    event.preventDefault()
+    event.stopPropagation()
+    clearDropTarget()
+    clearDragSource()
+
+    if (internal) {
+      const raw = event.dataTransfer.getData(DRAG_ENTRIES_MIME)
+      const picked = parseDragEntries(raw)
+        .map((payload) => items.find((entry) => getKey(entry) === payload.path))
+        .filter((entry): entry is T => Boolean(entry))
+      dragRef.current = null
+      setCurrentDragEntries(null)
+      if (picked.length && isFolder?.(item)) {
+        onDropEntries?.(picked, item, event.ctrlKey || event.metaKey ? 'copy' : 'move')
+      }
+      return
+    }
+
+    const files = Array.from(event.dataTransfer.files)
+    dragRef.current = null
+    if (files.length && isFolder?.(item)) {
+      onDropFiles?.(files, item, event.ctrlKey || event.metaKey)
+    }
+  }
+
+  const handleCardDragEnd = () => {
+    dragRef.current = null
+    setCurrentDragEntries(null)
+    clearDragSource()
+    clearDropTarget()
+  }
+
+  const { handlePointerDown: handleCardPointerDown } = usePointerDrag<T>({
+    containerRef: parentRef,
+    items,
+    selectedKeys,
+    getKey,
+    getName,
+    isFolder: (item) => Boolean(isFolder?.(item)),
+    cardSelector: CARD_SELECTOR,
+    isPointerDragItems,
+    onPointerDragOut,
+    onPointerDragOutCancel,
+    onDropEntries,
+    onDropToPath,
+    hintMove: t('移动到这里'),
+    hintCopy: t('复制到这里'),
+    countLabel: (count) => t('拖动 {{count}} 项', { count }),
   })
   const [containerWidth, setContainerWidth] = useState(0)
   const [containerHeight, setContainerHeight] = useState(0)
@@ -575,6 +831,9 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
                   radius={radius}
                   active={key === activeKey}
                   selected={selectedKeys.has(key)}
+                  pointerDraggable={Boolean(
+                    isPointerDragItems?.(selectedDragItems(item)),
+                  )}
                   getKey={getKey}
                   getName={getName}
                   getDefaultRatio={getDefaultRatio}
@@ -591,6 +850,12 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
                   onContextMenu={onContextMenu}
                   onMediaRatio={handleMediaRatio}
                   suppressClickUntil={suppressClickUntil}
+                  onCardPointerDown={(event) => handleCardPointerDown(item, event)}
+                  onCardDragStart={(event) => handleCardDragStart(item, event)}
+                  onCardDragOver={(event) => handleCardDragOver(item, event)}
+                  onCardDragLeave={(event) => handleCardDragLeave(item, event)}
+                  onCardDrop={(event) => handleCardDrop(item, event)}
+                  onCardDragEnd={handleCardDragEnd}
                 />
               </div>
             )

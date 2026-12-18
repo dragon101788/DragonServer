@@ -21,6 +21,15 @@ const movedName = 'p-move.txt'
 const copiedName = 'p-copy.txt'
 const treeName = 'p-tree.txt'
 const stayName = 'p-stay.txt'
+const photoStayName = 'p-photo-stay.txt'
+const photoMoveName = 'p-photo-move.txt'
+const photoCopyName = 'p-photo-copy.txt'
+const photoTreeName = 'p-photo-tree.txt'
+const photoHtmlName = 'p-photo-html.txt'
+const listStayName = 'p-list-stay.txt'
+const listMoveName = 'p-list-move.txt'
+const listCopyName = 'p-list-copy.txt'
+const listTreeName = 'p-list-tree.txt'
 
 function makeToken() {
   return execFileSync(
@@ -51,6 +60,15 @@ writeFileSync(resolve(testDir, movedName), 'move\n', 'utf8')
 writeFileSync(resolve(testDir, copiedName), 'copy\n', 'utf8')
 writeFileSync(resolve(testDir, treeName), 'tree\n', 'utf8')
 writeFileSync(resolve(testDir, stayName), 'stay\n', 'utf8')
+writeFileSync(resolve(testDir, photoStayName), 'photo stay\n', 'utf8')
+writeFileSync(resolve(testDir, photoMoveName), 'photo move\n', 'utf8')
+writeFileSync(resolve(testDir, photoCopyName), 'photo copy\n', 'utf8')
+writeFileSync(resolve(testDir, photoTreeName), 'photo tree\n', 'utf8')
+writeFileSync(resolve(testDir, photoHtmlName), 'photo html\n', 'utf8')
+writeFileSync(resolve(testDir, listStayName), 'list stay\n', 'utf8')
+writeFileSync(resolve(testDir, listMoveName), 'list move\n', 'utf8')
+writeFileSync(resolve(testDir, listCopyName), 'list copy\n', 'utf8')
+writeFileSync(resolve(testDir, listTreeName), 'list tree\n', 'utf8')
 
 const browser = await chromium.launch({
   headless: true,
@@ -251,6 +269,379 @@ try {
   )
   check('拖拽后不残留状态', (await page.locator('.drop-target, .drag-source').count()) === 0 && !afterUp.dragging)
   check('取消后文件仍在原目录', existsSync(resolve(testDir, stayName)))
+
+  // ---------- 6. 照片墙：与网格一致的指针拖拽 ----------
+  await page.goto(`${base}/files/#${webDir}?view=photos`, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('.dragon-photo-card', { timeout: 30_000 })
+  await page.waitForFunction(
+    (names) =>
+      names.every((name) =>
+        Array.from(document.querySelectorAll('.dragon-photo-card')).some(
+          (node) => node.getAttribute('data-path')?.endsWith(`/${name}`),
+        ),
+      ),
+    [photoStayName, photoMoveName, photoCopyName, photoTreeName, photoHtmlName, 'target'],
+    { timeout: 30_000 },
+  )
+  check('照片墙加载测试文件', true)
+  const photoCard = (name) => page.locator(`.dragon-photo-card[data-path$="/${name}"]`)
+  const photoDraggable = await photoCard(photoMoveName).getAttribute('draggable')
+  check('照片墙云盘卡片关闭 HTML5 draggable', photoDraggable === 'false', String(photoDraggable))
+
+  const photoBase = await page.evaluate(() => ({ ...window.__dragMock }))
+  // 拖到非文件夹照片上：无操作、不触发拖出下载
+  await pointerDrag(photoCard(photoStayName), photoCard(photoMoveName))
+  await page.waitForTimeout(300)
+  const photoNoopMock = await page.evaluate(() => ({ ...window.__dragMock }))
+  check(
+    '照片墙拖到同目录照片上零下载',
+    photoNoopMock.dragOut === photoBase.dragOut
+      && existsSync(resolve(testDir, photoStayName)),
+    JSON.stringify(photoNoopMock),
+  )
+
+  const photoMoveResult = await pointerDrag(photoCard(photoMoveName), photoCard('target'))
+  check(
+    '照片墙拖到文件夹显示移动高亮',
+    photoMoveResult.highlighted && photoMoveResult.hint === '移动到这里',
+    String(photoMoveResult.hint),
+  )
+  const photoMoved = await waitForFile(resolve(targetDir, photoMoveName))
+  check('照片墙指针拖拽完成移动', photoMoved && !existsSync(resolve(testDir, photoMoveName)))
+
+  const photoCopyResult = await pointerDrag(photoCard(photoCopyName), photoCard('target'), { ctrl: true })
+  check(
+    '照片墙 Ctrl 拖拽显示复制高亮',
+    photoCopyResult.highlighted && photoCopyResult.hint === '复制到这里',
+    String(photoCopyResult.hint),
+  )
+  const photoCopied = await waitForFile(resolve(targetDir, photoCopyName))
+  check('照片墙指针 Ctrl 拖拽完成复制', photoCopied && existsSync(resolve(testDir, photoCopyName)))
+
+  const photoTreeResult = await pointerDrag(photoCard(photoTreeName), treeRow)
+  check(
+    '照片墙拖到目录树显示移动高亮',
+    photoTreeResult.highlighted && photoTreeResult.hint === '移动到这里',
+    String(photoTreeResult.hint),
+  )
+  const photoTreeMoved = await waitForFile(resolve(targetDir, photoTreeName))
+  check('照片墙指针拖到目录树完成移动', photoTreeMoved && !existsSync(resolve(testDir, photoTreeName)))
+
+  const photoAfterInternal = await page.evaluate(() => ({ ...window.__dragMock }))
+  check(
+    '照片墙站内拖拽不触发拖出下载',
+    photoAfterInternal.dragOut === photoBase.dragOut,
+    JSON.stringify(photoAfterInternal),
+  )
+
+  // 移出窗口才触发 dragOut；出窗后松手取消
+  await photoCard(photoStayName).scrollIntoViewIfNeeded()
+  const photoOutResult = await page.evaluate((name) => {
+    const el = document.querySelector(`.dragon-photo-card[data-path$="/${name}"]`)
+    if (!el) return { ok: false }
+    const rect = el.getBoundingClientRect()
+    const x = rect.left + rect.width / 2
+    const y = rect.top + rect.height / 2
+    const pointerId = 88
+    el.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        pointerId,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: x,
+        clientY: y,
+      }),
+    )
+    window.dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId,
+        pointerType: 'mouse',
+        clientX: x + 30,
+        clientY: y + 10,
+      }),
+    )
+    const beforeLeave = { ...window.__dragMock }
+    const ghostInside = Boolean(document.querySelector('.dragon-drag-ghost-pointer'))
+    window.dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId,
+        pointerType: 'mouse',
+        clientX: -20,
+        clientY: y,
+      }),
+    )
+    return { ok: true, beforeLeave, ghostInside }
+  }, photoStayName)
+  await page.waitForTimeout(150)
+  const photoAfterLeave = await page.evaluate(() => ({ ...window.__dragMock }))
+  check(
+    '照片墙窗口内移动显示拖拽标签且不触发拖出',
+    photoOutResult.ok
+      && photoOutResult.ghostInside
+      && photoOutResult.beforeLeave.dragOut === photoBase.dragOut,
+    JSON.stringify(photoOutResult.beforeLeave),
+  )
+  check(
+    '照片墙移出窗口才调用 dragOut',
+    photoAfterLeave.dragOut === photoBase.dragOut + 1,
+    `${photoBase.dragOut} -> ${photoAfterLeave.dragOut}`,
+  )
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerId: 88,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: -20,
+        clientY: 100,
+      }),
+    )
+  })
+  await page.waitForTimeout(150)
+  const photoAfterUp = await page.evaluate(() => ({ ...window.__dragMock }))
+  check(
+    '照片墙出窗后松手立即取消拖出',
+    photoAfterUp.cancel === photoBase.cancel + 1,
+    `${photoBase.cancel} -> ${photoAfterUp.cancel}`,
+  )
+  check(
+    '照片墙拖拽后不残留状态',
+    (await page.locator('.drop-target, .drag-source').count()) === 0,
+  )
+
+  // ---------- 7. 列表视图：与网格一致的指针拖拽 ----------
+  await page.goto(`${base}/files/#${webDir}?view=list`, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('.dragon-list-row', { timeout: 30_000 })
+  await page.waitForFunction(
+    (names) =>
+      names.every((name) =>
+        Array.from(document.querySelectorAll('.dragon-list-row')).some(
+          (node) => node.getAttribute('data-path')?.endsWith(`/${name}`),
+        ),
+      ),
+    [listStayName, listMoveName, listCopyName, listTreeName, 'target'],
+    { timeout: 30_000 },
+  )
+  check('列表视图加载测试文件', true)
+  const listRow = (name) => page.locator(`.dragon-list-row[data-path$="/${name}"]`)
+  const listDraggable = await listRow(listMoveName).getAttribute('draggable')
+  check('列表云盘文件行关闭 HTML5 draggable', listDraggable === 'false', String(listDraggable))
+
+  const listBase = await page.evaluate(() => ({ ...window.__dragMock }))
+  // 拖到同目录文件行上：无操作、不触发拖出下载
+  await pointerDrag(listRow(listStayName), listRow(listMoveName))
+  await page.waitForTimeout(300)
+  const listNoopMock = await page.evaluate(() => ({ ...window.__dragMock }))
+  check(
+    '列表拖到同目录文件行零下载',
+    listNoopMock.dragOut === listBase.dragOut && existsSync(resolve(testDir, listStayName)),
+    JSON.stringify(listNoopMock),
+  )
+
+  const listMoveResult = await pointerDrag(listRow(listMoveName), listRow('target'))
+  check(
+    '列表拖到文件夹行显示移动高亮',
+    listMoveResult.highlighted && listMoveResult.hint === '移动到这里',
+    String(listMoveResult.hint),
+  )
+  const listMoved = await waitForFile(resolve(targetDir, listMoveName))
+  check('列表指针拖拽完成移动', listMoved && !existsSync(resolve(testDir, listMoveName)))
+
+  const listCopyResult = await pointerDrag(listRow(listCopyName), listRow('target'), { ctrl: true })
+  check(
+    '列表 Ctrl 拖拽显示复制高亮',
+    listCopyResult.highlighted && listCopyResult.hint === '复制到这里',
+    String(listCopyResult.hint),
+  )
+  const listCopied = await waitForFile(resolve(targetDir, listCopyName))
+  check('列表指针 Ctrl 拖拽完成复制', listCopied && existsSync(resolve(testDir, listCopyName)))
+
+  const listTreeResult = await pointerDrag(listRow(listTreeName), treeRow)
+  check(
+    '列表拖到目录树显示移动高亮',
+    listTreeResult.highlighted && listTreeResult.hint === '移动到这里',
+    String(listTreeResult.hint),
+  )
+  const listTreeMoved = await waitForFile(resolve(targetDir, listTreeName))
+  check('列表指针拖到目录树完成移动', listTreeMoved && !existsSync(resolve(testDir, listTreeName)))
+
+  const listAfterInternal = await page.evaluate(() => ({ ...window.__dragMock }))
+  check(
+    '列表站内拖拽不触发拖出下载',
+    listAfterInternal.dragOut === listBase.dragOut,
+    JSON.stringify(listAfterInternal),
+  )
+
+  // 出窗触发 dragOut / 松手取消
+  await listRow(listStayName).scrollIntoViewIfNeeded()
+  const listOutResult = await page.evaluate((name) => {
+    const el = document.querySelector(`.dragon-list-row[data-path$="/${name}"]`)
+    if (!el) return { ok: false }
+    const rect = el.getBoundingClientRect()
+    const x = rect.left + 120
+    const y = rect.top + rect.height / 2
+    const pointerId = 99
+    const target = el.querySelector('.dragon-file-name') || el
+    target.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        pointerId,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: x,
+        clientY: y,
+      }),
+    )
+    window.dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId,
+        pointerType: 'mouse',
+        clientX: x + 30,
+        clientY: y + 4,
+      }),
+    )
+    const beforeLeave = { ...window.__dragMock }
+    const ghostInside = Boolean(document.querySelector('.dragon-drag-ghost-pointer'))
+    window.dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId,
+        pointerType: 'mouse',
+        clientX: -20,
+        clientY: y,
+      }),
+    )
+    return { ok: true, beforeLeave, ghostInside }
+  }, listStayName)
+  await page.waitForTimeout(150)
+  const listAfterLeave = await page.evaluate(() => ({ ...window.__dragMock }))
+  check(
+    '列表窗口内移动显示拖拽标签且不触发拖出',
+    listOutResult.ok
+      && listOutResult.ghostInside
+      && listOutResult.beforeLeave.dragOut === listBase.dragOut,
+    JSON.stringify(listOutResult.beforeLeave),
+  )
+  check(
+    '列表移出窗口才调用 dragOut',
+    listAfterLeave.dragOut === listBase.dragOut + 1,
+    `${listBase.dragOut} -> ${listAfterLeave.dragOut}`,
+  )
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerId: 99,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: -20,
+        clientY: 100,
+      }),
+    )
+  })
+  await page.waitForTimeout(150)
+  const listAfterUp = await page.evaluate(() => ({ ...window.__dragMock }))
+  check(
+    '列表出窗后松手立即取消拖出',
+    listAfterUp.cancel === listBase.cancel + 1,
+    `${listBase.cancel} -> ${listAfterUp.cancel}`,
+  )
+  check(
+    '列表拖拽后不残留状态',
+    (await page.locator('.drop-target, .drag-source').count()) === 0,
+  )
+
+  // ---------- 7b. 右键菜单位置：靠近屏幕底部/右侧时不被裁掉 ----------
+  await listRow(listStayName).evaluate((el) => {
+    const rect = el.getBoundingClientRect()
+    el.dispatchEvent(
+      new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: window.innerWidth - 4,
+        clientY: window.innerHeight - 4,
+      }),
+    )
+    return rect.top
+  })
+  await page.waitForSelector('.dragon-context-menu', { timeout: 10_000 })
+  const menuRect = await page.locator('.dragon-context-menu').evaluate((el) => {
+    const rect = el.getBoundingClientRect()
+    return {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      height: rect.height,
+    }
+  })
+  check(
+    '靠右下角右键菜单完整显示在视口内',
+    menuRect.left >= 0
+      && menuRect.top >= 0
+      && menuRect.right <= menuRect.vw
+      && menuRect.bottom <= menuRect.vh,
+    JSON.stringify(menuRect),
+  )
+  await page.mouse.click(4, 4)
+  await page.waitForTimeout(200)
+
+  // ---------- 8. 照片墙：浏览器 HTML5 拖拽回退路径 ----------
+  // 模拟非桌面端（没有 dragOut 桥），卡片应恢复 draggable 并走 HTML5 拖拽。
+  await page.evaluate(() => {
+    delete window.dragonDesktop.dragOut
+  })
+  await page.goto(`${base}/files/#${webDir}?view=grid`, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('.dragon-file-card', { timeout: 30_000 })
+  await page.goto(`${base}/files/#${webDir}?view=photos`, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('.dragon-photo-card', { timeout: 30_000 })
+  const htmlDraggable = await photoCard(photoHtmlName).getAttribute('draggable')
+  check('无桌面桥时照片墙卡片可 HTML5 拖拽', htmlDraggable === 'true', String(htmlDraggable))
+  await photoCard(photoHtmlName).dragTo(photoCard('target'))
+  const photoHtmlMoved = await waitForFile(resolve(targetDir, photoHtmlName))
+  check('照片墙 HTML5 拖拽完成移动', photoHtmlMoved && !existsSync(resolve(testDir, photoHtmlName)))
+  check(
+    '照片墙 HTML5 拖拽后不残留高亮',
+    (await page.locator('.dragon-photo-card.drop-target, .dragon-photo-card.drag-source').count()) === 0,
+  )
+
+  // ---------- 9. 照片墙：系统文件拖入文件夹 ----------
+  const photoUploadFolder = `${webDir}/target`
+  const photoDroppedName = 'p-photo-dropped.txt'
+  const photoDropResult = await page.evaluate(
+    ({ folderPath, file }) => {
+      const target = document.querySelector(`.dragon-photo-card[data-path="${folderPath}"]`)
+      if (!target) return { ok: false, reason: 'folder card missing' }
+      const data = new DataTransfer()
+      data.items.add(new File([file.text], file.name, { type: 'text/plain' }))
+      target.dispatchEvent(
+        new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }),
+      )
+      const highlighted = target.classList.contains('drop-target')
+      const hint = target.getAttribute('data-drop-hint')
+      target.dispatchEvent(
+        new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }),
+      )
+      return { ok: true, highlighted, hint }
+    },
+    { folderPath: photoUploadFolder, file: { name: photoDroppedName, text: 'photo upload\n' } },
+  )
+  check(
+    '照片墙接收系统文件显示上传高亮',
+    photoDropResult.ok && photoDropResult.highlighted && photoDropResult.hint === '上传到这里',
+    String(photoDropResult.hint ?? photoDropResult.reason),
+  )
+  const photoUploaded = await waitForFile(resolve(targetDir, photoDroppedName), 40_000)
+  check('照片墙系统文件上传到文件夹', photoUploaded)
 } catch (error) {
   check('测试流程', false, error.message)
 } finally {

@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import {
   type InputHTMLAttributes,
   type Key,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -233,6 +235,65 @@ function clampMenu(x: number, y: number, width: number, height: number) {
     x: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
     y: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
   }
+}
+
+/**
+ * 浮动右键菜单：按实际渲染尺寸把菜单钳制在视口内。
+ * 菜单项会异步增减（例如“打开方式”加载完才出现），用 ResizeObserver 持续纠正，
+ * 避免靠近屏幕底部/右侧时被裁掉。
+ */
+function FloatingMenu({
+  x,
+  y,
+  onMouseDown,
+  children,
+}: {
+  x: number
+  y: number
+  onMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const update = () => {
+      const width = element.offsetWidth
+      const height = element.offsetHeight
+      setSize((previous) =>
+        previous.width === width && previous.height === height
+          ? previous
+          : { width, height },
+      )
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const margin = 8
+  const left =
+    size.width > 0
+      ? Math.max(margin, Math.min(x, window.innerWidth - size.width - margin))
+      : x
+  const top =
+    size.height > 0
+      ? Math.max(margin, Math.min(y, window.innerHeight - size.height - margin))
+      : y
+
+  return (
+    <div
+      ref={ref}
+      className="dragon-context-menu"
+      style={{ left, top }}
+      onMouseDown={onMouseDown}
+    >
+      {children}
+    </div>
+  )
 }
 
 // 判断路径所属后端：云盘 / 本机存储 / 远程设备，跨后端复制与移动走传输流程。
@@ -3508,6 +3569,24 @@ export default function FilesView() {
           onLongPress={selectEntryFromLongPress}
           onContextMenu={openContextMenu}
           onRefresh={pullToRefresh}
+          onDragStartItems={handleGridDragStart}
+          isPointerDragItems={isCloudDragOutItems}
+          onPointerDragOut={(items) => {
+            beginDragOut(items)
+          }}
+          onPointerDragOutCancel={() => {
+            void window.dragonDesktop?.cancelDragOut?.()
+          }}
+          onDropEntries={(items, folder, mode) => {
+            void transferEntriesTo(items, folder.path, mode, folder)
+          }}
+          onDropToPath={(items, targetPath, mode) => {
+            void transferEntriesTo(items, targetPath, mode)
+          }}
+          onDropFiles={(files, folder, copy) => {
+            void handleDroppedFiles(files, folder, copy)
+          }}
+          canDropFiles={(folder) => can('upload', folder)}
         />
       )
     }
@@ -3613,6 +3692,23 @@ export default function FilesView() {
         onSort={(key: SortKey) => {
           if (key === sortKey) toggleSortAsc()
           else setSortKey(key)
+        }}
+        onDragStartItems={handleGridDragStart}
+        isPointerDragItems={isCloudDragOutItems}
+        onPointerDragOut={(items) => {
+          beginDragOut(items)
+        }}
+        onPointerDragOutCancel={() => {
+          void window.dragonDesktop?.cancelDragOut?.()
+        }}
+        onDropEntries={(items, folder, mode) => {
+          void transferEntriesTo(items, folder.path, mode, folder)
+        }}
+        onDropToPath={(items, targetPath, mode) => {
+          void transferEntriesTo(items, targetPath, mode)
+        }}
+        onDropFiles={(files, folder, copy) => {
+          void handleDroppedFiles(files, folder, copy)
         }}
       />
     )
@@ -4175,9 +4271,9 @@ export default function FilesView() {
               onMouseDown={() => setContextMenu(null)}
               onContextMenu={(event) => event.preventDefault()}
             />
-            <div
-              className="dragon-context-menu"
-              style={{ left: contextMenu.x, top: contextMenu.y }}
+            <FloatingMenu
+              x={contextMenu.x}
+              y={contextMenu.y}
               onMouseDown={(event) => event.stopPropagation()}
             >
               <Menu
@@ -4191,7 +4287,7 @@ export default function FilesView() {
                   setContextMenu(null)
                 }}
               />
-            </div>
+            </FloatingMenu>
           </>
         )
       })()}
@@ -4203,9 +4299,9 @@ export default function FilesView() {
             onMouseDown={() => setBlankMenu(null)}
             onContextMenu={(event) => event.preventDefault()}
           />
-          <div
-            className="dragon-context-menu"
-            style={{ left: blankMenu.x, top: blankMenu.y }}
+          <FloatingMenu
+            x={blankMenu.x}
+            y={blankMenu.y}
             onMouseDown={(event) => event.stopPropagation()}
           >
             <Menu
@@ -4214,7 +4310,7 @@ export default function FilesView() {
               items={blankMenuItems}
               onClick={onBlankMenuClick}
             />
-          </div>
+          </FloatingMenu>
         </>
       )}
 

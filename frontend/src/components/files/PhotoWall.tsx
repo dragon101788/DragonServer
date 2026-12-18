@@ -1,4 +1,4 @@
-import { useMemo, type Key, type MouseEvent } from 'react'
+import { useMemo, type DragEvent, type Key, type MouseEvent } from 'react'
 import { Folder } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { thumbUrl } from '../../api/webdav'
@@ -34,6 +34,15 @@ interface PhotoWallProps {
   onContextMenu: (entry: Entry, event: MouseEvent<HTMLElement>) => void
   /** 顶部下拉刷新；返回 Promise 时指示器会等到刷新结束再收起。 */
   onRefresh?: () => Promise<unknown> | void
+  /** 拖拽开始时调用；返回 'native' 表示已交给桌面客户端发起系统拖拽。 */
+  onDragStartItems?: (items: Entry[], event: DragEvent<HTMLDivElement>) => 'native' | void
+  isPointerDragItems?: (items: Entry[]) => boolean
+  onPointerDragOut?: (items: Entry[]) => void
+  onPointerDragOutCancel?: () => void
+  onDropEntries?: (items: Entry[], folder: Entry, mode: 'move' | 'copy') => void
+  onDropToPath?: (items: Entry[], targetPath: string, mode: 'move' | 'copy') => void
+  onDropFiles?: (files: File[], folder: Entry | null, copy: boolean) => void
+  canDropFiles?: (folder: Entry) => boolean
 }
 
 export function PhotoWall({
@@ -46,6 +55,14 @@ export function PhotoWall({
   onLongPress,
   onContextMenu,
   onRefresh,
+  onDragStartItems,
+  isPointerDragItems,
+  onPointerDragOut,
+  onPointerDragOutCancel,
+  onDropEntries,
+  onDropToPath,
+  onDropFiles,
+  canDropFiles,
 }: PhotoWallProps) {
   const gap = useFilesStore((state) => state.photoGap)
   const photoWidth = useFilesStore((state) => state.photoWidth)
@@ -122,6 +139,15 @@ export function PhotoWall({
       renderRefreshIndicator={({ pull, phase }) => (
         <PullToRefreshIndicator pull={pull} phase={phase} />
       )}
+      onDragStartItems={onDragStartItems}
+      isPointerDragItems={isPointerDragItems}
+      onPointerDragOut={onPointerDragOut}
+      onPointerDragOutCancel={onPointerDragOutCancel}
+      onDropEntries={onDropEntries}
+      onDropToPath={onDropToPath}
+      onDropFiles={onDropFiles}
+      canDropFiles={canDropFiles}
+      toDragEntry={(entry) => entry}
       gap={gap}
       photoWidth={photoWidth}
       onGapChange={setPhotoGap}

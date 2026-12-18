@@ -1,13 +1,19 @@
-import { StrictMode } from 'react'
+import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import 'antd/dist/reset.css'
 import './index.css'
 import './i18n'
+import './components/preview/videoPlayer.css'
 import App from './App'
 import { queryClient } from './queryClient'
 import { applyTheme, useUiStore } from './stores/ui'
 import { initRemoteStream } from './api/remoteStream'
+
+const IS_VIDEO_PIP_WINDOW = new URLSearchParams(window.location.search).has('videoPip')
+const VideoPipApp = lazy(() =>
+  import('./VideoPipApp').then((module) => ({ default: module.VideoPipApp })),
+)
 
 applyTheme(useUiStore.getState().theme)
 // 提前注册远程文件流式预览 Service Worker；不可用时自动回退到整文件 Blob。
@@ -22,7 +28,13 @@ if (typeof window.dragonDesktop?.minimizeWindow === 'function') {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      {IS_VIDEO_PIP_WINDOW ? (
+        <Suspense fallback={null}>
+          <VideoPipApp />
+        </Suspense>
+      ) : (
+        <App />
+      )}
     </QueryClientProvider>
   </StrictMode>,
 )

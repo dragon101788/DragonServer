@@ -1245,6 +1245,37 @@ html[data-theme='dark'] .dragon-folder-fallback {
   box-shadow: inset 2px 0 0 var(--dragon-primary);
 }
 
+/* ---------- 列表拖拽（与网格一致） ---------- */
+.dragon-list-row.drag-source {
+  opacity: 0.45;
+  filter: saturate(0.6);
+}
+
+.dragon-list-row.drop-target {
+  background: rgba(22, 93, 255, 0.14);
+  box-shadow:
+    inset 0 0 0 1px var(--dragon-primary),
+    0 4px 12px rgba(22, 93, 255, 0.18);
+}
+
+.dragon-list-row.drop-target::after {
+  content: attr(data-drop-hint);
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  z-index: 5;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--dragon-primary);
+  color: #fff;
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateY(-50%);
+  box-shadow: 0 4px 14px rgba(22, 93, 255, 0.4);
+}
+
 .dragon-list-sort {
   display: inline-flex;
   align-items: center;
