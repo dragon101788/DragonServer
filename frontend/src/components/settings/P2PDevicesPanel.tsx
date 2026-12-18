@@ -101,8 +101,6 @@ export default function P2PDevicesPanel({
   const [storageGranted, setStorageGranted] = useState(true)
   const [keepAlive, setKeepAlive] = useState<KeepAliveState>(() => getKeepAliveState())
   const [bgGuideOpen, setBgGuideOpen] = useState(false)
-  const [renameDevice, setRenameDevice] = useState<P2PDevice | null>(null)
-  const [renameName, setRenameName] = useState('')
   const [transports, setTransports] = useState<Record<string, 'p2p' | 'relay'>>({})
   const probedRef = useRef<Set<string>>(new Set())
 
@@ -289,37 +287,6 @@ export default function P2PDevicesPanel({
       invalidateRemotePeers()
       await load()
       message.success(t('已移除共享目录'))
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const openRename = (device: P2PDevice) => {
-    setRenameDevice(device)
-    setRenameName(device.name || '')
-  }
-
-  const submitRename = async () => {
-    if (!renameDevice) return
-    const name = renameName.trim()
-    if (!name) {
-      message.warning(t('请输入设备名称'))
-      return
-    }
-    setBusy(true)
-    try {
-      if (renameDevice.id === me?.id) {
-        const updated = await p2pClient.updateMe({ name })
-        setMe(updated)
-      } else {
-        await updateP2PDevice(renameDevice.id, { name })
-      }
-      setRenameDevice(null)
-      invalidateRemotePeers()
-      await load()
-      message.success(t('已重命名'))
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err))
     } finally {
@@ -723,13 +690,6 @@ export default function P2PDevicesPanel({
             <List.Item
               actions={[
                 <Button
-                  key="rename"
-                  size="small"
-                  onClick={() => openRename(device)}
-                >
-                  {t('重命名')}
-                </Button>,
-                <Button
                   key="grants"
                   size="small"
                   onClick={() => void openGrants(device)}
@@ -935,26 +895,6 @@ export default function P2PDevicesPanel({
             )}
           />
         </Space>
-      </Modal>
-
-      <Modal
-        open={Boolean(renameDevice)}
-        title={t('重命名设备')}
-        onCancel={() => setRenameDevice(null)}
-        onOk={() => void submitRename()}
-        confirmLoading={busy}
-        okText={t('保存')}
-        cancelText={t('取消')}
-        destroyOnHidden
-      >
-        <Input
-          value={renameName}
-          placeholder={t('设备名称')}
-          maxLength={40}
-          autoFocus
-          onChange={(event) => setRenameName(event.target.value)}
-          onPressEnter={() => void submitRename()}
-        />
       </Modal>
 
       <Modal
