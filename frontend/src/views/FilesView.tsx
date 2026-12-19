@@ -172,6 +172,8 @@ import { MobileMoreSheet } from '../components/layout/MobileMoreSheet'
 import { MobileViewNav } from '../components/layout/MobileViewNav'
 import { FILE_VIEW_ORDER, VIEW_META } from '../components/layout/viewMeta'
 import ChatApp from '../chat/ChatApp'
+import InboxApp from '../inbox/InboxApp'
+import { useInboxStore } from '../inbox/store'
 import type { SettingsSection } from '../components/settings/SettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
 import { DesktopDownloadPanel } from '../components/upload/DesktopDownloadPanel'
@@ -226,7 +228,11 @@ type PointEvent = {
 }
 
 function parseView(value: string | null): ViewMode | null {
-  return value === 'list' || value === 'grid' || value === 'photos' || value === 'chat'
+  return value === 'list'
+    || value === 'grid'
+    || value === 'photos'
+    || value === 'chat'
+    || value === 'inbox'
     ? value
     : null
 }
@@ -237,6 +243,7 @@ function pathView(): ViewMode | null {
   if (pathname === '/albums' || pathname.startsWith('/albums/')) return 'photos'
   if (pathname === '/file' || pathname.startsWith('/file/')) return 'grid'
   if (pathname === '/chat' || pathname.startsWith('/chat/')) return 'chat'
+  if (pathname === '/inbox' || pathname.startsWith('/inbox/')) return 'inbox'
   return null
 }
 
@@ -398,20 +405,30 @@ export default function FilesView() {
   const [routeMode, setRouteMode] = useState<ViewMode | null>(() => pathView())
   const requestedView = routeMode ?? parseView(searchParams.get('view')) ?? storedView
   // 未登录或管理员未开启该用户的 AI 对话时，没有 AI 对话入口；停留在聊天视图则退回列表/网格。
-  const viewMode: ViewMode = chatBlocked && requestedView === 'chat' ? 'list' : requestedView
+  // 消息中心同样需要登录。
+  const viewBlocked =
+    (chatBlocked && requestedView === 'chat')
+    || (!loggedIn && requestedView === 'inbox')
+  const viewMode: ViewMode = viewBlocked && (requestedView === 'chat' || requestedView === 'inbox')
+    ? (isMobile ? 'grid' : 'list')
+    : requestedView
   useEffect(() => {
-    if (!chatBlocked || requestedView !== 'chat') return
-    // 同步掉持久化的 chat，避免下次登录/刷新后直接落到聊天视图。
+    if (!viewBlocked || (requestedView !== 'chat' && requestedView !== 'inbox')) return
+    // 同步掉持久化的 chat/inbox，避免下次登录/刷新后直接落到不可用视图。
     const fallback = isMobile ? 'grid' : 'list'
     storeSetView(fallback, isMobile ? 'mobile' : 'desktop')
     setRouteMode(fallback)
-  }, [chatBlocked, requestedView, storeSetView, isMobile])
+  }, [viewBlocked, requestedView, storeSetView, isMobile])
 
-  // 聊天视图首次打开后保持挂载，切到其他视图只是隐藏：
+  // 聊天视图/消息中心首次打开后保持挂载，切到其他视图只是隐藏：
   // 避免每次进入都重新订阅、拉取历史，消息和滚动位置也能保留。
   const [chatMounted, setChatMounted] = useState(viewMode === 'chat')
   useEffect(() => {
     if (viewMode === 'chat') setChatMounted(true)
+  }, [viewMode])
+  const [inboxMounted, setInboxMounted] = useState(viewMode === 'inbox')
+  useEffect(() => {
+    if (viewMode === 'inbox') setInboxMounted(true)
   }, [viewMode])
 
   useEffect(() => {
@@ -485,6 +502,9 @@ export default function FilesView() {
     index: -1,
   })
   const chatMode = viewMode === 'chat'
+  const inboxMode = viewMode === 'inbox'
+  const moduleView = chatMode || inboxMode
+  const inboxUnread = useInboxStore((state) => state.unreadCount)
   const [busy, setBusy] = useState(false)
   const [dragActive, setDragActive] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
@@ -500,7 +520,7 @@ export default function FilesView() {
   // 移动端网格文件视图：从屏幕左边缘向右滑动打开目录树侧栏（抽屉）。
   useEffect(() => {
     const root = appRootRef.current
-    if (!root || !isMobile || viewMode === 'chat' || treeOverlayOpen) return
+    if (!root || !isMobile || viewMode === 'chat' || viewMode === 'inbox' || treeOverlayOpen) return
     const EDGE_ZONE = 48
     const OPEN_DISTANCE = 56
     let tracking = false
@@ -785,6 +805,7 @@ export default function FilesView() {
 
   const changeView = (mode: ViewMode) => {
     if (mode === 'chat' && !canShowChat) return
+    if (mode === 'inbox' && !loggedIn) return
     if (mode !== viewMode) {
       // 搜索词在文件搜索与聊天关键词搜索之间含义不同，切换视图时清空。
       setSearchInput('')
@@ -798,7 +819,7 @@ export default function FilesView() {
     const currentRoute = pathView()
     // 安卓端不改 pathname，pathView() 始终为 null；一旦通过聊天进入过路由模式，
     // routeMode 会一直优先于 ?view=，所以安卓端每次切换都必须同步 routeMode。
-    if (mode === 'chat' || currentRoute !== null || routeMode !== null || isAndroidDevice()) {
+    if (mode === 'chat' || mode === 'inbox' || currentRoute !== null || routeMode !== null || isAndroidDevice()) {
       setRouteMode(mode)
       // 安卓客户端由 Capacitor 本地服务在 https://localhost 根路径提供界面：
       // 一旦把 pathname 改成 /chat/ 等子路径，页面刷新（如界面热更新后 reload）
@@ -810,6 +831,7 @@ export default function FilesView() {
           grid: '/file/',
           photos: '/albums/',
           chat: '/chat/',
+          inbox: '/inbox/',
         }
         window.history.pushState(null, '', `${prefixes[mode]}${window.location.hash || '#/'}`)
       }
@@ -819,6 +841,19 @@ export default function FilesView() {
     updateQuery((next) => next.set('view', mode))
   }
 
+  // 消息通知点击 / 原生层跳转：切换到消息中心视图。
+  useEffect(() => {
+    const onOpenInbox = () => {
+      changeView('inbox')
+    }
+    window.addEventListener('dragon:open-inbox', onOpenInbox)
+    if (useInboxStore.getState().pendingOpen) {
+      useInboxStore.getState().consumePendingOpen()
+      changeView('inbox')
+    }
+    return () => window.removeEventListener('dragon:open-inbox', onOpenInbox)
+  }, [changeView])
+
   // 桌面端 Ctrl + 滚轮循环切换文件视图（列表 / 网格 / 照片墙），并阻止页面缩放。
   useEffect(() => {
     const root = appRootRef.current
@@ -826,7 +861,7 @@ export default function FilesView() {
     let accumulated = 0
     let lastSwitch = 0
     const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey || viewMode === 'chat') return
+      if (!event.ctrlKey || viewMode === 'chat' || viewMode === 'inbox') return
       const target = event.target
       if (
         target instanceof Element
@@ -1263,7 +1298,7 @@ export default function FilesView() {
   const showMobileNav = isMobile && !embed && selectedEntries.length === 0
   // 移动端右侧剪贴板小把手：剪贴板非空时显示绿色把手和数量，点开后从左滑出面板。
   const showMobileClipboardHandle =
-    isMobile && !embed && viewMode !== 'chat' && clipboardEntries.length > 0
+    isMobile && !embed && !moduleView && clipboardEntries.length > 0
   const canDeleteSelection =
     selectedEntries.length > 0 && selectedEntries.every((entry) => can('delete', entry))
 
@@ -2879,7 +2914,7 @@ export default function FilesView() {
   // 桌面客户端：在新的独立窗口中打开目录（多文件夹对拷 / 多屏协同）。
   const openFolderWindow = (path: string) => {
     if (!canOpenMultiWindow()) return
-    const view = viewMode === 'chat' ? 'list' : viewMode
+    const view = viewMode === 'chat' || viewMode === 'inbox' ? 'list' : viewMode
     void openFolderInNewWindow(path, view).then((result) => {
       if (!result.ok) message.error(result.error || t('打开新窗口失败'))
     })
@@ -3242,7 +3277,7 @@ export default function FilesView() {
       }
 
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b') {
-        if (context.viewMode === 'chat' || isMobile || isTypingTarget(event.target)) return
+        if (context.viewMode === 'chat' || context.viewMode === 'inbox' || isMobile || isTypingTarget(event.target)) return
         event.preventDefault()
         context.toggleTreeVisible()
         return
@@ -3512,7 +3547,7 @@ export default function FilesView() {
           : t('粘贴'),
         disabled: !canUpload || clipboardEntries.length === 0,
       },
-      ...(canOpenMultiWindow() && viewMode !== 'chat'
+      ...(canOpenMultiWindow() && viewMode !== 'chat' && viewMode !== 'inbox'
         ? [
             {
               key: 'new-window',
@@ -3759,7 +3794,8 @@ export default function FilesView() {
       isDesktopLocalDevice() &&
       currentPath === DEVICE_ROOT &&
       !searchActive &&
-      viewMode !== 'chat'
+      viewMode !== 'chat' &&
+      viewMode !== 'inbox'
     ) {
       return <LocalRootPanel entries={entries} onOpen={openEntry} />
     }
@@ -4047,7 +4083,7 @@ export default function FilesView() {
     </aside>
   )
 
-  const showTree = viewMode !== 'chat' && !isMobile && !embed && treeVisible
+  const showTree = !moduleView && !isMobile && !embed && treeVisible
   const pathBar = (
     <PathBar
       currentPath={currentPath}
@@ -4089,11 +4125,13 @@ export default function FilesView() {
       viewMode={viewMode}
       onViewMode={changeView}
       showChat={canShowChat}
+      showInbox={loggedIn}
+      inboxUnread={inboxUnread}
       selectMode={selectMode}
       onToggleSelectMode={toggleSelectMode}
       moreMenu={moreMenu}
       onMoreClick={() => setMobileMoreOpen(true)}
-      treeAvailable={viewMode !== 'chat' && !isMobile}
+      treeAvailable={!moduleView && !isMobile}
       treeVisible={embed ? treeOverlayOpen : showTree}
       onToggleTree={() => {
         if (embed) setTreeOverlayOpen(true)
@@ -4152,7 +4190,12 @@ export default function FilesView() {
               </Button>
             </div>
           )}
-          {viewMode !== 'chat' && renderContent()}
+          {!moduleView && renderContent()}
+          {loggedIn && inboxMounted && (
+            <div className="dragon-inbox-keepalive" hidden={!inboxMode}>
+              <InboxApp />
+            </div>
+          )}
           {loggedIn && canShowChat && chatMounted && (
             <div className="dragon-chat-keepalive" hidden={viewMode !== 'chat'}>
               <ChatApp
@@ -4184,6 +4227,8 @@ export default function FilesView() {
           fileView={mobileView}
           onChange={changeView}
           showChat={canShowChat}
+          showInbox={loggedIn}
+          inboxUnread={inboxUnread}
         />
       )}
 

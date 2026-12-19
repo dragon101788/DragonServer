@@ -650,6 +650,16 @@ export interface AndroidBridge {
   enterMusicPip?: () => void
   /** 走系统通知音频流（USAGE_NOTIFICATION）播放提示音；返回 false 时前端回退 Web Audio。 */
   playNotificationSound?: (preset: string, volume: number) => boolean
+  /** 消息中心：弹出系统通知（可带通知栏直接回复），点击打开对应会话。 */
+  showInboxNotification?: (
+    threadId: string,
+    title: string,
+    body: string,
+    kind: string,
+    messageId: number,
+  ) => boolean
+  /** 消息中心：移除指定会话的系统通知。 */
+  cancelInboxNotification?: (threadId: string) => void
 }
 
 interface DocumentPictureInPictureBridge {
@@ -704,5 +714,14 @@ declare global {
     __dragonUploadCancel?: (requestId: string) => void
     /** Android 通知点击后在文件管理器中打开指定虚拟路径。 */
     __dragonOpenPath?: (path: string) => void
+    /** Android 消息通知点击后打开消息中心并定位到指定会话。 */
+    __dragonOpenInbox?: (threadId: string) => void
+    /** Android 通知栏直接回复：返回是否发送成功。 */
+    __dragonInboxReply?: (
+      threadId: string,
+      messageId: number,
+      kind: string,
+      text: string,
+    ) => Promise<boolean> | boolean
   }
 }

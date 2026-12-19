@@ -168,7 +168,7 @@ mount_agent_proxy(
     app,
     os.environ.get("DRAGON_AGENT_URL", f"http://127.0.0.1:{_AGENT_SERVICE_PORT}"),
     os.environ.get("DRAGON_AGENT_WS_URL", f"ws://127.0.0.1:{_AGENT_SERVICE_PORT}"),
-    rest_prefixes=("/api/agent", "/api/services", "/api/workspace"),
+    rest_prefixes=("/api/agent", "/api/services", "/api/workspace", "/api/inbox"),
 )
 
 app.mount("/WEBDAV", WebdavService.app)
@@ -211,8 +211,8 @@ app.mount(
     name="share-assets",
 )
 
-# 路径化的视图入口：/list/、/file/、/albums/
-for _view_prefix in ("list", "file", "albums"):
+# 路径化的视图入口：/list/、/file/、/albums/、/inbox/
+for _view_prefix in ("list", "file", "albums", "inbox"):
     app.mount(
         f"/{_view_prefix}",
         StaticFiles(directory=_webapp_dir, html=True, check_dir=False),

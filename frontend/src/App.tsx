@@ -12,6 +12,7 @@ import { p2pClient } from './p2p/client'
 import { setAndroidAiTaskActive, stopAndroidKeepAlive } from './api/androidKeepAlive'
 import { isChildAppWindow } from './utils/childWindows'
 import { installP2PRemoteResponder } from './utils/p2pRelay'
+import InboxNotifier from './inbox/InboxNotifier'
 
 export default function App() {
   const ready = useAuthStore((state) => state.ready)
@@ -61,6 +62,7 @@ export default function App() {
   return (
     <DragonProviders>
       {!childWindow && <UiUpdateNotifier />}
+      {!childWindow && token && <InboxNotifier />}
       <MusicHost />
       {!ready || !routeReady ? (
         <div className="app-boot">

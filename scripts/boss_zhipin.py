@@ -133,6 +133,10 @@ DEFAULT_CONFIG = {
     "ai_username": "dragon",
     "ai_agent_port": 8805,
     "ai_timeout_sec": 150,
+    # 通用消息中心：AI 拿不准的问题推送到手机消息页，用户回答后再发送
+    "inbox_enabled": True,
+    "inbox_thread_id": "boss-assistant",
+    "inbox_thread_title": "BOSS 直聘助手",
     "persona": (
         "用第一人称，像真人在手机上打字，口语化、自然、简短（一般 15~60 字），不要用书面语和 AI 腔"
         "（避免“您好！感谢您的关注”“希望有机会与您共事”这类模板句，可以用“您好”“好的”“嗯嗯”等自然说法）。"
@@ -379,6 +383,85 @@ def _maybe_alert(state: dict, cfg: dict, key: str, interval: int, subject: str, 
     state[key] = time.time()
     save_state(state)
     send_mail(cfg, subject, body)
+    publish_inbox(cfg, kind="alert", body=f"{subject}\n{body}", sender_id="BOSS 助手")
+
+
+# ---------------------------------------------------------------- 消息中心（8805 Inbox）
+
+def _inbox_token(cfg: dict) -> str:
+    from src.account import create_access_token
+    username = str(cfg.get("ai_username") or "dragon")
+    return create_access_token({"username": username}, expires_delta=5)
+
+
+def _inbox_request(cfg: dict, method: str, path: str, payload: dict | None = None):
+    if not cfg.get("inbox_enabled", True):
+        return None
+    port = int(cfg.get("ai_agent_port") or 8805)
+    url = f"http://127.0.0.1:{port}{path}"
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": "Bearer " + _inbox_token(cfg),
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def publish_inbox(cfg: dict, *, kind: str, body: str, payload: dict | None = None,
+                  require_reply: bool = False, sender_id: str = "BOSS 助手") -> dict | None:
+    """向 8805 消息中心发布通知/提问；失败只记日志返回 None。"""
+    if not cfg.get("inbox_enabled", True):
+        return None
+    try:
+        return _inbox_request(cfg, "POST", "/api/inbox/publish", {
+            "thread_id": str(cfg.get("inbox_thread_id") or "boss-assistant"),
+            "thread_title": str(cfg.get("inbox_thread_title") or "BOSS 直聘助手"),
+            "thread_type": "task",
+            "sender_type": "agent",
+            "sender_id": sender_id,
+            "kind": kind,
+            "body": body,
+            "payload": payload or {},
+            "require_reply": bool(require_reply),
+        })
+    except Exception as exc:
+        _log(f"[inbox] 发布失败: {exc}")
+        return None
+
+
+def _inbox_messages(cfg: dict, limit: int = 200) -> list:
+    thread_id = str(cfg.get("inbox_thread_id") or "boss-assistant")
+    try:
+        data = _inbox_request(
+            cfg, "GET",
+            f"/api/inbox/threads/{thread_id}/messages?limit={int(limit)}",
+        )
+        return (data or {}).get("messages") or []
+    except Exception as exc:
+        _log(f"[inbox] 读取消息失败: {exc}")
+        return []
+
+
+def _inbox_answer_for(messages: list, question_id: int) -> str | None:
+    """从消息列表里找某个问题的用户回答。"""
+    if not question_id:
+        return None
+    answered = False
+    answer_text = None
+    for item in messages or []:
+        if item.get("id") == question_id and item.get("kind") == "question":
+            answered = item.get("status") == "answered"
+        if item.get("kind") == "answer" and item.get("reply_to") == question_id:
+            answer_text = str(item.get("body") or "").strip() or None
+    if not answered or not answer_text:
+        return None
+    return answer_text
 
 
 # ---------------------------------------------------------------- AI via 8805
@@ -646,9 +729,11 @@ def analyze_and_reply(cfg: dict, boss_name: str, job: dict, jd_text: str,
 4. 如果对方只是打招呼/要简历，没有提问题：告诉对方简历已发，直接引导加微信即可，不必主动反问太多。
 5. 内容必须与简历一致，不编造经历；不承诺具体薪资/到岗时间/入职时间；避免“您好！感谢您的关注”“希望有机会与您共事”等模板句与 AI 腔；不要提到 AI 或“根据简历”。
 6. 只输出纯文本一行。
+7. 如果遇到你拿不准、必须由我本人决定的问题（例如：对方问具体薪资期望且低于我的底线、能否立即到岗/长期出差/驻外、要求提供敏感个人信息、岗位与预期明显不符但对方条件不错、对方提出特殊要求或你无法从简历确定答案），不要编造也不要冒险回复：输出 action=ask_user，由我本人在手机消息中心回答后你再说。
 
 只输出一个 JSON 对象，不要输出其他文字：
-{{"resume":"medical 或 embedded","reply":"回复正文","reason":"一句话理由"}}
+正常回复：{{"action":"reply","resume":"medical 或 embedded","reply":"回复正文","reason":"一句话理由"}}
+需要我决定：{{"action":"ask_user","resume":"medical 或 embedded","question":"要问我的问题（包含对方是谁、对方问了什么、背景，尽量简洁）","draft":"你建议的回复，可留空","options":["快捷回答1","快捷回答2"],"reason":"为什么拿不准"}}
 
 【岗位信息】
 {job_line}
@@ -676,13 +761,33 @@ def analyze_and_reply(cfg: dict, boss_name: str, job: dict, jd_text: str,
         resume_type = str(data.get("resume") or "").strip().lower()
         if resume_type not in ("medical", "embedded"):
             resume_type = default_resume
+        action = str(data.get("action") or "reply").strip().lower()
+        question = str(data.get("question") or "").strip()
+        if action == "ask_user" and question:
+            draft = str(data.get("draft") or "").strip()[:200]
+            if draft == "SKIP":
+                draft = ""
+            raw_options = data.get("options")
+            options = []
+            if isinstance(raw_options, list):
+                options = [str(item).strip()[:80] for item in raw_options if str(item).strip()][:4]
+            return {
+                "action": "ask_user",
+                "resume": resume_type,
+                "question": question[:1500],
+                "draft": draft,
+                "options": options,
+                "reason": str(data.get("reason") or "")[:120],
+            }
         reply = _clean_reply(str(data.get("reply") or ""))
         if not reply or reply == "SKIP":
             reply = "简历发您了，方便的话加个微信细聊？"
-        return {"resume": resume_type, "reply": reply, "reason": str(data.get("reason") or "")[:120]}
+        return {"action": "reply", "resume": resume_type, "reply": reply,
+                "reason": str(data.get("reason") or "")[:120]}
     except Exception as exc:
         _log(f"[ai] 分类/回复生成失败: {exc}；使用兜底策略")
-        return {"resume": default_resume, "reply": "简历发您了，方便的话加个微信细聊？", "reason": f"fallback: {exc}"}
+        return {"action": "reply", "resume": default_resume,
+                "reply": "简历发您了，方便的话加个微信细聊？", "reason": f"fallback: {exc}"}
 
 
 def evaluate_job(cfg: dict, job: dict, jd_text: str) -> dict:
@@ -1857,6 +1962,7 @@ def _find_accept_resume_dialog_text(dialogs: list) -> str:
 
 def do_reply(cdp: ChromeCDP, cfg: dict, state: dict, dry_run: bool = False) -> dict:
     result = {"checked": 0, "replied": [], "resumes": [], "wechats": [], "skipped": []}
+    inbox_cache = {"messages": None}
     goto(cdp, cfg.get("chat_url") or DEFAULT_CONFIG["chat_url"], 5000)
     info = check_login(cdp)
     _log(f"[reply] 登录检测: logged={info.get('logged')} login_required={info.get('login_required')}")
@@ -1966,6 +2072,31 @@ def do_reply(cdp: ChromeCDP, cfg: dict, state: dict, dry_run: bool = False) -> d
             save_state(state)
             continue
 
+        # 之前 AI 拿不准、已推送到消息中心的问题：等待用户回答；已回答则用回答作为回复内容。
+        pending_decision = None
+        answered_via_inbox = False
+        pending_q = prev.get("pending_question") or {}
+        if pending_q and pending_q.get("fingerprint") == fingerprint:
+            if inbox_cache["messages"] is None:
+                inbox_cache["messages"] = _inbox_messages(cfg)
+            answer_text = _inbox_answer_for(
+                inbox_cache["messages"], int(pending_q.get("question_id") or 0))
+            if not answer_text:
+                _log(f"[reply] 会话 {name}: 已提问，等待你在消息中心回复（问题 id={pending_q.get('question_id')}）")
+                convs.setdefault(key, {})["preview"] = preview_key(item)
+                convs[key]["updated_at"] = int(time.time())
+                save_state(state)
+                result["skipped"].append({"name": name, "reason": "等待你回答"})
+                continue
+            _log(f"[reply] 会话 {name}: 收到你在消息中心的回答：{answer_text[:120]!r}")
+            answered_via_inbox = True
+            pending_decision = {
+                "action": "reply",
+                "resume": pending_q.get("resume") or cfg.get("default_resume") or "medical",
+                "reply": answer_text,
+                "reason": "user answer via inbox",
+            }
+
         # 先获取该岗位 JD（若未缓存，需要暂离聊天页；之后回到聊天页重新打开该会话）
         encrypt_job_id = boss_job.get("encryptJobId") or ""
         if not encrypt_job_id:
@@ -2006,8 +2137,59 @@ def do_reply(cdp: ChromeCDP, cfg: dict, state: dict, dry_run: bool = False) -> d
         job_ctx["jobName"] = job_name
         job_ctx["brandName"] = company_name
         last_boss_text = boss_msgs[-1].get("text", "") if boss_msgs else dialog_text[:120]
-        decision = analyze_and_reply(cfg, name, job_ctx, jd, text_msgs, last_boss_text)
+        if pending_decision is not None:
+            decision = pending_decision
+        else:
+            decision = analyze_and_reply(cfg, name, job_ctx, jd, text_msgs, last_boss_text)
         resume_type = decision.get("resume") or cfg.get("default_resume") or "medical"
+        if decision.get("action") == "ask_user":
+            question_text = str(decision.get("question") or "").strip()
+            if dry_run:
+                _log(f"[reply] 会话 {name}: dry-run 需要你回答：{question_text[:120]}")
+                result["skipped"].append({"name": name, "reason": "需要你回答（dry-run）",
+                                          "question": question_text})
+                continue
+            published = publish_inbox(
+                cfg,
+                kind="question",
+                body=question_text,
+                require_reply=True,
+                payload={
+                    "title": f"{name}（{company_name} / {job_name}）",
+                    "draft": decision.get("draft") or "",
+                    "options": decision.get("options") or [],
+                    "conversation_key": key,
+                    "boss_name": name,
+                    "company": company_name,
+                    "job": job_name,
+                    "boss_message": last_boss_text,
+                },
+            )
+            question_id = ((published or {}).get("message") or {}).get("id")
+            if not published or not question_id:
+                _log(f"[reply] 会话 {name}: 问题推送到消息中心失败，暂不发送回复")
+                result["skipped"].append({"name": name, "reason": "消息中心推送失败"})
+                continue
+            convs.setdefault(key, {})
+            convs[key]["pending_question"] = {
+                "question_id": int(question_id),
+                "fingerprint": fingerprint,
+                "question": question_text,
+                "draft": decision.get("draft") or "",
+                "resume": resume_type,
+                "asked_at": int(time.time()),
+            }
+            convs[key]["preview"] = preview_key(item)
+            convs[key]["updated_at"] = int(time.time())
+            save_state(state)
+            if last_boss_text:
+                journal("boss_message", key=key, name=name, company=company_name, job=job_name,
+                        text=last_boss_text)
+            journal("question_asked", key=key, name=name, company=company_name, job=job_name,
+                    question=question_text)
+            result["skipped"].append({"name": name, "reason": "已推送问题，等待你回答"})
+            _log(f"[reply] 会话 {name}: 已推送问题到消息中心（id={question_id}）：{question_text[:100]}")
+            continue
         reply_text = decision.get("reply") or "简历发您了，方便的话加个微信细聊？"
         resume_file = resume_map.get(resume_type, resume_type)
         _log(f"[reply] 会话 {name}: 选简历={resume_type}（{resume_file}） 拟回复={reply_text!r} | {decision.get('reason', '')[:100]}")
@@ -2126,6 +2308,16 @@ def do_reply(cdp: ChromeCDP, cfg: dict, state: dict, dry_run: bool = False) -> d
 
         # 6) 更新状态与列表预览
         convs.setdefault(key, {})
+        had_pending_question = bool(convs[key].pop("pending_question", None))
+        if answered_via_inbox or had_pending_question:
+            publish_inbox(
+                cfg,
+                kind="result",
+                body=f"已回复 {name}（{company_name} / {job_name}）：{reply_text}",
+                payload={"conversation_key": key, "boss_name": name,
+                         "company": company_name, "job": job_name, "reply": reply_text},
+                sender_id="BOSS 助手",
+            )
         convs[key]["handled_hash"] = fingerprint
         convs[key]["last_reply"] = reply_text
         convs[key]["last_boss_message"] = last_boss_text

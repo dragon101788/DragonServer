@@ -97,3 +97,12 @@ WebSocket 事件：`msg_event`，body 含 `{action: new|read|thread_update, thre
 1. **MVP**：表结构 + publish/answer/列表/历史 REST + `msg_event` 推送 + 前端「消息」页 + Android 系统通知（含通知栏回复）+ BOSS 脚本 `ask_user`。
 2. **第二步**：系统告警 / 投递汇总接入；静音、优先级、通知跳转；桌面端提示。
 3. **以后**：用户↔用户 `direct`（复用同一套表、权限、推送、通知）；多人群聊再加 `group`。
+
+## 实施进度
+
+### 2026-12-19：MVP 已落地
+
+- 服务端：`src/agent/inbox.py`（独立 SQLite `log/agent/inbox.db`，表 `msg_threads / msg_participants / msg_messages`）+ `src/agent/api.py` 中的 `/api/inbox/*` 接口（threads / messages / send / read / answer / publish）；新消息通过既有 Agent WebSocket 推送 `msg_event`。8800/8900 已把 `/api/inbox` 加入反代前缀并挂载 `/inbox/` 静态入口。
+- 前端：`frontend/src/inbox/`（`InboxApp` 消息页、`InboxNotifier` 全局 WS 订阅与提示、`store`），文件视图新增「消息」入口（桌面顶栏 + 移动底部导航 + 未读红点），支持会话列表、历史分页、问题卡片（选项/建议/输入框）、普通回复。
+- Android：`InboxNotifier.java` 高优先级通知通道 + 通知栏直接回复（`InboxReplyReceiver` + `RemoteInput`），`MainActivity` 新增 `showInboxNotification / cancelInboxNotification` 桥方法及通知点击跳转消息页。
+- BOSS 脚本：`analyze_and_reply` 支持 `action=ask_user`；拿不准时向消息中心发 `question`（带建议与快捷选项），等待用户回答后作为回复发送，并推送 `result` 回执；登录失效/异常告警同步发 `alert` 到消息中心。

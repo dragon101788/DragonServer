@@ -20,6 +20,7 @@ from .broker import AgentBroker
 from .client_tools import CLIENT_MCP_TOOLS, ClientToolBridge, build_client_mcp
 from .config import AgentConfig, ensure_dirs
 from .file_proxy import FILE_PROXY_TOOLS
+from .inbox import InboxService
 from .risk import RiskPolicy
 from .session import AgentSession
 from .storage import AgentStorage
@@ -41,6 +42,10 @@ class AgentService:
         self.config = AgentConfig()
         ensure_dirs(self.config)
         self.storage = AgentStorage(self.config.db_path)
+        inbox_path = self.config.resolve(
+            self.config.cfg.get("inbox_db_path") or "log/agent/inbox.db"
+        )
+        self.inbox = InboxService(inbox_path, lambda: self.broker)
         self._storages = {}
         self._storage_lock = threading.RLock()
         self._conversation_users = {}
@@ -117,6 +122,10 @@ class AgentService:
             except Exception:
                 pass
         self._storages.clear()
+        try:
+            self.inbox.close()
+        except Exception:
+            pass
         try:
             self.storage.close()
         except Exception:
