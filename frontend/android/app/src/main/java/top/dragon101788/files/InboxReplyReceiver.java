@@ -15,10 +15,9 @@ public class InboxReplyReceiver extends BroadcastReceiver {
         if (intent == null) return;
         CharSequence text = null;
         try {
-            java.util.Map<String, CharSequence> results =
-                    RemoteInput.getResultsFromIntent(intent);
+            android.os.Bundle results = RemoteInput.getResultsFromIntent(intent);
             if (results != null) {
-                text = results.get(InboxNotifier.KEY_TEXT_REPLY);
+                text = results.getCharSequence(InboxNotifier.KEY_TEXT_REPLY);
             }
         } catch (Exception ignored) {
             // 解析失败时忽略
