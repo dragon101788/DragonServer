@@ -958,144 +958,6 @@ html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
   border-top: 1px solid rgba(148, 163, 184, 0.14);
 }
 
-.dragon-tree-inbox {
-  flex: none;
-  min-height: 0;
-  max-height: 40%;
-  display: flex;
-  flex-direction: column;
-  padding: 6px 8px 4px;
-  border-top: 1px solid rgba(148, 163, 184, 0.14);
-}
-
-.dragon-tree-inbox-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  height: 28px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: #cbd5e1;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-}
-
-.dragon-tree-inbox-head:hover {
-  background: rgba(148, 163, 184, 0.12);
-  color: #fff;
-}
-
-.dragon-tree-inbox-count {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #ff4d4f;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
-  text-align: center;
-}
-
-.dragon-tree-inbox-more {
-  margin-left: auto;
-  color: #64748b;
-}
-
-.dragon-tree-inbox-list {
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 2px;
-}
-
-.dragon-tree-inbox-empty {
-  padding: 8px 6px;
-  font-size: 11px;
-  color: #64748b;
-}
-
-.dragon-tree-inbox-item {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  width: 100%;
-  padding: 5px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: #94a3b8;
-  cursor: pointer;
-  text-align: left;
-  min-width: 0;
-}
-
-.dragon-tree-inbox-item:hover {
-  background: rgba(148, 163, 184, 0.12);
-}
-
-.dragon-tree-inbox-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.dragon-tree-inbox-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: #cbd5e1;
-}
-
-.dragon-tree-inbox-item.unread .dragon-tree-inbox-title {
-  color: #fff;
-  font-weight: 600;
-}
-
-.dragon-tree-inbox-dot {
-  flex: none;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #ff4d4f;
-  color: #fff;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 15px;
-  text-align: center;
-}
-
-.dragon-tree-inbox-preview {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: #64748b;
-}
-
-.dragon-tree-inbox-list::-webkit-scrollbar {
-  width: 6px;
-}
-
-.dragon-tree-inbox-list::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
-  border-radius: 999px;
-}
-
 .dragon-tree-quota-line {
   display: flex;
   align-items: center;
@@ -1143,6 +1005,11 @@ html.dragon-frameless-client .dragon-route-error .ant-typography-copy {
 .dragon-tree-icon-btn:hover {
   background: rgba(148, 163, 184, 0.16);
   color: #fff;
+}
+
+.dragon-tree-actions .ant-badge {
+  display: inline-flex;
+  align-items: center;
 }
 
 .dragon-tree-user {

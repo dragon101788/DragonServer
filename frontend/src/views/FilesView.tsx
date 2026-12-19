@@ -20,6 +20,7 @@ import i18n from '../i18n'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   App as AntdApp,
+  Badge,
   Button,
   Descriptions,
   Drawer,
@@ -31,6 +32,7 @@ import {
   Result,
   Select,
   Skeleton,
+  Tooltip,
 } from 'antd'
 import type { MenuProps } from 'antd'
 import {
@@ -39,7 +41,6 @@ import {
   Bell,
   CheckSquare,
   ChevronLeft,
-  ChevronRight,
   ClipboardPaste,
   Cloud,
   Copy,
@@ -382,7 +383,6 @@ export default function FilesView() {
   const clearClipboard = useClipboardStore((state) => state.clear)
   const username = useAuthStore((state) => state.username)
   const inboxUnread = useInboxStore((state) => state.unreadCount)
-  const inboxThreads = useInboxStore((state) => state.threads)
   const logout = useAuthStore((state) => state.logout)
   const token = useAuthStore((state) => state.token)
   const loggedIn = Boolean(token)
@@ -4005,21 +4005,9 @@ export default function FilesView() {
     )
   }
 
-  const closeTreeOverlay = () => setTreeOverlayOpen(false)
-  const openInboxFromSidebar = (threadId?: string | null) => {
-    closeTreeOverlay()
-    openInboxThread(threadId)
-  }
-  const sidebarThreadTitle = (thread: (typeof inboxThreads)[number]) => {
-    if (thread.title) return thread.title
-    if (thread.type === 'direct') {
-      const peer = (thread.participants || []).find((item) => item.username !== username)
-      if (peer) return peer.username
-    }
-    if (thread.type === 'system') return t('系统通知')
-    if (thread.type === 'assistant') return t('AI 对话')
-    if (thread.type === 'task') return t('任务')
-    return t('会话')
+  const openInboxFromSidebar = () => {
+    setTreeOverlayOpen(false)
+    openInboxThread()
   }
 
   const treeSidebar = (
@@ -4059,50 +4047,6 @@ export default function FilesView() {
         isNativeDrag={() => nativeDragRef.current}
         onContextMenu={openTreeContextMenu}
       />
-      {loggedIn && (
-        <div className="dragon-tree-inbox">
-          <button
-            type="button"
-            className="dragon-tree-inbox-head"
-            onClick={() => openInboxFromSidebar()}
-          >
-            <Bell size={13} aria-hidden />
-            <span>{t('消息')}</span>
-            {inboxUnread > 0 && (
-              <span className="dragon-tree-inbox-count">
-                {inboxUnread > 99 ? '99+' : inboxUnread}
-              </span>
-            )}
-            <ChevronRight size={13} aria-hidden className="dragon-tree-inbox-more" />
-          </button>
-          {inboxThreads.length === 0 ? (
-            <div className="dragon-tree-inbox-empty">{t('暂无消息')}</div>
-          ) : (
-            <div className="dragon-tree-inbox-list">
-              {inboxThreads.slice(0, 5).map((thread) => (
-                <button
-                  type="button"
-                  key={thread.id}
-                  className={`dragon-tree-inbox-item${thread.unread_count > 0 ? ' unread' : ''}`}
-                  onClick={() => openInboxFromSidebar(thread.id)}
-                >
-                  <span className="dragon-tree-inbox-top">
-                    <span className="dragon-tree-inbox-title">{sidebarThreadTitle(thread)}</span>
-                    {thread.unread_count > 0 && (
-                      <span className="dragon-tree-inbox-dot">
-                        {thread.unread_count > 99 ? '99+' : thread.unread_count}
-                      </span>
-                    )}
-                  </span>
-                  <span className="dragon-tree-inbox-preview">
-                    {thread.last_message?.body || t('暂无消息')}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
       <div className="dragon-tree-foot">
         {!deviceMode && (
           <div className="dragon-tree-quota">
@@ -4120,6 +4064,23 @@ export default function FilesView() {
           </div>
         )}
         <div className="dragon-tree-actions">
+          <span className="dragon-tree-user" title={username || ''}>
+            {username || t('未登录')}
+          </span>
+          {loggedIn && (
+            <Tooltip title={t('消息')}>
+              <Badge count={inboxUnread} size="small" overflowCount={99}>
+                <button
+                  type="button"
+                  className="dragon-tree-icon-btn"
+                  aria-label={t('消息')}
+                  onClick={openInboxFromSidebar}
+                >
+                  <Bell size={15} />
+                </button>
+              </Badge>
+            </Tooltip>
+          )}
           <button
             type="button"
             className="dragon-tree-icon-btn"
@@ -4136,9 +4097,6 @@ export default function FilesView() {
           >
             {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
           </button>
-          <span className="dragon-tree-user" title={username || ''}>
-            {username || t('未登录')}
-          </span>
           <button
             type="button"
             className="dragon-tree-icon-btn"
