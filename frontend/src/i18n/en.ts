@@ -449,6 +449,13 @@ const en: Record<string, string> = {
     'The current turn is still running; switch hosts after it finishes',
   '已切换到 {{host}}': 'Switched to {{host}}',
   '切换主机失败：{{message}}': 'Failed to switch host: {{message}}',
+  '清理离线设备': 'Clean offline devices',
+  '清理离线设备？': 'Clean up offline devices?',
+  '将删除当前账号下离线、使用默认名称且没有共享目录或跨用户授权的重复设备，每个平台保留最近使用的一台。':
+    'Removes duplicate offline devices with default names that have no shared folders or cross-user grants, keeping the most recently used one per platform.',
+  '清理': 'Clean up',
+  '已清理 {{count}} 台离线设备': 'Cleaned up {{count}} offline device(s)',
+  '没有需要清理的离线设备': 'No offline devices to clean up',
   '搜索对话': 'Search conversations',
   '暂无对话': 'No conversations',
   '对话已删除': 'Conversation deleted',

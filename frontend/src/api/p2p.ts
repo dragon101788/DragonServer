@@ -85,6 +85,13 @@ export function deleteP2PDevice(deviceId: string): Promise<{ ok: boolean }> {
   })
 }
 
+export function cleanupP2PDevices(): Promise<{ ok: boolean; removed: number }> {
+  return apiJson<{ ok: boolean; removed: number }>('/api/p2p/devices/cleanup', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
 export function listP2PGrants(deviceId: string): Promise<{ grants: P2PGrant[] }> {
   return apiJson<{ grants: P2PGrant[] }>(
     `/api/p2p/devices/${encodeURIComponent(deviceId)}/grants`,

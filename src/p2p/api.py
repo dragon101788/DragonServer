@@ -131,6 +131,22 @@ async def register_device(request: Request):
         device_id = str(device_id).strip()
         if not device_id.startswith("dev_") or len(device_id) > 64:
             raise HTTPException(status_code=400, detail="设备标识无效")
+    if not device_id:
+        # 新环境首次注册（无痕窗口、清过站点数据、测试临时目录等）：
+        # 复用同账号同平台同名的离线设备，避免每次启动都多出一条重复设备。
+        try:
+            candidates = [
+                item for item in store.list_own_devices(username)
+                if item.get("platform") == platform
+                and item.get("name") == name
+                and not hub.is_online(item["id"])
+            ]
+            if candidates:
+                device_id = max(
+                    candidates, key=lambda item: float(item.get("last_seen") or 0)
+                )["id"]
+        except Exception:
+            device_id = None
     try:
         result = store.register_device(username, name, platform, device_id or None)
     except store.P2PError as error:
@@ -222,6 +238,16 @@ async def ai_permission(request: Request, peer: str = ""):
 
 
 # ---------------- 账号视角：设备与授权 ----------------
+
+
+@router.post("/devices/cleanup")
+async def cleanup_placeholder_devices(request: Request):
+    """清理当前账号离线、默认名且无共享/授权的重复设备。"""
+    username = await _account(request)
+    removed = store.prune_placeholder_devices(username, set(hub.online_ids()))
+    if removed:
+        hub.invalidate_access()
+    return JSONResponse({"ok": True, "removed": len(removed)})
 
 
 @router.get("/devices")

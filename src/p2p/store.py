@@ -18,6 +18,8 @@ MAX_SHARES_PER_DEVICE = 32
 MAX_NAME_LENGTH = 80
 MAX_PATH_LENGTH = 1024
 PLATFORMS = {"desktop", "android", "web", "other"}
+# 客户端拿不到设备名时使用的占位名称：离线且无共享/授权的重复占位设备可自动清理。
+PLACEHOLDER_DEVICE_NAMES = {"我的电脑", "我的手机", "浏览器", "设备"}
 ACCESS_LEVELS = {"readonly", "readwrite"}
 _WIN_ABS_RE = re.compile(r"^[A-Za-z]:[\\/]")
 _UNC_RE = re.compile(r"^\\\\[^\\]+\\[^\\]+")
@@ -362,6 +364,45 @@ def delete_device(device_id: str, username: str) -> bool:
         conn.execute("DELETE FROM grants WHERE device_id = ?", (device_id,))
         conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
         return True
+
+
+def prune_placeholder_devices(username: str, online_ids=None) -> list[str]:
+    """清理离线的重复占位设备（默认名、无共享/授权）。
+
+    每个（平台 + 占位名）保留最近使用的一条，在线设备与非占位名设备不受影响。
+    """
+    init_db()
+    online = {str(item) for item in (online_ids or set())}
+    removed: list[str] = []
+    with _LOCK, _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM devices WHERE username = ? "
+            "ORDER BY last_seen DESC, created_at DESC",
+            (username,),
+        ).fetchall()
+        kept: set[tuple[str, str]] = set()
+        for row in rows:
+            device_id = row["id"]
+            if row["name"] not in PLACEHOLDER_DEVICE_NAMES or device_id in online:
+                continue
+            has_share = conn.execute(
+                "SELECT 1 FROM shares WHERE device_id = ? LIMIT 1", (device_id,)
+            ).fetchone()
+            has_grant = conn.execute(
+                "SELECT 1 FROM grants WHERE device_id = ? LIMIT 1", (device_id,)
+            ).fetchone()
+            if has_share or has_grant:
+                continue
+            key = (row["platform"], row["name"])
+            if key not in kept:
+                kept.add(key)
+                continue
+            conn.execute("DELETE FROM shares WHERE device_id = ?", (device_id,))
+            conn.execute("DELETE FROM grants WHERE device_id = ?", (device_id,))
+            conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+            removed.append(device_id)
+        conn.commit()
+    return removed
 
 
 # ---------------- 共享目录 ----------------

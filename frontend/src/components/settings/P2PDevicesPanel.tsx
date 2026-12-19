@@ -17,6 +17,7 @@ import {
 } from 'antd'
 import { useTranslation } from 'react-i18next'
 import {
+  cleanupP2PDevices,
   createP2PGrant,
   deleteP2PGrant,
   listP2PAudit,
@@ -87,7 +88,7 @@ export default function P2PDevicesPanel({
   onOpenPath?: (path: string) => void
 }) {
   const { t } = useTranslation()
-  const { message } = AntdApp.useApp()
+  const { message, modal } = AntdApp.useApp()
   const [p2pState, setP2pState] = useState<P2PState>(() => p2pClient.getState())
   const [me, setMe] = useState<P2PDevice | null>(() => p2pClient.getMe())
   const [devices, setDevices] = useState<P2PDevice[]>([])
@@ -351,6 +352,33 @@ export default function P2PDevicesPanel({
     } finally {
       setBusy(false)
     }
+  }
+
+  const cleanupOffline = () => {
+    modal.confirm({
+      title: t('清理离线设备？'),
+      content: t(
+        '将删除当前账号下离线、使用默认名称且没有共享目录或跨用户授权的重复设备，每个平台保留最近使用的一台。',
+      ),
+      okText: t('清理'),
+      cancelText: t('取消'),
+      onOk: async () => {
+        setBusy(true)
+        try {
+          const result = await cleanupP2PDevices()
+          message.success(
+            result.removed > 0
+              ? t('已清理 {{count}} 台离线设备', { count: result.removed })
+              : t('没有需要清理的离线设备'),
+          )
+          await load()
+        } catch (err) {
+          message.error(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy(false)
+        }
+      },
+    })
   }
 
   const toggleDeviceRemote = async (device: P2PDevice, value: boolean) => {
@@ -751,9 +779,18 @@ export default function P2PDevicesPanel({
       <div>
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Typography.Text strong>{t('我的设备')}</Typography.Text>
-          <Button size="small" onClick={() => void load()} loading={loading}>
-            {t('刷新')}
-          </Button>
+          <Space size={6}>
+            <Button
+              size="small"
+              onClick={cleanupOffline}
+              disabled={busy || loading}
+            >
+              {t('清理离线设备')}
+            </Button>
+            <Button size="small" onClick={() => void load()} loading={loading}>
+              {t('刷新')}
+            </Button>
+          </Space>
         </Space>
         <List
           size="small"
