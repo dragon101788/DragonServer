@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pruneReleaseDir } from '../../scripts/release-layout.mjs'
 
 // 打包客户端后由 打包客户端.bat 调用：
 // 为 release/DragonClient-<version>-win-x64.zip 写入 client-release.json 元数据。
@@ -44,3 +45,6 @@ meta.desktop = {
 }
 writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
 console.log(`桌面端发布元数据已写入: ${metaPath} (版本 ${version}, ${stat.size} 字节)`)
+
+// release/ 只保留最新版本，旧安装包归档到 release/history/。
+pruneReleaseDir(releaseDir)

@@ -58,9 +58,11 @@
    npm run android:apk
    ```
 
-   自动复制 `release/DragonFiles-<versionName>-debug.apk` 并合并写入 `release/client-release.json` 的 `android` 字段。
+   自动复制 `release/DragonFiles-<versionName>-debug.apk` 并合并写入 `release/client-release.json` 的 `android` 字段；旧的 APK 自动归档到 `release/history/`。
 
-2. 桌面：修改 `dragon-client/package.json` 的 `version` 后运行 `dragon-client/打包客户端.bat`，自动复制 zip 到 `release/` 并调用 `scripts/write-release-meta.mjs` 写入 `desktop` 元数据。
+2. 桌面：修改 `dragon-client/package.json` 的 `version` 后运行 `dragon-client/打包客户端.bat`，自动复制 zip 到 `release/` 并调用 `scripts/write-release-meta.mjs` 写入 `desktop` 元数据；旧的桌面端 zip 自动归档到 `release/history/`。
+
+`release/` 根目录始终只保留每个平台最新版本的安装包和 `client-release.json`，由 `scripts/release-layout.mjs` 在执行发布时自动整理。
 
 3. 前端界面热更新：`cd frontend && npm run publish:ui`（`npm run deploy` 也会执行），生成 `src/client_ui/version.json` 与 zip，并同步桌面/Android 内置基线。
 

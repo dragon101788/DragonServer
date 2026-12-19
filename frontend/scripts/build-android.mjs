@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { pruneReleaseDir } from '../../scripts/release-layout.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const frontendDir = resolve(scriptDir, '..')
@@ -118,3 +119,6 @@ releaseMeta.android = {
 }
 writeFileSync(releaseMetaPath, `${JSON.stringify(releaseMeta, null, 2)}\n`, 'utf8')
 console.log(`发布元数据: ${releaseMetaPath}`)
+
+// release/ 只保留最新版本，旧安装包归档到 release/history/。
+pruneReleaseDir(releaseDir)

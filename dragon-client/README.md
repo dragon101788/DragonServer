@@ -47,7 +47,8 @@ npm start
 
 产物输出到 `D:\DragonServer\DragonClient\DragonClient.exe`，发布包
 `DragonClient-<版本号>-win-x64.zip` 复制到 `D:\DragonServer\release\`，
-并写入 `release/client-release.json` 的桌面端版本/SHA256 元数据。
+并写入 `release/client-release.json` 的桌面端版本/SHA256 元数据；
+旧的发布包会自动归档到 `release/history/`，`release/` 根目录只保留最新版本。
 构建目录 `dist/`、依赖 `node_modules/` 和运行时目录 `DragonClient/` 都不入库。
 
 ## 热更新与主程序边界
