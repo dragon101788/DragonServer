@@ -32,6 +32,12 @@ export interface InboxThread {
   last_read_seq: number
   muted: boolean
   role: string
+  participants?: { username: string; role: string }[]
+}
+
+export interface InboxUser {
+  username: string
+  nickname: string
 }
 
 export interface InboxThreadsResult {
@@ -58,6 +64,12 @@ export interface InboxEventBody {
 }
 
 export const inboxApi = {
+  users: () => apiJson<{ users: InboxUser[] }>('/api/inbox/users'),
+  createDirect: (username: string) =>
+    apiJson<{ thread: InboxThread }>('/api/inbox/direct', {
+      method: 'POST',
+      body: JSON.stringify({ username }),
+    }),
   threads: () => apiJson<InboxThreadsResult>('/api/inbox/threads'),
   messages: (threadId: string, beforeSeq?: number, limit = 50) => {
     const params = new URLSearchParams({ limit: String(limit) })

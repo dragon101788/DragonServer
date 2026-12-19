@@ -68,7 +68,12 @@ export default function InboxNotifier() {
     const thread = (event.thread as InboxThread | null | undefined)
       || useInboxStore.getState().threads.find((item) => item.id === event.thread_id)
     const threadId = event.thread_id || thread?.id || message.thread_id
-    const title = thread?.title || '新消息'
+    let title = thread?.title || ''
+    if (!title && thread?.type === 'direct') {
+      const other = (thread.participants || []).find((item) => item.username !== username)
+      title = other?.username || '私信'
+    }
+    if (!title) title = '新消息'
     const text = message.body || ''
 
     const activeThread = useInboxStore.getState().activeThreadId

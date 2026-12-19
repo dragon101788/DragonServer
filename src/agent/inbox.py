@@ -208,6 +208,15 @@ class InboxStorage:
         thread["last_read_seq"] = int(participant["last_read_seq"] or 0)
         thread["muted"] = bool(participant["muted"])
         thread["role"] = participant["role"]
+        with self._lock:
+            thread["participants"] = [
+                {"username": row["username"], "role": row["role"]}
+                for row in self._conn.execute(
+                    "SELECT username, role FROM msg_participants "
+                    "WHERE thread_id=? ORDER BY joined_at ASC",
+                    (thread["id"],),
+                ).fetchall()
+            ]
         return thread
 
     def list_threads(self, username):
@@ -241,6 +250,20 @@ class InboxStorage:
                 return None
             return self._thread_summary(username, row, participant)
 
+    def find_direct_thread(self, username, other):
+        """查找两位用户之间已有的 direct 会话，返回 thread_id 或 None。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT t.id FROM msg_threads t "
+                "JOIN msg_participants p1 ON p1.thread_id=t.id AND p1.username=? "
+                "JOIN msg_participants p2 ON p2.thread_id=t.id AND p2.username=? "
+                "WHERE t.type='direct' "
+                "AND (SELECT COUNT(*) FROM msg_participants x WHERE x.thread_id=t.id)=2 "
+                "ORDER BY t.updated_at DESC LIMIT 1",
+                (username, other),
+            ).fetchone()
+        return row["id"] if row else None
+
     def create_thread(
         self,
         type,
@@ -271,7 +294,13 @@ class InboxStorage:
                 "SELECT * FROM msg_threads WHERE id=?", (thread_id,)
             ).fetchone()
             if existing:
-                # 已存在的会话由创建者/参与者继续使用；把新参与者补进来。
+                caller = self._conn.execute(
+                    "SELECT 1 FROM msg_participants WHERE thread_id=? AND username=?",
+                    (thread_id, created_by),
+                ).fetchone()
+                if not caller:
+                    raise PermissionError("不是该会话的参与者")
+                # 已存在的会话由参与者继续使用；把新参与者补进来。
                 for name in clean_participants:
                     self._conn.execute(
                         "INSERT OR IGNORE INTO msg_participants"
@@ -537,6 +566,34 @@ class InboxService:
         )
         self._push_thread_event(thread["id"], "thread_update")
         return thread
+
+    def create_direct(self, username, body):
+        """用户↔用户私信：选择对方用户名，复用已有 direct 会话或新建。"""
+        from src import account as account_mod
+
+        raw_other = body.get("username") if isinstance(body, dict) else body
+        try:
+            other = account_mod.validate_username(str(raw_other or "").strip())
+        except ValueError:
+            raise ValueError("用户名不合法")
+        if other == username:
+            raise ValueError("不能给自己发私信")
+        if other == "guest":
+            raise ValueError("不能给 guest 发私信")
+        account_dir = os.path.join(account_mod.ACCOUNT_DIR, other)
+        if not os.path.isdir(account_dir):
+            raise ValueError("用户不存在")
+        existing = self.storage.find_direct_thread(username, other)
+        if existing:
+            return self.storage.thread_for_user(existing, username)
+        thread = self.storage.create_thread(
+            type="direct",
+            title="",
+            created_by=username,
+            participants=[username, other],
+        )
+        self._push_thread_event(thread["id"], "thread_update")
+        return self.storage.thread_for_user(thread["id"], username)
 
     def publish(self, username, body, allow_other_participants=False):
         """脚本 / 服务 / AI 发布一条通知或提问。"""

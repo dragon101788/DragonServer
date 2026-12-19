@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { App as AntdApp, Button, Input, Spin, Tag, Tooltip } from 'antd'
+import { App as AntdApp, Button, Input, Modal, Spin, Tag, Tooltip } from 'antd'
 import {
   ArrowLeft,
   Bot,
@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Inbox,
   MessageSquareText,
+  Plus,
   RefreshCw,
   Send,
   Server,
@@ -17,8 +18,10 @@ import {
   type InboxEventBody,
   type InboxMessage,
   type InboxThread,
+  type InboxUser,
 } from './api'
 import { useInboxStore } from './store'
+import { useAuthStore } from '../stores/auth'
 import './inbox.css'
 
 function formatTime(ts?: number | null): string {
@@ -32,9 +35,24 @@ function formatTime(ts?: number | null): string {
   return `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`
 }
 
-function displayTitle(thread: InboxThread): string {
+function directPeer(thread: InboxThread, currentUsername: string | null): string {
+  if (!currentUsername) return ''
+  const other = (thread.participants || []).find(
+    (item) => item.username !== currentUsername,
+  )
+  return other?.username || ''
+}
+
+function displayTitle(
+  thread: InboxThread,
+  currentUsername: string | null = null,
+  nicknameOf: (username: string) => string = (name) => name,
+): string {
   if (thread.title) return thread.title
-  if (thread.type === 'direct') return '私信'
+  if (thread.type === 'direct') {
+    const peer = directPeer(thread, currentUsername)
+    return peer ? nicknameOf(peer) : '私信'
+  }
   if (thread.type === 'system') return '系统通知'
   if (thread.type === 'task') return '任务消息'
   return '消息'
@@ -157,6 +175,7 @@ function QuestionCard({ message, onAnswer }: QuestionCardProps) {
 
 export default function InboxApp() {
   const { message: toast } = AntdApp.useApp()
+  const username = useAuthStore((state) => state.username)
   const threads = useInboxStore((state) => state.threads)
   const loading = useInboxStore((state) => state.loading)
   const activeThreadId = useInboxStore((state) => state.activeThreadId)
@@ -169,11 +188,25 @@ export default function InboxApp() {
   const [hasMore, setHasMore] = useState(false)
   const [composer, setComposer] = useState('')
   const [sending, setSending] = useState(false)
+  const [users, setUsers] = useState<InboxUser[]>([])
+  const [newChatOpen, setNewChatOpen] = useState(false)
+  const [userQuery, setUserQuery] = useState('')
+  const [usersLoading, setUsersLoading] = useState(false)
+  const [creatingFor, setCreatingFor] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const activeIdRef = useRef<string | null>(null)
   const currentThread = useMemo(
     () => threads.find((item) => item.id === activeThreadId) || null,
     [threads, activeThreadId],
+  )
+  const nicknameMap = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const item of users) map[item.username] = item.nickname || item.username
+    return map
+  }, [users])
+  const nicknameOf = useCallback(
+    (name: string) => nicknameMap[name] || name,
+    [nicknameMap],
   )
 
   activeIdRef.current = activeThreadId
@@ -234,10 +267,46 @@ export default function InboxApp() {
     [applyThread, markRead, scrollToBottom],
   )
 
-  // 初始加载会话列表
+  const loadUsers = useCallback(async () => {
+    setUsersLoading(true)
+    try {
+      const result = await inboxApi.users()
+      setUsers(result.users || [])
+    } catch {
+      /* 用户列表加载失败不影响消息浏览 */
+    } finally {
+      setUsersLoading(false)
+    }
+  }, [])
+
+  // 初始加载会话列表与用户列表（用于显示昵称和发起私信）
   useEffect(() => {
     void refresh()
-  }, [refresh])
+    void loadUsers()
+  }, [refresh, loadUsers])
+
+  const openNewChat = () => {
+    setNewChatOpen(true)
+    setUserQuery('')
+    void loadUsers()
+  }
+
+  const startDirect = async (target: string) => {
+    if (creatingFor) return
+    setCreatingFor(target)
+    try {
+      const result = await inboxApi.createDirect(target)
+      if (result.thread) {
+        applyThread(result.thread)
+        selectThread(result.thread.id)
+      }
+      setNewChatOpen(false)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '发起对话失败')
+    } finally {
+      setCreatingFor(null)
+    }
+  }
 
   // 切换会话时加载消息
   useEffect(() => {
@@ -327,15 +396,26 @@ export default function InboxApp() {
           <Inbox size={18} />
           <span>消息</span>
         </div>
-        <Tooltip title="刷新">
-          <Button
-            type="text"
-            size="small"
-            icon={<RefreshCw size={15} />}
-            loading={loading}
-            onClick={() => void refresh()}
-          />
-        </Tooltip>
+        <div className="inbox-sidebar-actions">
+          <Tooltip title="发起私信">
+            <Button
+              type="text"
+              size="small"
+              icon={<Plus size={17} />}
+              aria-label="发起私信"
+              onClick={openNewChat}
+            />
+          </Tooltip>
+          <Tooltip title="刷新">
+            <Button
+              type="text"
+              size="small"
+              icon={<RefreshCw size={15} />}
+              loading={loading}
+              onClick={() => void refresh()}
+            />
+          </Tooltip>
+        </div>
       </div>
       <div className="inbox-thread-list">
         {threads.length === 0 && !loading && (
@@ -351,7 +431,7 @@ export default function InboxApp() {
             <span className="inbox-thread-icon">{THREAD_ICON[thread.type] || <Inbox size={16} />}</span>
             <span className="inbox-thread-main">
               <span className="inbox-thread-top">
-                <span className="inbox-thread-title">{displayTitle(thread)}</span>
+                <span className="inbox-thread-title">{displayTitle(thread, username, nicknameOf)}</span>
                 <span className="inbox-thread-time">
                   {formatTime(thread.last_message?.created_at || thread.updated_at)}
                 </span>
@@ -435,7 +515,7 @@ export default function InboxApp() {
               <div className="inbox-main-title">
                 <span className="inbox-main-icon">{THREAD_ICON[currentThread.type] || <Inbox size={17} />}</span>
                 <div>
-                  <strong>{displayTitle(currentThread)}</strong>
+                  <strong>{displayTitle(currentThread, username, nicknameOf)}</strong>
                   <span>{currentThread.type === 'task' ? '任务助手' : currentThread.type === 'system' ? '系统通知' : currentThread.type === 'direct' ? '私信' : '消息'}</span>
                 </div>
               </div>
@@ -495,6 +575,59 @@ export default function InboxApp() {
           </>
         )}
       </section>
+      <Modal
+        open={newChatOpen}
+        title="发起私信"
+        footer={null}
+        width={420}
+        onCancel={() => setNewChatOpen(false)}
+        destroyOnHidden
+      >
+        <div className="inbox-user-picker">
+          <Input
+            value={userQuery}
+            onChange={(event) => setUserQuery(event.target.value)}
+            placeholder="搜索用户名或昵称"
+            allowClear
+            autoFocus
+          />
+          <div className="inbox-user-list">
+            {usersLoading && users.length === 0 && (
+              <div className="inbox-user-empty"><Spin size="small" /></div>
+            )}
+            {!usersLoading && users.length === 0 && (
+              <div className="inbox-user-empty">没有可发送私信的用户</div>
+            )}
+            {users
+              .filter((item) => {
+                const query = userQuery.trim().toLowerCase()
+                if (!query) return true
+                return (
+                  item.username.toLowerCase().includes(query)
+                  || (item.nickname || '').toLowerCase().includes(query)
+                )
+              })
+              .map((item) => (
+                <button
+                  key={item.username}
+                  type="button"
+                  className="inbox-user-item"
+                  disabled={creatingFor !== null}
+                  onClick={() => void startDirect(item.username)}
+                >
+                  <span className="inbox-user-avatar">
+                    <User size={15} />
+                  </span>
+                  <span className="inbox-user-info">
+                    <strong>{item.nickname || item.username}</strong>
+                    <span>@{item.username}</span>
+                  </span>
+                  {creatingFor === item.username && <Spin size="small" />}
+                </button>
+              ))}
+          </div>
+        </div>
+      </Modal>
     </div>
   )
 }

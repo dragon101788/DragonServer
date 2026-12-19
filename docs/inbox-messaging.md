@@ -112,3 +112,10 @@ WebSocket 事件：`msg_event`，body 含 `{action: new|read|thread_update, thre
 - 新增 `InboxGuardService`（前景服务 `connectedDevice`，低优先级常驻通知「消息守护中」+ PARTIAL_WAKE_LOCK / WifiLock，每 15 秒调用 `__dragonAgentTick` 驱动 Agent WebSocket 心跳与重连）。
 - 登录后由前端 `setAndroidInboxGuardActive(true)` 自动启动；退出登录、Activity 销毁、从最近任务划掉时停止。
 - 安卓版本升至 2.22（versionCode 33）。
+
+### 2026-12-19：用户↔用户私信
+
+- `POST /api/inbox/direct`（body `{username}`）：任意已登录非 guest 用户发起私信，自动复用已有 `direct` 会话或新建。
+- `GET /api/inbox/users`：返回可选用户列表（用户名 + 昵称，排除自己与 guest）。
+- 会话摘要新增 `participants` 字段，前端私信会话按对方昵称展示；新消息通过同一 `msg_event` 推送给对方，支持未读、已读、系统通知与通知栏回复。
+- 前端消息页左上角「+」打开用户选择弹窗发起私信。
