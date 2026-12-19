@@ -3049,6 +3049,21 @@ def main(argv=None) -> int:
 
     lock = FileLock(LOCK_PATH)
     if not lock.acquire():
+        # 每日 22:00 汇报与每 10 分钟一次的自动回复检查会在整点相撞：
+        # 汇报任务只读状态并发送消息，允许等待其他 BOSS 任务结束，避免直接跳过。
+        if mode == "report":
+            try:
+                wait_sec = max(0, int(cfg.get("report_lock_wait_sec", 240) or 240))
+            except (TypeError, ValueError):
+                wait_sec = 240
+            deadline = time.time() + wait_sec
+            waited = False
+            while not lock.acquire() and time.time() < deadline:
+                if not waited:
+                    _log(f"[wait] 另一个 BOSS 任务正在运行，等待结束后再生成汇报（最多 {wait_sec} 秒）")
+                    waited = True
+                time.sleep(2)
+    if not lock.acquired:
         _log("[skip] 另一个 BOSS 任务正在运行，跳过本次")
         return 0
     try:
