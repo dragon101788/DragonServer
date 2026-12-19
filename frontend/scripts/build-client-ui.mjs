@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { ensureReleaseNotes, formatLocalDate } from '../../scripts/release-notes.mjs'
+import { notifyClientRelease } from '../../scripts/release-notify.mjs'
 
 // 发布可热更新的客户端界面包：
 //   1. 以 base=/ 构建（供 WebView 的 https://localhost 使用）
@@ -85,3 +86,12 @@ for (const old of zips.slice(2)) {
 
 console.log(`客户端界面已发布: ${version.version}`)
 console.log(`更新说明已写入 CHANGELOG.md: ${uiNotes.length} 条`)
+
+// 向所有在线客户端推送热更新通知：客户端收到后自动热更新。
+await notifyClientRelease({
+  root: rootDir,
+  kind: 'ui',
+  version: version.version,
+  notes: uiNotes,
+  builtAt: version.builtAt,
+})

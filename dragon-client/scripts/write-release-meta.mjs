@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pruneReleaseDir } from '../../scripts/release-layout.mjs'
 import { ensureReleaseNotes } from '../../scripts/release-notes.mjs'
+import { notifyClientRelease } from '../../scripts/release-notify.mjs'
 
 // 打包客户端后由 打包客户端.bat 调用：
 // 为 release/DragonClient-<version>-win-x64.zip 写入 client-release.json 元数据。
@@ -63,3 +64,12 @@ console.log(`更新说明: ${notes.length} 条`)
 
 // release/ 只保留最新版本，旧安装包归档到 release/history/。
 pruneReleaseDir(releaseDir)
+
+// 向所有客户端推送大更新通知，由用户决定是否立即更新。
+await notifyClientRelease({
+  root: rootDir,
+  kind: 'desktop',
+  version,
+  notes,
+  builtAt: meta.desktop.builtAt,
+})

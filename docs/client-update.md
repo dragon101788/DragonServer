@@ -60,6 +60,15 @@
 - 客户端「检查更新」会展示新版本更新内容：桌面端与 Android 由原生层透传 `notes`，旧版客户端由前端从 `/client_release/latest.json` 补拉；Android 热更新 `version.json` 也带 `notes`。
 - 桌面端构建脚本 `scripts/write-release-meta.mjs`、Android 构建脚本 `frontend/scripts/build-android.mjs`、前端热更新脚本 `frontend/scripts/build-client-ui.mjs` 都会执行上述记录逻辑。
 
+## 发布通知（热更新 / 大更新自动推送）
+
+- 发布脚本在产物写入后调用 `scripts/release-notify.mjs`，请求 8805 的 `POST /api/client_update/notify`（SuperAdmin 鉴权），向每个账号专属的「客户端更新」系统会话写入通知并实时推送 `msg_event`：
+  - 前端热更新（`update_kind=ui`）：客户端收到后自动执行界面热更新并刷新，无需用户操作；
+  - 客户端大更新（`update_kind=desktop/android`）：客户端弹出更新确认框，展示版本与更新内容，由用户选择「立即更新」或「稍后」。
+- 客户端在后台时大更新通过系统通知提醒（点击回到应用）；离线期间收到的更新通知会在下次启动或 WebSocket 重连时补处理。
+- 更新通知处理后会标记已读，不在消息列表残留未读；通知发送失败只警告，不影响发布产物。
+- 涉及脚本：`frontend/scripts/build-client-ui.mjs`（ui）、`frontend/scripts/build-android.mjs`（android）、`dragon-client/scripts/write-release-meta.mjs`（desktop）。
+
 ## 构建与发布
 
 1. Android：修改 `frontend/android/app/build.gradle` 的 `versionName` / `versionCode` 后执行：

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { pruneReleaseDir } from '../../scripts/release-layout.mjs'
 import { ensureReleaseNotes } from '../../scripts/release-notes.mjs'
+import { notifyClientRelease } from '../../scripts/release-notify.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const frontendDir = resolve(scriptDir, '..')
@@ -136,3 +137,12 @@ console.log(`发布元数据: ${releaseMetaPath}`)
 
 // release/ 只保留最新版本，旧安装包归档到 release/history/。
 pruneReleaseDir(releaseDir)
+
+// 向所有客户端推送大更新通知，由用户决定是否立即更新。
+await notifyClientRelease({
+  root: rootDir,
+  kind: 'android',
+  version: versionName,
+  notes,
+  builtAt: releaseMeta.android.builtAt,
+})

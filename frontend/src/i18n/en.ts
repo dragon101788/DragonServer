@@ -738,6 +738,8 @@ const en: Record<string, string> = {
   '重启后使用新界面，当前操作不受影响。':
     'Restart to use the new interface; current work is unaffected.',
   '立即更新': 'Update now',
+  '稍后': 'Later',
+  '是否立即更新到新版本？': 'Update to the new version now?',
   '界面已是最新': 'Interface is up to date',
   '检查更新': 'Check for updates',
   '更新内容': "What's new",

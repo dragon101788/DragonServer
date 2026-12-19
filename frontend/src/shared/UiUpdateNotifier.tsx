@@ -103,7 +103,7 @@ async function resolveReleaseNotes(app: DragonAppUpdateResult): Promise<string[]
   return []
 }
 
-function DesktopUpdateDownloadContent() {
+function DesktopUpdateDownloadContent({ autoStart = false }: { autoStart?: boolean }) {
   const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const state = useSyncExternalStore(
@@ -111,6 +111,7 @@ function DesktopUpdateDownloadContent() {
     getDownloadSnapshot,
     () => INITIAL_DOWNLOAD_STATE,
   )
+  const autoStartedRef = useRef(false)
 
   const startDownload = async () => {
     const desktop = window.dragonDesktop
@@ -138,6 +139,13 @@ function DesktopUpdateDownloadContent() {
       })
     }
   }
+
+  useEffect(() => {
+    if (!autoStart || autoStartedRef.current) return
+    autoStartedRef.current = true
+    void startDownload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart])
 
   const cancelDownload = () => {
     window.dragonDesktop?.cancelDownloadUpdate?.()
@@ -259,6 +267,13 @@ interface UpdateFlash {
   manual?: boolean
 }
 
+interface ClientUpdateDetail {
+  update_kind?: string
+  version?: string
+  built_at?: number
+  notes?: string[]
+}
+
 /**
  * 客户端（安卓 / DragonClient）更新提示。
  * - 启动后静默检查一次界面热更新；发现更新立即安装并刷新。
@@ -267,8 +282,9 @@ interface UpdateFlash {
  */
 export default function UiUpdateNotifier() {
   const { t } = useTranslation()
-  const { notification, message } = AntdApp.useApp()
+  const { notification, message, modal } = AntdApp.useApp()
   const checkingRef = useRef(false)
+  const handledUpdatesRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     const presentAppResult = async (app: DragonAppUpdateResult) => {
@@ -480,6 +496,63 @@ export default function UiUpdateNotifier() {
       /* sessionStorage 不可用时忽略 */
     }
 
+    const handleClientUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<ClientUpdateDetail>).detail
+      if (!detail || !detail.update_kind) return
+      const desktop = window.dragonDesktop
+      const android = isAndroidDevice() ? window.DragonAndroid : undefined
+      const platform = android ? 'android' : desktop ? 'desktop' : ''
+      if (detail.update_kind === 'ui') {
+        // 界面热更新：收到通知后直接自动更新并刷新界面。
+        if (platform === 'android') {
+          if (typeof android?.checkUiUpdate === 'function') android.checkUiUpdate(false)
+        } else if (platform === 'desktop') {
+          if (typeof desktop?.checkUiUpdate === 'function') desktop.checkUiUpdate(false)
+        }
+        return
+      }
+      if (!platform || detail.update_kind !== platform) return
+      const dedupeKey = `${detail.update_kind}:${detail.version || ''}:${detail.built_at || 0}`
+      if (handledUpdatesRef.current.has(dedupeKey)) return
+      handledUpdatesRef.current.add(dedupeKey)
+      const notes = normalizeNotes(detail.notes)
+      const version = detail.version || ''
+      modal.confirm({
+        title: t('发现客户端新版本 {{version}}', { version }),
+        content: (
+          <div>
+            <ReleaseNoteList notes={notes} />
+            <div>{t('是否立即更新到新版本？')}</div>
+          </div>
+        ),
+        okText: t('立即更新'),
+        cancelText: t('稍后'),
+        onOk: () => {
+          if (platform === 'android') {
+            if (typeof android?.checkUpdates === 'function') android.checkUpdates(true)
+            return
+          }
+          if (typeof desktop?.downloadUpdate === 'function') {
+            prepareDownloadState(version)
+            notification.info({
+              key: 'dragon-app-update',
+              message: t('发现客户端新版本 {{version}}', { version }),
+              description: (
+                <div>
+                  <ReleaseNoteList notes={notes} />
+                  <DesktopUpdateDownloadContent autoStart />
+                </div>
+              ),
+              duration: 0,
+            })
+          } else if (typeof desktop?.checkUpdates === 'function') {
+            desktop.checkUpdates(true)
+          }
+        },
+      })
+    }
+
+    window.addEventListener('dragon:client-update', handleClientUpdate)
     window.addEventListener(CHECK_EVENT, startManualCheck)
     const timer = window.setTimeout(() => {
       if (isAndroidDevice()) {
@@ -491,6 +564,7 @@ export default function UiUpdateNotifier() {
 
     return () => {
       window.clearTimeout(timer)
+      window.removeEventListener('dragon:client-update', handleClientUpdate)
       window.removeEventListener(CHECK_EVENT, startManualCheck)
       checkingRef.current = false
       if (window.__dragonUiUpdateResult === handleUiUpdate) {

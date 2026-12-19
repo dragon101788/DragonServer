@@ -654,6 +654,31 @@ def create_agent_router(service):
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    # ---------- 客户端发布通知 ----------
+    @router.post("/api/client_update/notify")
+    async def client_update_notify(request: Request):
+        """发布脚本调用：向所有用户推送界面热更新 / 客户端大更新通知。"""
+        username = await _inbox_auth(request)
+        if not is_superadmin(username):
+            raise HTTPException(status_code=403, detail="仅 SuperAdmin 可发布客户端更新通知")
+        body = await _json_body(request)
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+        from .release_notify import publish_client_update
+
+        try:
+            result = publish_client_update(
+                service.inbox,
+                service.config.project_root,
+                kind=body.get("update_kind") or body.get("kind"),
+                version=body.get("version"),
+                notes=body.get("notes"),
+                built_at=body.get("built_at"),
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return result
+
     # ---------- 日历 · 待办 · 行程 ----------
     @router.get("/api/calendar/items")
     async def calendar_list(request: Request):
