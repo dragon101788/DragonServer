@@ -41,7 +41,8 @@
     "android:apk": "node scripts/build-android.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
-    "publish:ui": "node scripts/build-client-ui.mjs"
+    "publish:ui": "node scripts/build-client-ui.mjs",
+    "publish:all": "npm run build && node scripts/copy-dist.mjs && npm run publish:ui"
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",

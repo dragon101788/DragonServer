@@ -84,7 +84,7 @@
 
 `release/` 根目录始终只保留每个平台最新版本的安装包和 `client-release.json`，由 `scripts/release-layout.mjs` 在执行发布时自动整理。
 
-3. 前端界面热更新：`cd frontend && npm run publish:ui`（`npm run deploy` 也会执行），生成 `src/client_ui/version.json` 与 zip，并同步桌面/Android 内置基线。
+3. 前端界面热更新：`cd frontend && npm run publish:ui`（`npm run deploy` 也会执行），生成 `src/client_ui/version.json` 与 zip，并同步桌面/Android 内置基线。注意 `publish:ui` 使用 `base=/` 构建，不能把它的 `dist` 复制到 `src/webapp`（Web 版需要 `base=/files/`）；同时更新 Web 版请用 `npm run publish:all`（或先 `npm run build && node scripts/copy-dist.mjs` 再 `npm run publish:ui`）。
 
 ## 测试
 
