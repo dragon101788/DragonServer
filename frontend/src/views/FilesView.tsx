@@ -4109,6 +4109,10 @@ export default function FilesView() {
                   deviceMode ? 'local' : remoteMode ? remoteDeviceId || null : null
                 }
                 onOpenDirectory={goTo}
+                onOpenInFiles={(path) => {
+                  goTo(path)
+                  changeView(isMobile ? 'grid' : 'list')
+                }}
                 onShowConversation={showConversationInChat}
                 searchTerm={chatMode ? searchInput : ''}
                 searchApiRef={chatSearchApiRef}

@@ -137,8 +137,9 @@ class ClientToolBridge:
 
     def _target_mode(self, conversation):
         target = str((conversation or {}).get("client_target") or "").strip()
-        if not target or target == "local":
-            return "local"
+        if not target or target in ("server", "none"):
+            # 空/None 表示服务器目标，未绑定任何客户端。
+            return ""
         return target
 
     async def call(self, conversation_id, username, tool_name, args, timeout_ms=None):
@@ -159,6 +160,11 @@ class ClientToolBridge:
                 "error": f"未开启「客户端 AI → {label}」能力，请在 设置 → AI 能力 中开启",
             }
         target = self._target_mode(conversation)
+        if not target:
+            return {
+                "ok": False,
+                "error": "当前对话目标是服务器，未绑定客户端；请在「主机」中选择一个客户端后再试",
+            }
         if target == "local":
             if not settings.get("local_ai"):
                 if not permissions.get("local_ai", True):

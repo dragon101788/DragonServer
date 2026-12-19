@@ -1,7 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Bot, FileDown, Sparkles, Undo2, UserRound } from 'lucide-react'
-import { Button, Spin } from 'antd'
+import {
+  Boxes, Check, ChevronDown, Copy, FileDown, Folder, Globe, HardDrive, Laptop, Monitor,
+  RefreshCw, Server, Smartphone, Sparkles, Undo2, UserRound,
+} from 'lucide-react'
+import { Button, Popover, Spin } from 'antd'
 import { agentFileUrl } from './api'
 import ApprovalCard from './ApprovalCard'
 import BackgroundTaskCard from './BackgroundTaskCard'
@@ -35,6 +38,144 @@ type TimelineEntry =
   | { kind: 'task'; key: string; at: number; order: number; task: BackgroundTask }
   | { kind: 'approval'; key: string; at: number; order: number; approval: Approval }
 
+/** 当前会话执行目标：server=服务器，client=客户端（本机或 P2P 设备）。 */
+export type ConversationTargetKind = 'server' | 'client'
+
+/** 新对话空状态展示的环境信息卡片（主机 / 目录 / 工作空间 / 本机路径）。 */
+export interface ChatEnvironmentItem {
+  key: string
+  label: string
+  value: string
+  icon: 'server' | 'client' | 'folder' | 'workspace' | 'host'
+  tone?: 'server' | 'client'
+  copyable?: boolean
+  /** 点击卡片主体执行的动作（如打开目录）；设置后卡片主体变为按钮。 */
+  onActivate?: () => void
+  /** 卡片主体悬停提示。 */
+  activateTitle?: string
+  /** 打开主机选择器（仅主机卡片）。 */
+  pickHost?: boolean
+}
+
+/** 主机选择器里的一个候选目标。 */
+export interface ChatHostOption {
+  key: string
+  label: string
+  description?: string
+  /** null=服务器，'local'=当前电脑，其余为 P2P 设备 id。 */
+  target: string | null
+  kind: 'server' | 'client'
+  platform?: string
+  online?: boolean
+  disabled?: boolean
+  current?: boolean
+}
+
+export interface ChatHostPicker {
+  options: ChatHostOption[]
+  loading?: boolean
+  onOpen?: () => void
+  onRefresh?: () => void
+  onSelect: (option: ChatHostOption) => void
+}
+
+const ENVIRONMENT_ICONS = {
+  server: Server,
+  client: Monitor,
+  folder: Folder,
+  workspace: Boxes,
+  host: HardDrive,
+} as const
+
+function HostPickerPanel({ picker }: { picker: ChatHostPicker }) {
+  const { t } = useTranslation()
+  return (
+    <div className="dragon-chat-host-panel">
+      <div className="dragon-chat-host-panel-head">
+        <span>{t('选择执行主机')}</span>
+        {picker.onRefresh && (
+          <button
+            type="button"
+            className="dragon-chat-host-refresh"
+            title={t('刷新')}
+            aria-label={t('刷新')}
+            onClick={picker.onRefresh}
+          >
+            <RefreshCw size={13} className={picker.loading ? 'spinning' : undefined} />
+          </button>
+        )}
+      </div>
+      {picker.options.length === 0 ? (
+        <div className="dragon-chat-host-empty">
+          {picker.loading ? t('加载中…') : t('暂无可用主机')}
+        </div>
+      ) : (
+        <div className="dragon-chat-host-list">
+          {picker.options.map((option) => {
+            const Icon = option.kind === 'server'
+              ? Server
+              : option.platform === 'android'
+                ? Smartphone
+                : option.platform === 'web'
+                  ? Globe
+                  : option.platform === 'desktop'
+                    ? Laptop
+                    : Monitor
+            return (
+              <button
+                key={option.key}
+                type="button"
+                className={`dragon-chat-host-option${option.current ? ' active' : ''}${
+                  option.kind === 'client' ? ' client' : ' server'
+                }`}
+                disabled={option.disabled}
+                onClick={() => picker.onSelect(option)}
+              >
+                <span className={`dragon-chat-host-option-icon ${option.kind}`} aria-hidden>
+                  <Icon size={16} strokeWidth={2.1} />
+                </span>
+                <span className="dragon-chat-host-option-main">
+                  <span className="dragon-chat-host-option-label">
+                    <span>{option.label}</span>
+                    {option.current && <Check size={13} aria-hidden />}
+                  </span>
+                  {option.description && (
+                    <span className="dragon-chat-host-option-sub">{option.description}</span>
+                  )}
+                </span>
+                {option.kind === 'client' && (
+                  <span
+                    className={`dragon-chat-host-status${option.online ? ' online' : ''}`}
+                    title={option.online ? t('在线') : t('离线')}
+                  />
+                )}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** AI 头像：按会话目标显示服务器 / 客户端图标，颜色区分并带悬停说明。 */
+function AssistantAvatar({ kind, label }: { kind: ConversationTargetKind; label?: string }) {
+  return (
+    <span
+      className={`dragon-msg-avatar assistant ${kind}`}
+      title={label}
+      aria-label={label}
+      role={label ? 'img' : undefined}
+    >
+      {kind === 'client' ? (
+        <Monitor size={17} strokeWidth={2.2} aria-hidden />
+      ) : (
+        <Server size={17} strokeWidth={2.2} aria-hidden />
+      )}
+    </span>
+  )
+}
+
 /** 单条消息独立 memo：流式输出时不会重渲染全部历史消息。 */
 const MessageItem = memo(function MessageItem({
   message,
@@ -43,6 +184,8 @@ const MessageItem = memo(function MessageItem({
   onInstallApk,
   searchHit = false,
   searchCurrent = false,
+  targetKind = 'server',
+  targetLabel,
 }: {
   message: Message
   busy: boolean
@@ -52,6 +195,10 @@ const MessageItem = memo(function MessageItem({
   searchHit?: boolean
   /** 会话内搜索：当前定位到的消息。 */
   searchCurrent?: boolean
+  /** 会话目标：服务器或客户端。 */
+  targetKind?: ConversationTargetKind
+  /** 目标说明（头像悬停提示）。 */
+  targetLabel?: string
 }) {
   const { t } = useTranslation()
   const content = message.content || {}
@@ -119,9 +266,7 @@ const MessageItem = memo(function MessageItem({
 
   return (
     <div className={`dragon-msg assistant${searchClass}`} data-message-id={message.id}>
-      <span className="dragon-msg-avatar">
-        <Bot size={17} />
-      </span>
+      <AssistantAvatar kind={targetKind} label={targetLabel} />
       {message.kind === 'thinking' ? (
         <details className="dragon-thinking">
           <summary>{t('思考过程')}</summary>
@@ -159,6 +304,11 @@ export default function MessageThread({
   searchTerm = '',
   searchApiRef,
   onSearchInfo,
+  targetKind = 'server',
+  targetLabel,
+  environment = [],
+  onCopyText,
+  hostPicker,
 }: {
   messages: Message[]
   streaming: Record<string, StreamingBlock>
@@ -196,6 +346,16 @@ export default function MessageThread({
   searchApiRef?: { current: { prev: () => void; next: () => void } | null }
   /** 回传命中数量与当前位置。 */
   onSearchInfo?: (info: { count: number; index: number }) => void
+  /** 当前会话执行目标：服务器 / 客户端。 */
+  targetKind?: ConversationTargetKind
+  /** 目标说明（头像悬停提示）。 */
+  targetLabel?: string
+  /** 新对话空状态展示的环境信息。 */
+  environment?: ChatEnvironmentItem[]
+  /** 点击环境信息里的可复制项。 */
+  onCopyText?: (text: string, label: string) => void
+  /** 主机卡片的选择器配置。 */
+  hostPicker?: ChatHostPicker
 }) {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -552,6 +712,8 @@ export default function MessageThread({
       onInstallApk={onInstallApk}
       searchHit={matchSet.has(String(message.id))}
       searchCurrent={currentMatchId === String(message.id)}
+      targetKind={targetKind}
+      targetLabel={targetLabel}
     />
   )
 
@@ -585,6 +747,101 @@ export default function MessageThread({
           </div>
           <h2>{t('开始和 AI 对话')}</h2>
           <p>{t('可以帮你整理文件、查找内容、管理托管服务，或部署轻量项目。')}</p>
+          {environment.length > 0 && (
+            <div className="dragon-chat-env" role="list">
+              {environment.map((item) => {
+                const Icon = ENVIRONMENT_ICONS[item.icon] || Folder
+                const canCopyClick = Boolean(!item.onActivate && item.copyable && onCopyText && item.value)
+                const showCopyButton = Boolean(
+                  item.onActivate && item.copyable && onCopyText && item.value,
+                )
+                const body = (
+                  <>
+                    <span className={`dragon-chat-env-icon icon-${item.icon}`} aria-hidden>
+                      <Icon size={16} strokeWidth={2.1} />
+                    </span>
+                    <span className="dragon-chat-env-body">
+                      <span className="dragon-chat-env-label">{item.label}</span>
+                      <span className="dragon-chat-env-value" title={item.value}>
+                        {item.value}
+                      </span>
+                    </span>
+                  </>
+                )
+                const caret = item.pickHost ? (
+                  <ChevronDown size={14} className="dragon-chat-env-caret" aria-hidden />
+                ) : null
+                const card = (
+                  <div
+                    key={item.key}
+                    className={`dragon-chat-env-card${
+                      item.tone ? ` tone-${item.tone}` : ''
+                    }${item.onActivate || canCopyClick ? ' clickable' : ''}${
+                      item.pickHost ? ' pick-host' : ''
+                    }`}
+                    role="listitem"
+                  >
+                    {item.onActivate ? (
+                      <button
+                        type="button"
+                        className="dragon-chat-env-main activate"
+                        title={item.activateTitle || `${item.label} · ${item.value}`}
+                        onClick={item.onActivate}
+                      >
+                        {body}
+                        {caret}
+                      </button>
+                    ) : canCopyClick ? (
+                      <button
+                        type="button"
+                        className="dragon-chat-env-main activate"
+                        title={`${item.value} · ${t('点击复制')}`}
+                        onClick={() => onCopyText?.(item.value, item.label)}
+                      >
+                        {body}
+                        {caret}
+                      </button>
+                    ) : (
+                      <div className="dragon-chat-env-main">
+                        {body}
+                        {caret}
+                      </div>
+                    )}
+                    {showCopyButton && (
+                      <button
+                        type="button"
+                        className="dragon-chat-env-copy"
+                        title={t('复制路径')}
+                        aria-label={t('复制路径')}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onCopyText?.(item.value, item.label)
+                        }}
+                      >
+                        <Copy size={12} aria-hidden />
+                      </button>
+                    )}
+                  </div>
+                )
+                if (item.pickHost && hostPicker) {
+                  return (
+                    <Popover
+                      key={item.key}
+                      trigger="click"
+                      placement="bottomLeft"
+                      onOpenChange={(open) => {
+                        if (open) hostPicker.onOpen?.()
+                      }}
+                      content={<HostPickerPanel picker={hostPicker} />}
+                    >
+                      {card}
+                    </Popover>
+                  )
+                }
+                return card
+              })}
+            </div>
+          )}
           <div className="dragon-chat-suggestions">
             {[
               t('帮我看看当前目录，整理一下文件结构'),
@@ -652,9 +909,7 @@ export default function MessageThread({
             const block = entry.block
             return (
               <div className="dragon-msg assistant" key={entry.key}>
-                <span className="dragon-msg-avatar">
-                  <Bot size={17} />
-                </span>
+                <AssistantAvatar kind={targetKind} label={targetLabel} />
                 {block.kind === 'thinking' ? (
                   <details className="dragon-thinking" open={!foldThinking}>
                     <summary>{t('思考过程')}</summary>

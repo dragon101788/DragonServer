@@ -5,13 +5,14 @@ import {
   Tooltip,
 } from 'antd'
 import {
-  Bell, Bot, ClipboardList, Clock, Copy, Cpu, Folder, Laptop, ListCollapse, LogOut, Menu,
-  MessageSquarePlus, Moon, Play, ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2,
-  Wifi, WifiOff, X,
+  Bell, Bot, ClipboardList, Clock, Copy, Cpu, Folder, ListCollapse, LogOut, Menu,
+  MessageSquarePlus, Monitor, Moon, Play, ScrollText, Server, Settings, ShieldCheck,
+  SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
-import { listP2PDevices } from '../api/p2p'
-import { isRemotePath, parseRemotePath } from '../api/remote'
+import { listP2PDevices, listP2PPeers, type P2PDevice } from '../api/p2p'
+import { buildRemotePath, isRemotePath, parseRemotePath } from '../api/remote'
+import { DEVICE_ROOT } from '../api/device'
 import { p2pClient } from '../p2p/client'
 import { requestP2PRemote } from '../utils/p2pRelay'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -25,7 +26,9 @@ import {
 import { isBackgroundTaskActive } from './BackgroundTaskCard'
 import { clipboardFiles } from './clipboard'
 import ConversationList from './ConversationList'
-import MessageThread from './MessageThread'
+import MessageThread, {
+  type ChatEnvironmentItem, type ChatHostOption, type ChatHostPicker,
+} from './MessageThread'
 import Composer from './Composer'
 import TodoPanel from './TodoPanel'
 import {
@@ -100,7 +103,7 @@ function matchesLocation(
 ): boolean {
   if ((conversation.context_path || null) !== path) return false
   if (!target) return true
-  const conversationTarget = conversation.client_target || 'local'
+  const conversationTarget = conversation.client_target || null
   return conversationTarget === target
 }
 
@@ -251,6 +254,7 @@ export default function ChatApp({
   clientTarget: clientTargetProp,
   active = true,
   onOpenDirectory,
+  onOpenInFiles,
   onShowConversation,
   searchTerm = '',
   searchApiRef,
@@ -264,6 +268,8 @@ export default function ChatApp({
   active?: boolean
   /** 将当前浏览目录切换到指定 WebDAV 目录（保持当前视图）；未提供时跳转到主界面聊天视图。 */
   onOpenDirectory?: (path: string) => void
+  /** 在文件管理器中打开指定目录（切换到文件视图）。 */
+  onOpenInFiles?: (path: string) => void
   /** 点击 AI 完成提示时切回聊天视图（嵌在主界面时由文件管理器收起其他视图与浮层）。 */
   onShowConversation?: (conversation: Conversation) => void
   /** 主界面顶栏搜索传入的会话关键字。 */
@@ -321,6 +327,10 @@ export default function ChatApp({
   const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null)
   const [turnUsage, setTurnUsage] = useState<TurnUsage | null>(null)
   const [agentInfo, setAgentInfo] = useState<AgentInfo | null>(null)
+  const [aiPrefs, setAiPrefs] = useState<AgentPreferences | null>(null)
+  const [hostPeers, setHostPeers] = useState<P2PDevice[]>([])
+  const [hostPickerLoading, setHostPickerLoading] = useState(false)
+  const [switchingHost, setSwitchingHost] = useState(false)
   const [status, setStatus] = useState('idle')
   const [busy, setBusy] = useState(false)
   const [draft, setDraft] = useState('')
@@ -347,9 +357,28 @@ export default function ChatApp({
   }, [clientTargetProp, locationPath])
 
   const [deviceNames, setDeviceNames] = useState<Record<string, string>>({})
+  // 会话绑定的机器：null 表示服务器（云盘/服务器目录），'local' 为当前电脑，其余为 P2P 设备 id。
   const displayTarget = currentConv
-    ? (currentConv.client_target || 'local')
-    : (locationTarget || 'local')
+    ? (currentConv.client_target || null)
+    : locationTarget
+  const targetKind = displayTarget ? 'client' : 'server'
+  const targetName = displayTarget
+    ? (displayTarget === 'local' ? t('本机') : (deviceNames[displayTarget] || displayTarget))
+    : t('服务器')
+  const targetLabel = targetKind === 'client'
+    ? t('客户端 AI · {{name}}', { name: targetName })
+    : t('服务器 AI · 在服务器上执行')
+  const isSuperadmin = Boolean(agentInfo?.is_superadmin || agentInfo?.info?.is_superadmin)
+  const workspaceRoot = String(
+    (agentInfo as Record<string, unknown> | null)?.workspace_root
+    ?? agentInfo?.info?.workspace_root
+    ?? '',
+  )
+  const workspaceVirtualPath = String(
+    (agentInfo as Record<string, unknown> | null)?.workspace_virtual_path
+    ?? agentInfo?.info?.workspace_virtual_path
+    ?? '',
+  )
 
   useEffect(() => {
     if (!displayTarget || displayTarget === 'local') return
@@ -481,6 +510,7 @@ export default function ChatApp({
         setDefaultFileWrite(Boolean(value.file_write))
         setDefaultModel(value.model || '')
         setDefaultEffort(value.effort || 'default')
+        setAiPrefs(value)
         // 系统提示词里的“回复用{{language}}”在后端渲染，这里把界面语言同步过去。
         if (value.language !== language) {
           void saveAgentPreferences({ language }).catch(() => {})
@@ -620,6 +650,24 @@ export default function ChatApp({
     },
     [subscribeConversation],
   )
+
+  // 连接建立前先用 REST 拉一次基础信息，确保新对话页尽早显示工作空间/本机路径。
+  useEffect(() => {
+    let cancelled = false
+    void agentApi.health()
+      .then((data) => {
+        if (cancelled || !data) return
+        setAgentInfo((previous) => ({
+          ...(previous || {}),
+          ...data,
+          info: { ...(previous?.info || {}), ...data },
+        }) as AgentInfo)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     const supported = Boolean(
@@ -915,9 +963,19 @@ export default function ChatApp({
       }
 
       switch (tag) {
-        case 'agent_hello':
-          setAgentInfo(body as AgentInfo)
+        case 'agent_hello': {
+          // 服务端把模型/工作空间/是否 SuperAdmin 等信息放在 info 里，这里展开到顶层并保留合并。
+          const nested = (
+            body.info && typeof body.info === 'object' ? body.info : {}
+          ) as Record<string, unknown>
+          setAgentInfo((previous) => ({
+            ...(previous || {}),
+            ...nested,
+            ...body,
+            info: { ...(previous?.info || {}), ...nested },
+          }) as AgentInfo)
           break
+        }
         case 'agent_conversations': {
           const list = (body.conversations as Conversation[]) || []
           setConversations(list)
@@ -1833,6 +1891,14 @@ export default function ChatApp({
     [message, t],
   )
 
+  const copyEnvironmentValue = useCallback(
+    async (text: string, label: string) => {
+      if (await copyText(text)) message.success(t('已复制{{label}}', { label }))
+      else message.error(t('复制失败'))
+    },
+    [message, t],
+  )
+
   const openDirectoryInFiles = useCallback(
     (path: string) => {
       if (!path) return
@@ -1856,6 +1922,263 @@ export default function ChatApp({
     openDirectoryInFiles(path)
     message.success(t('已归位到目录：{{path}}', { path }))
   }, [contextPath, message, openDirectoryInFiles, t])
+
+  /** 环境卡片点击：在文件管理器中打开目录（切到文件视图）；没有文件视图时退回保持聊天的目录切换。 */
+  const browseDirectoryInFiles = useCallback(
+    (path: string) => {
+      if (!path) return
+      setSettingsOpen(false)
+      if (onOpenInFiles) {
+        onOpenInFiles(path)
+        return
+      }
+      if (onOpenDirectory) onOpenDirectory(path)
+    },
+    [onOpenDirectory, onOpenInFiles],
+  )
+  const canBrowseFiles = Boolean(onOpenInFiles || onOpenDirectory)
+
+  /** 刷新可选的在线客户端列表。 */
+  const refreshHostPeers = useCallback(async () => {
+    setHostPickerLoading(true)
+    try {
+      const data = await listP2PPeers()
+      const devices = Array.isArray(data.devices) ? data.devices : []
+      setHostPeers(devices)
+      const names: Record<string, string> = {}
+      for (const device of devices) {
+        if (device.id && device.name) names[device.id] = device.name
+      }
+      setDeviceNames((previous) => ({ ...previous, ...names }))
+    } catch {
+      // 网络/离线异常时保留已有列表。
+    } finally {
+      setHostPickerLoading(false)
+    }
+  }, [])
+
+  const openHostPicker = useCallback(() => {
+    if (!aiPrefs) {
+      void getAgentPreferences()
+        .then((value) => setAiPrefs(value))
+        .catch(() => undefined)
+    }
+    void refreshHostPeers()
+  }, [aiPrefs, refreshHostPeers])
+
+  // 主机候选：服务器（需服务器 AI 权限）、本机（当前桌面客户端）与在线客户端（P2P）。
+  const hostOptions = useMemo<ChatHostOption[]>(() => {
+    const options: ChatHostOption[] = []
+    const prefs = aiPrefs
+    const serverAllowed = prefs ? Boolean(prefs.server_ai) : isSuperadmin
+    if (serverAllowed) {
+      options.push({
+        key: 'server',
+        label: t('服务器'),
+        description: t('服务器主机工具与云盘文件'),
+        target: null,
+        kind: 'server',
+        current: displayTarget === null,
+      })
+    }
+    if (prefs?.local_ai && window.dragonDesktop?.aiTool) {
+      options.push({
+        key: 'local',
+        label: t('本机'),
+        description: t('当前电脑客户端'),
+        target: 'local',
+        kind: 'client',
+        platform: 'desktop',
+        online: true,
+        current: displayTarget === 'local',
+      })
+    }
+    if (prefs?.p2p_ai) {
+      const selfId = p2pClient.getMe()?.id || ''
+      const seen = new Set<string>()
+      const peers = hostPeers
+        .filter((device) => {
+          if (!device?.id || device.id === selfId || seen.has(device.id)) return false
+          seen.add(device.id)
+          // 客户端 AI 只控制同账号设备。
+          if (device.is_own === false) return false
+          if (username && device.username && device.username !== username) return false
+          return true
+        })
+        .sort(
+          (a, b) =>
+            Number(Boolean(b.online)) - Number(Boolean(a.online))
+            || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'),
+        )
+      for (const device of peers) {
+        const fallback = device.platform === 'android'
+          ? t('我的手机')
+          : device.platform === 'desktop'
+            ? t('我的电脑')
+            : t('未知设备')
+        const name = device.name?.trim() || fallback
+        const platformLabel = device.platform === 'android'
+          ? t('手机')
+          : device.platform === 'desktop'
+            ? t('电脑')
+            : device.platform === 'web'
+              ? t('浏览器')
+              : t('设备')
+        options.push({
+          key: device.id,
+          label: name,
+          description: `${platformLabel} · ${device.online ? t('在线') : t('离线')}`,
+          target: device.id,
+          kind: 'client',
+          platform: device.platform,
+          online: Boolean(device.online),
+          disabled: !device.online,
+          current: displayTarget === device.id,
+        })
+      }
+    }
+    return options
+  }, [aiPrefs, displayTarget, hostPeers, isSuperadmin, t, username])
+
+  /** 切换当前对话的执行主机（服务器 / 本机客户端 / 在线 P2P 设备）。 */
+  const switchHost = useCallback(
+    async (option: ChatHostOption) => {
+      if (!currentConv) {
+        message.info(t('先创建或选择一个对话'))
+        return
+      }
+      if (busy) {
+        message.info(t('当前回合仍在进行，请结束后再切换主机'))
+        return
+      }
+      if (switchingHost) return
+      const nextTarget = option.target
+      const currentTarget = currentConv.client_target || null
+      if (currentTarget === nextTarget) return
+      const currentContext = currentConv.context_path || ''
+      let nextContext: string | null
+      if (nextTarget === null) {
+        const candidate = currentContext && !isRemotePath(currentContext)
+          ? currentContext
+          : (contextPath && !isRemotePath(contextPath) ? contextPath : '')
+        nextContext = candidate || '/'
+      } else if (nextTarget === 'local') {
+        nextContext = null
+      } else {
+        nextContext = buildRemotePath(nextTarget)
+      }
+      setSwitchingHost(true)
+      try {
+        const updated = await agentApi.updateSettings(currentConv.id, {
+          client_target: nextTarget === null ? 'server' : nextTarget,
+          context_path: nextContext,
+        })
+        upsertConversation(updated)
+        setCurrentConv((previous) => ({ ...(previous || updated), ...updated }))
+        if (contextPathProp === undefined) setContextPath(nextContext)
+        // 嵌入式聊天：让文件管理器来源跟随目标主机，保持「目录 + 机器」绑定一致。
+        if (onOpenDirectory) {
+          if (nextTarget === null) onOpenDirectory(nextContext || '/')
+          else if (nextTarget === 'local') onOpenDirectory(DEVICE_ROOT)
+          else onOpenDirectory(nextContext || buildRemotePath(nextTarget))
+        }
+        message.success(t('已切换到 {{host}}', { host: option.label }))
+      } catch (reason) {
+        message.error(t('切换主机失败：{{message}}', { message: errorText(reason) }))
+      } finally {
+        setSwitchingHost(false)
+      }
+    },
+    [
+      busy, contextPath, contextPathProp, currentConv, message, onOpenDirectory,
+      switchingHost, t, upsertConversation,
+    ],
+  )
+
+  const hostPicker = useMemo<ChatHostPicker>(
+    () => ({
+      options: hostOptions,
+      loading: hostPickerLoading,
+      onOpen: openHostPicker,
+      onRefresh: () => {
+        void refreshHostPeers()
+      },
+      onSelect: (option) => {
+        void switchHost(option)
+      },
+    }),
+    [hostOptions, hostPickerLoading, openHostPicker, refreshHostPeers, switchHost],
+  )
+
+  // 新对话空状态展示的环境信息：主机 / 当前目录 / 工作空间 / 本机路径。
+  const environmentItems = useMemo<ChatEnvironmentItem[]>(() => {
+    const conversationPath = currentConv
+      ? (currentConv.context_path || '')
+      : (contextPath || '')
+    const hostPath = isSuperadmin && targetKind === 'server'
+      ? (currentConv?.cwd || '')
+      : ''
+    const directoryValue = conversationPath
+      || (targetKind === 'client' && displayTarget === 'local' ? t('客户端本机') : t('未指定'))
+    const items: ChatEnvironmentItem[] = [
+      {
+        key: 'host',
+        label: t('主机'),
+        value: targetName,
+        icon: targetKind === 'client' ? 'client' : 'server',
+        tone: targetKind,
+        pickHost: true,
+      },
+      {
+        key: 'directory',
+        label: t('当前目录'),
+        value: directoryValue,
+        icon: 'folder',
+        copyable: Boolean(conversationPath),
+        onActivate: conversationPath && canBrowseFiles
+          ? () => browseDirectoryInFiles(conversationPath)
+          : undefined,
+        activateTitle: conversationPath
+          ? t('在文件管理器中打开：{{path}}', { path: conversationPath })
+          : undefined,
+      },
+    ]
+    if (workspaceRoot && isSuperadmin && targetKind === 'server') {
+      items.push({
+        key: 'workspace',
+        label: t('工作空间'),
+        value: workspaceRoot,
+        icon: 'workspace',
+        copyable: true,
+        onActivate: workspaceVirtualPath && canBrowseFiles
+          ? () => browseDirectoryInFiles(workspaceVirtualPath)
+          : undefined,
+        activateTitle: workspaceVirtualPath
+          ? t('在文件管理器中打开：{{path}}', { path: workspaceVirtualPath })
+          : undefined,
+      })
+    } else if (!isSuperadmin && targetKind === 'server') {
+      items.push({
+        key: 'workspace',
+        label: t('工作空间'),
+        value: t('个人云盘'),
+        icon: 'workspace',
+      })
+    }
+    if (hostPath) {
+      items.push({
+        key: 'hostPath',
+        label: t('物理路径'),
+        value: hostPath,
+        icon: 'host',
+        copyable: true,
+      })
+    }
+    return items
+  }, [
+    browseDirectoryInFiles, canBrowseFiles, contextPath, currentConv, displayTarget,
+    isSuperadmin, t, targetKind, targetName, workspaceRoot, workspaceVirtualPath,
+  ])
 
   const savePrompt = useCallback(
     async (text: string, reset = false) => {
@@ -2919,16 +3242,13 @@ export default function ChatApp({
                 {t('后台任务 {{count}}', { count: activeBackgroundCount })}
               </span>
             )}
-            {(currentConv || locationTarget) && (
-              <span className="dragon-chat-path-chip" title={t('此会话绑定的机器')}>
-                <Laptop size={12} />
-                <span>
-                  {displayTarget === 'local'
-                    ? t('本机')
-                    : (deviceNames[displayTarget] || displayTarget)}
-                </span>
-              </span>
-            )}
+            <span
+              className={`dragon-chat-path-chip target-${targetKind}`}
+              title={targetLabel}
+            >
+              {targetKind === 'client' ? <Monitor size={12} /> : <Server size={12} />}
+              <span>{targetName}</span>
+            </span>
             {contextPath && (
               <span className="dragon-chat-path-chip" title={contextPath}>
                 <Folder size={12} />
@@ -3086,6 +3406,11 @@ export default function ChatApp({
           searchTerm={searchTerm}
           searchApiRef={searchApiRef}
           onSearchInfo={onSearchInfo}
+          targetKind={targetKind}
+          targetLabel={targetLabel}
+          environment={environmentItems}
+          onCopyText={copyEnvironmentValue}
+          hostPicker={hostPicker}
         />
 
         {todos.length > 0 && <TodoPanel todos={todos} />}

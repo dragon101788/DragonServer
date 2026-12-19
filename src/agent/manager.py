@@ -401,9 +401,9 @@ class AgentService:
 
     @staticmethod
     def _normalize_client_target(value):
-        """会话创建时绑定的机器：local 表示当前电脑，否则为 P2P 设备 id。"""
+        """会话创建时绑定的机器：空/None 表示服务器，local 表示当前电脑，否则为 P2P 设备 id。"""
         target = str(value or "").strip()
-        if not target:
+        if not target or target in ("server", "none"):
             return None
         if target == "local":
             return "local"
@@ -411,24 +411,27 @@ class AgentService:
             raise ValueError("非法客户端目标设备")
         return target
 
-    def create_conversation(self, username, title=None, context_path=None, client_target=None):
-        context_path = self._normalize_context_path(context_path)
-        client_target = self._normalize_client_target(client_target)
-        cwd = self.config.project_root
-        if context_path:
-            if is_superadmin(username):
+    def _cwd_for_context(self, username, context_path):
+        """按会话绑定目录解析 AI 的服务器本机工作目录。"""
+        if is_superadmin(username):
+            if context_path:
                 try:
                     from src.webdav.WebdavService import get_full_path_for_user
 
                     candidate = get_full_path_for_user(username, context_path)
                     if os.path.isdir(candidate):
-                        cwd = candidate
+                        return candidate
                 except Exception:
                     # 路径不可用时退回项目根目录；context_path 仍会作为提示传给模型。
                     pass
-            else:
-                # 普通用户的文件工具走 WebDAV 虚拟路径；不要把主机路径写进会话。
-                cwd = self.config.agent_sandbox(username)
+            return self.config.project_root
+        # 普通用户的文件工具走 WebDAV 虚拟路径；不要把主机路径写进会话。
+        return self.config.agent_sandbox(username)
+
+    def create_conversation(self, username, title=None, context_path=None, client_target=None):
+        context_path = self._normalize_context_path(context_path)
+        client_target = self._normalize_client_target(client_target)
+        cwd = self._cwd_for_context(username, context_path)
         storage = self.storage_for(username)
         conv = storage.create_conversation(
             username, title or "新对话", cwd=cwd, context_path=context_path,
@@ -532,7 +535,9 @@ class AgentService:
 
         old_mode = (conv.get("permission_mode") or "default").lower()
         old_plan = bool(conv.get("plan_mode"))
-        old_target = str(conv.get("client_target") or "local")
+        old_target = conv.get("client_target") or None
+        old_context = conv.get("context_path") or None
+        context_changed = False
         updates = {}
         if "permission_mode" in fields:
             raw = fields.get("permission_mode")
@@ -549,12 +554,24 @@ class AgentService:
             updates["plan_mode"] = 1 if value in (True, 1, "1", "true", "on") else 0
         if "client_target" in fields:
             value = str(fields.get("client_target") or "").strip()
-            if value in ("", "local"):
+            if value in ("", "server", "none"):
+                # 目标切回服务器（不绑定客户端）。
+                updates["client_target"] = None
+            elif value == "local":
                 updates["client_target"] = "local"
             elif re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
                 updates["client_target"] = value
             else:
                 raise ValueError("非法客户端目标设备")
+        if "context_path" in fields:
+            raw = fields.get("context_path")
+            value = "" if raw is None else str(raw).strip()
+            normalized = self._normalize_context_path(value)
+            if normalized != old_context:
+                updates["context_path"] = normalized
+                # 绑定目录变化时同步 AI 的服务器本机工作目录。
+                updates["cwd"] = self._cwd_for_context(username, normalized)
+                context_changed = True
         if "effort" in fields:
             value = fields.get("effort")
             if value in (None, "", "default"):
@@ -589,15 +606,21 @@ class AgentService:
                 conversation_id=conversation_id,
                 detail={"from": old_plan, "to": new_plan},
             )
-        new_target = str(conv.get("client_target") or "local")
+        new_target = conv.get("client_target") or None
         if new_target != old_target:
             storage.audit(
                 "client_target_changed", username,
                 conversation_id=conversation_id,
-                detail={"from": old_target, "to": new_target},
+                detail={"from": old_target or "server", "to": new_target or "server"},
+            )
+        if context_changed:
+            storage.audit(
+                "context_path_changed", username,
+                conversation_id=conversation_id,
+                detail={"from": old_context, "to": conv.get("context_path") or None},
             )
         session = self.sessions.get(conversation_id)
-        if session is not None and new_target != old_target:
+        if session is not None and (new_target != old_target or context_changed):
             session.mark_stale()
         if session is not None:
             # 权限模式由审批回调每次从 DB 读取，可立即生效；

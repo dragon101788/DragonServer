@@ -201,6 +201,11 @@ export interface AgentInfo {
   started?: boolean
   /** 后端支持多会话运行状态（订阅全部会话、列表显示圈圈）。 */
   conversation_activity?: boolean
+  /** 服务器工作空间路径 / 项目根目录路径。 */
+  workspace_root?: string
+  project_root?: string
+  /** 工作空间对应的 WebDAV 虚拟路径（可直接在文件管理器中打开）。 */
+  workspace_virtual_path?: string
   info?: { conversation_activity?: boolean; [key: string]: unknown }
   [key: string]: unknown
 }

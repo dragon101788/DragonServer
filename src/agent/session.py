@@ -63,9 +63,17 @@ HOST_NATIVE_TOOLS = [
 ]
 
 
+def _target_mode(conversation):
+    """会话执行目标：'server'（未绑定客户端）、'local'（当前电脑）或 P2P 设备 id。"""
+    raw = str((conversation or {}).get("client_target") or "").strip()
+    if not raw or raw in ("server", "none"):
+        return "server"
+    return raw
+
+
 def _client_ai_block(conversation, caps=None):
     caps = caps if isinstance(caps, dict) else {}
-    target = str((conversation or {}).get("client_target") or "local").strip() or "local"
+    target = _target_mode(conversation)
     if target == "local":
         target_text = "当前电脑客户端（本地 AI，只能控制这台电脑）"
     else:
@@ -74,6 +82,8 @@ def _client_ai_block(conversation, caps=None):
         "\n\n## 客户端 AI 工具\n\n"
         "以下工具在**用户自己的电脑客户端**（不是服务器）上执行；"
         f"当前目标：{target_text}。\n"
+        "当前对话目标是客户端：涉及文件、命令、系统设置的操作请使用 mcp__client__* 工具在目标客户端执行；"
+        "不要用服务器端工具或服务器路径代替，除非用户明确要求操作服务器。\n"
     ]
     if caps.get("diagnose"):
         lines.append(
@@ -192,10 +202,14 @@ class AgentSession:
         self._settings_sig = self._settings_signature(defaults)
         server_ai = bool(defaults.get("server_ai", True))
         client_caps = defaults.get("client_ai_caps") or {}
-        target = str((self.conversation or {}).get("client_target") or "local").strip() or "local"
-        client_mode_allowed = (
-            bool(defaults.get("local_ai")) if target == "local" else bool(defaults.get("p2p_ai"))
-        )
+        target = _target_mode(self.conversation)
+        if target == "server":
+            # 服务器目标不挂载客户端工具，避免在服务器对话里误操作客户端（反之亦然）。
+            client_mode_allowed = False
+        elif target == "local":
+            client_mode_allowed = bool(defaults.get("local_ai"))
+        else:
+            client_mode_allowed = bool(defaults.get("p2p_ai"))
         client_allowed = (
             client_mcp_tools_for_caps(client_caps) if client_mode_allowed else []
         )
@@ -270,7 +284,7 @@ class AgentSession:
             file_write=file_write if not admin else False,
             language=defaults["language"],
         )
-        if client_allowed:
+        if client_allowed and target != "server":
             append = append + _client_ai_block(self.conversation, client_caps)
         model = self.model_override or defaults["model"] or self.config.model
         effort = self.effort or defaults["effort"] or self.config.effort or None
@@ -496,6 +510,8 @@ class AgentSession:
 
     async def refresh_from_conversation(self, conversation, defer=False):
         """应用对话设置；下一条消息通过 resume 重连，上下文不丢。"""
+        # 目标是服务器 / 客户端或绑定目录都可能变化，重建 client 时必须用最新会话记录。
+        self.conversation = dict(conversation)
         self.effort = conversation.get("effort") or None
         self.model_override = conversation.get("model") or None
         self.plan_mode = bool(conversation.get("plan_mode"))

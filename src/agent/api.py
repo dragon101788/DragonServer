@@ -115,6 +115,45 @@ async def _writer(conn):
         conn.alive = False
 
 
+def _virtual_path_for_host(username, host_path):
+    """把服务器主机路径反查为用户的 WebDAV 虚拟路径（供前端跳转到工作空间等目录）。"""
+    if not host_path:
+        return ""
+    try:
+        from src.webdav.WebdavService import get_user_config
+
+        cfg = get_user_config(username) or {}
+    except Exception:
+        return ""
+    try:
+        target = os.path.normcase(os.path.abspath(host_path))
+        entries = []
+        primary = cfg.get("path")
+        if primary:
+            entries.append(("", os.path.abspath(str(primary))))
+        for vpath, item in (cfg.get("virtual_paths") or {}).items():
+            base = item.get("path") if isinstance(item, dict) else None
+            if base:
+                entries.append((str(vpath or ""), os.path.abspath(str(base))))
+        best = None
+        for prefix, base in entries:
+            norm_base = os.path.normcase(base)
+            if target == norm_base or target.startswith(norm_base.rstrip(os.sep) + os.sep):
+                if best is None or len(norm_base) > len(best[0]):
+                    best = (norm_base, prefix, base)
+        if not best:
+            return ""
+        base = best[2]
+        rel = os.path.relpath(os.path.abspath(host_path), base).replace("\\", "/")
+        prefix = str(best[1]).strip("/")
+        full = "/" + prefix if prefix else "/"
+        if rel and rel != ".":
+            full = full.rstrip("/") + "/" + rel
+        return full
+    except Exception:
+        return ""
+
+
 def create_agent_router(service):
     router = APIRouter()
 
@@ -125,6 +164,9 @@ def create_agent_router(service):
         info = service.config.public_info()
         info["is_superadmin"] = is_superadmin(username)
         info["default_effort"] = service.config.effort or ""
+        info["workspace_virtual_path"] = _virtual_path_for_host(
+            username, info.get("workspace_root")
+        )
         try:
             info["sdk_version"] = importlib.metadata.version("claude-agent-sdk")
         except Exception:

@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button, Empty, Input } from 'antd'
-import { MessageSquarePlus, Search, Trash2, Pencil, Clock, AppWindow } from 'lucide-react'
+import {
+  AppWindow, Clock, MessageSquarePlus, Monitor, Pencil, Search, Server, Trash2,
+} from 'lucide-react'
 import type { Conversation, ConversationActivity } from './types'
 import { formatTokenVolume } from './usage'
 
@@ -88,6 +90,10 @@ export default function ConversationList({
             // 服务端 running 和实时活动状态任一为真都视为运行中，避免列表刷新滞后。
             const running = Boolean(state?.running || conversation.running)
             const backgroundRunning = Number(conversation.background_tasks_running || 0) > 0
+            const isClient = Boolean(conversation.client_target)
+            const targetTitle = isClient
+              ? (conversation.client_target === 'local' ? t('客户端对话 · 本机') : t('客户端对话 · 远程设备'))
+              : t('服务器对话')
             return (
             <div
               key={conversation.id}
@@ -101,6 +107,18 @@ export default function ConversationList({
             >
               <div className="dragon-chat-conv-main">
                 <div className="dragon-chat-conv-title">
+                  <span
+                    className={`dragon-chat-conv-target ${isClient ? 'client' : 'server'}`}
+                    title={targetTitle}
+                    aria-label={targetTitle}
+                    role="img"
+                  >
+                    {isClient ? (
+                      <Monitor size={13} strokeWidth={2.2} aria-hidden />
+                    ) : (
+                      <Server size={13} strokeWidth={2.2} aria-hidden />
+                    )}
+                  </span>
                   <span className="dragon-chat-conv-title-text">
                     {conversation.title || t('新对话')}
                   </span>
