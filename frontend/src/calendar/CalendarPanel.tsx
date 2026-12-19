@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { App as AntdApp, Button, Input, Modal } from 'antd'
 import {
@@ -6,13 +16,22 @@ import {
   Bell,
   BookOpen,
   CalendarDays,
+  CalendarPlus,
+  CalendarRange,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Circle,
   Clock,
+  Eraser,
+  ListChecks,
   MapPin,
+  MousePointer2,
+  Pencil,
   Plus,
   Repeat,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -176,6 +195,89 @@ function dayDelta(oldKey: string, newKey: string): number {
     (Date.UTC(newDate.getFullYear(), newDate.getMonth(), newDate.getDate())
       - Date.UTC(oldDate.getFullYear(), oldDate.getMonth(), oldDate.getDate())) / DAY_MS,
   )
+}
+
+/** 连续日期范围（含首尾），按时间升序返回 YYYY-MM-DD。 */
+function dateRangeKeys(a: string, b: string): string[] {
+  const start = a <= b ? a : b
+  const end = a <= b ? b : a
+  const keys: string[] = []
+  const cursor = keyToDate(start)
+  const last = keyToDate(end)
+  let guard = 0
+  while (cursor.getTime() <= last.getTime() && guard < 400) {
+    keys.push(dateKeyOf(cursor.getTime()))
+    cursor.setDate(cursor.getDate() + 1)
+    guard += 1
+  }
+  return keys
+}
+
+function formatRangeText(startKey: string, endKey: string): string {
+  const start = formatMonthDay(keyToDate(startKey))
+  if (startKey === endKey) return `${start} ${weekdayLabel(keyToDate(startKey))}`
+  const end = formatMonthDay(keyToDate(endKey))
+  return `${start} - ${end}`
+}
+
+/** 整体平移条目时提交的字段（保留时间、重复规则与提醒相对偏移）。 */
+function buildShiftPayload(item: CalendarItem, delta: number): Partial<CalendarItemInput> {
+  if (item.start_at == null || !delta) return {}
+  const newStart = shiftLocalDate(item.start_at, delta)
+  const body: Partial<CalendarItemInput> = { start_at: newStart }
+  if (item.kind === 'event') {
+    if (item.end_at != null) body.end_at = shiftLocalDate(item.end_at, delta)
+    if (item.repeat_rule) {
+      body.repeat_rule = item.repeat_rule
+      if (item.repeat_until != null) {
+        body.repeat_until = shiftLocalDate(item.repeat_until, delta)
+      }
+      if (item.remind_offset_ms != null) {
+        body.remind_at = newStart + item.remind_offset_ms
+      } else if (item.remind_at != null) {
+        body.remind_at = shiftLocalDate(item.remind_at, delta)
+      }
+    } else if (item.remind_at != null) {
+      body.remind_at = shiftLocalDate(item.remind_at, delta)
+    }
+  } else {
+    if (item.end_at != null) body.end_at = shiftLocalDate(item.end_at, delta)
+    if (item.repeat_interval_min > 0) {
+      body.repeat_interval_min = item.repeat_interval_min
+    } else if (item.remind_at != null) {
+      body.remind_at = shiftLocalDate(item.remind_at, delta)
+    }
+  }
+  return body
+}
+
+interface CalendarMenuItem {
+  key: string
+  label: string
+  icon?: ReactNode
+  danger?: boolean
+  disabled?: boolean
+  separatorBefore?: boolean
+  onSelect: () => void
+}
+
+interface CalendarMenuState {
+  x: number
+  y: number
+  items: CalendarMenuItem[]
+}
+
+function useIsNarrow(): boolean {
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches,
+  )
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 640px)')
+    const onChange = () => setNarrow(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return narrow
 }
 
 /** 重复日程是否在指定日期发生。 */
@@ -456,10 +558,25 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
   const [jContent, setJContent] = useState('')
   const [jDirty, setJDirty] = useState(false)
   const [jSaving, setJSaving] = useState(false)
+  const [rangeSel, setRangeSel] = useState<{ anchor: string; end: string } | null>(null)
+  const [selectingMode, setSelectingMode] = useState(false)
+  const [batchOpen, setBatchOpen] = useState(false)
+  const [batchBusy, setBatchBusy] = useState<string | null>(null)
+  const [shiftDays, setShiftDays] = useState('1')
+  const [contextMenu, setContextMenu] = useState<CalendarMenuState | null>(null)
+  const isNarrow = useIsNarrow()
   const focusItemId = useCalendarStore((state) => state.focusItemId)
   const focusSeq = useCalendarStore((state) => state.focusSeq)
   const setFocusItem = useCalendarStore((state) => state.setFocusItem)
   const handledFocusRef = useRef(0)
+  const journalRef = useRef<HTMLTextAreaElement>(null)
+  const suppressClickRef = useRef(false)
+  const dragRef = useRef<{ anchor: string; moved: boolean; pointerType: string } | null>(null)
+  const longPressRef = useRef<{ timer: number | null; x: number; y: number }>({
+    timer: null,
+    x: 0,
+    y: 0,
+  })
 
   useEffect(() => {
     void refresh()
@@ -479,6 +596,37 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     [journals],
   )
   const savedJournal = journalByDate.get(selectedKey) || null
+
+  const rangeSelInfo = useMemo(() => {
+    if (!rangeSel) return null
+    const keys = dateRangeKeys(rangeSel.anchor, rangeSel.end)
+    if (!keys.length) return null
+    const start = keys[0]
+    const end = keys[keys.length - 1]
+    const itemMap = new Map<number, CalendarItem>()
+    for (const key of keys) {
+      for (const item of itemsOnDay(items, key, true)) {
+        if (!itemMap.has(item.id)) itemMap.set(item.id, item)
+      }
+    }
+    return { keys, start, end, items: [...itemMap.values()] }
+  }, [rangeSel, items])
+
+  const rangeKeySet = useMemo(() => new Set(rangeSelInfo?.keys ?? []), [rangeSelInfo])
+  const isMultiRange = Boolean(rangeSelInfo && rangeSelInfo.keys.length > 1)
+  const showSelectionBar = selectingMode || isMultiRange
+  const rangeTodos = useMemo(
+    () => (rangeSelInfo?.items ?? []).filter((item) => item.kind === 'todo'),
+    [rangeSelInfo],
+  )
+  const rangeTodoOpen = useMemo(
+    () => rangeTodos.filter((item) => item.status !== 'done'),
+    [rangeTodos],
+  )
+  const rangeTodoDone = useMemo(
+    () => rangeTodos.filter((item) => item.status === 'done'),
+    [rangeTodos],
+  )
 
   // 切换日期或同步到其他端的修改时刷新编辑器（有未保存内容时不覆盖）
   useEffect(() => {
@@ -523,6 +671,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
 
   const selectDay = useCallback(async (key: string) => {
     if (key === selectedKey) {
+      setRangeSel(null)
+      setSelectingMode(false)
       setFocusItem(null)
       return
     }
@@ -531,8 +681,180 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       if (!saved) return
     }
     setSelectedKey(key)
+    setRangeSel(null)
+    setSelectingMode(false)
     setFocusItem(null)
   }, [selectedKey, jDirty, jSaving, saveJournal, setFocusItem])
+
+  const clearRange = useCallback(() => {
+    setRangeSel(null)
+    setSelectingMode(false)
+    setBatchOpen(false)
+  }, [])
+
+  const closeContextMenu = useCallback(() => setContextMenu(null), [])
+
+  const startSelectMode = useCallback(() => {
+    setRangeSel(null)
+    setSelectingMode((prev) => !prev)
+    setFocusItem(null)
+  }, [setFocusItem])
+
+  const startRangeFrom = useCallback((key: string) => {
+    setRangeSel({ anchor: key, end: key })
+    setSelectingMode(true)
+    setFocusItem(null)
+  }, [setFocusItem])
+
+  const focusJournalForDay = useCallback(async (key: string) => {
+    await selectDay(key)
+    window.setTimeout(() => {
+      const el = journalRef.current
+      if (!el) return
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      el.focus()
+    }, 80)
+  }, [selectDay])
+
+  const keyFromPoint = (x: number, y: number): string | null => {
+    if (typeof document === 'undefined') return null
+    const el = document.elementFromPoint(x, y) as Element | null
+    const cell = el?.closest?.('[data-day-key]')
+    const key = cell?.getAttribute('data-day-key')
+    return key || null
+  }
+
+  const beginPointerSelection = (event: React.PointerEvent, key: string) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if ((event.target as Element).closest?.('.calendar-week-item')) return
+    if (event.pointerType !== 'mouse' && !selectingMode) return
+    const anchor = selectingMode && rangeSel ? rangeSel.anchor : key
+    dragRef.current = { anchor, moved: false, pointerType: event.pointerType }
+    if (selectingMode) {
+      setRangeSel({ anchor, end: key })
+    }
+  }
+
+  useEffect(() => {
+    const onPointerMove = (event: PointerEvent) => {
+      const drag = dragRef.current
+      if (!drag) return
+      const key = keyFromPoint(event.clientX, event.clientY)
+      if (!key) return
+      if (key === drag.anchor) {
+        if (drag.moved) setRangeSel(null)
+        return
+      }
+      drag.moved = true
+      setRangeSel((prev) => {
+        if (prev && prev.anchor === drag.anchor && prev.end === key) return prev
+        return { anchor: drag.anchor, end: key }
+      })
+    }
+    const finishDrag = () => {
+      const drag = dragRef.current
+      dragRef.current = null
+      if (!drag) return
+      if (drag.moved) {
+        suppressClickRef.current = true
+        setSelectingMode(false)
+      }
+    }
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', finishDrag)
+    window.addEventListener('pointercancel', finishDrag)
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', finishDrag)
+      window.removeEventListener('pointercancel', finishDrag)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (contextMenu) return
+      if (editor) return
+      if (selectingMode || rangeSel) clearRange()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [contextMenu, editor, selectingMode, rangeSel, clearRange])
+
+  const consumeSuppressedClick = (): boolean => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false
+      return true
+    }
+    return false
+  }
+
+  const cancelLongPress = () => {
+    if (longPressRef.current.timer != null) {
+      window.clearTimeout(longPressRef.current.timer)
+      longPressRef.current.timer = null
+    }
+  }
+
+  const longPressHandlers = (
+    open: (x: number, y: number) => void,
+    options?: { stop?: boolean; skip?: (target: Element) => boolean },
+  ) => ({
+    onTouchStart: (event: React.TouchEvent) => {
+      if (selectingMode) return
+      if (event.touches.length !== 1) return
+      const target = event.target as Element
+      if (options?.skip?.(target)) return
+      if (options?.stop) event.stopPropagation()
+      const touch = event.touches[0]
+      longPressRef.current.x = touch.clientX
+      longPressRef.current.y = touch.clientY
+      cancelLongPress()
+      longPressRef.current.timer = window.setTimeout(() => {
+        longPressRef.current.timer = null
+        suppressClickRef.current = true
+        try {
+          navigator.vibrate?.(12)
+        } catch {
+          /* 忽略 */
+        }
+        open(longPressRef.current.x, longPressRef.current.y)
+      }, 480)
+    },
+    onTouchMove: (event: React.TouchEvent) => {
+      if (longPressRef.current.timer == null) return
+      const touch = event.touches[0]
+      if (!touch) return
+      if (
+        Math.hypot(
+          touch.clientX - longPressRef.current.x,
+          touch.clientY - longPressRef.current.y,
+        ) > 10
+      ) {
+        cancelLongPress()
+      }
+    },
+    onTouchEnd: cancelLongPress,
+    onTouchCancel: cancelLongPress,
+  })
+
+  const openMenuAt = (x: number, y: number, menuItems: CalendarMenuItem[]) => {
+    if (!menuItems.length) return
+    const width = 216
+    const height = menuItems.reduce(
+      (sum, item) => sum + 36 + (item.separatorBefore ? 9 : 0),
+      12,
+    )
+    const left = Math.max(8, Math.min(x, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(y, window.innerHeight - height - 8))
+    setContextMenu({ x: left, y: top, items: menuItems })
+  }
+
+  const openMenuFromEvent = (event: React.MouseEvent, menuItems: CalendarMenuItem[]) => {
+    event.preventDefault()
+    event.stopPropagation()
+    openMenuAt(event.clientX, event.clientY, menuItems)
+  }
 
   // 通知 / 外部跳转请求定位到指定条目
   useEffect(() => {
@@ -628,9 +950,55 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     setEditor(emptyEditor(key || selectedKey))
   }, [selectedKey])
 
+  const openAllDayCreate = useCallback((key: string) => {
+    setEditor({
+      ...emptyEditor(key),
+      kind: 'event',
+      allDay: true,
+      startValue: key,
+      endValue: key,
+    })
+  }, [])
+
+  const openTodoForDay = useCallback((key: string) => {
+    setEditor({
+      ...emptyEditor(key),
+      kind: 'todo',
+      startValue: `${key}T09:00`,
+      endValue: '',
+      remindMode: 'none',
+    })
+  }, [])
+
   const openEdit = useCallback((item: CalendarItem) => {
     setEditor(editorFromItem(item))
   }, [])
+
+  const openRangeEditor = useCallback(() => {
+    if (!rangeSelInfo || rangeSelInfo.keys.length < 2) return
+    setBatchOpen(false)
+    setEditor({
+      ...emptyEditor(rangeSelInfo.start),
+      kind: 'event',
+      allDay: true,
+      startValue: rangeSelInfo.start,
+      endValue: rangeSelInfo.end,
+    })
+  }, [rangeSelInfo])
+
+  const openDailyRangeEditor = useCallback(() => {
+    if (!rangeSelInfo || rangeSelInfo.keys.length < 2) return
+    setBatchOpen(false)
+    setEditor({
+      ...emptyEditor(rangeSelInfo.start),
+      kind: 'event',
+      allDay: true,
+      startValue: rangeSelInfo.start,
+      endValue: rangeSelInfo.start,
+      repeatRule: 'daily',
+      repeatUntil: rangeSelInfo.end,
+    })
+  }, [rangeSelInfo])
 
   const goToday = () => {
     const now = new Date()
@@ -712,31 +1080,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     if (oldKey === targetKey) return
     const delta = dayDelta(oldKey, targetKey)
     if (!delta) return
-    const newStart = shiftLocalDate(item.start_at, delta)
-    const body: Partial<CalendarItemInput> = { start_at: newStart }
-    if (item.kind === 'event') {
-      if (item.end_at != null) body.end_at = shiftLocalDate(item.end_at, delta)
-      if (item.repeat_rule) {
-        body.repeat_rule = item.repeat_rule
-        if (item.repeat_until != null) {
-          body.repeat_until = shiftLocalDate(item.repeat_until, delta)
-        }
-        if (item.remind_offset_ms != null) {
-          body.remind_at = newStart + item.remind_offset_ms
-        } else if (item.remind_at != null) {
-          body.remind_at = shiftLocalDate(item.remind_at, delta)
-        }
-      } else if (item.remind_at != null) {
-        body.remind_at = shiftLocalDate(item.remind_at, delta)
-      }
-    } else {
-      if (item.end_at != null) body.end_at = shiftLocalDate(item.end_at, delta)
-      if (item.repeat_interval_min > 0) {
-        body.repeat_interval_min = item.repeat_interval_min
-      } else if (item.remind_at != null) {
-        body.remind_at = shiftLocalDate(item.remind_at, delta)
-      }
-    }
+    const body = buildShiftPayload(item, delta)
     try {
       const result = await calendarApi.update(item.id, body)
       applyEvent({ action: 'updated', item: result.item })
@@ -802,6 +1146,238 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         }
       },
     })
+  }
+
+  const deleteItemList = async (list: CalendarItem[]) => {
+    if (!list.length) return
+    let removed = 0
+    let failed = 0
+    for (const item of list) {
+      try {
+        await calendarApi.remove(item.id)
+        applyEvent({ action: 'deleted', item_id: item.id })
+        removed += 1
+      } catch {
+        failed += 1
+      }
+    }
+    setEditor((prev) => (
+      prev && prev.id != null && list.some((item) => item.id === prev.id) ? null : prev
+    ))
+    if (removed) message.success(t('已删除 {{count}} 条', { count: removed }))
+    if (failed) message.error(t('{{count}} 条删除失败', { count: failed }))
+  }
+
+  const confirmDeleteDay = (key: string, list: CalendarItem[]) => {
+    if (!list.length) return
+    modal.confirm({
+      title: t('删除该日全部内容？'),
+      content: `${formatRangeText(key, key)} · ${t('将删除该日的 {{count}} 条日程或待办', { count: list.length })}`,
+      okText: t('删除'),
+      okButtonProps: { danger: true },
+      cancelText: t('取消'),
+      onOk: () => deleteItemList(list),
+    })
+  }
+
+  const confirmDeleteRange = (list: CalendarItem[]) => {
+    if (!list.length) return
+    modal.confirm({
+      title: t('删除范围内全部条目？'),
+      content: rangeSelInfo
+        ? `${formatRangeText(rangeSelInfo.start, rangeSelInfo.end)} · ${t('将删除 {{count}} 条日程或待办', { count: list.length })}`
+        : t('将删除 {{count}} 条日程或待办', { count: list.length }),
+      okText: t('删除'),
+      okButtonProps: { danger: true },
+      cancelText: t('取消'),
+      onOk: () => deleteItemList(list),
+    })
+  }
+
+  const batchShift = async () => {
+    if (!rangeSelInfo) return
+    const delta = Number.parseInt(shiftDays, 10)
+    if (!Number.isFinite(delta) || delta === 0) {
+      message.warning(t('请填写有效的顺延天数'))
+      return
+    }
+    const list = rangeSelInfo.items.filter((item) => item.start_at != null)
+    if (!list.length) return
+    setBatchBusy('shift')
+    let ok = 0
+    let failed = 0
+    try {
+      for (const item of list) {
+        const body = buildShiftPayload(item, delta)
+        try {
+          const result = await calendarApi.update(item.id, body)
+          applyEvent({ action: 'updated', item: result.item })
+          ok += 1
+        } catch {
+          failed += 1
+        }
+      }
+    } finally {
+      setBatchBusy(null)
+    }
+    if (ok) message.success(t('已顺延 {{count}} 条', { count: ok }))
+    if (failed) message.error(t('{{count}} 条操作失败', { count: failed }))
+  }
+
+  const batchSetTodoStatus = async (target: 'open' | 'done') => {
+    const list = (rangeSelInfo?.items ?? []).filter(
+      (item) => item.kind === 'todo' && item.status !== target,
+    )
+    if (!list.length) return
+    setBatchBusy(target)
+    let ok = 0
+    let failed = 0
+    try {
+      for (const item of list) {
+        try {
+          const result = await calendarApi.update(item.id, { status: target })
+          applyEvent({ action: 'updated', item: result.item })
+          ok += 1
+        } catch {
+          failed += 1
+        }
+      }
+    } finally {
+      setBatchBusy(null)
+    }
+    if (ok) message.success(t('已更新 {{count}} 条待办', { count: ok }))
+    if (failed) message.error(t('{{count}} 条操作失败', { count: failed }))
+  }
+
+  const buildDayMenu = (key: string): CalendarMenuItem[] => {
+    if (isMultiRange && rangeSelInfo && key >= rangeSelInfo.start && key <= rangeSelInfo.end) {
+      return [
+        {
+          key: 'range-create',
+          label: t('新建跨天日程'),
+          icon: <CalendarPlus size={14} />,
+          onSelect: openRangeEditor,
+        },
+        {
+          key: 'range-daily',
+          label: t('新建每日重复日程'),
+          icon: <Repeat size={14} />,
+          onSelect: openDailyRangeEditor,
+        },
+        {
+          key: 'range-batch',
+          label: t('批量操作'),
+          icon: <ListChecks size={14} />,
+          separatorBefore: true,
+          onSelect: () => setBatchOpen(true),
+        },
+        {
+          key: 'range-clear',
+          label: t('取消框选'),
+          icon: <X size={14} />,
+          separatorBefore: true,
+          onSelect: clearRange,
+        },
+      ]
+    }
+    const dayItemsForKey = itemsOnDay(items, key, true)
+    return [
+      {
+        key: 'new-event',
+        label: t('新建日程'),
+        icon: <CalendarPlus size={14} />,
+        onSelect: () => openCreate(key),
+      },
+      {
+        key: 'new-allday',
+        label: t('新建全天日程'),
+        icon: <CalendarRange size={14} />,
+        onSelect: () => openAllDayCreate(key),
+      },
+      {
+        key: 'new-todo',
+        label: t('新建待办'),
+        icon: <ListChecks size={14} />,
+        onSelect: () => openTodoForDay(key),
+      },
+      {
+        key: 'select-range',
+        label: t('框选多天'),
+        icon: <MousePointer2 size={14} />,
+        separatorBefore: true,
+        onSelect: () => startRangeFrom(key),
+      },
+      {
+        key: 'journal',
+        label: t('写日志'),
+        icon: <BookOpen size={14} />,
+        onSelect: () => {
+          void focusJournalForDay(key)
+        },
+      },
+      {
+        key: 'delete-day',
+        label: t('删除该日全部内容（{{count}}）', { count: dayItemsForKey.length }),
+        icon: <Eraser size={14} />,
+        danger: true,
+        disabled: dayItemsForKey.length === 0,
+        separatorBefore: true,
+        onSelect: () => confirmDeleteDay(key, dayItemsForKey),
+      },
+    ]
+  }
+
+  const buildItemMenu = (item: CalendarItem): CalendarMenuItem[] => {
+    const done = item.kind === 'todo' && item.status === 'done'
+    const canSnooze = item.status !== 'done' && (
+      item.kind === 'todo' || item.remind_at != null
+    )
+    const menuItems: CalendarMenuItem[] = [
+      {
+        key: 'edit',
+        label: t('编辑'),
+        icon: <Pencil size={14} />,
+        onSelect: () => openEdit(item),
+      },
+    ]
+    if (item.kind === 'todo') {
+      menuItems.push({
+        key: 'toggle',
+        label: done ? t('标记为未完成') : t('标记为已完成'),
+        icon: done ? <Circle size={14} /> : <CheckCircle2 size={14} />,
+        onSelect: () => {
+          void toggleTodo(item)
+        },
+      })
+    }
+    if (canSnooze) {
+      menuItems.push({
+        key: 'snooze-10',
+        label: t('稍后 10 分钟'),
+        icon: <Bell size={14} />,
+        separatorBefore: true,
+        onSelect: () => {
+          void snoozeItem(item, 10)
+        },
+      })
+      menuItems.push({
+        key: 'snooze-60',
+        label: t('稍后 1 小时'),
+        icon: <Bell size={14} />,
+        onSelect: () => {
+          void snoozeItem(item, 60)
+        },
+      })
+    }
+    menuItems.push({
+      key: 'delete',
+      label: t('删除'),
+      icon: <Trash2 size={14} />,
+      danger: true,
+      separatorBefore: true,
+      onSelect: () => handleDelete(item),
+    })
+    return menuItems
   }
 
   const updateEditor = (patch: Partial<EditorState>) => {
@@ -988,6 +1564,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         const date = keyToDate(key)
         setCursor(date)
       }
+      setRangeSel(null)
+      setSelectingMode(false)
       setEditor(null)
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('保存失败'))
@@ -1033,6 +1611,11 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         draggable
         onDragStart={handleDragStart}
         onDragEnd={() => setDragItemId(null)}
+        onContextMenu={(event) => openMenuFromEvent(event, buildItemMenu(item))}
+        {...longPressHandlers(
+          (x, y) => openMenuAt(x, y, buildItemMenu(item)),
+          { skip: (target) => Boolean(target.closest('.calendar-check, .calendar-quick-actions')) },
+        )}
       >
         {item.kind === 'todo' ? (
           <button
@@ -1050,7 +1633,14 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           <span className="calendar-agenda-dot" />
         )}
         <div className="calendar-agenda-body">
-          <button type="button" className="calendar-agenda-main" onClick={() => openEdit(item)}>
+          <button
+            type="button"
+            className="calendar-agenda-main"
+            onClick={() => {
+              if (consumeSuppressedClick()) return
+              openEdit(item)
+            }}
+          >
             <span className="calendar-agenda-title">
               {item.title}
               {item.kind === 'todo' && <span className="calendar-tag todo">{t('待办')}</span>}
@@ -1160,7 +1750,12 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
   })()
 
   return (
-    <div className="calendar-panel">
+    <div
+      className={`calendar-panel${showSelectionBar ? ' has-selection' : ''}`}
+      onPointerDownCapture={() => {
+        suppressClickRef.current = false
+      }}
+    >
       <header className="inbox-main-head calendar-head">
         <button
           type="button"
@@ -1276,21 +1871,111 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
             <button type="button" className="calendar-today-btn" onClick={goToday}>
               {t('今天')}
             </button>
+            <button
+              type="button"
+              className={`calendar-today-btn calendar-select-btn${selectingMode ? ' active' : ''}`}
+              title={t('框选多天')}
+              aria-pressed={selectingMode}
+              onClick={startSelectMode}
+            >
+              <MousePointer2 size={13} /> {t('框选')}
+            </button>
           </div>
 
+          {showSelectionBar && (
+            <div className={`calendar-selection-bar${selectingMode ? ' selecting' : ''}`}>
+              {rangeSelInfo ? (
+                <span className="calendar-selection-label">
+                  <MousePointer2 size={14} />
+                  {t('已选 {{range}} · {{count}} 天', {
+                    range: formatRangeText(rangeSelInfo.start, rangeSelInfo.end),
+                    count: rangeSelInfo.keys.length,
+                  })}
+                  {selectingMode && (
+                    <em>
+                      {rangeSelInfo.keys.length > 1
+                        ? t('继续点击或滑动选择结束日期')
+                        : t('再点一天完成选择')}
+                    </em>
+                  )}
+                </span>
+              ) : (
+                <span className="calendar-selection-label">
+                  <MousePointer2 size={14} />
+                  {t('框选多天：点击或滑动选择日期')}
+                </span>
+              )}
+              <div className="calendar-selection-actions">
+                {isMultiRange && (
+                  <>
+                    <Button
+                      size="small"
+                      type="primary"
+                      icon={<CalendarPlus size={13} />}
+                      onClick={openRangeEditor}
+                    >
+                      {t('新建跨天日程')}
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<Repeat size={13} />}
+                      onClick={openDailyRangeEditor}
+                    >
+                      {t('新建每日重复')}
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<ListChecks size={13} />}
+                      onClick={() => setBatchOpen(true)}
+                    >
+                      {t('批量操作')}
+                    </Button>
+                  </>
+                )}
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<X size={13} />}
+                  onClick={clearRange}
+                >
+                  {selectingMode ? t('取消') : t('取消框选')}
+                </Button>
+              </div>
+            </div>
+          )}
+
           {viewMode === 'week' ? (
-            <div className="calendar-week-grid">
+            <div className={`calendar-week-grid${selectingMode ? ' selecting' : ''}`}>
               {weekDays.map(({ date, key }) => {
                 const cellItems = itemsOnDay(items, key)
                 const isToday = key === todayKey()
                 const isSelected = key === selectedKey
+                const inRange = rangeKeySet.has(key)
+                const rangeEdge = inRange && isMultiRange && Boolean(rangeSelInfo)
                 return (
                   <div
                     key={key}
-                    className={`calendar-week-day${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}`}
-                    onClick={() => {
+                    data-day-key={key}
+                    className={`calendar-week-day${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}${inRange ? ' in-range' : ''}${rangeEdge && key === rangeSelInfo?.start ? ' range-start' : ''}${rangeEdge && key === rangeSelInfo?.end ? ' range-end' : ''}`}
+                    onPointerDown={(event) => beginPointerSelection(event, key)}
+                    onClick={(event) => {
+                      if (consumeSuppressedClick()) return
+                      if (event.shiftKey) {
+                        event.preventDefault()
+                        setRangeSel({ anchor: rangeSel?.anchor ?? selectedKey, end: key })
+                        setSelectingMode(false)
+                        return
+                      }
+                      if (selectingMode) {
+                        const anchor = rangeSel?.anchor ?? key
+                        setRangeSel({ anchor, end: key })
+                        if (anchor !== key) setSelectingMode(false)
+                        return
+                      }
                       void selectDay(key)
                     }}
+                    onContextMenu={(event) => openMenuFromEvent(event, buildDayMenu(key))}
+                    {...longPressHandlers((x, y) => openMenuAt(x, y, buildDayMenu(key)))}
                     onDragOver={(event) => {
                       event.preventDefault()
                       event.dataTransfer.dropEffect = 'move'
@@ -1324,8 +2009,14 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                               setDragItemId(item.id)
                             }}
                             onDragEnd={() => setDragItemId(null)}
+                            onContextMenu={(event) => openMenuFromEvent(event, buildItemMenu(item))}
+                            {...longPressHandlers(
+                              (x, y) => openMenuAt(x, y, buildItemMenu(item)),
+                              { stop: true },
+                            )}
                             onClick={(event) => {
                               event.stopPropagation()
+                              if (consumeSuppressedClick()) return
                               void selectDay(key)
                               openEdit(item)
                             }}
@@ -1349,20 +2040,40 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                   <span key={name}>{name}</span>
                 ))}
               </div>
-              <div className="calendar-grid">
+              <div className={`calendar-grid${selectingMode ? ' selecting' : ''}`}>
                 {cells.map(({ date, key, inMonth }) => {
                   const cellItems = itemsOnDay(items, key)
                   const isToday = key === todayKey()
                   const isSelected = key === selectedKey
+                  const inRange = rangeKeySet.has(key)
+                  const rangeEdge = inRange && isMultiRange && Boolean(rangeSelInfo)
+                  const maxChips = isNarrow ? 4 : 2
                   return (
                     <button
                       key={key}
                       type="button"
-                      className={`calendar-cell${inMonth ? '' : ' outside'}${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}${dragItemId != null ? ' drop-ready' : ''}`}
-                      onClick={() => {
+                      data-day-key={key}
+                      className={`calendar-cell${inMonth ? '' : ' outside'}${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}${dragItemId != null ? ' drop-ready' : ''}${inRange ? ' in-range' : ''}${rangeEdge && key === rangeSelInfo?.start ? ' range-start' : ''}${rangeEdge && key === rangeSelInfo?.end ? ' range-end' : ''}`}
+                      onPointerDown={(event) => beginPointerSelection(event, key)}
+                      onClick={(event) => {
+                        if (consumeSuppressedClick()) return
+                        if (event.shiftKey) {
+                          event.preventDefault()
+                          setRangeSel({ anchor: rangeSel?.anchor ?? selectedKey, end: key })
+                          setSelectingMode(false)
+                          return
+                        }
+                        if (selectingMode) {
+                          const anchor = rangeSel?.anchor ?? key
+                          setRangeSel({ anchor, end: key })
+                          if (anchor !== key) setSelectingMode(false)
+                          return
+                        }
                         void selectDay(key)
                       }}
                       onDoubleClick={() => openCreate(key)}
+                      onContextMenu={(event) => openMenuFromEvent(event, buildDayMenu(key))}
+                      {...longPressHandlers((x, y) => openMenuAt(x, y, buildDayMenu(key)))}
                       onDragOver={(event) => {
                         event.preventDefault()
                         event.dataTransfer.dropEffect = 'move'
@@ -1378,12 +2089,13 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                         )}
                       </span>
                       <span className="calendar-cell-items">
-                        {cellItems.slice(0, 2).map((item) => {
+                        {cellItems.slice(0, maxChips).map((item) => {
                           const occ = occurrenceTimesForDay(item, key)
                           return (
                             <span
                               key={item.id}
                               className={`calendar-chip${item.kind === 'todo' ? ' todo' : ''}${item.status === 'done' ? ' done' : ''}`}
+                              title={item.title}
                             >
                               {item.kind === 'event' && !item.all_day && occ.start
                                 ? `${formatHM(occ.start)} `
@@ -1392,8 +2104,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                             </span>
                           )
                         })}
-                        {cellItems.length > 2 && (
-                          <span className="calendar-more">+{cellItems.length - 2}</span>
+                        {cellItems.length > maxChips && (
+                          <span className="calendar-more">+{cellItems.length - maxChips}</span>
                         )}
                       </span>
                     </button>
@@ -1511,6 +2223,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
               </div>
             </div>
             <textarea
+              ref={journalRef}
               className="calendar-journal-text calendar-journal-inline"
               value={jContent}
               maxLength={50000}
@@ -1534,11 +2247,135 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       </div>
 
       <Modal
+        open={batchOpen && isMultiRange}
+        title={t('多天编辑')}
+        onCancel={() => setBatchOpen(false)}
+        destroyOnHidden
+        width={isNarrow ? '94vw' : 540}
+        footer={
+          <div className="calendar-editor-footer">
+            <span className="calendar-editor-spacer" />
+            <Button onClick={() => setBatchOpen(false)}>{t('关闭')}</Button>
+          </div>
+        }
+      >
+        {rangeSelInfo && isMultiRange && (
+          <div className="calendar-batch">
+            <div className="calendar-batch-summary">
+              <strong>
+                {t('已选 {{range}} · {{count}} 天', {
+                  range: formatRangeText(rangeSelInfo.start, rangeSelInfo.end),
+                  count: rangeSelInfo.keys.length,
+                })}
+              </strong>
+              <span>
+                {t('范围内共 {{count}} 条日程 / 待办', {
+                  count: rangeSelInfo.items.length,
+                })}
+              </span>
+            </div>
+
+            <section className="calendar-batch-section">
+              <h4>{t('新建')}</h4>
+              <div className="calendar-batch-buttons">
+                <Button icon={<CalendarPlus size={14} />} onClick={openRangeEditor}>
+                  {t('新建跨天日程')}
+                </Button>
+                <Button icon={<Repeat size={14} />} onClick={openDailyRangeEditor}>
+                  {t('新建每日重复日程')}
+                </Button>
+              </div>
+              <small className="calendar-hint">
+                {t('新建日程会打开完整编辑器，可继续设置提醒、地点等。')}
+              </small>
+            </section>
+
+            <section className="calendar-batch-section">
+              <h4>{t('顺延日期')}</h4>
+              <div className="calendar-batch-shift">
+                <span>{t('将范围内全部条目顺延')}</span>
+                <input
+                  className="calendar-native-input calendar-batch-number"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={shiftDays}
+                  onChange={(event) => setShiftDays(event.target.value)}
+                />
+                <span>{t('天')}</span>
+                <Button
+                  loading={batchBusy === 'shift'}
+                  disabled={rangeSelInfo.items.length === 0 || !shiftDays.trim()}
+                  onClick={() => {
+                    void batchShift()
+                  }}
+                >
+                  {t('顺延')}
+                </Button>
+              </div>
+              {rangeSelInfo.items.some((item) => item.repeat_rule || item.repeat_interval_min > 0) && (
+                <small className="calendar-hint">
+                  {t('重复日程 / 重复提醒会整体调整开始时间。')}
+                </small>
+              )}
+            </section>
+
+            <section className="calendar-batch-section">
+              <h4>{t('待办与日程操作')}</h4>
+              {rangeSelInfo.items.length === 0 ? (
+                <div className="calendar-empty">{t('范围内没有日程或待办')}</div>
+              ) : (
+                <div className="calendar-batch-buttons">
+                  <Button
+                    icon={<CheckCircle2 size={14} />}
+                    disabled={rangeTodoOpen.length === 0}
+                    loading={batchBusy === 'done'}
+                    onClick={() => {
+                      void batchSetTodoStatus('done')
+                    }}
+                  >
+                    {t('完成待办（{{count}}）', { count: rangeTodoOpen.length })}
+                  </Button>
+                  <Button
+                    icon={<RotateCcw size={14} />}
+                    disabled={rangeTodoDone.length === 0}
+                    loading={batchBusy === 'open'}
+                    onClick={() => {
+                      void batchSetTodoStatus('open')
+                    }}
+                  >
+                    {t('恢复待办（{{count}}）', { count: rangeTodoDone.length })}
+                  </Button>
+                  <Button
+                    danger
+                    icon={<Eraser size={14} />}
+                    disabled={rangeTodoDone.length === 0}
+                    onClick={() => confirmDeleteRange(rangeTodoDone)}
+                  >
+                    {t('删除已完成待办（{{count}}）', { count: rangeTodoDone.length })}
+                  </Button>
+                  <Button
+                    danger
+                    icon={<Trash2 size={14} />}
+                    onClick={() => confirmDeleteRange(rangeSelInfo.items)}
+                  >
+                    {t('删除范围内全部条目（{{count}}）', {
+                      count: rangeSelInfo.items.length,
+                    })}
+                  </Button>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
         open={editor !== null}
         title={editor?.id == null ? t('新建日程 / 待办') : t('编辑日程 / 待办')}
         onCancel={() => setEditor(null)}
         destroyOnHidden
-        width={520}
+        width={isNarrow ? '94vw' : 520}
         footer={
           <div className="calendar-editor-footer">
             {editor?.id != null && (
@@ -1788,6 +2625,90 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           </div>
         )}
       </Modal>
+
+      <CalendarContextMenu menu={contextMenu} onClose={closeContextMenu} />
     </div>
+  )
+}
+
+function CalendarContextMenu({
+  menu,
+  onClose,
+}: {
+  menu: CalendarMenuState | null
+  onClose: () => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState({ left: 0, top: 0 })
+
+  useLayoutEffect(() => {
+    if (!menu || !ref.current) return
+    const rect = ref.current.getBoundingClientRect()
+    const pad = 8
+    let left = menu.x
+    let top = menu.y
+    if (left + rect.width > window.innerWidth - pad) {
+      left = Math.max(pad, window.innerWidth - rect.width - pad)
+    }
+    if (top + rect.height > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - rect.height - pad)
+    }
+    setPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }))
+  }, [menu])
+
+  useEffect(() => {
+    if (!menu) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) onClose()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    const onViewportChange = () => onClose()
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', onViewportChange)
+    window.addEventListener('scroll', onViewportChange, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', onViewportChange)
+      window.removeEventListener('scroll', onViewportChange, true)
+    }
+  }, [menu, onClose])
+
+  if (!menu) return null
+
+  return (
+    <>
+      <div className="calendar-menu-backdrop" onPointerDown={onClose} />
+      <div
+        ref={ref}
+        className="calendar-context-menu"
+        role="menu"
+        style={{ left: pos.left, top: pos.top }}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        {menu.items.map((item) => (
+          <Fragment key={item.key}>
+            {item.separatorBefore && <div className="calendar-menu-sep" />}
+            <button
+              type="button"
+              role="menuitem"
+              className={`calendar-menu-item${item.danger ? ' danger' : ''}`}
+              disabled={item.disabled}
+              onClick={() => {
+                if (item.disabled) return
+                onClose()
+                item.onSelect()
+              }}
+            >
+              {item.icon && <span className="calendar-menu-icon">{item.icon}</span>}
+              <span>{item.label}</span>
+            </button>
+          </Fragment>
+        ))}
+      </div>
+    </>
   )
 }
