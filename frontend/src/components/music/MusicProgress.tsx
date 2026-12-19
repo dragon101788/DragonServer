@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 interface MusicProgressProps {
   position: number
@@ -16,6 +17,7 @@ export function formatTime(value: number): string {
 }
 
 export function MusicProgress({ position, duration, onSeek, compact }: MusicProgressProps) {
+  const { t } = useTranslation()
   const [scrub, setScrub] = useState<number | null>(null)
   const max = Math.max(1, duration || 0)
   const value = Math.min(scrub ?? position, max)
@@ -30,7 +32,7 @@ export function MusicProgress({ position, duration, onSeek, compact }: MusicProg
         max={max}
         step={0.1}
         value={value}
-        aria-label="播放进度"
+        aria-label={t('播放进度')}
         style={{ ['--dragon-progress' as string]: `${percent}%` }}
         onChange={(event) => setScrub(Number(event.target.value))}
         onPointerUp={(event) => {

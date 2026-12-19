@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Alert, Segmented, Select, Spin } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import hljs from 'highlight.js/lib/common'
@@ -16,14 +17,6 @@ const HIGHLIGHT_LIMIT = 512 * 1024
 const JSON_TREE_LIMIT = 256 * 1024
 const CSV_MAX_ROWS = 1000
 const CSV_MAX_COLUMNS = 50
-
-const ENCODING_OPTIONS = [
-  { label: '自动检测', value: 'auto' },
-  { label: 'UTF-8', value: 'utf-8' },
-  { label: 'GB18030 / GBK', value: 'gb18030' },
-  { label: 'Big5', value: 'big5' },
-  { label: 'UTF-16LE', value: 'utf-16le' },
-]
 
 interface TextPreviewProps {
   entry: Entry
@@ -153,6 +146,7 @@ function parseDelimited(text: string, delimiter: string): string[][] {
 }
 
 function CsvView({ text }: { text: string }) {
+  const { t } = useTranslation()
   const { rows, delimiter, truncated, columns } = useMemo(() => {
     const detected = detectDelimiter(text)
     const parsed = parseDelimited(text, detected)
@@ -165,14 +159,17 @@ function CsvView({ text }: { text: string }) {
     }
   }, [text])
 
-  if (!rows.length) return <div className="dragon-preview-empty">空文件</div>
+  if (!rows.length) return <div className="dragon-preview-empty">{t('空文件')}</div>
 
   const [header, ...body] = rows
   return (
     <div className="dragon-csv-wrap">
       {(truncated || columns < Math.max(...rows.map((row) => row.length))) && (
         <div className="dragon-preview-hint">
-          表格较大，仅显示前 {CSV_MAX_ROWS} 行、{CSV_MAX_COLUMNS} 列
+          {t('表格较大，仅显示前 {{rows}} 行、{{columns}} 列', {
+            rows: CSV_MAX_ROWS,
+            columns: CSV_MAX_COLUMNS,
+          })}
         </div>
       )}
       <table className="dragon-csv-table">
@@ -193,7 +190,9 @@ function CsvView({ text }: { text: string }) {
           ))}
         </tbody>
       </table>
-      <div className="dragon-preview-hint">分隔符：{delimiter === '\t' ? '制表符' : delimiter}</div>
+      <div className="dragon-preview-hint">
+        {t('分隔符：{{value}}', { value: delimiter === '\t' ? t('制表符') : delimiter })}
+      </div>
     </div>
   )
 }
@@ -243,6 +242,17 @@ export function TextViewer({
   loadBytes,
   resolveLink,
 }: TextViewerProps) {
+  const { t } = useTranslation()
+  const encodingOptions = useMemo(
+    () => [
+      { label: t('自动检测'), value: 'auto' },
+      { label: 'UTF-8', value: 'utf-8' },
+      { label: 'GB18030 / GBK', value: 'gb18030' },
+      { label: 'Big5', value: 'big5' },
+      { label: 'UTF-16LE', value: 'utf-16le' },
+    ],
+    [t],
+  )
   const query = useQuery({
     queryKey: ['preview-bytes', sourceKey],
     queryFn: () => loadBytes(),
@@ -327,7 +337,7 @@ export function TextViewer({
         <Alert
           type="error"
           showIcon
-          message="预览失败"
+          message={t('预览失败')}
           description={query.error instanceof Error ? query.error.message : String(query.error)}
         />
       </div>
@@ -361,7 +371,7 @@ export function TextViewer({
       if (jsonParsed?.error) {
         return (
           <div className="dragon-json-wrap">
-            <Alert type="warning" showIcon message="JSON 解析失败，已显示原文" description={jsonParsed.error} />
+            <Alert type="warning" showIcon message={t('JSON 解析失败，已显示原文')} description={jsonParsed.error} />
             <CodeView text={decoded.text} language="json" />
           </div>
         )
@@ -369,7 +379,7 @@ export function TextViewer({
       if (decoded.text.length > JSON_TREE_LIMIT) {
         return (
           <div className="dragon-json-wrap">
-            <div className="dragon-preview-hint">JSON 较大，已改为原文显示</div>
+            <div className="dragon-preview-hint">{t('JSON 较大，已改为原文显示')}</div>
             <CodeView text={decoded.text} language="json" />
           </div>
         )
@@ -390,22 +400,24 @@ export function TextViewer({
         <Select
           size="small"
           value={encodingValue}
-          options={ENCODING_OPTIONS}
+          options={encodingOptions}
           onChange={(value) => setForcedEncoding(value === 'auto' ? null : value)}
           popupMatchSelectWidth={false}
         />
         <span className="dragon-preview-encoding">
-          {forcedEncoding ? '手动编码' : `检测：${decoded.encoding.toUpperCase()}`}
+          {forcedEncoding
+            ? t('手动编码')
+            : t('检测：{{encoding}}', { encoding: decoded.encoding.toUpperCase() })}
         </span>
-        {tooLargeForHighlight && <span className="dragon-preview-hint">文件较大，已关闭语法高亮</span>}
+        {tooLargeForHighlight && <span className="dragon-preview-hint">{t('文件较大，已关闭语法高亮')}</span>}
         <span className="dragon-preview-spacer" />
         {kind === 'markdown' && (
           <Segmented
             size="small"
             value={markdownMode}
             options={[
-              { label: '预览', value: 'preview' },
-              { label: '源码', value: 'source' },
+              { label: t('预览'), value: 'preview' },
+              { label: t('源码'), value: 'source' },
             ]}
             onChange={(value) => setMarkdownMode(value as 'preview' | 'source')}
           />
@@ -415,8 +427,8 @@ export function TextViewer({
             size="small"
             value={csvMode}
             options={[
-              { label: '表格', value: 'table' },
-              { label: '原文', value: 'source' },
+              { label: t('表格'), value: 'table' },
+              { label: t('原文'), value: 'source' },
             ]}
             onChange={(value) => setCsvMode(value as 'table' | 'source')}
           />
@@ -426,8 +438,8 @@ export function TextViewer({
             size="small"
             value={jsonMode}
             options={[
-              { label: '树形', value: 'tree' },
-              { label: '原文', value: 'source' },
+              { label: t('树形'), value: 'tree' },
+              { label: t('原文'), value: 'source' },
             ]}
             onChange={(value) => setJsonMode(value as 'tree' | 'source')}
           />

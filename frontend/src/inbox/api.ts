@@ -1,4 +1,5 @@
 import { apiJson } from '../api/http'
+import i18n from '../i18n'
 
 export interface InboxMessage {
   id: number
@@ -97,7 +98,7 @@ export const inboxApi = {
 
 export function inboxSenderLabel(message: InboxMessage | null | undefined): string {
   if (!message) return ''
-  if (message.sender_type === 'user') return message.sender_id || '用户'
+  if (message.sender_type === 'user') return message.sender_id || i18n.t('用户')
   if (message.sender_type === 'agent') return message.sender_id || 'AI'
-  return message.sender_id || '系统'
+  return message.sender_id || i18n.t('系统')
 }

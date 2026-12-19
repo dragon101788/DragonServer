@@ -11,6 +11,7 @@ import {
   type MonitorStats,
 } from '../../api/supervisor'
 import { formatBytes } from '../../utils/format'
+import i18n from '../../i18n'
 
 const RANGES = [
   { key: '1h', seconds: 3600, label: '最近 1 小时' },
@@ -62,7 +63,7 @@ function niceCeil(value: number): number {
 }
 
 function formatProfileValue(metric: MonitorMetricKey, value: number): string {
-  if (metric === 'requests') return `${Math.round(value).toLocaleString()} 次`
+  if (metric === 'requests') return i18n.t('{{count}} 次', { count: Math.round(value).toLocaleString() })
   if (metric === 'cpu' || metric === 'mem') return `${value.toFixed(1)}%`
   return formatSpeed(value)
 }
@@ -355,7 +356,7 @@ function PeakList({ stats }: { stats: MonitorStats }) {
   push(t('上行峰值'), formatSpeed(peaks.netSent?.value), peaks.netSent)
   push(
     t('访问请求峰值'),
-    peaks.requests ? `${peaks.requests.value.toLocaleString()} 次/分钟` : '',
+    peaks.requests ? `${peaks.requests.value.toLocaleString()} ${t('次/分钟')}` : '',
     peaks.requests,
   )
 
@@ -398,7 +399,7 @@ function PeakList({ stats }: { stats: MonitorStats }) {
                     <td className="pm-muted">{index + 1}</td>
                     <td className="pm-nowrap">{formatPeakTime(item.ts)}</td>
                     <td className="pm-strong pm-nowrap">
-                      {item.count.toLocaleString()} 次/分钟
+                      {item.count.toLocaleString()} {t('次/分钟')}
                     </td>
                   </tr>
                 ))
@@ -690,7 +691,7 @@ export default function PerformanceMonitorPanel({ active = true }: { active?: bo
             times={charts.times}
             spanSeconds={stats?.to ? stats.to - stats.from : 86400}
             series={charts.requests}
-            formatValue={(value) => `${Math.round(value)} 次/分`}
+            formatValue={(value) => `${Math.round(value)} ${t('次/分')}`}
           />
 
           {stats && <PeakList stats={stats} />}

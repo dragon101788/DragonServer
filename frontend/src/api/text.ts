@@ -6,6 +6,7 @@ import {
   isDevicePath,
 } from './device'
 import { ApiError, apiJson } from './http'
+import i18n from '../i18n'
 
 export interface TextFileContent {
   path: string
@@ -47,7 +48,7 @@ function decodeLocalText(buffer: ArrayBuffer): { text: string; encoding: string 
     }
   }
   if (bytes.subarray(0, 8192).includes(0)) {
-    throw new ApiError(415, '二进制文件不支持编辑')
+    throw new ApiError(415, i18n.t('二进制文件不支持编辑'))
   }
   try {
     return {
@@ -143,7 +144,7 @@ function encodeLegacyText(
     }
     const packed = map.get(code)
     if (packed === undefined) {
-      throw new ApiError(400, `当前编码（${originalEncoding.toUpperCase()}）无法保存这些字符`)
+      throw new ApiError(400, i18n.t('当前编码（{{encoding}}）无法保存这些字符', { encoding: originalEncoding.toUpperCase() }))
     }
     out.push(packed >> 8, packed & 0xff)
   }
@@ -181,24 +182,24 @@ function encodeLocalText(text: string, encoding: string): Uint8Array {
     return encodeLegacyText(text, 'gb18030', encoding)
   }
   if (normalized === 'big5') return encodeLegacyText(text, 'big5', encoding)
-  throw new ApiError(400, `不支持的编码：${encoding}`)
+  throw new ApiError(400, i18n.t('不支持的编码：{{encoding}}', { encoding }))
 }
 
 async function readLocalTextFile(path: string): Promise<TextFileContent> {
   if (!isDesktopLocalDevice()) {
-    throw new ApiError(400, '当前设备不支持在线编辑本机文件')
+    throw new ApiError(400, i18n.t('当前设备不支持在线编辑本机文件'))
   }
   const response = await fetch(deviceRawUrl(path))
   if (!response.ok) {
-    throw new Error(`读取文件失败（HTTP ${response.status}）`)
+    throw new Error(i18n.t('读取文件失败（HTTP {{status}}）', { status: response.status }))
   }
   const length = Number(response.headers.get('content-length') || 0)
   if (length > MAX_LOCAL_TEXT_BYTES) {
-    throw new ApiError(413, '文件超过 2MB，无法在线编辑')
+    throw new ApiError(413, i18n.t('文件超过 2MB，无法在线编辑'))
   }
   const buffer = await response.arrayBuffer()
   if (buffer.byteLength > MAX_LOCAL_TEXT_BYTES) {
-    throw new ApiError(413, '文件超过 2MB，无法在线编辑')
+    throw new ApiError(413, i18n.t('文件超过 2MB，无法在线编辑'))
   }
   const decoded = decodeLocalText(buffer)
   const stat = await desktopLocalStat(path)
@@ -219,17 +220,17 @@ async function writeLocalTextFile(
   force = false,
 ): Promise<TextWriteResult> {
   if (!isDesktopLocalDevice()) {
-    throw new ApiError(400, '当前设备不支持在线编辑本机文件')
+    throw new ApiError(400, i18n.t('当前设备不支持在线编辑本机文件'))
   }
   const stat = await desktopLocalStat(path).catch(() => null)
   if (expectedMtime != null && !force && stat) {
     if (Math.abs(stat.mtime - expectedMtime) > 1000) {
-      throw new ApiError(409, '文件已被其他程序修改')
+      throw new ApiError(409, i18n.t('文件已被其他程序修改'))
     }
   }
   const bytes = encodeLocalText(text, encoding)
   if (bytes.byteLength > MAX_LOCAL_TEXT_BYTES) {
-    throw new ApiError(413, '内容超过 2MB，无法保存')
+    throw new ApiError(413, i18n.t('内容超过 2MB，无法保存'))
   }
   await desktopLocalWriteFile(path, bytes)
   const next = await desktopLocalStat(path)

@@ -38,6 +38,7 @@ import {
   buildRemoteThumbUrl,
   isRemoteStreamReady,
 } from './remoteStream'
+import i18n from '../i18n'
 
 const DAV_NS = 'DAV:'
 
@@ -285,7 +286,7 @@ async function propfind(
   const text = await response.text()
   const doc = new DOMParser().parseFromString(text, 'application/xml')
   if (doc.getElementsByTagName('parsererror').length > 0) {
-    throw new Error('目录响应解析失败')
+    throw new Error(i18n.t('目录响应解析失败'))
   }
   return { doc, etag, notModified: false }
 }
@@ -324,7 +325,7 @@ export async function listDirectory(
     if (result.notModified && options.cachedListing) {
       return { ...options.cachedListing, etag: result.etag ?? conditional }
     }
-    if (!result.doc) throw new Error('目录响应解析失败')
+    if (!result.doc) throw new Error(i18n.t('目录响应解析失败'))
     const { entries, quota } = parsePropfind(result.doc)
     const self = entries.find((entry) => entry.path === normalized) ?? null
     const children = entries.filter((entry) => entry.path !== normalized)
@@ -349,7 +350,7 @@ export async function listDirectory(
 }
 
 export async function getEntry(path: string, signal?: AbortSignal): Promise<Entry | null> {
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   const normalized = normalizePath(path)
   if (isDevicePath(normalized)) return deviceStat(normalized)
   if (isRemotePath(normalized)) return remoteGetEntry(normalized)
@@ -392,7 +393,7 @@ export async function searchFiles(
   const text = await response.text()
   const doc = new DOMParser().parseFromString(text, 'application/xml')
   if (doc.getElementsByTagName('parsererror').length > 0) {
-    throw new Error('搜索结果解析失败')
+    throw new Error(i18n.t('搜索结果解析失败'))
   }
   const { entries } = parsePropfind(doc)
   return entries.filter((entry) => entry.path !== normalized)
@@ -407,15 +408,15 @@ export async function fetchFileBytes(
     ? await fetch(webdavUrl(path))
     : await apiFetch(`/WEBDAV${webdavPath(path)}`)
   if (!response.ok) {
-    throw new Error(`读取文件失败（HTTP ${response.status}）`)
+    throw new Error(i18n.t('读取文件失败（HTTP {{status}}）', { status: response.status }))
   }
   const length = Number(response.headers.get('content-length') || 0)
   if (length > maxBytes) {
-    throw new Error('文件过大，无法在线预览，请下载后查看')
+    throw new Error(i18n.t('文件过大，无法在线预览，请下载后查看'))
   }
   const buffer = await response.arrayBuffer()
   if (buffer.byteLength > maxBytes) {
-    throw new Error('文件过大，无法在线预览，请下载后查看')
+    throw new Error(i18n.t('文件过大，无法在线预览，请下载后查看'))
   }
   return buffer
 }
@@ -425,7 +426,7 @@ export async function fetchText(path: string, maxBytes = 2 * 1024 * 1024): Promi
     const { bytes } = await remoteReadAll(path, { maxBytes })
     const text = new TextDecoder('utf-8').decode(bytes)
     if (text.length > maxBytes) {
-      throw new Error('文件过大，无法在线预览，请下载后查看')
+      throw new Error(i18n.t('文件过大，无法在线预览，请下载后查看'))
     }
     return text
   }
@@ -433,15 +434,15 @@ export async function fetchText(path: string, maxBytes = 2 * 1024 * 1024): Promi
     ? await fetch(webdavUrl(path))
     : await apiFetch(`/WEBDAV${webdavPath(path)}`)
   if (!response.ok) {
-    throw new Error(`读取文件失败（HTTP ${response.status}）`)
+    throw new Error(i18n.t('读取文件失败（HTTP {{status}}）', { status: response.status }))
   }
   const length = Number(response.headers.get('content-length') || 0)
   if (length > maxBytes) {
-    throw new Error('文件过大，无法在线预览，请下载后查看')
+    throw new Error(i18n.t('文件过大，无法在线预览，请下载后查看'))
   }
   const text = await response.text()
   if (text.length > maxBytes) {
-    throw new Error('文件过大，无法在线预览，请下载后查看')
+    throw new Error(i18n.t('文件过大，无法在线预览，请下载后查看'))
   }
   return text
 }
@@ -492,18 +493,18 @@ export async function move(
   signal?: AbortSignal,
   onProgress?: RemoteTransferProgressHandler,
 ): Promise<void> {
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   if (isRemotePath(source) || isRemotePath(destination)) {
     if (isRemotePath(source) && isRemotePath(destination)) {
       await remoteMove(source, destination, signal, onProgress)
       return
     }
-    throw new Error('跨端移动需要使用传输流程')
+    throw new Error(i18n.t('跨端移动需要使用传输流程'))
   }
   const sourceDevice = isDevicePath(source)
   const targetDevice = isDevicePath(destination)
   if (sourceDevice || targetDevice) {
-    if (!sourceDevice || !targetDevice) throw new Error('跨端移动需要使用传输流程')
+    if (!sourceDevice || !targetDevice) throw new Error(i18n.t('跨端移动需要使用传输流程'))
     await deviceMove(source, destination)
     return
   }
@@ -529,18 +530,18 @@ export async function copy(
   signal?: AbortSignal,
   onProgress?: RemoteTransferProgressHandler,
 ): Promise<void> {
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   if (isRemotePath(source) || isRemotePath(destination)) {
     if (isRemotePath(source) && isRemotePath(destination)) {
       await remoteCopy(source, destination, signal, onProgress)
       return
     }
-    throw new Error('跨端复制需要使用传输流程')
+    throw new Error(i18n.t('跨端复制需要使用传输流程'))
   }
   const sourceDevice = isDevicePath(source)
   const targetDevice = isDevicePath(destination)
   if (sourceDevice || targetDevice) {
-    if (!sourceDevice || !targetDevice) throw new Error('跨端复制需要使用传输流程')
+    if (!sourceDevice || !targetDevice) throw new Error(i18n.t('跨端复制需要使用传输流程'))
     await deviceCopy(source, destination)
     return
   }
@@ -589,7 +590,7 @@ export function putFile(
 
   if (signal) {
     if (signal.aborted) {
-      return Promise.reject(new DOMException('上传已取消', 'AbortError'))
+      return Promise.reject(new DOMException(i18n.t('上传已取消'), 'AbortError'))
     }
     signal.addEventListener('abort', abort, { once: true })
   }
@@ -627,10 +628,10 @@ export function putFile(
           resolve()
           return
         }
-        reject(new Error(`上传失败（HTTP ${xhr.status}）`))
+        reject(new Error(i18n.t('上传失败（HTTP {{status}}）', { status: xhr.status })))
       }
-      xhr.onerror = () => reject(new Error('网络错误，上传失败'))
-      xhr.onabort = () => reject(new DOMException('上传已取消', 'AbortError'))
+      xhr.onerror = () => reject(new Error(i18n.t('网络错误，上传失败')))
+      xhr.onabort = () => reject(new DOMException(i18n.t('上传已取消'), 'AbortError'))
       xhr.send(blob)
     })
 
@@ -640,10 +641,10 @@ export function putFile(
         await sendChunk(file, 0, total)
       } else {
         for (let start = 0; start < total; start += chunkSize) {
-          if (aborted) throw new DOMException('上传已取消', 'AbortError')
+          if (aborted) throw new DOMException(i18n.t('上传已取消'), 'AbortError')
           const end = Math.min(start + chunkSize, total)
           await throttleP2P(end - start, signal)
-          if (aborted) throw new DOMException('上传已取消', 'AbortError')
+          if (aborted) throw new DOMException(i18n.t('上传已取消'), 'AbortError')
           await sendChunk(file.slice(start, end), start, end)
         }
       }

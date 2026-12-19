@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
@@ -46,6 +47,7 @@ import {
   type SupervisorTask,
   type SupervisorTaskSchedule,
 } from '../../api/supervisor'
+import i18n from '../../i18n'
 
 type PaneKind = 'service' | 'task'
 
@@ -174,9 +176,9 @@ function serviceStatusClass(service?: SupervisorService): string {
 
 function serviceStatusLabel(service?: SupervisorService): [string, string] {
   if (!service) return ['—', '']
-  if (!service.running) return ['已停止', 'default']
-  if (service.healthy === false) return ['异常', 'orange']
-  return ['正常', 'green']
+  if (!service.running) return [i18n.t('已停止'), 'default']
+  if (service.healthy === false) return [i18n.t('异常'), 'orange']
+  return [i18n.t('正常'), 'green']
 }
 
 function taskStatusClass(task?: SupervisorTask): string {
@@ -190,25 +192,25 @@ function taskStatusClass(task?: SupervisorTask): string {
 
 function taskStatusLabel(task?: SupervisorTask): [string, string] {
   if (!task) return ['—', 'default']
-  if (!task.enabled) return ['已禁用', 'default']
-  if (task.running) return ['运行中', 'green']
+  if (!task.enabled) return [i18n.t('已禁用'), 'default']
+  if (task.running) return [i18n.t('运行中'), 'green']
   const result = task.state?.last_result
-  if (result === 'failed') return ['失败', 'red']
-  if (result === 'timeout') return ['超时', 'red']
-  if (result === 'stopped') return ['已停止', 'orange']
-  if (result === 'ok') return ['上次成功', 'green']
-  return ['等待', 'default']
+  if (result === 'failed') return [i18n.t('失败'), 'red']
+  if (result === 'timeout') return [i18n.t('超时'), 'red']
+  if (result === 'stopped') return [i18n.t('已停止'), 'orange']
+  if (result === 'ok') return [i18n.t('上次成功'), 'green']
+  return [i18n.t('等待'), 'default']
 }
 
 function taskLastLabel(task?: SupervisorTask): string {
   const result = task?.state?.last_result
-  if (!result) return '未运行'
+  if (!result) return i18n.t('未运行')
   const labels: Record<string, string> = {
-    ok: '成功',
-    failed: '失败',
-    timeout: '超时',
-    stopped: '已停止',
-    skipped: '跳过',
+    ok: i18n.t('成功'),
+    failed: i18n.t('失败'),
+    timeout: i18n.t('超时'),
+    stopped: i18n.t('已停止'),
+    skipped: i18n.t('跳过'),
   }
   const when = task?.state?.last_run ? String(task.state.last_run).slice(5) : ''
   return `${labels[result] || result}${when ? ` ${when}` : ''}`
@@ -219,7 +221,7 @@ function parseEnv(raw?: string): Record<string, string> {
   if (!text) return {}
   const value = JSON.parse(text)
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('环境变量必须是 JSON 对象')
+    throw new Error(i18n.t('环境变量必须是 JSON 对象'))
   }
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>).map(([key, item]) => [
@@ -257,6 +259,7 @@ function taskScheduleToForm(schedule?: SupervisorTaskSchedule): TaskFormValues {
 }
 
 export default function SupervisorPanel({ active = true }: { active?: boolean }) {
+  const { t } = useTranslation()
   const { message, modal } = AntdApp.useApp()
   const queryClient = useQueryClient()
   const [pane, setPane] = useState<PaneKind>('service')
@@ -390,7 +393,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
         if (epoch !== logEpochRef.current) return
         setLogs([])
         setLogLoading(false)
-        setLogError(error instanceof Error ? error.message : '读取日志失败')
+        setLogError(error instanceof Error ? error.message : t('读取日志失败'))
       })
   }, [active, pane, selectedService, selectedTask])
 
@@ -502,8 +505,8 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
       modal.confirm({
         title,
         content,
-        okText: '删除',
-        cancelText: '取消',
+        okText: t('删除'),
+        cancelText: t('取消'),
         okButtonProps: { danger: true },
         onOk: () => resolve(true),
         onCancel: () => resolve(false),
@@ -515,26 +518,37 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
     setBusy(`service:${action}`)
     try {
       const result = await serviceAction(selectedService, action)
-      const labels = { start: '启动', stop: '停止', restart: '重启' }
-      message.success(`${labels[action]}${result.ok ? '成功' : '未执行'}：${selectedService}`)
+      const labels = { start: t('启动'), stop: t('停止'), restart: t('重启') }
+      message.success(
+        result.ok
+          ? t('{{action}}成功：{{name}}', { action: labels[action], name: selectedService })
+          : t('{{action}}未执行：{{name}}', { action: labels[action], name: selectedService }),
+      )
       refreshAll()
     } catch (error) {
-      message.error(`${action}失败：${error instanceof Error ? error.message : '请求失败'}`)
+      message.error(t('操作失败：{{error}}', {
+        error: error instanceof Error ? error.message : t('请求失败'),
+      }))
     } finally {
       setBusy('')
     }
   }
 
   const deleteService = async (name: string) => {
-    if (!(await confirm(`删除服务「${name}」？`, '只会移除配置，不会删除项目文件。'))) return
+    if (!(await confirm(
+      t('删除服务「{{name}}」？', { name }),
+      t('只会移除配置，不会删除项目文件。'),
+    ))) return
     setBusy(`service:delete:${name}`)
     try {
       await removeProgram(name)
-      message.success(`已删除 ${name}`)
+      message.success(t('已删除 {{name}}', { name }))
       setSelectedService(null)
       refreshAll()
     } catch (error) {
-      message.error(`删除失败：${error instanceof Error ? error.message : '请求失败'}`)
+      message.error(t('删除失败：{{error}}', {
+        error: error instanceof Error ? error.message : t('请求失败'),
+      }))
     } finally {
       setBusy('')
     }
@@ -546,32 +560,46 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
     try {
       if (action === 'run') {
         const result = await runTask(selectedTaskData.id)
-        message.success(result.started ? `已开始运行 ${selectedTaskData.name}` : '任务已在运行')
+        message.success(result.started
+          ? t('已开始运行 {{name}}', { name: selectedTaskData.name })
+          : t('任务已在运行'))
       } else if (action === 'stop') {
         const result = await stopTask(selectedTaskData.id)
-        message.success(result.stopped ? `已请求停止 ${selectedTaskData.name}` : '任务未在运行')
+        message.success(result.stopped
+          ? t('已请求停止 {{name}}', { name: selectedTaskData.name })
+          : t('任务未在运行'))
       } else {
         await updateTask(selectedTaskData.id, { enabled: !selectedTaskData.enabled })
-        message.success(`${selectedTaskData.enabled ? '已禁用' : '已启用'} ${selectedTaskData.name}`)
+        message.success(t('{{state}} {{name}}', {
+          state: selectedTaskData.enabled ? t('已禁用') : t('已启用'),
+          name: selectedTaskData.name,
+        }))
       }
       refreshAll()
     } catch (error) {
-      message.error(`操作失败：${error instanceof Error ? error.message : '请求失败'}`)
+      message.error(t('操作失败：{{error}}', {
+        error: error instanceof Error ? error.message : t('请求失败'),
+      }))
     } finally {
       setBusy('')
     }
   }
 
   const deleteTask = async (task: SupervisorTask) => {
-    if (!(await confirm(`删除计划任务「${task.name}」？`, '日志会保留，配置会被移除。'))) return
+    if (!(await confirm(
+      t('删除计划任务「{{name}}」？', { name: task.name }),
+      t('日志会保留，配置会被移除。'),
+    ))) return
     setBusy(`task:delete:${task.id}`)
     try {
       await removeTask(task.id)
-      message.success(`已删除任务 ${task.name}`)
+      message.success(t('已删除任务 {{name}}', { name: task.name }))
       setSelectedTask(null)
       refreshAll()
     } catch (error) {
-      message.error(`删除失败：${error instanceof Error ? error.message : '请求失败'}`)
+      message.error(t('删除失败：{{error}}', {
+        error: error instanceof Error ? error.message : t('请求失败'),
+      }))
     } finally {
       setBusy('')
     }
@@ -626,18 +654,18 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
     try {
       const env = parseEnv(values.env)
       const name = String(values.name || '').trim()
-      if (!name) throw new Error('服务名称不能为空')
+      if (!name) throw new Error(t('服务名称不能为空'))
       const mode = values.mode === 'command' ? 'command' : 'path'
       const path = String(values.path || '').trim()
       const command = String(values.command || '').trim()
-      if (mode === 'path' && !path) throw new Error('程序路径不能为空')
-      if (mode === 'command' && !command) throw new Error('命令行不能为空')
+      if (mode === 'path' && !path) throw new Error(t('程序路径不能为空'))
+      if (mode === 'command' && !command) throw new Error(t('命令行不能为空'))
       const port =
         values.port === null || values.port === undefined
           ? null
           : Number(values.port)
       if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) {
-        throw new Error('端口必须在 1-65535 之间')
+        throw new Error(t('端口必须在 1-65535 之间'))
       }
       const healthType = values.health_type || 'tcp'
       const body: Record<string, unknown> = {
@@ -679,10 +707,10 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
 
       if (editingService) {
         await updateProgram(editingService, body)
-        message.success(`已更新 ${name}`)
+        message.success(t('已更新 {{name}}', { name }))
       } else {
         await addProgram(body)
-        message.success(`已添加 ${name}`)
+        message.success(t('已添加 {{name}}', { name }))
       }
       setServiceOpen(false)
       refreshAll()
@@ -691,7 +719,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
       setSelectedTask(null)
     } catch (error) {
       if ((error as { errorFields?: unknown })?.errorFields) return
-      setServiceError(error instanceof Error ? error.message : '保存失败')
+      setServiceError(error instanceof Error ? error.message : t('保存失败'))
     } finally {
       setSavingService(false)
     }
@@ -736,17 +764,17 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
     try {
       const env = parseEnv(values.env)
       const name = String(values.name || '').trim()
-      if (!name) throw new Error('任务名称不能为空')
+      if (!name) throw new Error(t('任务名称不能为空'))
       const kind: 'python' | 'command' = values.kind === 'command' ? 'command' : 'python'
       const path = String(values.path || '').trim()
       const command = String(values.command || '').trim()
-      if (kind === 'python' && !path) throw new Error('Python 任务需要脚本路径')
-      if (kind === 'command' && !command) throw new Error('命令行任务需要 command')
+      if (kind === 'python' && !path) throw new Error(t('Python 任务需要脚本路径'))
+      if (kind === 'command' && !command) throw new Error(t('命令行任务需要 command'))
 
       let schedule: Record<string, unknown>
       if (values.once) {
         const at = String(values.once_at || '').trim()
-        if (!at) throw new Error('一次性任务需要选择执行时间')
+        if (!at) throw new Error(t('一次性任务需要选择执行时间'))
         schedule = {
           type: 'once',
           at: at.length === 16 ? `${at}:00` : at,
@@ -783,7 +811,9 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
       const saved = editingTask
         ? await updateTask(editingTask, payload)
         : await addTask(payload)
-      message.success(editingTask ? `已更新任务 ${name}` : `已添加任务 ${name}`)
+      message.success(editingTask
+        ? t('已更新任务 {{name}}', { name })
+        : t('已添加任务 {{name}}', { name }))
       setTaskOpen(false)
       refreshAll()
       setPane('task')
@@ -791,34 +821,36 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
       setSelectedService(null)
     } catch (error) {
       if ((error as { errorFields?: unknown })?.errorFields) return
-      setTaskError(error instanceof Error ? error.message : '保存失败')
+      setTaskError(error instanceof Error ? error.message : t('保存失败'))
     } finally {
       setSavingTask(false)
     }
   }
 
   const selectedTitle = pane === 'service'
-    ? selectedServiceData?.display_name || selectedServiceData?.name || '选择服务'
-    : selectedTaskData?.name || '选择计划任务'
+    ? selectedServiceData?.display_name || selectedServiceData?.name || t('选择服务')
+    : selectedTaskData?.name || t('选择计划任务')
   const selectedMeta = pane === 'service'
     ? selectedServiceData
       ? [
           selectedServiceData.name,
           selectedServiceData.kind,
-          selectedServiceData.port ? `端口 ${selectedServiceData.port}` : '',
+          selectedServiceData.port
+            ? t('端口 {{port}}', { port: selectedServiceData.port })
+            : '',
           selectedServiceData.url || '',
         ].filter(Boolean).join(' · ')
-      : '左侧选择服务查看实时日志'
+      : t('左侧选择服务查看实时日志')
     : selectedTaskData
       ? [
           selectedTaskData.schedule_text,
           selectedTaskData.kind,
           selectedTaskData.next_run
-            ? `下次 ${String(selectedTaskData.next_run).slice(0, 16).replace('T', ' ')}`
+            ? t('下次 {{time}}', { time: String(selectedTaskData.next_run).slice(0, 16).replace('T', ' ') })
             : '',
-          `上次 ${taskLastLabel(selectedTaskData)}`,
+          t('上次 {{value}}', { value: taskLastLabel(selectedTaskData) }),
         ].filter(Boolean).join(' · ')
-      : '左侧选择计划任务查看实时日志'
+      : t('左侧选择计划任务查看实时日志')
   const selectedBadge = pane === 'service'
     ? serviceStatusLabel(selectedServiceData)
     : taskStatusLabel(selectedTaskData)
@@ -834,11 +866,11 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
         <Alert
           type="error"
           showIcon
-          message="读取 8804 监管数据失败"
+          message={t('读取 8804 监管数据失败')}
           description={loadError instanceof Error ? loadError.message : String(loadError)}
           action={
             <Button size="small" onClick={() => refreshAll()}>
-              重试
+              {t('重试')}
             </Button>
           }
         />
@@ -853,14 +885,14 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                 className={`ss-sup-tab${pane === 'service' ? ' active' : ''}`}
                 onClick={() => setPane('service')}
               >
-                服务 <span className="ss-sup-count">{services.length}</span>
+                {t('服务')} <span className="ss-sup-count">{services.length}</span>
               </button>
               <button
                 type="button"
                 className={`ss-sup-tab${pane === 'task' ? ' active' : ''}`}
                 onClick={() => setPane('task')}
               >
-                计划任务 <span className="ss-sup-count">{tasks.length}</span>
+                {t('计划任务')} <span className="ss-sup-count">{tasks.length}</span>
               </button>
             </div>
             <Button
@@ -869,7 +901,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
               icon={<Plus size={13} />}
               onClick={() => (pane === 'service' ? openServiceModal(null) : openTaskModal(null))}
             >
-              添加
+              {t('添加')}
             </Button>
           </div>
 
@@ -895,8 +927,12 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                         <span className="ss-sup-item-meta">
                           {[
                             service.name,
-                            service.port ? `端口 ${service.port}` : '',
-                            !service.running ? '已停止' : service.healthy === false ? '异常' : '运行中',
+                            service.port ? t('端口 {{port}}', { port: service.port }) : '',
+                            !service.running
+                              ? t('已停止')
+                              : service.healthy === false
+                                ? t('异常')
+                                : t('运行中'),
                           ].filter(Boolean).join(' · ')}
                         </span>
                       </span>
@@ -905,7 +941,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                   )
                 })
               ) : (
-                <div className="ss-sup-center">暂无托管服务</div>
+                <div className="ss-sup-center">{t('暂无托管服务')}</div>
               )
             ) : tasksQuery.isLoading ? (
               <div className="ss-sup-center"><Spin size="small" /></div>
@@ -931,7 +967,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                 )
               })
             ) : (
-              <div className="ss-sup-center">暂无计划任务</div>
+              <div className="ss-sup-center">{t('暂无计划任务')}</div>
             )}
           </div>
         </div>
@@ -958,7 +994,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     loading={busy === 'service:start'}
                     onClick={() => void actService('start')}
                   >
-                    启动
+                    {t('启动')}
                   </Button>
                   <Button
                     size="small"
@@ -967,7 +1003,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     loading={busy === 'service:stop'}
                     onClick={() => void actService('stop')}
                   >
-                    停止
+                    {t('停止')}
                   </Button>
                   <Button
                     size="small"
@@ -976,7 +1012,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     loading={busy === 'service:restart'}
                     onClick={() => void actService('restart')}
                   >
-                    重启
+                    {t('重启')}
                   </Button>
                   <Button
                     size="small"
@@ -984,7 +1020,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     disabled={!selectedServiceData}
                     onClick={() => selectedService && openServiceModal(selectedService)}
                   >
-                    编辑
+                    {t('编辑')}
                   </Button>
                   <Button
                     size="small"
@@ -994,7 +1030,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     loading={busy.startsWith('service:delete:')}
                     onClick={() => selectedService && void deleteService(selectedService)}
                   >
-                    删除
+                    {t('删除')}
                   </Button>
                 </>
               ) : (
@@ -1006,7 +1042,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     loading={busy === 'task:run'}
                     onClick={() => void actTask('run')}
                   >
-                    运行
+                    {t('运行')}
                   </Button>
                   <Button
                     size="small"
@@ -1015,7 +1051,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     loading={busy === 'task:stop'}
                     onClick={() => void actTask('stop')}
                   >
-                    停止
+                    {t('停止')}
                   </Button>
                   <Button
                     size="small"
@@ -1023,7 +1059,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     loading={busy === 'task:toggle'}
                     onClick={() => void actTask('toggle')}
                   >
-                    {selectedTaskData?.enabled ? '禁用' : '启用'}
+                    {selectedTaskData?.enabled ? t('禁用') : t('启用')}
                   </Button>
                   <Button
                     size="small"
@@ -1031,7 +1067,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     disabled={!selectedTaskData}
                     onClick={() => selectedTaskData && openTaskModal(selectedTaskData)}
                   >
-                    编辑
+                    {t('编辑')}
                   </Button>
                   <Button
                     size="small"
@@ -1041,7 +1077,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                     loading={busy.startsWith('task:delete:')}
                     onClick={() => selectedTaskData && void deleteTask(selectedTaskData)}
                   >
-                    删除
+                    {t('删除')}
                   </Button>
                 </>
               )}
@@ -1050,10 +1086,10 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
 
           <div className="ss-sup-log-toolbar">
             <span className={`ss-sup-live ${liveConnected ? 'online' : 'offline'}`}>
-              {liveConnected ? '实时连接' : '重连中…'}
+              {liveConnected ? t('实时连接') : t('重连中…')}
             </span>
             <span className="ss-sup-log-stats">
-              {logs.length} 行 · {paused ? '已暂停' : '实时'}
+              {t('{{count}} 行', { count: logs.length })} · {paused ? t('已暂停') : t('实时')}
             </span>
             <Space size={4}>
               <Button
@@ -1061,19 +1097,19 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                 icon={paused ? <Play size={12} /> : <Pause size={12} />}
                 onClick={() => setPaused((value) => !value)}
               >
-                {paused ? '继续' : '暂停'}
+                {paused ? t('继续') : t('暂停')}
               </Button>
               <Button size="small" icon={<Eraser size={12} />} onClick={() => setLogs([])}>
-                清空
+                {t('清空')}
               </Button>
             </Space>
           </div>
 
           <pre className="ss-sup-console" ref={consoleRef} onScroll={handleLogScroll}>
             {logLoading ? (
-              <span className="console-empty">加载最近日志…</span>
+              <span className="console-empty">{t('加载最近日志…')}</span>
             ) : logError ? (
-              <span className="console-empty">读取日志失败：{logError}</span>
+              <span className="console-empty">{t('读取日志失败：{{error}}', { error: logError })}</span>
             ) : logs.length ? (
               logs.map((row, index) => (
                 <span key={index} className={`line${row.error ? ' error' : ''}`}>
@@ -1084,8 +1120,8 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
             ) : (
               <span className="console-empty">
                 {pane === 'service'
-                  ? '（暂无日志，等待实时输出…）'
-                  : '（暂无任务日志，运行一次后显示）'}
+                  ? t('（暂无日志，等待实时输出…）')
+                  : t('（暂无任务日志，运行一次后显示）')}
               </span>
             )}
           </pre>
@@ -1093,12 +1129,12 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
       </div>
 
       <Modal
-        title={editingService ? `编辑服务 · ${editingService}` : '添加服务'}
+        title={editingService ? t('编辑服务 · {{name}}', { name: editingService }) : t('添加服务')}
         open={serviceOpen}
         onCancel={() => setServiceOpen(false)}
         onOk={() => void saveService()}
-        okText="保存"
-        cancelText="取消"
+        okText={t('保存')}
+        cancelText={t('取消')}
         confirmLoading={savingService}
         width={680}
         forceRender
@@ -1107,79 +1143,79 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
           <Space wrap size={12} style={{ width: '100%' }}>
             <Form.Item
               name="name"
-              label="服务名称"
-              rules={[{ required: true, message: '服务名称不能为空' }]}
+              label={t('服务名称')}
+              rules={[{ required: true, message: t('服务名称不能为空') }]}
               style={{ minWidth: 220 }}
             >
-              <Input disabled={Boolean(editingService)} placeholder="例如 MyService" />
+              <Input disabled={Boolean(editingService)} placeholder={t('例如 MyService')} />
             </Form.Item>
-            <Form.Item name="display_name" label="显示名称" style={{ minWidth: 220 }}>
-              <Input placeholder="留空则同服务名称" />
+            <Form.Item name="display_name" label={t('显示名称')} style={{ minWidth: 220 }}>
+              <Input placeholder={t('留空则同服务名称')} />
             </Form.Item>
           </Space>
           <Space wrap size={12} style={{ width: '100%' }}>
-            <Form.Item name="mode" label="启动方式" style={{ minWidth: 180 }}>
+            <Form.Item name="mode" label={t('启动方式')} style={{ minWidth: 180 }}>
               <Select
                 options={[
-                  { value: 'path', label: '程序路径 + 参数' },
-                  { value: 'command', label: '命令行' },
+                  { value: 'path', label: t('程序路径 + 参数') },
+                  { value: 'command', label: t('命令行') },
                 ]}
               />
             </Form.Item>
-            <Form.Item name="port" label="端口">
-              <InputNumber min={1} max={65535} placeholder="可选" />
+            <Form.Item name="port" label={t('端口')}>
+              <InputNumber min={1} max={65535} placeholder={t('可选')} />
             </Form.Item>
-            <Form.Item name="url" label="访问地址" style={{ minWidth: 220 }}>
-              <Input placeholder="留空则按端口生成" />
+            <Form.Item name="url" label={t('访问地址')} style={{ minWidth: 220 }}>
+              <Input placeholder={t('留空则按端口生成')} />
             </Form.Item>
           </Space>
           {serviceMode === 'command' ? (
             <Form.Item
               name="command"
-              label="命令行"
-              rules={[{ required: true, message: '命令行不能为空' }]}
+              label={t('命令行')}
+              rules={[{ required: true, message: t('命令行不能为空') }]}
             >
-              <Input placeholder="例如 node start.js 或 python main.py --port 9001" />
+              <Input placeholder={t('例如 node start.js 或 python main.py --port 9001')} />
             </Form.Item>
           ) : (
             <>
               <Form.Item
                 name="path"
-                label="程序路径"
-                rules={[{ required: true, message: '程序路径不能为空' }]}
+                label={t('程序路径')}
+                rules={[{ required: true, message: t('程序路径不能为空') }]}
               >
                 <Input placeholder="main.py / D:\\app\\server.exe / start.bat" />
               </Form.Item>
-              <Form.Item name="args" label="启动参数">
-                <Input placeholder="--port 9001（程序路径模式）" />
+              <Form.Item name="args" label={t('启动参数')}>
+                <Input placeholder={t('--port 9001（程序路径模式）')} />
               </Form.Item>
             </>
           )}
           <Space wrap size={12} style={{ width: '100%' }}>
-            <Form.Item name="cwd" label="工作目录" style={{ minWidth: 260 }}>
-              <Input placeholder="绝对路径或相对项目根目录" />
+            <Form.Item name="cwd" label={t('工作目录')} style={{ minWidth: 260 }}>
+              <Input placeholder={t('绝对路径或相对项目根目录')} />
             </Form.Item>
-            <Form.Item name="health_type" label="健康检查" style={{ minWidth: 160 }}>
+            <Form.Item name="health_type" label={t('健康检查')} style={{ minWidth: 160 }}>
               <Select
                 options={[
                   { value: 'tcp', label: 'TCP' },
                   { value: 'http', label: 'HTTP' },
-                  { value: 'none', label: '不检查' },
+                  { value: 'none', label: t('不检查') },
                 ]}
               />
             </Form.Item>
             {serviceHealthType === 'http' && (
-              <Form.Item name="health_path" label="HTTP 健康路径">
+              <Form.Item name="health_path" label={t('HTTP 健康路径')}>
                 <Input placeholder="/" />
               </Form.Item>
             )}
           </Space>
-          <Form.Item name="startup_with_windows" label="随 Windows / 启动器自启" valuePropName="checked">
+          <Form.Item name="startup_with_windows" label={t('随 Windows / 启动器自启')} valuePropName="checked">
             <Switch />
           </Form.Item>
           <Form.Item
             name="env"
-            label="环境变量（JSON，可选）"
+            label={t('环境变量（JSON，可选）')}
             rules={[
               {
                 validator: (_, value) => {
@@ -1187,11 +1223,11 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                   try {
                     const parsed = JSON.parse(value)
                     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                      return Promise.reject(new Error('环境变量必须是 JSON 对象'))
+                      return Promise.reject(new Error(t('环境变量必须是 JSON 对象')))
                     }
                     return Promise.resolve()
                   } catch {
-                    return Promise.reject(new Error('环境变量必须是合法 JSON'))
+                    return Promise.reject(new Error(t('环境变量必须是合法 JSON')))
                   }
                 },
               },
@@ -1206,134 +1242,134 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
       </Modal>
 
       <Modal
-        title={editingTask ? `编辑任务 · ${editingTask}` : '添加计划任务'}
+        title={editingTask ? t('编辑任务 · {{id}}', { id: editingTask }) : t('添加计划任务')}
         open={taskOpen}
         onCancel={() => setTaskOpen(false)}
         onOk={() => void saveTask()}
-        okText="保存"
-        cancelText="取消"
+        okText={t('保存')}
+        cancelText={t('取消')}
         confirmLoading={savingTask}
         width={720}
         forceRender
       >
         <Form form={taskForm} layout="vertical" requiredMark={false}>
           <Space wrap size={12} style={{ width: '100%' }}>
-            <Form.Item name="id" label="任务 ID" style={{ minWidth: 180 }}>
-              <Input disabled={Boolean(editingTask)} placeholder="留空自动生成" />
+            <Form.Item name="id" label={t('任务 ID')} style={{ minWidth: 180 }}>
+              <Input disabled={Boolean(editingTask)} placeholder={t('留空自动生成')} />
             </Form.Item>
             <Form.Item
               name="name"
-              label="显示名称"
-              rules={[{ required: true, message: '任务名称不能为空' }]}
+              label={t('显示名称')}
+              rules={[{ required: true, message: t('任务名称不能为空') }]}
               style={{ minWidth: 220 }}
             >
-              <Input placeholder="例如 每日备份" />
+              <Input placeholder={t('例如 每日备份')} />
             </Form.Item>
-            <Form.Item name="kind" label="执行方式" style={{ minWidth: 160 }}>
+            <Form.Item name="kind" label={t('执行方式')} style={{ minWidth: 160 }}>
               <Select
                 options={[
-                  { value: 'python', label: 'Python 脚本' },
-                  { value: 'command', label: '命令行' },
+                  { value: 'python', label: t('Python 脚本') },
+                  { value: 'command', label: t('命令行') },
                 ]}
               />
             </Form.Item>
-            <Form.Item name="timeout_sec" label="超时（秒）">
+            <Form.Item name="timeout_sec" label={t('超时（秒）')}>
               <InputNumber min={10} max={86400} />
             </Form.Item>
           </Space>
           {taskKind === 'command' ? (
             <Form.Item
               name="command"
-              label="命令行"
-              rules={[{ required: true, message: '命令行任务需要 command' }]}
+              label={t('命令行')}
+              rules={[{ required: true, message: t('命令行任务需要 command') }]}
             >
-              <Input placeholder="例如 node backup.js 或 powershell -File backup.ps1" />
+              <Input placeholder={t('例如 node backup.js 或 powershell -File backup.ps1')} />
             </Form.Item>
           ) : (
             <>
               <Form.Item
                 name="path"
-                label="脚本路径"
-                rules={[{ required: true, message: 'Python 任务需要脚本路径' }]}
+                label={t('脚本路径')}
+                rules={[{ required: true, message: t('Python 任务需要脚本路径') }]}
               >
-                <Input placeholder="scripts/ssl_renew.py 或绝对路径" />
+                <Input placeholder={t('scripts/ssl_renew.py 或绝对路径')} />
               </Form.Item>
-              <Form.Item name="args" label="脚本参数">
-                <Input placeholder="--force（可留空）" />
+              <Form.Item name="args" label={t('脚本参数')}>
+                <Input placeholder={t('--force（可留空）')} />
               </Form.Item>
             </>
           )}
-          <Form.Item name="cwd" label="工作目录">
-            <Input placeholder="留空为项目根目录" />
+          <Form.Item name="cwd" label={t('工作目录')}>
+            <Input placeholder={t('留空为项目根目录')} />
           </Form.Item>
           <Space wrap size={20} style={{ marginBottom: 8 }}>
-            <Form.Item name="once" label="一次性任务" valuePropName="checked" style={{ marginBottom: 8 }}>
+            <Form.Item name="once" label={t('一次性任务')} valuePropName="checked" style={{ marginBottom: 8 }}>
               <Switch />
             </Form.Item>
-            <Form.Item name="enabled" label="启用" valuePropName="checked" style={{ marginBottom: 8 }}>
+            <Form.Item name="enabled" label={t('启用')} valuePropName="checked" style={{ marginBottom: 8 }}>
               <Switch />
             </Form.Item>
           </Space>
           {taskOnce ? (
             <Form.Item
               name="once_at"
-              label="一次性执行时间"
-              rules={[{ required: true, message: '请选择执行时间' }]}
+              label={t('一次性执行时间')}
+              rules={[{ required: true, message: t('请选择执行时间') }]}
             >
               <Input type="datetime-local" />
             </Form.Item>
           ) : (
             <>
               <Space wrap size={12} style={{ width: '100%' }}>
-                <Form.Item name="schedule_type" label="调度方式" style={{ minWidth: 170 }}>
+                <Form.Item name="schedule_type" label={t('调度方式')} style={{ minWidth: 170 }}>
                   <Select
                     options={[
-                      { value: 'manual', label: '仅手动' },
-                      { value: 'startup', label: '8804 启动时' },
-                      { value: 'interval', label: '固定间隔' },
-                      { value: 'daily', label: '每天' },
-                      { value: 'weekly', label: '每周' },
-                      { value: 'cron', label: 'Cron 表达式' },
+                      { value: 'manual', label: t('仅手动') },
+                      { value: 'startup', label: t('8804 启动时') },
+                      { value: 'interval', label: t('固定间隔') },
+                      { value: 'daily', label: t('每天') },
+                      { value: 'weekly', label: t('每周') },
+                      { value: 'cron', label: t('Cron 表达式') },
                     ]}
                   />
                 </Form.Item>
                 {(taskScheduleType === 'daily' || taskScheduleType === 'weekly') && (
-                  <Form.Item name="hour" label="小时">
+                  <Form.Item name="hour" label={t('小时')}>
                     <InputNumber min={0} max={23} />
                   </Form.Item>
                 )}
                 {(taskScheduleType === 'daily' || taskScheduleType === 'weekly') && (
-                  <Form.Item name="minute" label="分钟">
+                  <Form.Item name="minute" label={t('分钟')}>
                     <InputNumber min={0} max={59} />
                   </Form.Item>
                 )}
                 {taskScheduleType === 'weekly' && (
-                  <Form.Item name="weekday" label="星期">
+                  <Form.Item name="weekday" label={t('星期')}>
                     <Select
                       options={[
-                        { value: 0, label: '周一' },
-                        { value: 1, label: '周二' },
-                        { value: 2, label: '周三' },
-                        { value: 3, label: '周四' },
-                        { value: 4, label: '周五' },
-                        { value: 5, label: '周六' },
-                        { value: 6, label: '周日' },
+                        { value: 0, label: t('周一') },
+                        { value: 1, label: t('周二') },
+                        { value: 2, label: t('周三') },
+                        { value: 3, label: t('周四') },
+                        { value: 4, label: t('周五') },
+                        { value: 5, label: t('周六') },
+                        { value: 6, label: t('周日') },
                       ]}
                     />
                   </Form.Item>
                 )}
                 {taskScheduleType === 'interval' && (
-                  <Form.Item name="interval_sec" label="间隔（秒）">
+                  <Form.Item name="interval_sec" label={t('间隔（秒）')}>
                     <InputNumber min={30} max={31536000} />
                   </Form.Item>
                 )}
                 {taskScheduleType === 'startup' && (
-                  <Form.Item name="startup_delay_sec" label="启动后延迟（秒）">
+                  <Form.Item name="startup_delay_sec" label={t('启动后延迟（秒）')}>
                     <InputNumber min={0} max={86400} />
                   </Form.Item>
                 )}
                 {taskScheduleType === 'cron' && (
-                  <Form.Item name="cron" label="Cron（分 时 日 月 周）" style={{ minWidth: 240 }}>
+                  <Form.Item name="cron" label={t('Cron（分 时 日 月 周）')} style={{ minWidth: 240 }}>
                     <Input placeholder="30 3 * * *" />
                   </Form.Item>
                 )}
@@ -1341,7 +1377,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
               {['interval', 'daily', 'weekly', 'cron'].includes(taskScheduleType) && (
                 <Form.Item
                   name="run_on_start"
-                  label="8804 启动时补跑（错过计划时间后）"
+                  label={t('8804 启动时补跑（错过计划时间后）')}
                   valuePropName="checked"
                 >
                   <Switch />
@@ -1351,7 +1387,7 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
           )}
           <Form.Item
             name="env"
-            label="环境变量（JSON，可选）"
+            label={t('环境变量（JSON，可选）')}
             rules={[
               {
                 validator: (_, value) => {
@@ -1359,11 +1395,11 @@ export default function SupervisorPanel({ active = true }: { active?: boolean })
                   try {
                     const parsed = JSON.parse(value)
                     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                      return Promise.reject(new Error('环境变量必须是 JSON 对象'))
+                      return Promise.reject(new Error(t('环境变量必须是 JSON 对象')))
                     }
                     return Promise.resolve()
                   } catch {
-                    return Promise.reject(new Error('环境变量必须是合法 JSON'))
+                    return Promise.reject(new Error(t('环境变量必须是合法 JSON')))
                   }
                 },
               },

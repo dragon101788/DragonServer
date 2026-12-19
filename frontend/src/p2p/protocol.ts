@@ -1,3 +1,4 @@
+import i18n from '../i18n'
 /** 客户端互联隧道协议：纯函数工具（路径安全、分块编码、访问项解析）。 */
 
 export const CHUNK_BYTES = 512 * 1024
@@ -114,17 +115,17 @@ export type TunnelMessage = RpcRequest | RpcResponse
 /** 规范化相对路径：禁止 ..、盘符/冒号、绝对路径与空字节。 */
 export function sanitizeRel(value: unknown): string {
   const raw = String(value ?? '').replace(/\\/g, '/').trim()
-  if (raw.includes('\0')) throw new Error('路径包含非法字符')
+  if (raw.includes('\0')) throw new Error(i18n.t('路径包含非法字符'))
   const parts: string[] = []
   for (const part of raw.split('/')) {
     if (!part || part === '.') continue
-    if (part === '..') throw new Error('路径不能包含 ..')
-    if (part.includes(':')) throw new Error('路径包含非法字符')
-    if (part.length > 255) throw new Error('文件名过长')
+    if (part === '..') throw new Error(i18n.t('路径不能包含 ..'))
+    if (part.includes(':')) throw new Error(i18n.t('路径包含非法字符'))
+    if (part.length > 255) throw new Error(i18n.t('文件名过长'))
     parts.push(part)
   }
   const result = parts.join('/')
-  if (result.length > 1024) throw new Error('路径过长')
+  if (result.length > 1024) throw new Error(i18n.t('路径过长'))
   return result
 }
 
@@ -132,7 +133,7 @@ export function joinRel(base: string, name: string): string {
   const cleanBase = sanitizeRel(base)
   const cleanName = sanitizeRel(name)
   if (!cleanName) return cleanBase
-  if (cleanName.includes('/')) throw new Error('非法文件名')
+  if (cleanName.includes('/')) throw new Error(i18n.t('非法文件名'))
   return cleanBase ? `${cleanBase}/${cleanName}` : cleanName
 }
 
@@ -206,7 +207,7 @@ export function bytesFromUnknown(value: unknown): Uint8Array {
       return Uint8Array.from(record.data as number[])
     }
   }
-  throw new Error('无法识别的二进制数据')
+  throw new Error(i18n.t('无法识别的二进制数据'))
 }
 
 export function findAccess(list: AccessEntry[], accessId: string): AccessEntry | null {

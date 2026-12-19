@@ -1,4 +1,5 @@
 import { basename, dirname, getEntry, joinPath, normalizePath } from '../api/webdav'
+import i18n from '../i18n'
 
 /** 判断 path 是否等于 parent 或位于 parent 目录内部。 */
 export function isSameOrInside(path: string, parent: string): boolean {
@@ -9,7 +10,7 @@ export function isSameOrInside(path: string, parent: string): boolean {
 }
 
 async function getEntryForUniquePath(path: string, signal?: AbortSignal) {
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   try {
     return await getEntry(path, signal)
   } catch (error) {
@@ -42,5 +43,5 @@ export async function uniquePath(
     if (!hit) return candidate
   }
 
-  throw new Error('同名文件过多，无法自动重命名')
+  throw new Error(i18n.t('同名文件过多，无法自动重命名'))
 }

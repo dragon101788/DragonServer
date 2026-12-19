@@ -1,4 +1,5 @@
 import type { DirectoryListing, Entry } from './types'
+import i18n from '../i18n'
 
 /**
  * 手机本机存储的虚拟路径：
@@ -80,7 +81,7 @@ function winToNative(virtualPath: string): string {
   if (rest.startsWith('UNC/')) {
     return `\\\\${rest.slice(4).replace(/\//g, '\\')}`
   }
-  if (rest === '') throw new Error('不是具体的本机位置')
+  if (rest === '') throw new Error(i18n.t('不是具体的本机位置'))
   // "C:" -> "C:\"；"C:/work" -> "C:\work"
   if (/^[A-Za-z]:$/.test(rest)) return `${rest}\\`
   return rest.replace(/\//g, '\\')
@@ -98,9 +99,9 @@ function winToVirtual(nativePath: string): string {
 }
 
 const DRIVE_KIND_LABELS: Record<string, string> = {
-  fixed: '本地磁盘',
-  removable: '可移动磁盘',
-  network: '网络驱动器',
+  fixed: i18n.t('本地磁盘'),
+  removable: i18n.t('可移动磁盘'),
+  network: i18n.t('网络驱动器'),
 }
 
 let desktopRootsCache: {
@@ -201,7 +202,7 @@ export function toNativePath(value: string): string {
     const tail = slash >= 0 ? rest.slice(slash) : ''
     return `/storage/${id}${tail}`
   }
-  throw new Error('不是本机路径')
+  throw new Error(i18n.t('不是本机路径'))
 }
 
 export function fromNativePath(path: string): string {
@@ -226,11 +227,11 @@ export function deviceVolumeLabel(id: string): string {
 }
 
 export function deviceCrumbLabel(segment: string, path: string): string {
-  if (segment === '_device') return isDesktopLocalDevice() ? '此电脑' : '本机存储'
-  if (segment === 'UNC') return '网络位置'
-  if (segment === '_sdcard') return 'SD 卡'
+  if (segment === '_device') return isDesktopLocalDevice() ? i18n.t('此电脑') : i18n.t('本机存储')
+  if (segment === 'UNC') return i18n.t('网络位置')
+  if (segment === '_sdcard') return i18n.t('SD 卡')
   if (path.startsWith(`${SDCARD_ROOT}/`) && !path.slice(SDCARD_ROOT.length + 1).includes('/')) {
-    return `SD 卡 · ${deviceVolumeLabel(segment)}`
+    return i18n.t('SD 卡 · {{name}}', { name: deviceVolumeLabel(segment) })
   }
   return segment
 }
@@ -239,14 +240,14 @@ export function deviceCrumbLabel(segment: string, path: string): string {
 
 async function deviceFetch(pathAndQuery: string, init: RequestInit = {}): Promise<Response> {
   const base = deviceBaseUrl()
-  if (!base) throw new Error('本机存储不可用')
+  if (!base) throw new Error(i18n.t('本机存储不可用'))
   const response = await fetch(`${base}${pathAndQuery}`, {
     ...init,
     cache: 'no-store',
   })
   if (!response.ok) {
     const text = await response.text().catch(() => '')
-    throw new Error(text || `本机操作失败（HTTP ${response.status}）`)
+    throw new Error(text || i18n.t('本机操作失败（HTTP {{status}}）', { status: response.status }))
   }
   return response
 }
@@ -288,7 +289,7 @@ function toEntry(virtualBase: string, raw: RawEntry): Entry {
 
 function selfEntry(path: string, restricted = false): Entry {
   const name =
-    path === DEVICE_ROOT ? '本机存储' : path === SDCARD_ROOT ? 'SD 卡' : path.split('/').pop() || path
+    path === DEVICE_ROOT ? i18n.t('本机存储') : path === SDCARD_ROOT ? i18n.t('SD 卡') : path.split('/').pop() || path
   return {
     path,
     name,
@@ -315,7 +316,7 @@ function volumeEntries(roots: RawRoots): Entry[] {
     const path = `${SDCARD_ROOT}/${volume.id}`
     return {
       path,
-      name: `SD 卡 · ${volume.label || volume.id}`,
+      name: i18n.t('SD 卡 · {{name}}', { name: volume.label || volume.id }),
       type: 'directory' as const,
       readonly: true,
       contentType: 'httpd/unix-directory',
@@ -378,17 +379,17 @@ async function desktopDeviceList(
   const path = normalize(virtualPath)
   if (path === DEVICE_ROOT) {
     const roots = await loadDesktopRoots()
-    if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+    if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
     return {
       entries: desktopRootEntries(roots),
       // 「此电脑」是合成位置，不能直接往里写文件。
-      self: desktopLocationEntry(path, '此电脑'),
+      self: desktopLocationEntry(path, i18n.t('此电脑')),
       quota: null,
     }
   }
   const native = winToNative(path)
   const listing = await localFs()!.list(native)
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   return {
     entries: listing.entries.map((item) => toEntry(path, item)),
     self: selfEntry(path),
@@ -456,7 +457,7 @@ export async function deviceSearch(
     // 「此电脑」根没有单一真实目录，不在入口处递归搜索所有磁盘。
     if (path === DEVICE_ROOT) return []
     const result = await localFs()!.search(winToNative(path), query)
-    if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+    if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
     return result.entries.map((item) => toEntry(path, item))
   }
   const native = path === DEVICE_ROOT ? primaryRoot : toNativePath(path)
@@ -517,7 +518,7 @@ export function isNetworkLocalPath(virtualPath: string): boolean {
 }
 
 export async function deviceRename(path: string, newName: string): Promise<Entry> {
-  if (!isDesktopLocalDevice()) throw new Error('当前环境不支持重命名本机文件')
+  if (!isDesktopLocalDevice()) throw new Error(i18n.t('当前环境不支持重命名本机文件'))
   const renamed = await localFs()!.rename(winToNative(path), newName).catch((error) => {
     throw new Error(localErrorMessage(error))
   })
@@ -612,7 +613,7 @@ export function devicePut(
     const chunks = total === 0 ? 1 : Math.ceil(total / chunkSize)
     return (async () => {
       for (let index = 0; index < chunks; index += 1) {
-        if (signal?.aborted) throw new DOMException('写入已取消', 'AbortError')
+        if (signal?.aborted) throw new DOMException(i18n.t('写入已取消'), 'AbortError')
         const start = index * chunkSize
         const end = Math.min(start + chunkSize, total)
         const blob = total === 0 ? new Blob([]) : file.slice(start, end)
@@ -630,7 +631,7 @@ export function devicePut(
     })()
   }
   const base = deviceBaseUrl()
-  if (!base) return Promise.reject(new Error('本机存储不可用'))
+  if (!base) return Promise.reject(new Error(i18n.t('本机存储不可用')))
   const native = toNativePath(path)
   const total = file.size
   const chunkSize = Math.min(LOCAL_CHUNK, Math.max(1, total))
@@ -638,9 +639,9 @@ export function devicePut(
 
   // 用 fetch 分块写入。WebView 里跨源 XHR 上传偶尔会把已成功的请求报成网络错误。
   return (async () => {
-    if (signal?.aborted) throw new DOMException('写入已取消', 'AbortError')
+    if (signal?.aborted) throw new DOMException(i18n.t('写入已取消'), 'AbortError')
     for (let index = 0; index < chunks; index += 1) {
-      if (signal?.aborted) throw new DOMException('写入已取消', 'AbortError')
+      if (signal?.aborted) throw new DOMException(i18n.t('写入已取消'), 'AbortError')
       const start = index * chunkSize
       const end = Math.min(start + chunkSize, total)
       const blob = total === 0 ? new Blob([]) : file.slice(start, end)
@@ -655,7 +656,7 @@ export function devicePut(
       )
       if (!response.ok) {
         const text = await response.text().catch(() => '')
-        throw new Error(text || `写入失败（HTTP ${response.status}）`)
+        throw new Error(text || i18n.t('写入失败（HTTP {{status}}）', { status: response.status }))
       }
       onProgress?.({
         loaded: total === 0 ? 0 : end,
@@ -704,7 +705,7 @@ export function deviceRootEntry(): Entry | null {
   if (!isLocalDevice()) return null
   return {
     path: DEVICE_ROOT,
-    name: isDesktopLocalDevice() ? '此电脑' : '本机存储',
+    name: isDesktopLocalDevice() ? i18n.t('此电脑') : i18n.t('本机存储'),
     type: 'directory',
     readonly: true,
     contentType: 'httpd/unix-directory',

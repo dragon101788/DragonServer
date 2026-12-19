@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Music2, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react'
 import { closePipWindow } from '../../music/pipWindow'
 import { useMusicStore } from '../../music/store'
 import { MusicProgress } from './MusicProgress'
 
 export function MusicPip({ mode }: { mode: 'native' | 'document' }) {
+  const { t } = useTranslation()
   const tracks = useMusicStore((state) => state.tracks)
   const index = useMusicStore((state) => state.index)
   const playing = useMusicStore((state) => state.playing)
@@ -20,7 +22,7 @@ export function MusicPip({ mode }: { mode: 'native' | 'document' }) {
   const track = tracks[index]
   const trackInfo = track ? info[track.path] : undefined
   const title = trackInfo?.title || track?.title || track?.name || ''
-  const artist = trackInfo?.artist || track?.artist || '未知歌手'
+  const artist = trackInfo?.artist || track?.artist || t('未知歌手')
   const coverUrl = trackInfo?.coverUrl || ''
 
   useEffect(() => {
@@ -45,22 +47,22 @@ export function MusicPip({ mode }: { mode: 'native' | 'document' }) {
             <small title={artist}>{artist}</small>
           </div>
           <div className="dragon-pip-actions">
-            <button type="button" aria-label="上一曲" onClick={previous}>
+            <button type="button" aria-label={t('上一曲')} onClick={previous}>
               <SkipBack size={18} />
             </button>
             <button
               type="button"
               className="dragon-pip-play"
-              aria-label={playing ? '暂停' : '播放'}
+              aria-label={playing ? t('暂停') : t('播放')}
               onClick={toggle}
             >
               {playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
             </button>
-            <button type="button" aria-label="下一曲" onClick={next}>
+            <button type="button" aria-label={t('下一曲')} onClick={next}>
               <SkipForward size={18} />
             </button>
             {mode === 'document' && (
-              <button type="button" aria-label="关闭小窗口" onClick={closePipWindow}>
+              <button type="button" aria-label={t('关闭小窗口')} onClick={closePipWindow}>
                 <X size={16} />
               </button>
             )}

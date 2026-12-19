@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Spin } from 'antd'
 import DOMPurify from 'dompurify'
@@ -15,6 +16,7 @@ export interface DocxViewerProps {
 }
 
 export function DocxViewer({ sourceKey, loadBytes }: DocxViewerProps) {
+  const { t } = useTranslation()
   const loadRef = useRef(loadBytes)
   loadRef.current = loadBytes
   const query = useQuery({
@@ -45,7 +47,7 @@ export function DocxViewer({ sourceKey, loadBytes }: DocxViewerProps) {
         <Alert
           type="error"
           showIcon
-          message="Word 文档预览失败"
+          message={t('Word 文档预览失败')}
           description={query.error instanceof Error ? query.error.message : String(query.error)}
         />
       </div>
@@ -57,7 +59,7 @@ export function DocxViewer({ sourceKey, loadBytes }: DocxViewerProps) {
       <div className="dragon-docx">
         {query.data?.warnings ? (
           <div className="dragon-preview-hint">
-            文档包含 {query.data.warnings} 处无法完全还原的格式，已尽量显示
+            {t('文档包含 {{count}} 处无法完全还原的格式，已尽量显示', { count: query.data.warnings })}
           </div>
         ) : null}
         <div

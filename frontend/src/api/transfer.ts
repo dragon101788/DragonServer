@@ -13,6 +13,7 @@ import { getStoredToken } from './token'
 import { isRemotePath, remoteMove, remoteReadRange, remoteRemove, remoteWriteChunk } from './remote'
 import { CHUNK_BYTES } from '../p2p/protocol'
 import { joinPath, listDirectory, mkdir, remove, webdavUrl } from './webdav'
+import i18n from '../i18n'
 
 /**
  * 云盘 <-> 手机 的跨端传输。
@@ -52,7 +53,7 @@ async function collect(
   dirs: string[],
   files: FileTask[],
 ): Promise<void> {
-  if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
   const listing = await listDirectory(source, signal)
   dirs.push(target)
   for (const entry of listing.entries) {
@@ -81,7 +82,7 @@ async function fetchServerRange(
     signal,
   })
   if (response.status !== 206) {
-    throw new Error(`服务器不支持分段传输（HTTP ${response.status}）`)
+    throw new Error(i18n.t('服务器不支持分段传输（HTTP {{status}}）', { status: response.status }))
   }
   return response.blob()
 }
@@ -93,7 +94,7 @@ async function fetchDeviceRange(
   signal?: AbortSignal,
 ): Promise<Blob> {
   if (isDesktopLocalDevice()) {
-    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+    if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
     const bytes = await deviceReadChunk(source, start, end - start + 1)
     const buffer = new ArrayBuffer(bytes.byteLength)
     new Uint8Array(buffer).set(bytes)
@@ -104,7 +105,7 @@ async function fetchDeviceRange(
     signal,
   })
   if (response.status !== 206) {
-    throw new Error(`本机文件读取失败（HTTP ${response.status}）`)
+    throw new Error(i18n.t('本机文件读取失败（HTTP {{status}}）', { status: response.status }))
   }
   return response.blob()
 }
@@ -131,7 +132,7 @@ async function putServerChunk(
   })
   if (!response.ok) {
     const text = await response.text().catch(() => '')
-    throw new Error(text || `写入云盘失败（HTTP ${response.status}）`)
+    throw new Error(text || i18n.t('写入云盘失败（HTTP {{status}}）', { status: response.status }))
   }
 }
 
@@ -142,13 +143,13 @@ async function putDeviceChunk(
   signal?: AbortSignal,
 ): Promise<void> {
   if (isDesktopLocalDevice()) {
-    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+    if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
     const bytes = new Uint8Array(await blob.arrayBuffer())
     await deviceWriteChunk(target, start, bytes)
     return
   }
   const base = deviceBaseUrl()
-  if (!base) throw new Error('本机存储不可用')
+  if (!base) throw new Error(i18n.t('本机存储不可用'))
   const response = await fetch(
     `${base}/upload?path=${encodeURIComponent(toNativePath(target))}&offset=${start}`,
     {
@@ -160,7 +161,7 @@ async function putDeviceChunk(
   )
   if (!response.ok) {
     const text = await response.text().catch(() => '')
-    throw new Error(text || `写入手机失败（HTTP ${response.status}）`)
+    throw new Error(text || i18n.t('写入手机失败（HTTP {{status}}）', { status: response.status }))
   }
 }
 
@@ -173,7 +174,7 @@ async function fetchRange(
   if (isRemotePath(source)) {
     const expected = end - start + 1
     const bytes = await remoteReadRange(source, start, expected, signal)
-    if (bytes.length !== expected) throw new Error('远程文件读取不完整')
+    if (bytes.length !== expected) throw new Error(i18n.t('远程文件读取不完整'))
     const buffer = new ArrayBuffer(bytes.byteLength)
     new Uint8Array(buffer).set(bytes)
     return new Blob([buffer])
@@ -194,7 +195,7 @@ async function putRemoteChunk(
   }
   // 传输层按 4MB 搬运，隧道单次写入上限只有 512KB，这里再切片写入。
   for (let offset = 0; offset < blob.size; offset += CHUNK_BYTES) {
-    if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+    if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
     const end = Math.min(offset + CHUNK_BYTES, blob.size)
     const bytes = new Uint8Array(await blob.slice(offset, end).arrayBuffer())
     await remoteWriteChunk(target, start + offset, bytes, signal)
@@ -231,7 +232,7 @@ async function copyFile(
     } else {
       let loaded = 0
       for (let start = 0; start < file.size; start += CHUNK) {
-        if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+        if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
         const end = Math.min(start + CHUNK, file.size)
         const blob = await fetchRange(file.source, start, end - 1, signal)
         await putChunk(writeTarget, blob, start, file.size, signal)
@@ -277,14 +278,14 @@ export async function transferEntry(
   let createdRoot = false
   try {
     for (const dir of dirs) {
-      if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+      if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
       await mkdir(dir)
       if (dir === input.target) createdRoot = true
     }
 
     let done = 0
     for (const file of files) {
-      if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+      if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
       await copyFile(
         file,
         (loaded) => {

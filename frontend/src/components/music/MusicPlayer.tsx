@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
 import { App as AntdApp, Drawer, Dropdown, Slider, Tooltip } from 'antd'
 import type { MenuProps } from 'antd'
@@ -48,6 +49,7 @@ function hueOf(text: string): number {
 }
 
 export function MusicPlayer() {
+  const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const isMobile = useIsMobile()
   const tracks = useMusicStore((state) => state.tracks)
@@ -80,11 +82,11 @@ export function MusicPlayer() {
   const track = tracks[index]
   const trackInfo = track ? info[track.path] : undefined
   const title = trackInfo?.title || track?.title || track?.name || ''
-  const artist = trackInfo?.artist || track?.artist || '未知歌手'
+  const artist = trackInfo?.artist || track?.artist || t('未知歌手')
   const album = trackInfo?.album || track?.album || ''
   const coverUrl = trackInfo?.coverUrl || ''
   const hue = useMemo(() => hueOf(title || 'dragon'), [title])
-  const sourceLabel = track && isDevicePath(track.path) ? '本机存储' : '云盘'
+  const sourceLabel = track && isDevicePath(track.path) ? t('本机存储') : t('云盘')
 
   useEffect(() => {
     setAnalyser(getEngine().getAnalyser())
@@ -124,27 +126,27 @@ export function MusicPlayer() {
     }
     if (supportsDocumentPip()) {
       const win = await openPipWindow()
-      if (!win) message.info('画中画窗口没有打开')
+      if (!win) message.info(t('画中画窗口没有打开'))
       return
     }
-    message.info('当前环境不支持画中画，最小化后仍会继续播放')
+    message.info(t('当前环境不支持画中画，最小化后仍会继续播放'))
   }
 
   const modeItems: MenuProps['items'] = MODE_ORDER.map((item) => ({
     key: item,
-    label: MODE_LABEL[item],
+    label: t(MODE_LABEL[item]),
     icon: MODE_ICON[item],
   }))
 
   const moreItems: MenuProps['items'] = [
-    { key: 'pip', label: '小窗口播放', icon: <PictureInPicture2 size={16} /> },
+    { key: 'pip', label: t('小窗口播放'), icon: <PictureInPicture2 size={16} /> },
     {
       key: 'lyrics',
-      label: onlineLyrics ? '在线歌词：已开启' : '在线歌词：已关闭',
+      label: onlineLyrics ? t('在线歌词：已开启') : t('在线歌词：已关闭'),
       icon: <MicVocal size={16} />,
     },
     { type: 'divider' },
-    { key: 'stop', label: '停止播放', icon: <Square size={15} />, danger: true },
+    { key: 'stop', label: t('停止播放'), icon: <Square size={15} />, danger: true },
   ]
 
   const playlist = (
@@ -166,7 +168,7 @@ export function MusicPlayer() {
             </span>
             <span className="dragon-music-playlist-text">
               <strong>{itemInfo?.title || item.title || item.name}</strong>
-              <small>{itemInfo?.artist || item.artist || '未知歌手'}</small>
+              <small>{itemInfo?.artist || item.artist || t('未知歌手')}</small>
             </span>
           </button>
         )
@@ -180,7 +182,7 @@ export function MusicPlayer() {
       style={{ ['--dragon-music-hue' as string]: hue }}
       role="dialog"
       aria-modal="true"
-      aria-label="音乐播放器"
+      aria-label={t('音乐播放器')}
     >
       <div
         className="dragon-music-backdrop"
@@ -196,13 +198,13 @@ export function MusicPlayer() {
         <button
           type="button"
           className="dragon-music-icon-btn"
-          aria-label="最小化"
+          aria-label={t('最小化')}
           onClick={() => setOpen(false)}
         >
           <ChevronDown size={22} />
         </button>
         <div className="dragon-music-header-title">
-          <strong>正在播放</strong>
+          <strong>{t('正在播放')}</strong>
           <span>{sourceLabel}</span>
         </div>
         <Dropdown
@@ -217,7 +219,7 @@ export function MusicPlayer() {
           }}
           placement="bottomRight"
         >
-          <button type="button" className="dragon-music-icon-btn" aria-label="更多">
+          <button type="button" className="dragon-music-icon-btn" aria-label={t('更多')}>
             <MoreHorizontal size={20} />
           </button>
         </Dropdown>
@@ -231,14 +233,14 @@ export function MusicPlayer() {
               className={mobileView === 'cover' ? 'active' : ''}
               onClick={() => setMobileView('cover')}
             >
-              封面
+              {t('封面')}
             </button>
             <button
               type="button"
               className={mobileView === 'lyrics' ? 'active' : ''}
               onClick={() => setMobileView('lyrics')}
             >
-              歌词
+              {t('歌词')}
             </button>
           </div>
         )}
@@ -284,30 +286,30 @@ export function MusicPlayer() {
             }}
             placement="top"
           >
-            <Tooltip title={MODE_LABEL[mode]}>
-              <button type="button" className="dragon-music-icon-btn" aria-label={MODE_LABEL[mode]}>
+            <Tooltip title={t(MODE_LABEL[mode])}>
+              <button type="button" className="dragon-music-icon-btn" aria-label={t(MODE_LABEL[mode])}>
                 {MODE_ICON[mode]}
               </button>
             </Tooltip>
           </Dropdown>
-          <button type="button" className="dragon-music-icon-btn" aria-label="上一曲" onClick={previous}>
+          <button type="button" className="dragon-music-icon-btn" aria-label={t('上一曲')} onClick={previous}>
             <SkipBack size={22} />
           </button>
           <button
             type="button"
             className="dragon-music-play"
-            aria-label={playing ? '暂停' : '播放'}
+            aria-label={playing ? t('暂停') : t('播放')}
             onClick={toggle}
           >
             {playing ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" />}
           </button>
-          <button type="button" className="dragon-music-icon-btn" aria-label="下一曲" onClick={next}>
+          <button type="button" className="dragon-music-icon-btn" aria-label={t('下一曲')} onClick={next}>
             <SkipForward size={22} />
           </button>
           <button
             type="button"
             className="dragon-music-icon-btn"
-            aria-label="播放列表"
+            aria-label={t('播放列表')}
             onClick={() => setPlaylistOpen(true)}
           >
             <ListMusic size={20} />
@@ -319,7 +321,7 @@ export function MusicPlayer() {
             <button
               type="button"
               className="dragon-music-icon-btn"
-              aria-label={volume === 0 ? '取消静音' : '静音'}
+              aria-label={volume === 0 ? t('取消静音') : t('静音')}
               onClick={() => {
                 if (volume > 0) {
                   lastVolume.current = volume
@@ -344,7 +346,7 @@ export function MusicPlayer() {
       </footer>
 
       <Drawer
-        title="播放列表"
+        title={t('播放列表')}
         placement={isMobile ? 'bottom' : 'right'}
         height={isMobile ? '62vh' : undefined}
         width={isMobile ? undefined : 380}
@@ -354,9 +356,9 @@ export function MusicPlayer() {
         rootClassName="dragon-music-playlist-drawer-root"
       >
         <div className="dragon-music-playlist-head">
-          <span>共 {tracks.length} 首</span>
+          <span>{t('共 {{count}} 首', { count: tracks.length })}</span>
           <button type="button" onClick={() => void enterPip()}>
-            <PictureInPicture2 size={15} /> 小窗口
+            <PictureInPicture2 size={15} /> {t('小窗口')}
           </button>
         </div>
         {playlist}

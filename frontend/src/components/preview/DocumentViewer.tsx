@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Alert, Button, Empty, Spin } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { Download, FileArchive, SquarePen, X } from 'lucide-react'
@@ -34,6 +35,7 @@ interface DocumentViewerProps {
 }
 
 export function DocumentViewer({ entry, onClose, onEdit, onExtract }: DocumentViewerProps) {
+  const { t } = useTranslation()
   const kind = previewKind(entry)
   const isHtml = kind === 'html'
   const [archivePassword, setArchivePassword] = useState('')
@@ -93,7 +95,7 @@ export function DocumentViewer({ entry, onClose, onEdit, onExtract }: DocumentVi
           <Alert
             type="error"
             showIcon
-            message="预览失败"
+            message={t('预览失败')}
             description={
               htmlQuery.error instanceof Error
                 ? htmlQuery.error.message
@@ -167,7 +169,7 @@ export function DocumentViewer({ entry, onClose, onEdit, onExtract }: DocumentVi
 
     return (
       <div className="dragon-doc-loading">
-        <Empty description="该文件类型暂不支持在线预览，请下载后查看" />
+        <Empty description={t('该文件类型暂不支持在线预览，请下载后查看')} />
       </div>
     )
   }
@@ -190,17 +192,17 @@ export function DocumentViewer({ entry, onClose, onEdit, onExtract }: DocumentVi
               icon={<SquarePen size={17} />}
               onClick={() => onEdit(entry)}
             >
-              编辑
+              {t('编辑')}
             </Button>
           )}
           {kind === 'archive' && onExtract && (
             <Button
               type="text"
-              aria-label="解压"
+              aria-label={t('解压')}
               icon={<FileArchive size={17} />}
               onClick={() => onExtract(entry, archivePassword || undefined)}
             >
-              解压
+              {t('解压')}
             </Button>
           )}
           <Button
@@ -208,12 +210,12 @@ export function DocumentViewer({ entry, onClose, onEdit, onExtract }: DocumentVi
             icon={<Download size={17} />}
             onClick={() => void downloadEntry(entry)}
           >
-            下载
+            {t('下载')}
           </Button>
           <Button
             type="text"
             icon={<X size={19} />}
-            aria-label="关闭"
+            aria-label={t('关闭')}
             onClick={onClose}
           />
         </div>

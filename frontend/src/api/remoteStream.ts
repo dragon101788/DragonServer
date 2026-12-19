@@ -1,3 +1,4 @@
+import i18n from '../i18n'
 /**
  * 远程文件流式预览桥：
  * - 在页面里注册 Service Worker（public/dragon-remote-stream.js）
@@ -105,11 +106,11 @@ async function handleMessage(
     const path = data.path || ''
     const size = Number(data.size) || 256
     const result = await scheduleThumb(() => remoteThumb(path, size))
-    if (!result.data.length) throw new Error('缩略图为空')
+    if (!result.data.length) throw new Error(i18n.t('缩略图为空'))
     const buffer = toTransferable(result.data)
     return { reply: { ok: true, data: buffer, mime: result.mime }, transfer: [buffer] }
   }
-  throw new Error('未知的远程流操作')
+  throw new Error(i18n.t('未知的远程流操作'))
 }
 
 function installBridge(): void {

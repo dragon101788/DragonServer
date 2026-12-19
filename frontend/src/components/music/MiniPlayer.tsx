@@ -6,6 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Music2, Pause, Play, SkipForward, X } from 'lucide-react'
 import { useMusicStore } from '../../music/store'
 
@@ -48,6 +49,7 @@ function clampPosition(x: number, y: number, width: number, height: number): Pos
 }
 
 export function MiniPlayer() {
+  const { t } = useTranslation()
   const tracks = useMusicStore((state) => state.tracks)
   const index = useMusicStore((state) => state.index)
   const playing = useMusicStore((state) => state.playing)
@@ -71,7 +73,7 @@ export function MiniPlayer() {
   const track = tracks[index]
   const trackInfo = track ? info[track.path] : undefined
   const title = trackInfo?.title || track?.title || track?.name || ''
-  const artist = trackInfo?.artist || track?.artist || '未知歌手'
+  const artist = trackInfo?.artist || track?.artist || t('未知歌手')
   const coverUrl = trackInfo?.coverUrl || ''
   const percent = duration > 0 ? Math.min(100, (position / duration) * 100) : 0
 
@@ -189,7 +191,7 @@ export function MiniPlayer() {
       className={`dragon-mini-player${dragging ? ' is-dragging' : ''}`}
       style={style}
       role="region"
-      aria-label="迷你播放器（可拖动）"
+      aria-label={t('迷你播放器（可拖动）')}
       onPointerDown={handlePointerDown}
       onClickCapture={handleClickCapture}
     >
@@ -197,7 +199,7 @@ export function MiniPlayer() {
       <button
         type="button"
         className="dragon-mini-player-main"
-        aria-label="打开播放器"
+        aria-label={t('打开播放器')}
         onClick={() => setOpen(true)}
       >
         <span className={`dragon-mini-cover${coverUrl && !coverFailed ? '' : ' fallback'}`}>
@@ -213,13 +215,13 @@ export function MiniPlayer() {
         </span>
       </button>
       <div className="dragon-mini-actions">
-        <button type="button" aria-label={playing ? '暂停' : '播放'} onClick={toggle}>
+        <button type="button" aria-label={playing ? t('暂停') : t('播放')} onClick={toggle}>
           {playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
         </button>
-        <button type="button" aria-label="下一曲" onClick={next}>
+        <button type="button" aria-label={t('下一曲')} onClick={next}>
           <SkipForward size={19} />
         </button>
-        <button type="button" aria-label="停止播放" onClick={stop}>
+        <button type="button" aria-label={t('停止播放')} onClick={stop}>
           <X size={18} />
         </button>
       </div>

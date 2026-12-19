@@ -10,6 +10,7 @@ import { getStoredToken } from '../api/token'
 import { webdavUrl } from '../api/webdav'
 import { throttleP2P } from '../p2p/transferControl'
 import type { Entry } from '../api/types'
+import i18n from '../i18n'
 
 export type DownloadStatus = 'queued' | 'downloading' | 'done' | 'error' | 'canceled'
 export type DownloadKind = 'remote' | 'cloud'
@@ -114,7 +115,7 @@ function loadPersistedTasks(): DownloadTask[] {
         resumedFrom: undefined,
         location: typeof row.location === 'string' ? row.location : undefined,
         error: interrupted
-          ? '下载已中断，可点击重试'
+          ? i18n.t('下载已中断，可点击重试')
           : typeof row.error === 'string'
             ? row.error
             : undefined,
@@ -166,7 +167,7 @@ function saveChunksAsFile(chunks: Uint8Array[], name: string): string {
   anchor.click()
   anchor.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
-  return '浏览器下载目录'
+  return i18n.t('浏览器下载目录')
 }
 
 /** 浏览器/桌面端远程下载：分块读取后落成 Blob 再触发保存；中断保留内存分片供续传。 */
@@ -214,7 +215,7 @@ async function downloadCloudToBrowser(
   if (token) headers.Authorization = `Bearer ${token}`
   if (startOffset > 0) headers.Range = `bytes=${startOffset}-`
   const response = await fetch(webdavUrl(path), { headers, signal })
-  if (!response.ok) throw new Error(`下载失败（HTTP ${response.status}）`)
+  if (!response.ok) throw new Error(i18n.t('下载失败（HTTP {{status}}）', { status: response.status }))
   if (startOffset > 0 && response.status !== 206) {
     // 服务器不支持 Range，无法从断点续传，只能从头开始。
     chunks = []
@@ -229,7 +230,7 @@ async function downloadCloudToBrowser(
     const reader = response.body.getReader()
     let loaded = startOffset
     for (;;) {
-      if (signal.aborted) throw new DOMException('传输已取消', 'AbortError')
+      if (signal.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
       const { done, value } = await reader.read()
       if (done) break
       if (!value || !value.length) continue

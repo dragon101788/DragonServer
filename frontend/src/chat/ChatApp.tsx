@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import i18n from '../i18n'
 import {
   Alert, App as AntdApp, Badge, Button, Drawer, Input, Modal, Progress, Select, Slider, Space, Switch, Tag,
   Tooltip,
@@ -154,7 +155,7 @@ function setHashId(
 
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message
-  return String(error ?? '未知错误')
+  return String(error ?? i18n.t('未知错误'))
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -328,7 +329,9 @@ export default function ChatApp({
   // 独立对话窗口：标题跟随当前对话，便于任务栏/Alt+Tab 区分多个对话窗口。
   useEffect(() => {
     if (!manageHash) return
-    const title = currentConv?.title ? `${currentConv.title} · AI 对话` : 'AI 对话 · Dragon'
+    const title = currentConv?.title
+      ? `${currentConv.title} · ${i18n.t('AI 对话')}`
+      : `Dragon · ${i18n.t('AI 对话')}`
     setChildWindowTitle(title)
   }, [manageHash, currentConv?.title])
   const [messages, setMessages] = useState<Message[]>([])
@@ -981,14 +984,14 @@ export default function ChatApp({
         if (!bridge?.aiTool) {
           throw new Error(
             bridge?.isDesktop
-              ? '当前桌面客户端版本不支持本机 AI 工具，请更新桌面客户端'
-              : '本地 AI 只能控制当前这台电脑，请在电脑客户端中使用',
+              ? i18n.t('当前桌面客户端版本不支持本机 AI 工具，请更新桌面客户端')
+              : i18n.t('本地 AI 只能控制当前这台电脑，请在电脑客户端中使用'),
           )
         }
         const response = await bridge.aiTool(tool, args)
         payload = response && typeof response === 'object'
           ? { ok: Boolean(response.ok), result: response.result, error: response.error }
-          : { ok: false, error: '本机工具返回异常' }
+          : { ok: false, error: i18n.t('本机工具返回异常') }
       } else {
         const response = await requestP2PRemote<{
           ok?: boolean

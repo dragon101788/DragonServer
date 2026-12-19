@@ -8,6 +8,7 @@ import type {
   DragonDragOutProgress,
   DragonDragOutResult,
 } from '../types/desktop'
+import i18n from '../i18n'
 
 /** 只有 DragonClient（Electron 客户端）注入的 preload 才提供原生剪贴板桥。 */
 export function isDesktop(): boolean {
@@ -21,7 +22,7 @@ export async function copyToSystemClipboard(
   const bridge = window.dragonDesktop
   const token = getStoredToken()
   if (!bridge || !token || !entries.length) {
-    return { ok: false, error: '桌面剪贴板不可用' }
+    return { ok: false, error: i18n.t('桌面剪贴板不可用') }
   }
   let active = true
   const handler = (info: DragonClipboardProgress) => {
@@ -97,8 +98,8 @@ export function isDesktopDragOutAvailable(): boolean {
 export async function startDragOut(entries: Entry[]): Promise<DragonDragOutResult> {
   const bridge = window.dragonDesktop
   const token = getStoredToken()
-  if (!bridge?.dragOut) return { ok: false, error: '当前客户端版本不支持拖出文件' }
-  if (!token) return { ok: false, error: '登录状态异常' }
+  if (!bridge?.dragOut) return { ok: false, error: i18n.t('当前客户端版本不支持拖出文件') }
+  if (!token) return { ok: false, error: i18n.t('登录状态异常') }
   try {
     return await bridge.dragOut(
       entries.map((entry) => ({
@@ -119,7 +120,7 @@ export async function startDragOut(entries: Entry[]): Promise<DragonDragOutResul
 /** 下载已经完成，立刻发起原生拖拽（必须在鼠标按住时调用）。 */
 export async function startDragOutSession(): Promise<DragonDragOutResult> {
   const bridge = window.dragonDesktop
-  if (!bridge?.startDragOut) return { ok: false, error: '当前客户端版本不支持拖出文件' }
+  if (!bridge?.startDragOut) return { ok: false, error: i18n.t('当前客户端版本不支持拖出文件') }
   try {
     return await bridge.startDragOut()
   } catch (error) {

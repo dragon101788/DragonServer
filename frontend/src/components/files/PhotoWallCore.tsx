@@ -258,6 +258,7 @@ function PhotoCard<T>({
   onCardDrop,
   onCardDragEnd,
 }: PhotoCardProps<T>) {
+  const { t } = useTranslation()
   const [failed, setFailed] = useState(false)
   const folder = Boolean(isFolder?.(item))
   const key = getKey(item)
@@ -382,7 +383,7 @@ function PhotoCard<T>({
       {(selectMode || showCheckbox) && (
         <span className="dragon-photo-check" onClick={(event) => event.stopPropagation()}>
           <Checkbox
-            aria-label={`选择 ${name}`}
+            aria-label={t('选择 {{name}}', { name })}
             checked={selected}
             onChange={() => onToggleSelect(item)}
           />
@@ -430,12 +431,14 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
     onGapChange,
     onPhotoWidthChange,
     onResetSettings,
-    settingsTitle = '照片墙',
-    settingsHint = '照片较少时会自动放大并铺满屏幕',
+    settingsTitle,
+    settingsHint,
     ratioStorageKey = DEFAULT_RATIO_STORAGE_KEY,
     className,
   } = props
   const { t } = useTranslation()
+  const settingsTitleText = settingsTitle ?? t('照片墙')
+  const settingsHintText = settingsHint ?? t('照片较少时会自动放大并铺满屏幕')
   const parentRef = useRef<HTMLDivElement>(null)
   const suppressClickUntil = useRef(0)
   const { pull, dragging, phase } = usePullToRefresh(parentRef, onRefresh, {
@@ -755,11 +758,11 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
 
   const settings = (
     <div className="dragon-photo-settings">
-      <div className="dragon-photo-settings-title">{settingsTitle}</div>
-      <div className="dragon-photo-settings-hint">{settingsHint}</div>
+      <div className="dragon-photo-settings-title">{settingsTitleText}</div>
+      <div className="dragon-photo-settings-hint">{settingsHintText}</div>
       <label className="dragon-photo-setting">
         <span>
-          列宽 <em>{targetWidth}px</em>
+          {t('列宽')} <em>{targetWidth}px</em>
         </span>
         <Slider
           min={100}
@@ -772,7 +775,7 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
       </label>
       <label className="dragon-photo-setting">
         <span>
-          间距 <em>{gapValue}px</em>
+          {t('间距')} <em>{gapValue}px</em>
         </span>
         <Slider
           min={0}
@@ -794,7 +797,7 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
           }
         }}
       >
-        恢复默认
+        {t('恢复默认')}
       </button>
     </div>
   )
@@ -879,7 +882,7 @@ export function PhotoWallCore<T>(props: PhotoWallCoreProps<T>) {
       </div>
 
       <Popover content={settings} trigger="click" placement="bottomRight" arrow={false}>
-        <button type="button" className="dragon-photo-settings-btn" aria-label="照片墙设置">
+        <button type="button" className="dragon-photo-settings-btn" aria-label={t('照片墙设置')}>
           <SlidersHorizontal size={16} />
         </button>
       </Popover>

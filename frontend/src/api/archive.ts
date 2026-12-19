@@ -1,5 +1,6 @@
 import { apiFetch, apiJson } from './http'
 import type { Entry } from './types'
+import i18n from '../i18n'
 
 export type ArchiveFormat = 'zip' | '7z'
 
@@ -28,7 +29,7 @@ export function stripArchiveExtension(name: string): string {
   if (dot > 0 && ARCHIVE_EXTENSIONS[name.slice(dot + 1).toLowerCase()]) {
     return name.slice(0, dot)
   }
-  return name || '解压结果'
+  return name || i18n.t('解压结果')
 }
 
 export interface ExtractResult {

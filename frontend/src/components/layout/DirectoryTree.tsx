@@ -320,7 +320,7 @@ function TreeNode({
           <Folder size={15} className="dragon-tree-icon" />
         )}
         <span className="dragon-tree-label" title={entry.path}>
-          {entry.path === '/' ? t('我的文件') : entry.name}
+          {depth === 0 ? t(entry.name) : entry.name}
         </span>
       </div>
 

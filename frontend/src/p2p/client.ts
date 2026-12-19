@@ -1,3 +1,4 @@
+import i18n from '../i18n'
 /**
  * 客户端互联隧道 Agent：
  * - 用设备令牌连到主服务器 /api/p2p/ws（在线状态 + 信令 + 中继）
@@ -108,7 +109,7 @@ const P2P_FRAGMENT_MARKER = '__dragonP2PFrag'
 
 /** 超过 DataChannel 单条上限的 JSON 文本分片发送；小消息保持原样发送。 */
 function sendDataChannelText(dc: RTCDataChannel, text: string): void {
-  if (dc.readyState !== 'open') throw new Error('P2P 通道已关闭')
+  if (dc.readyState !== 'open') throw new Error(i18n.t('P2P 通道已关闭'))
   if (text.length <= P2P_FRAGMENT_CHARS) {
     dc.send(text)
     return
@@ -134,7 +135,7 @@ function sendDataChannelText(dc: RTCDataChannel, text: string): void {
 
 /** DataChannel 二进制发送：超过分片大小时按 [magic,ver,FRAGMENT,last] 封头切块，有序通道上顺序到达。 */
 function sendDataChannelBinary(dc: RTCDataChannel, bytes: Uint8Array): void {
-  if (dc.readyState !== 'open') throw new Error('P2P 通道已关闭')
+  if (dc.readyState !== 'open') throw new Error(i18n.t('P2P 通道已关闭'))
   if (bytes.length <= BINARY_FRAGMENT_BYTES) {
     dc.send(bytes as unknown as ArrayBufferView<ArrayBuffer>)
     return
@@ -224,9 +225,9 @@ function desktopDeviceName(): string {
 }
 
 function defaultName(platform: string): string {
-  if (platform === 'desktop') return desktopDeviceName() || '我的电脑'
-  if (platform === 'android') return androidDeviceName() || '我的手机'
-  return '浏览器'
+  if (platform === 'desktop') return desktopDeviceName() || i18n.t('我的电脑')
+  if (platform === 'android') return androidDeviceName() || i18n.t('我的手机')
+  return i18n.t('浏览器')
 }
 
 function loadIdentity(username: string): Identity | null {
@@ -425,7 +426,7 @@ class P2PClient {
     }
     await this.start()
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      throw new Error('互联服务尚未连接，请稍后重试')
+      throw new Error(i18n.t('互联服务尚未连接，请稍后重试'))
     }
   }
 
@@ -433,7 +434,7 @@ class P2PClient {
     const token = getStoredToken()
     const payload = token ? parseJwt(token) : null
     const username = payload?.username || ''
-    if (!token || !username) throw new Error('未登录')
+    if (!token || !username) throw new Error(i18n.t('未登录'))
     if (this.starting) return this.starting
     if (this.startedFor === username && this.state.status === 'online' && this.ws) return
     if (this.startedFor === username && this.state.status === 'connecting' && this.ws) return
@@ -500,7 +501,7 @@ class P2PClient {
         })
         if (!response.ok) {
           const text = await response.text().catch(() => '')
-          const error = new Error(text || `设备注册失败（HTTP ${response.status}）`) as Error & {
+          const error = new Error(text || i18n.t('设备注册失败（HTTP {{status}}）', { status: response.status })) as Error & {
             status?: number
           }
           error.status = response.status
@@ -568,7 +569,7 @@ class P2PClient {
     this.connecting.clear()
     for (const pending of this.pending.values()) {
       window.clearTimeout(pending.timer)
-      pending.reject(new Error('连接已重置'))
+      pending.reject(new Error(i18n.t('连接已重置')))
     }
     this.pending.clear()
     for (const link of links) {
@@ -587,7 +588,7 @@ class P2PClient {
       }
       if (!session.settled) {
         session.settled = true
-        session.reject(new Error('连接已重置'))
+        session.reject(new Error(i18n.t('连接已重置')))
       }
     }
     this.outgoing.clear()
@@ -652,7 +653,7 @@ class P2PClient {
       const timer = window.setTimeout(() => {
         if (settled) return
         settled = true
-        reject(new Error('连接互联服务超时'))
+        reject(new Error(i18n.t('连接互联服务超时')))
       }, 10000)
       ws.onopen = () => {
         window.clearTimeout(timer)
@@ -688,10 +689,10 @@ class P2PClient {
           this.pingTimer = null
         }
         this.emit({ status: 'offline', transport: '' })
-        this.closeTransports('连接已断开')
+        this.closeTransports(i18n.t('连接已断开'))
         if (!settled) {
           settled = true
-          reject(new Error('连接互联服务失败'))
+          reject(new Error(i18n.t('连接互联服务失败')))
         }
         this.scheduleReconnect()
       }
@@ -862,13 +863,13 @@ class P2PClient {
   }
 
   async updateMe(patch: { name?: string; allow_remote?: boolean }): Promise<P2PDevice> {
-    if (!this.identity) throw new Error('设备尚未注册')
+    if (!this.identity) throw new Error(i18n.t('设备尚未注册'))
     const response = await fetch(`${serverBase()}/api/p2p/me`, {
       method: 'PATCH',
       headers: { ...this.deviceHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     })
-    if (!response.ok) throw new Error(`保存设备设置失败（HTTP ${response.status}）`)
+    if (!response.ok) throw new Error(i18n.t('保存设备设置失败（HTTP {{status}}）', { status: response.status }))
     this.me = (await response.json()) as P2PDevice
     this.emit({ name: this.me.name, platform: this.me.platform })
     return this.me
@@ -877,7 +878,7 @@ class P2PClient {
   async setShares(
     shares: { path: string; label?: string; access?: 'readonly' | 'readwrite' }[],
   ): Promise<P2PShare[]> {
-    if (!this.identity) throw new Error('设备尚未注册')
+    if (!this.identity) throw new Error(i18n.t('设备尚未注册'))
     const response = await fetch(`${serverBase()}/api/p2p/me/shares`, {
       method: 'PUT',
       headers: { ...this.deviceHeaders(), 'Content-Type': 'application/json' },
@@ -885,7 +886,7 @@ class P2PClient {
     })
     if (!response.ok) {
       const text = await response.text().catch(() => '')
-      throw new Error(text || `保存共享目录失败（HTTP ${response.status}）`)
+      throw new Error(text || i18n.t('保存共享目录失败（HTTP {{status}}）', { status: response.status }))
     }
     const data = (await response.json()) as { shares: P2PShare[] }
     if (this.me) this.me = { ...this.me, shares: data.shares }
@@ -920,7 +921,7 @@ class P2PClient {
     return new Promise<T>((resolve, reject) => {
       const timer = window.setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error('远程设备响应超时'))
+        reject(new Error(i18n.t('远程设备响应超时')))
       }, timeoutMs)
       this.pending.set(id, {
         peerId,
@@ -1058,7 +1059,7 @@ class P2PClient {
           if (this.stopped || this.links.get(peerId) !== link) return
           misses += 1
           if (misses >= PEER_HEARTBEAT_MAX_MISSES) {
-            this.handleLinkLost(peerId, link, '远程设备连接无响应')
+            this.handleLinkLost(peerId, link, i18n.t('远程设备连接无响应'))
           }
         })
         .finally(() => {
@@ -1197,14 +1198,14 @@ class P2PClient {
       kind: 'relay',
       sendText: (text) => {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-          throw new Error('互联服务未连接')
+          throw new Error(i18n.t('互联服务未连接'))
         }
         const payload = encoder.encode(text)
         this.ws.send(new Uint8Array(buildRelayFrame(peerId, payload)))
       },
       sendBinary: (bytes) => {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-          throw new Error('互联服务未连接')
+          throw new Error(i18n.t('互联服务未连接'))
         }
         this.ws.send(new Uint8Array(buildRelayFrame(peerId, bytes)))
       },
@@ -1265,7 +1266,7 @@ class P2PClient {
         resolve,
         reject,
         timer: window.setTimeout(() => {
-          this.failOffer(session, new Error('P2P 直连超时'))
+          this.failOffer(session, new Error(i18n.t('P2P 直连超时')))
         }, WEBRTC_TIMEOUT),
       }
       this.outgoing.set(session, entry)
@@ -1318,16 +1319,16 @@ class P2PClient {
       dc.onclose = () => {
         clearGrace()
         if (!link) {
-          failBeforeOpen(new Error('P2P 通道已关闭'))
+          failBeforeOpen(new Error(i18n.t('P2P 通道已关闭')))
           return
         }
-        this.handleLinkLost(peerId, link, 'P2P 通道已关闭')
+        this.handleLinkLost(peerId, link, i18n.t('P2P 通道已关闭'))
       }
       pc.onconnectionstatechange = () => {
         const state = pc.connectionState
         if (!link) {
           if (state === 'failed' || state === 'closed') {
-            failBeforeOpen(new Error('P2P 连接失败'))
+            failBeforeOpen(new Error(i18n.t('P2P 连接失败')))
           }
           return
         }
@@ -1340,14 +1341,14 @@ class P2PClient {
           graceTimer = window.setTimeout(() => {
             graceTimer = null
             if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-              if (link) this.handleLinkLost(peerId, link, 'P2P 连接中断')
+              if (link) this.handleLinkLost(peerId, link, i18n.t('P2P 连接中断'))
             }
           }, P2P_DISCONNECT_GRACE_MS)
           return
         }
         if (state === 'failed' || state === 'closed') {
           clearGrace()
-          this.handleLinkLost(peerId, link, 'P2P 连接失败')
+          this.handleLinkLost(peerId, link, i18n.t('P2P 连接失败'))
         }
       }
       void pc
@@ -1397,13 +1398,13 @@ class P2PClient {
     if (type === 'signal-error') {
       const session = String(message.session || '')
       if (session && this.outgoing.has(session)) {
-        this.failOffer(session, new Error(String(message.error || '信令失败')))
+        this.failOffer(session, new Error(String(message.error || i18n.t('信令失败'))))
       }
       return
     }
     if (type === 'relay-error') {
       const target = String(message.to || '')
-      const error = new Error(String(message.error || '中继失败'))
+      const error = new Error(String(message.error || i18n.t('中继失败')))
       this.failPendingForPeer(target, error)
     }
   }
@@ -1521,7 +1522,7 @@ class P2PClient {
       dc.onclose = () => {
         clearGrace()
         if (entry.link) {
-          this.handleLinkLost(from, entry.link, 'P2P 通道已关闭')
+          this.handleLinkLost(from, entry.link, i18n.t('P2P 通道已关闭'))
         }
       }
     }
@@ -1543,7 +1544,7 @@ class P2PClient {
           graceTimer = null
           if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
             this.incoming.delete(key)
-            if (entry.link) this.handleLinkLost(from, entry.link, 'P2P 连接中断')
+            if (entry.link) this.handleLinkLost(from, entry.link, i18n.t('P2P 连接中断'))
           }
         }, P2P_DISCONNECT_GRACE_MS)
         return
@@ -1551,7 +1552,7 @@ class P2PClient {
       if (state === 'failed' || state === 'closed') {
         clearGrace()
         this.incoming.delete(key)
-        if (entry.link) this.handleLinkLost(from, entry.link, 'P2P 连接失败')
+        if (entry.link) this.handleLinkLost(from, entry.link, i18n.t('P2P 连接失败'))
       }
     }
     try {
@@ -1663,7 +1664,7 @@ class P2PClient {
     window.clearTimeout(pending.timer)
     this.pending.delete(message.id)
     if (message.ok) pending.resolve(message.result)
-    else pending.reject(new Error(message.error || '远程操作失败'))
+    else pending.reject(new Error(message.error || i18n.t('远程操作失败')))
   }
 
   private executeProviderRequest(
@@ -1779,7 +1780,7 @@ class P2PClient {
       window.clearTimeout(pending.timer)
       this.pending.delete(id)
       if (frame.meta.ok === false) {
-        pending.reject(new Error(String(frame.meta.error || '远程操作失败')))
+        pending.reject(new Error(String(frame.meta.error || i18n.t('远程操作失败'))))
         return
       }
       const base =

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Alert, Button, Modal, Select, Spin, message } from 'antd'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { basicSetup } from 'codemirror'
@@ -96,6 +97,7 @@ interface TextEditorProps {
  * 内容读写走 /api/text（按原编码保存），避免 GBK 文件被写成乱码。
  */
 export function TextEditor({ entry, onClose, onSaved }: TextEditorProps) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -120,10 +122,10 @@ export function TextEditor({ entry, onClose, onSaved }: TextEditorProps) {
   const encodingOptions = useMemo(() => {
     const list = [...ENCODING_OPTIONS]
     if (encoding && !list.some((item) => item.value === encoding)) {
-      list.unshift({ label: `${encoding.toUpperCase()}（原编码）`, value: encoding })
+      list.unshift({ label: t('{{encoding}}（原编码）', { encoding: encoding.toUpperCase() }), value: encoding })
     }
     return list
-  }, [encoding])
+  }, [encoding, t])
 
   const save = useCallback(
     async (force = false) => {
@@ -140,7 +142,7 @@ export function TextEditor({ entry, onClose, onSaved }: TextEditorProps) {
         )
         baseMtimeRef.current = result.mtime
         setDirty(false)
-        message.success('已保存')
+        message.success(t('已保存'))
         void queryClient.invalidateQueries({ queryKey: ['preview-bytes', entry.path] })
         void queryClient.invalidateQueries({ queryKey: ['preview-text', entry.path] })
         invalidateDirs([dirname(entry.path)])
@@ -149,21 +151,21 @@ export function TextEditor({ entry, onClose, onSaved }: TextEditorProps) {
       } catch (error) {
         if (isApiError(error) && error.status === 409) {
           Modal.confirm({
-            title: '文件已被其他程序修改',
-            content: '磁盘上的内容在打开后发生了变化。继续保存会覆盖最新版本。',
-            okText: '仍然覆盖',
+            title: t('文件已被其他程序修改'),
+            content: t('磁盘上的内容在打开后发生了变化。继续保存会覆盖最新版本。'),
+            okText: t('仍然覆盖'),
             okButtonProps: { danger: true },
-            cancelText: '取消',
+            cancelText: t('取消'),
             onOk: () => saveRef.current(true),
           })
         } else {
-          message.error(error instanceof Error ? error.message : '保存失败')
+          message.error(error instanceof Error ? error.message : t('保存失败'))
         }
       } finally {
         setSaving(false)
       }
     },
-    [encoding, entry.path, onSaved, queryClient, saving],
+    [encoding, entry.path, onSaved, queryClient, saving, t],
   )
 
   useEffect(() => {
@@ -215,14 +217,14 @@ export function TextEditor({ entry, onClose, onSaved }: TextEditorProps) {
       return
     }
     Modal.confirm({
-      title: '放弃未保存的修改？',
-      content: '关闭后本次修改不会保留。',
-      okText: '放弃修改',
+      title: t('放弃未保存的修改？'),
+      content: t('关闭后本次修改不会保留。'),
+      okText: t('放弃修改'),
       okButtonProps: { danger: true },
-      cancelText: '继续编辑',
+      cancelText: t('继续编辑'),
       onOk: onClose,
     })
-  }, [dirty, onClose])
+  }, [dirty, onClose, t])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -254,7 +256,7 @@ export function TextEditor({ entry, onClose, onSaved }: TextEditorProps) {
           <Alert
             type="error"
             showIcon
-            message="打开文件失败"
+            message={t('打开文件失败')}
             description={query.error instanceof Error ? query.error.message : String(query.error)}
           />
         </div>
@@ -275,14 +277,14 @@ export function TextEditor({ entry, onClose, onSaved }: TextEditorProps) {
           {entry.name}
         </span>
         <div className="dragon-doc-actions">
-          {dirty && <span className="dragon-text-editor-dirty">未保存</span>}
+          {dirty && <span className="dragon-text-editor-dirty">{t('未保存')}</span>}
           <Select
             size="small"
             value={encoding}
             options={encodingOptions}
             onChange={setEncoding}
             popupMatchSelectWidth={false}
-            aria-label="保存编码"
+            aria-label={t('保存编码')}
           />
           <Button
             type="primary"
@@ -291,12 +293,12 @@ export function TextEditor({ entry, onClose, onSaved }: TextEditorProps) {
             loading={saving}
             onClick={() => void save(false)}
           >
-            保存
+            {t('保存')}
           </Button>
           <Button
             type="text"
             icon={<X size={19} />}
-            aria-label="关闭"
+            aria-label={t('关闭')}
             onClick={requestClose}
           />
         </div>

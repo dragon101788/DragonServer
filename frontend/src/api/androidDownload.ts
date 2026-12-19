@@ -1,3 +1,4 @@
+import i18n from '../i18n'
 /**
  * Android 客户端下载落盘：通过原生桥把文件保存到系统 Download 目录。
  *
@@ -42,7 +43,7 @@ function installCallbacks(): void {
     if (!item) return
     pendingUrl.delete(requestId)
     if (ok) item.resolve(detail || '')
-    else item.reject(new Error(detail || '下载失败'))
+    else item.reject(new Error(detail || i18n.t('下载失败')))
   }
   window.__dragonDownloadCancel = (requestId) => {
     const handler = nativeCancelHandlers.get(requestId)
@@ -118,10 +119,10 @@ export function saveUrlToDownloads(
 ): Promise<string> {
   const bridge = window.DragonAndroid
   if (!bridge?.saveUrlToDownloads) {
-    return Promise.reject(new Error('当前客户端版本不支持保存下载'))
+    return Promise.reject(new Error(i18n.t('当前客户端版本不支持保存下载')))
   }
   if (options.signal?.aborted) {
-    return Promise.reject(new DOMException('下载已取消', 'AbortError'))
+    return Promise.reject(new DOMException(i18n.t('下载已取消'), 'AbortError'))
   }
   installCallbacks()
   const requestId = options.resumeKey || nextRequestId()
@@ -152,7 +153,7 @@ export function saveUrlToDownloads(
       reject: (error) => {
         cleanup()
         if (options.signal?.aborted) notifyAndroidDownloadCancel(requestId)
-        else notifyAndroidDownloadFinished(requestId, fileName, false, error.message || '下载失败')
+        else notifyAndroidDownloadFinished(requestId, fileName, false, error.message || i18n.t('下载失败'))
         reject(error)
       },
     })
@@ -169,7 +170,7 @@ export function saveUrlToDownloads(
     if (!started) {
       pendingUrl.delete(requestId)
       cleanup()
-      reject(new Error('无法开始下载'))
+      reject(new Error(i18n.t('无法开始下载')))
     }
   })
 }
@@ -182,7 +183,7 @@ export async function saveRemoteToDownloads(
 ): Promise<void> {
   const bridge = window.DragonAndroid
   if (!bridge?.beginBlobDownload || !bridge.appendBlobDownload || !bridge.finishBlobDownload) {
-    throw new Error('当前客户端版本不支持保存下载')
+    throw new Error(i18n.t('当前客户端版本不支持保存下载'))
   }
   const requestId = options.resumeKey || nextRequestId()
   const resumableFn = bridge.beginBlobDownloadResumable
@@ -191,11 +192,11 @@ export async function saveRemoteToDownloads(
   if (resumableFn) {
     const offset = resumableFn.call(bridge, requestId, fileName, '')
     if (!Number.isFinite(offset) || offset < 0) {
-      throw new Error('无法在 Download 目录创建文件')
+      throw new Error(i18n.t('无法在 Download 目录创建文件'))
     }
     startOffset = Math.floor(offset)
   } else if (!bridge.beginBlobDownload(requestId, fileName, '')) {
-    throw new Error('无法在 Download 目录创建文件')
+    throw new Error(i18n.t('无法在 Download 目录创建文件'))
   }
   installCallbacks()
   if (options.onNativeCancel) nativeCancelHandlers.set(requestId, options.onNativeCancel)
@@ -221,10 +222,10 @@ export async function saveRemoteToDownloads(
         if (bytes.length === 0) return
         // 隧道单块 512KB，base64 后约 700KB；再切小一些，避免 JS 桥单次传参过大。
         for (let offset = 0; offset < bytes.length; offset += BRIDGE_CHUNK_BYTES) {
-          if (options.signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+          if (options.signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
           const slice = bytes.subarray(offset, Math.min(offset + BRIDGE_CHUNK_BYTES, bytes.length))
           if (!window.DragonAndroid?.appendBlobDownload?.(requestId, bytesToBase64(slice))) {
-            throw new Error('写入下载文件失败')
+            throw new Error(i18n.t('写入下载文件失败'))
           }
         }
       },
@@ -235,7 +236,7 @@ export async function saveRemoteToDownloads(
       },
     )
     if (!bridge.finishBlobDownload(requestId)) {
-      throw new Error('保存下载文件失败')
+      throw new Error(i18n.t('保存下载文件失败'))
     }
     finished = true
     lastPercent = 100
@@ -251,7 +252,7 @@ export async function saveRemoteToDownloads(
         requestId,
         fileName,
         false,
-        error instanceof Error ? error.message : '下载失败',
+        error instanceof Error ? error.message : i18n.t('下载失败'),
       )
     }
     throw error
@@ -282,16 +283,16 @@ export async function androidDownloadToDisk(
     message.open({
       key,
       type: 'loading',
-      content: `正在下载到 Download：${name}（${percent}%）`,
+      content: i18n.t('正在下载到 Download：{{name}}（{{percent}}%）', { name, percent }),
       duration: 0,
     })
   }
   showProgress(0)
   try {
     await task(showProgress)
-    message.open({ key, type: 'success', content: `已保存到 Download：${name}`, duration: 3 })
+    message.open({ key, type: 'success', content: i18n.t('已保存到 Download：{{name}}', { name }), duration: 3 })
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)
-    message.open({ key, type: 'error', content: `下载失败：${text}`, duration: 4 })
+    message.open({ key, type: 'error', content: i18n.t('下载失败：{{error}}', { error: text }), duration: 4 })
   }
 }

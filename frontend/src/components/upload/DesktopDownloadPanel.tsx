@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Button, Progress } from 'antd'
 import { X } from 'lucide-react'
 import type { DragonDesktopDownloadTask } from '../../types/desktop'
@@ -7,6 +8,7 @@ import { createSpeedMeter, formatSpeed, type SpeedMeter } from '../../utils/spee
 
 /** 桌面客户端主窗口下载（云盘文件、聊天附件）的右下角进度条，可取消。 */
 export function DesktopDownloadPanel() {
+  const { t } = useTranslation()
   const [tasks, setTasks] = useState<DragonDesktopDownloadTask[]>([])
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({})
   const [speeds, setSpeeds] = useState<Record<string, number>>({})
@@ -80,26 +82,26 @@ export function DesktopDownloadPanel() {
       }
       setActionErrors((previous) => ({
         ...previous,
-        [task.id]: result?.error || '打开失败',
+        [task.id]: result?.error || t('打开失败'),
       }))
     } catch (error) {
       setActionErrors((previous) => ({
         ...previous,
-        [task.id]: error instanceof Error ? error.message : '打开失败',
+        [task.id]: error instanceof Error ? error.message : t('打开失败'),
       }))
     }
   }
 
   return (
-    <div className="dragon-upload-panel" role="region" aria-label="下载队列">
+    <div className="dragon-upload-panel" role="region" aria-label={t('下载队列')}>
       <div className="upload-head">
-        <span>下载队列{active ? ` · ${active} 进行中` : ''}</span>
+        <span>{t('下载队列')}{active ? ` · ${t('{{count}} 进行中', { count: active })}` : ''}</span>
         <Button
           size="small"
           type="text"
           icon={<X size={14} />}
-          aria-label="关闭下载队列（不删除文件）"
-          title="关闭（不删除已下载的文件）"
+          aria-label={t('关闭下载队列（不删除文件）')}
+          title={t('关闭（不删除已下载的文件）')}
           onClick={() => setTasks((list) => list.filter(isActive))}
         />
       </div>
@@ -124,8 +126,8 @@ export function DesktopDownloadPanel() {
                   size="small"
                   type="text"
                   icon={<X size={14} />}
-                  aria-label="取消下载"
-                  title="取消下载"
+                  aria-label={t('取消下载')}
+                  title={t('取消下载')}
                   onClick={() => window.dragonDesktop?.cancelDownload?.(task.id)}
                 />
               ) : (
@@ -133,8 +135,8 @@ export function DesktopDownloadPanel() {
                   size="small"
                   type="text"
                   icon={<X size={14} />}
-                  aria-label="从列表移除（不删除文件）"
-                  title="从列表移除（不删除文件）"
+                  aria-label={t('从列表移除（不删除文件）')}
+                  title={t('从列表移除（不删除文件）')}
                   onClick={() =>
                     setTasks((list) => list.filter((item) => item.id !== task.id))
                   }
@@ -161,7 +163,7 @@ export function DesktopDownloadPanel() {
                   className="upload-hint upload-done-path"
                   title={task.savePath || undefined}
                 >
-                  已保存到 {task.savePath || '「下载」目录'}
+                  {t('已保存到 {{path}}', { path: task.savePath || t('「下载」目录') })}
                 </span>
                 <span className="upload-done-actions">
                   <Button
@@ -169,22 +171,22 @@ export function DesktopDownloadPanel() {
                     type="link"
                     onClick={() => void runAction(task, 'open')}
                   >
-                    打开
+                    {t('打开')}
                   </Button>
                   <Button
                     size="small"
                     type="link"
                     onClick={() => void runAction(task, 'folder')}
                   >
-                    打开文件夹
+                    {t('打开文件夹')}
                   </Button>
                 </span>
               </div>
             )}
-            {task.state === 'canceled' && <div className="upload-hint">已取消</div>}
-            {task.state === 'error' && <div className="upload-error">下载失败</div>}
+            {task.state === 'canceled' && <div className="upload-hint">{t('已取消')}</div>}
+            {task.state === 'error' && <div className="upload-error">{t('下载失败')}</div>}
             {task.state === 'interrupted' && (
-              <div className="upload-hint">连接中断，正在重试…</div>
+              <div className="upload-hint">{t('连接中断，正在重试…')}</div>
             )}
             {actionErrors[task.id] && (
               <div className="upload-error">{actionErrors[task.id]}</div>

@@ -13,6 +13,7 @@ import {
   toNativePath,
 } from '../../api/device'
 import { dirname, normalizePath } from '../../api/webdav'
+import i18n from '../../i18n'
 
 interface LocalDirectoryPickerModalProps {
   open: boolean
@@ -34,10 +35,10 @@ function parentOf(path: string): string {
 
 function labelOf(path: string, fallback: string): string {
   const normalized = normalizePath(path)
-  if (normalized === DEVICE_ROOT) return '内部存储'
-  if (normalized === SDCARD_ROOT) return 'SD 卡'
+  if (normalized === DEVICE_ROOT) return i18n.t('内部存储')
+  if (normalized === SDCARD_ROOT) return i18n.t('SD 卡')
   const volume = /^\/_sdcard\/([^/]+)$/.exec(normalized)
-  if (volume) return `SD 卡 · ${deviceVolumeLabel(volume[1])}`
+  if (volume) return i18n.t('SD 卡 · {{name}}', { name: deviceVolumeLabel(volume[1]) })
   const parts = normalized.split('/').filter(Boolean)
   return parts[parts.length - 1] || fallback
 }

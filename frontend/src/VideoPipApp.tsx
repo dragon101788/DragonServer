@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { thumbUrl, webdavUrl } from './api/webdav'
+import i18n from './i18n'
 import type { DragonVideoPipPayload } from './types/desktop'
 import {
   VideoPlayer,
@@ -69,7 +70,7 @@ export function VideoPipApp() {
   useEffect(() => {
     const bridge = window.dragonDesktop
     if (!bridge?.getVideoPipPayload) {
-      setError('当前客户端版本不支持画中画，请更新客户端')
+      setError(i18n.t('当前客户端版本不支持画中画，请更新客户端'))
       return
     }
     let cancelled = false
@@ -78,13 +79,13 @@ export function VideoPipApp() {
       .then((data) => {
         if (cancelled || payloadUpdatedRef.current) return
         if (!data || !data.entry) {
-          setError('画中画数据已失效，请关闭窗口重试')
+          setError(i18n.t('画中画数据已失效，请关闭窗口重试'))
           return
         }
         setPayload(data)
       })
       .catch(() => {
-        if (!cancelled && !payloadUpdatedRef.current) setError('读取视频信息失败')
+        if (!cancelled && !payloadUpdatedRef.current) setError(i18n.t('读取视频信息失败'))
       })
     return () => {
       cancelled = true
@@ -272,7 +273,7 @@ export function VideoPipApp() {
       new Promise<{ ok: boolean; error?: string }>((resolve) => {
         const channel = ensureChannel()
         if (!channel) {
-          resolve({ ok: false, error: '当前客户端不支持删除' })
+          resolve({ ok: false, error: i18n.t('当前客户端不支持删除') })
           return
         }
         let settled = false
@@ -303,7 +304,7 @@ export function VideoPipApp() {
           if (settled) return
           settled = true
           cleanup()
-          resolve({ ok: false, error: '主窗口未响应，删除超时' })
+          resolve({ ok: false, error: i18n.t('主窗口未响应，删除超时') })
         }, 15000)
         try {
           channel.postMessage({ type: 'pip-delete', requestId, path })
@@ -311,7 +312,7 @@ export function VideoPipApp() {
           if (!settled) {
             settled = true
             cleanup()
-            resolve({ ok: false, error: '发送删除请求失败' })
+            resolve({ ok: false, error: i18n.t('发送删除请求失败') })
           }
         }
       }),
@@ -390,7 +391,7 @@ export function VideoPipApp() {
     }
     deletingRef.current = false
     setDeleting(false)
-    setDeleteError(result.error || '删除失败')
+    setDeleteError(result.error || i18n.t('删除失败'))
   }, [payload, requestMainDelete, closeWindow])
 
   if (error) {
@@ -398,14 +399,14 @@ export function VideoPipApp() {
       <div className="dragon-video-pip-message">
         <span>{error}</span>
         <button type="button" onClick={closeWindow}>
-          关闭
+          {i18n.t('关闭')}
         </button>
       </div>
     )
   }
 
   if (!payload) {
-    return <div className="dragon-video-pip-message">正在加载视频…</div>
+    return <div className="dragon-video-pip-message">{i18n.t('正在加载视频…')}</div>
   }
 
   const subtitles: VideoPlayerSubtitle[] = payload.subtitles ?? []
@@ -443,11 +444,15 @@ export function VideoPipApp() {
           className="dragon-video-pip-confirm"
           role="dialog"
           aria-modal="true"
-          aria-label="确认删除视频"
+          aria-label={i18n.t('确认删除视频')}
         >
           <div className="dragon-video-pip-confirm-card">
-            <div className="dragon-video-pip-confirm-title">删除「{payload.entry.name}」？</div>
-            <div className="dragon-video-pip-confirm-text">视频文件将被永久删除，且不可恢复。</div>
+            <div className="dragon-video-pip-confirm-title">
+              {i18n.t('删除「{{name}}」？', { name: payload.entry.name })}
+            </div>
+            <div className="dragon-video-pip-confirm-text">
+              {i18n.t('视频文件将被永久删除，且不可恢复。')}
+            </div>
             {deleteError && <div className="dragon-video-pip-confirm-error">{deleteError}</div>}
             <div className="dragon-video-pip-confirm-actions">
               <button
@@ -456,7 +461,7 @@ export function VideoPipApp() {
                 onClick={dismissDeleteConfirm}
                 disabled={deleting}
               >
-                取消
+                {i18n.t('取消')}
               </button>
               <button
                 type="button"
@@ -464,7 +469,7 @@ export function VideoPipApp() {
                 onClick={() => void confirmDeleteVideo()}
                 disabled={deleting}
               >
-                {deleting ? '正在删除…' : '删除'}
+                {deleting ? i18n.t('正在删除…') : i18n.t('删除')}
               </button>
             </div>
           </div>

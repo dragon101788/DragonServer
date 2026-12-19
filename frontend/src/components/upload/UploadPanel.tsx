@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { Button, Progress } from 'antd'
 import { RotateCcw, Trash2, X } from 'lucide-react'
 import { useUploadStore } from '../../stores/uploads'
@@ -5,6 +6,7 @@ import { formatBytes } from '../../utils/format'
 import { formatSpeed } from '../../utils/speed'
 
 export function UploadPanel() {
+  const { t } = useTranslation()
   const tasks = useUploadStore((state) => state.tasks)
   const cancel = useUploadStore((state) => state.cancel)
   const retry = useUploadStore((state) => state.retry)
@@ -18,16 +20,16 @@ export function UploadPanel() {
   ).length
 
   return (
-    <div className="dragon-upload-panel" role="region" aria-label="上传队列">
+    <div className="dragon-upload-panel" role="region" aria-label={t('上传队列')}>
       <div className="upload-head">
-        <span>上传队列{active ? ` · ${active} 进行中` : ''}</span>
+        <span>{t('上传队列')}{active ? ` · ${t('{{count}} 进行中', { count: active })}` : ''}</span>
         <Button
           size="small"
           type="text"
-          title="从列表中移除已完成、失败和已取消的任务"
+          title={t('从列表中移除已完成、失败和已取消的任务')}
           onClick={clearFinished}
         >
-          清除已结束任务
+          {t('清除已结束任务')}
         </Button>
       </div>
       <div className="upload-list">
@@ -49,7 +51,7 @@ export function UploadPanel() {
                   size="small"
                   type="text"
                   icon={<X size={14} />}
-                  aria-label="取消上传"
+                  aria-label={t('取消上传')}
                   onClick={() => cancel(task.id)}
                 />
               )}
@@ -58,7 +60,7 @@ export function UploadPanel() {
                   size="small"
                   type="text"
                   icon={<RotateCcw size={14} />}
-                  aria-label="重试上传"
+                  aria-label={t('重试上传')}
                   onClick={() => retry(task.id)}
                 />
               )}
@@ -66,7 +68,7 @@ export function UploadPanel() {
                 size="small"
                 type="text"
                 icon={<Trash2 size={14} />}
-                aria-label="移除任务"
+                aria-label={t('移除任务')}
                 onClick={() => remove(task.id)}
               />
             </div>
@@ -86,10 +88,10 @@ export function UploadPanel() {
             />
             {task.error && <div className="upload-error">{task.error}</div>}
             {task.status === 'uploading' && task.resumedFrom !== undefined && (
-              <div className="upload-hint">已从 {task.resumedFrom}% 继续上传</div>
+              <div className="upload-hint">{t('已从 {{percent}}% 继续上传', { percent: task.resumedFrom })}</div>
             )}
-            {task.status === 'queued' && <div className="upload-hint">等待中</div>}
-            {task.status === 'canceled' && <div className="upload-hint">已取消</div>}
+            {task.status === 'queued' && <div className="upload-hint">{t('等待中')}</div>}
+            {task.status === 'canceled' && <div className="upload-hint">{t('已取消')}</div>}
           </div>
         ))}
       </div>

@@ -1,6 +1,7 @@
 import { p2pClient } from '../p2p/client'
 import { isChildAppWindow } from './childWindows'
 import { onWindowMessage, postWindowMessage, type WindowBusMessage } from './windowBus'
+import i18n from '../i18n'
 
 /**
  * 跨窗口 P2P RPC：
@@ -32,11 +33,11 @@ export async function requestP2PRemote<T>(
       if (message.type !== 'dragon-p2p-rpc-response' || message.id !== id) return
       finish(() => {
         if (message.ok) resolve(message.result as T)
-        else reject(new Error(String(message.error || '远程设备请求失败')))
+        else reject(new Error(String(message.error || i18n.t('远程设备请求失败'))))
       })
     })
     timer = window.setTimeout(() => {
-      finish(() => reject(new Error('没有找到在线的互联窗口，请确认主窗口已打开')))
+      finish(() => reject(new Error(i18n.t('没有找到在线的互联窗口，请确认主窗口已打开'))))
     }, Math.max(5000, timeoutMs + 5000))
     postWindowMessage({
       type: 'dragon-p2p-rpc-request',

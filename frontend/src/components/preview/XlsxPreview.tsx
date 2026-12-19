@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Spin } from 'antd'
 import readXlsxFile from 'read-excel-file/browser'
@@ -53,6 +54,7 @@ export interface XlsxViewerProps {
 }
 
 export function XlsxViewer({ sourceKey, loadBytes }: XlsxViewerProps) {
+  const { t } = useTranslation()
   const [active, setActive] = useState(0)
   const loadRef = useRef(loadBytes)
   loadRef.current = loadBytes
@@ -89,7 +91,7 @@ export function XlsxViewer({ sourceKey, loadBytes }: XlsxViewerProps) {
         <Alert
           type="error"
           showIcon
-          message="Excel 预览失败"
+          message={t('Excel 预览失败')}
           description={query.error instanceof Error ? query.error.message : String(query.error)}
         />
       </div>
@@ -97,7 +99,7 @@ export function XlsxViewer({ sourceKey, loadBytes }: XlsxViewerProps) {
   }
 
   if (!sheet) {
-    return <div className="dragon-preview-empty">工作簿里没有可显示的工作表</div>
+    return <div className="dragon-preview-empty">{t('工作簿里没有可显示的工作表')}</div>
   }
 
   return (
@@ -113,14 +115,17 @@ export function XlsxViewer({ sourceKey, loadBytes }: XlsxViewerProps) {
               className={index === active ? 'active' : ''}
               onClick={() => setActive(index)}
             >
-              {item.sheet || `工作表 ${index + 1}`}
+              {item.sheet || t('工作表 {{index}}', { index: index + 1 })}
             </button>
           ))}
         </div>
       )}
       {table.truncated && (
         <div className="dragon-preview-hint">
-          表格较大，仅显示前 {MAX_ROWS} 行、{MAX_COLUMNS} 列
+          {t('表格较大，仅显示前 {{rows}} 行、{{columns}} 列', {
+            rows: MAX_ROWS,
+            columns: MAX_COLUMNS,
+          })}
         </div>
       )}
       <div className="dragon-xlsx-scroll">
@@ -144,7 +149,7 @@ export function XlsxViewer({ sourceKey, loadBytes }: XlsxViewerProps) {
             ))}
           </tbody>
         </table>
-        {table.rows.length === 0 && <div className="dragon-preview-empty">空工作表</div>}
+        {table.rows.length === 0 && <div className="dragon-preview-empty">{t('空工作表')}</div>}
       </div>
     </div>
   )

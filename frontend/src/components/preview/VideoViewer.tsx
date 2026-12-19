@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { App as AntdApp } from 'antd'
 import type { Entry } from '../../api/types'
 import { remove, thumbUrl, webdavUrl } from '../../api/webdav'
@@ -54,6 +55,7 @@ export function VideoViewer({
   onPipChange,
   onClose,
 }: VideoViewerProps) {
+  const { t } = useTranslation()
   const { modal, message } = AntdApp.useApp()
 
   const videoEntries = useMemo(() => {
@@ -84,11 +86,11 @@ export function VideoViewer({
         return {
           url: webdavUrl(item.path),
           type: extension,
-          label: suffix || '字幕',
+          label: suffix || t('字幕'),
         }
       })
       .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
-  }, [entries, entry.name])
+  }, [entries, entry.name, t])
 
   const resolveSource = useCallback(
     async (target: VideoPlayerEntry): Promise<VideoPlayerSource> => {
@@ -137,8 +139,11 @@ export function VideoViewer({
         }
       }
     }
-    return { ok: false, error: lastError instanceof Error ? lastError.message : '删除失败' }
-  }, [])
+    return {
+      ok: false,
+      error: lastError instanceof Error ? lastError.message : t('删除失败'),
+    }
+  }, [t])
 
   const handleDelete = useCallback(
     (target: VideoPlayerEntry) => {
@@ -149,10 +154,10 @@ export function VideoViewer({
         void document.exitFullscreen()
       }
       modal.confirm({
-        title: `删除「${target.name}」？`,
-        content: '视频文件将被永久删除，且不可恢复。',
-        okText: '删除',
-        cancelText: '取消',
+        title: t('删除「{{name}}」？', { name: target.name }),
+        content: t('视频文件将被永久删除，且不可恢复。'),
+        okText: t('删除'),
+        cancelText: t('取消'),
         okButtonProps: { danger: true },
         onOk: async () => {
           // 先切走/关闭，让 ArtPlayer 释放 Windows 文件句柄，再删除。
@@ -164,15 +169,15 @@ export function VideoViewer({
           await new Promise((resolve) => window.setTimeout(resolve, 500))
           const result = await removeWithRetry(target.path)
           if (result.ok) {
-            message.success('已删除')
+            message.success(t('已删除'))
             onDeleted()
             return
           }
-          message.error(result.error || '删除失败')
+          message.error(result.error || t('删除失败'))
         },
       })
     },
-    [videoEntries, modal, message, onDeleted, onClose, onSelect, removeWithRetry],
+    [videoEntries, modal, message, onDeleted, onClose, onSelect, removeWithRetry, t],
   )
 
   // 画中画浮窗点删除：主窗口播放器已释放句柄，这里执行实际删除并刷新列表。
@@ -180,14 +185,14 @@ export function VideoViewer({
     async (path: string): Promise<{ ok: boolean; error?: string }> => {
       const result = await removeWithRetry(path)
       if (result.ok) {
-        message.success('已删除')
+        message.success(t('已删除'))
         onDeleted()
         return { ok: true }
       }
-      message.error(result.error || '删除失败')
+      message.error(result.error || t('删除失败'))
       return result
     },
-    [removeWithRetry, message, onDeleted],
+    [removeWithRetry, message, onDeleted, t],
   )
 
   const playerEntries = useMemo(() => videoEntries.map(toPlayerEntry), [videoEntries])

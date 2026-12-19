@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Alert, Spin } from 'antd'
 import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist'
@@ -32,6 +33,7 @@ export function PdfViewer({
   cmapUrl = CMAP_URL,
   standardFontUrl = STANDARD_FONTS_URL,
 }: PdfViewerProps) {
+  const { t } = useTranslation()
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null)
   const [page, setPage] = useState(1)
   const [zoom, setZoom] = useState(1)
@@ -74,7 +76,7 @@ export function PdfViewer({
             standardFontDataUrl: standardFontUrl,
           })
         } else {
-          throw new Error('缺少 PDF 地址')
+          throw new Error(t('缺少 PDF 地址'))
         }
         const loaded = await task.promise
         if (cancelled) return
@@ -93,7 +95,7 @@ export function PdfViewer({
       cancelled = true
       if (task) void task.destroy()
     }
-  }, [cacheKey, url, cmapUrl, standardFontUrl])
+  }, [cacheKey, url, cmapUrl, standardFontUrl, t])
 
   // 跟随容器宽度，缩放默认铺满宽度。
   useEffect(() => {
@@ -160,7 +162,7 @@ export function PdfViewer({
   if (error) {
     return (
       <div className="dragon-doc-loading">
-        <Alert type="error" showIcon message="PDF 预览失败" description={error} />
+        <Alert type="error" showIcon message={t('PDF 预览失败')} description={error} />
       </div>
     )
   }
@@ -171,7 +173,7 @@ export function PdfViewer({
         <button
           type="button"
           className="dragon-pdf-btn"
-          aria-label="上一页"
+          aria-label={t('上一页')}
           disabled={!document || page <= 1}
           onClick={() => goToPage(page - 1)}
         >
@@ -183,7 +185,7 @@ export function PdfViewer({
         <button
           type="button"
           className="dragon-pdf-btn"
-          aria-label="下一页"
+          aria-label={t('下一页')}
           disabled={!document || page >= document.numPages}
           onClick={() => goToPage(page + 1)}
         >
@@ -193,7 +195,7 @@ export function PdfViewer({
         <button
           type="button"
           className="dragon-pdf-btn"
-          aria-label="缩小"
+          aria-label={t('缩小')}
           disabled={zoom <= MIN_ZOOM}
           onClick={() => setZoom((value) => Math.max(MIN_ZOOM, value - 0.25))}
         >
@@ -203,7 +205,7 @@ export function PdfViewer({
         <button
           type="button"
           className="dragon-pdf-btn"
-          aria-label="放大"
+          aria-label={t('放大')}
           disabled={zoom >= MAX_ZOOM}
           onClick={() => setZoom((value) => Math.min(MAX_ZOOM, value + 0.25))}
         >

@@ -7,6 +7,7 @@ import { calendarApi, type CalendarEventBody } from '../calendar/api'
 import { openCalendarPanel, useCalendarStore } from '../calendar/store'
 import { inboxApi, type InboxEventBody, type InboxMessage, type InboxThread } from './api'
 import { openInboxThread, useInboxStore } from './store'
+import i18n from '../i18n'
 
 interface ClientUpdateDetailPayload {
   update_kind: string
@@ -82,15 +83,17 @@ function showClientUpdateBackgroundNotice(
   if (android && typeof android.showInboxNotification === 'function' && message) {
     android.showInboxNotification(
       threadId,
-      thread?.title || '客户端更新',
+      thread?.title || i18n.t('客户端更新'),
       message.body || '',
       message.kind,
       message.id,
     )
   } else if (typeof window.dragonDesktop?.notify === 'function') {
     void window.dragonDesktop.notify({
-      title: detail.version ? `发现客户端新版本 ${detail.version}` : '发现客户端新版本',
-      body: '打开应用选择是否立即更新',
+      title: detail.version
+        ? i18n.t('发现客户端新版本 {{version}}', { version: detail.version })
+        : i18n.t('发现客户端新版本'),
+      body: i18n.t('打开应用选择是否立即更新'),
     })
   }
 }
@@ -202,9 +205,9 @@ export default function InboxNotifier() {
     let title = thread?.title || ''
     if (!title && thread?.type === 'direct') {
       const other = (thread.participants || []).find((item) => item.username !== username)
-      title = other?.username || '私信'
+      title = other?.username || i18n.t('私信')
     }
-    if (!title) title = '新消息'
+    if (!title) title = i18n.t('新消息')
     const text = message.body || ''
 
     const activeThread = useInboxStore.getState().activeThreadId

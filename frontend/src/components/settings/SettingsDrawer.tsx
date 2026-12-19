@@ -212,7 +212,7 @@ export default function SettingsDrawer({
     if (ADMIN_SECTIONS.includes(currentSection) && !isSuperAdmin) {
       return (
         <div className="ss-panel">
-          <Alert type="warning" showIcon message="仅 SuperAdmin 可访问此设置" />
+          <Alert type="warning" showIcon message={t('仅 SuperAdmin 可访问此设置')} />
         </div>
       )
     }

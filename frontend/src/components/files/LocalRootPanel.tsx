@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { HardDrive, Usb } from 'lucide-react'
 import type { Entry } from '../../api/types'
 import { formatBytes } from '../../utils/format'
@@ -9,10 +10,13 @@ interface LocalRootPanelProps {
   onOpen: (entry: Entry) => void
 }
 
-function capacityText(entry: Entry): string {
+function capacityText(entry: Entry, t: TFunction): string {
   if (!entry.total) return ''
   const free = entry.free ?? 0
-  return `可用 ${formatBytes(free)} / 共 ${formatBytes(entry.total)}`
+  return t('可用 {{free}} / 共 {{total}}', {
+    free: formatBytes(free),
+    total: formatBytes(entry.total),
+  })
 }
 
 export function LocalRootPanel({ entries, onOpen }: LocalRootPanelProps) {
@@ -104,7 +108,7 @@ export function LocalRootPanel({ entries, onOpen }: LocalRootPanelProps) {
                     />
                   </span>
                   <span style={{ fontSize: 12, color: 'var(--dragon-muted, #888)' }}>
-                    {capacityText(entry)}
+                    {capacityText(entry, t)}
                   </span>
                 </>
               )}

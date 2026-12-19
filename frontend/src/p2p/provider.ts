@@ -1,3 +1,4 @@
+import i18n from '../i18n'
 /**
  * 被访问端：桌面端通过 preload 暴露的 localFs 读写本机共享目录；
  * Android 复用本机 LocalFsServer（androidFs.ts），接口与 localFs 一致。
@@ -71,7 +72,7 @@ export function providerPlatform(): 'desktop' | 'android' | '' {
 }
 
 function friendlyError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error ?? '操作失败')
+  const raw = error instanceof Error ? error.message : String(error ?? i18n.t('操作失败'))
   return raw.replace(/^Error invoking remote method '[^']+':\s*/, '').replace(/^Error:\s*/, '')
 }
 
@@ -136,7 +137,7 @@ async function fetchAccess(ctx: ProviderContext, peerId: string): Promise<Access
     `${ctx.baseUrl()}/api/p2p/peer-access?peer=${encodeURIComponent(peerId)}`,
     { headers: ctx.deviceHeaders(), cache: 'no-store' },
   )
-  if (!response.ok) throw new Error('无法校验访问权限')
+  if (!response.ok) throw new Error(i18n.t('无法校验访问权限'))
   const data = (await response.json()) as { access?: AccessEntry[] }
   const access = Array.isArray(data.access) ? data.access : []
   accessCache.set(peerId, { at: Date.now(), access })
@@ -172,7 +173,7 @@ function reportAudit(
 
 function requireField(params: Record<string, unknown>, key: string): string {
   const value = String(params[key] ?? '').trim()
-  if (!value) throw new Error(`缺少参数 ${key}`)
+  if (!value) throw new Error(i18n.t('缺少参数 {{key}}', { key }))
   return value
 }
 
@@ -185,7 +186,7 @@ function isUploadTempName(name: string): boolean {
 
 function sanitizeUploadId(value: unknown): string {
   const raw = String(value ?? '').trim()
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(raw)) throw new Error('上传标识无效')
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(raw)) throw new Error(i18n.t('上传标识无效'))
   return raw
 }
 
@@ -204,7 +205,7 @@ function parentOf(native: string): string {
 
 function uploadTempTarget(target: string, accessRoot: string, uploadId: string): string {
   const temp = `${target}${UPLOAD_TEMP_MARK}${uploadId}`
-  if (!isInsideRoot(accessRoot, temp)) throw new Error('路径超出共享目录范围')
+  if (!isInsideRoot(accessRoot, temp)) throw new Error(i18n.t('路径超出共享目录范围'))
   return temp
 }
 
@@ -219,7 +220,7 @@ async function assertNoSymlink(
     current = nativeJoin(current, part)
     try {
       const info = await fs.stat(current)
-      if (info?.restricted) throw new Error('SECURITY:不能访问链接或受限目录')
+      if (info?.restricted) throw new Error(i18n.t('SECURITY:不能访问链接或受限目录'))
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (message.startsWith('SECURITY:')) {
@@ -266,23 +267,23 @@ async function handleAiToolRequest(
     `${ctx.baseUrl()}/api/p2p/ai-permission?peer=${encodeURIComponent(peerId)}`,
     { headers: ctx.deviceHeaders(), cache: 'no-store' },
   )
-  if (!response.ok) throw new Error('无法校验 AI 控制权限')
+  if (!response.ok) throw new Error(i18n.t('无法校验 AI 控制权限'))
   const permission = (await response.json()) as { allowed?: boolean }
   if (!permission.allowed) {
-    throw new Error('未开启客户端 AI（P2P）或无权让 AI 控制此设备')
+    throw new Error(i18n.t('未开启客户端 AI（P2P）或无权让 AI 控制此设备'))
   }
   const tool = String(params.tool || '')
-  if (!AI_CLIENT_TOOLS.has(tool)) throw new Error(`不支持的本机工具：${tool}`)
+  if (!AI_CLIENT_TOOLS.has(tool)) throw new Error(i18n.t('不支持的本机工具：{{tool}}', { tool }))
   const args = params.args && typeof params.args === 'object' && !Array.isArray(params.args)
     ? (params.args as Record<string, unknown>)
     : {}
   const bridge = typeof window !== 'undefined' ? window.dragonDesktop : undefined
   if (!bridge || typeof bridge.aiTool !== 'function') {
-    throw new Error('当前客户端版本不支持本机 AI 工具，请更新桌面客户端')
+    throw new Error(i18n.t('当前客户端版本不支持本机 AI 工具，请更新桌面客户端'))
   }
   const result = await bridge.aiTool(tool, args)
-  if (!result || typeof result !== 'object') throw new Error('本机工具返回异常')
-  if (!result.ok) throw new Error(result.error || '本机工具执行失败')
+  if (!result || typeof result !== 'object') throw new Error(i18n.t('本机工具返回异常'))
+  if (!result.ok) throw new Error(result.error || i18n.t('本机工具执行失败'))
   return { ok: true, result: result.result }
 }
 
@@ -302,7 +303,7 @@ export async function handleProviderRequest(
   }
   const accessId = requireField(params, 'accessId')
   const access = (await fetchAccess(ctx, peerId)).find((item) => item.id === accessId)
-  if (!access) throw new Error('无权访问该目录或授权已撤销')
+  if (!access) throw new Error(i18n.t('无权访问该目录或授权已撤销'))
   let me = ctx.getMe()
   let share = (me?.shares || []).find((item) => item.id === access.share_id)
   if (!share && ctx.refreshMe) {
@@ -312,14 +313,14 @@ export async function handleProviderRequest(
       share = (fresh.shares || []).find((item) => item.id === access.share_id)
     }
   }
-  if (!share) throw new Error('共享目录不存在')
+  if (!share) throw new Error(i18n.t('共享目录不存在'))
   const fs = localFs()
-  if (!fs) throw new Error('当前设备不支持被远程访问')
+  if (!fs) throw new Error(i18n.t('当前设备不支持被远程访问'))
 
   const rel = sanitizeRel(params.rel)
   const accessRoot = nativeJoin(share.path, access.prefix || '')
   const target = nativeJoin(accessRoot, rel)
-  if (!isInsideRoot(accessRoot, target)) throw new Error('路径超出共享目录范围')
+  if (!isInsideRoot(accessRoot, target)) throw new Error(i18n.t('路径超出共享目录范围'))
   await assertNoSymlink(fs, accessRoot, rel)
 
   const canWrite = access.access === 'readwrite'
@@ -335,18 +336,18 @@ export async function handleProviderRequest(
     || method === 'copy'
   if (needWrite && !canWrite) {
     reportAudit(ctx, peerId, method, access.share_id, rel, 'denied')
-    throw new Error('当前授权为只读，不能修改文件')
+    throw new Error(i18n.t('当前授权为只读，不能修改文件'))
   }
   if (method === 'delete' && !rel) {
     reportAudit(ctx, peerId, method, access.share_id, rel, 'denied')
-    throw new Error('不能删除共享目录本身')
+    throw new Error(i18n.t('不能删除共享目录本身'))
   }
   if (
     (method === 'rename' || method === 'move' || method === 'uploadBegin' || method === 'uploadCommit' || method === 'uploadAbort')
     && !rel
   ) {
     reportAudit(ctx, peerId, method, access.share_id, rel, 'denied')
-    throw new Error('不能修改共享目录本身')
+    throw new Error(i18n.t('不能修改共享目录本身'))
   }
 
   switch (method) {
@@ -377,7 +378,7 @@ export async function handleProviderRequest(
       const offset = Number(params.offset ?? 0)
       const length = Math.max(0, Math.min(Number(params.length ?? CHUNK_BYTES), CHUNK_BYTES))
       if (!Number.isFinite(offset) || offset < 0 || !Number.isFinite(length)) {
-        throw new Error('读取范围无效')
+        throw new Error(i18n.t('读取范围无效'))
       }
       const raw = await fs.read(target, offset, length)
       const bytes = bytesFromUnknown(raw)
@@ -386,9 +387,9 @@ export async function handleProviderRequest(
     }
     case 'write': {
       const offset = Number(params.offset ?? 0)
-      if (!Number.isFinite(offset) || offset < 0) throw new Error('写入位置无效')
+      if (!Number.isFinite(offset) || offset < 0) throw new Error(i18n.t('写入位置无效'))
       const data = binary ?? base64ToBytes(String(params.data ?? ''))
-      if (data.length > 2 * 1024 * 1024) throw new Error('写入分块过大')
+      if (data.length > 2 * 1024 * 1024) throw new Error(i18n.t('写入分块过大'))
       const uploadId = params.uploadId ? sanitizeUploadId(params.uploadId) : ''
       const writeTarget = uploadId ? uploadTempTarget(target, accessRoot, uploadId) : target
       await serializeWrite(writeQueueKey(writeTarget), () =>
@@ -406,8 +407,8 @@ export async function handleProviderRequest(
       const found = (listing?.entries || []).find(
         (item) => item.name.toLowerCase() === tempName.toLowerCase(),
       )
-      if (found?.restricted) throw new Error('不能访问受限路径')
-      if (found?.dir) throw new Error('上传临时路径冲突')
+      if (found?.restricted) throw new Error(i18n.t('不能访问受限路径'))
+      if (found?.dir) throw new Error(i18n.t('上传临时路径冲突'))
       return {
         uploadId,
         offset: found ? Math.max(0, Number(found.size) || 0) : 0,
@@ -419,8 +420,8 @@ export async function handleProviderRequest(
       const temp = uploadTempTarget(target, accessRoot, uploadId)
       const result = await serializeWrite(writeQueueKey(temp), async () => {
         const info = await fs.stat(temp)
-        if (!info || info.dir) throw new Error('上传临时文件不存在')
-        if (info.restricted) throw new Error('不能访问受限路径')
+        if (!info || info.dir) throw new Error(i18n.t('上传临时文件不存在'))
+        if (info.restricted) throw new Error(i18n.t('不能访问受限路径'))
         if (fs.replace) {
           await fs.replace(temp, target)
         } else {
@@ -434,7 +435,7 @@ export async function handleProviderRequest(
           if (exists) await fs.remove(target, true)
           if (fs.move) await fs.move(temp, target)
           else if (fs.rename) await fs.rename(temp, baseName(target))
-          else throw new Error('当前设备不支持原子替换')
+          else throw new Error(i18n.t('当前设备不支持原子替换'))
         }
         return { ok: true, size: Math.max(0, Number(info.size) || 0) }
       })
@@ -465,17 +466,17 @@ export async function handleProviderRequest(
       return { ok: true, permanent: Boolean(result?.permanent) }
     }
     case 'thumb': {
-      if (!fs.thumb) throw new Error('当前设备不支持缩略图')
+      if (!fs.thumb) throw new Error(i18n.t('当前设备不支持缩略图'))
       const size = Math.max(64, Math.min(1024, Math.round(Number(params.size) || 256)))
       const raw = await fs.thumb(target, size)
       const data =
         typeof raw?.data === 'string' ? base64ToBytes(raw.data) : bytesFromUnknown(raw?.data)
-      if (!data.length) throw new Error('生成缩略图失败')
-      if (data.length > 2 * 1024 * 1024) throw new Error('缩略图过大')
+      if (!data.length) throw new Error(i18n.t('生成缩略图失败'))
+      if (data.length > 2 * 1024 * 1024) throw new Error(i18n.t('缩略图过大'))
       return { binaryData: data, mime: raw?.mime || 'image/jpeg' }
     }
     case 'search': {
-      if (!fs.search) throw new Error('当前设备不支持搜索')
+      if (!fs.search) throw new Error(i18n.t('当前设备不支持搜索'))
       const query = String(params.query ?? '').trim()
       if (!query) return { entries: [] }
       const result = await fs.search(target, query)
@@ -500,14 +501,14 @@ export async function handleProviderRequest(
       return { entries }
     }
     case 'rename': {
-      if (!fs.rename) throw new Error('当前设备不支持重命名')
+      if (!fs.rename) throw new Error(i18n.t('当前设备不支持重命名'))
       const name = sanitizeRel(params.name)
-      if (!name || name.includes('/')) throw new Error('文件名无效')
+      if (!name || name.includes('/')) throw new Error(i18n.t('文件名无效'))
       const parentRel = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''
       const targetRel = joinRel(parentRel, name)
       if (targetRel === rel) return { ok: true, rel: targetRel }
       const targetNative = nativeJoin(accessRoot, targetRel)
-      if (!isInsideRoot(accessRoot, targetNative)) throw new Error('路径超出共享目录范围')
+      if (!isInsideRoot(accessRoot, targetNative)) throw new Error(i18n.t('路径超出共享目录范围'))
       await assertNoSymlink(fs, accessRoot, targetRel)
       await fs.rename(target, name)
       reportAudit(ctx, peerId, 'rename', share.id, rel)
@@ -516,24 +517,24 @@ export async function handleProviderRequest(
     case 'move':
     case 'copy': {
       const targetRel = sanitizeRel(params.targetRel)
-      if (!targetRel) throw new Error('目标路径无效')
+      if (!targetRel) throw new Error(i18n.t('目标路径无效'))
       if (targetRel === rel) return { ok: true }
-      if (targetRel.startsWith(`${rel}/`)) throw new Error('不能移动到自身的子目录')
+      if (targetRel.startsWith(`${rel}/`)) throw new Error(i18n.t('不能移动到自身的子目录'))
       const targetNative = nativeJoin(accessRoot, targetRel)
-      if (!isInsideRoot(accessRoot, targetNative)) throw new Error('路径超出共享目录范围')
+      if (!isInsideRoot(accessRoot, targetNative)) throw new Error(i18n.t('路径超出共享目录范围'))
       await assertNoSymlink(fs, accessRoot, targetRel)
       if (method === 'move') {
-        if (!fs.move) throw new Error('当前设备不支持移动')
+        if (!fs.move) throw new Error(i18n.t('当前设备不支持移动'))
         await fs.move(target, targetNative)
       } else {
-        if (!fs.copy) throw new Error('当前设备不支持复制')
+        if (!fs.copy) throw new Error(i18n.t('当前设备不支持复制'))
         await fs.copy(target, targetNative)
       }
       reportAudit(ctx, peerId, method, share.id, rel)
       return { ok: true }
     }
     default:
-      throw new Error(`不支持的操作：${method}`)
+      throw new Error(i18n.t('不支持的操作：{{method}}', { method }))
   }
 }
 

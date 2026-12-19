@@ -1,5 +1,6 @@
 import { apiJson, ensureApiBase } from './http'
 import { getStoredToken } from './token'
+import i18n from '../i18n'
 
 export interface SupervisorHealth {
   type?: 'tcp' | 'http' | 'none'
@@ -228,7 +229,7 @@ export async function streamSupervisorEvents(
     signal,
   })
   if (!response.ok || !response.body) {
-    throw new Error(`实时事件连接失败：HTTP ${response.status}`)
+    throw new Error(i18n.t('实时事件连接失败：HTTP {{status}}', { status: response.status }))
   }
   onOpen?.()
 

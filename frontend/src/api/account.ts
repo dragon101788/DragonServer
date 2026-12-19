@@ -6,6 +6,7 @@ import {
   saveToken,
   type TokenPayload,
 } from './token'
+import i18n from '../i18n'
 
 export interface LoginResult {
   token: string
@@ -19,12 +20,12 @@ export async function login(username: string, password: string): Promise<LoginRe
   })
 
   if (!data.access_token) {
-    throw new Error('登录失败：服务端没有返回 token')
+    throw new Error(i18n.t('登录失败：服务端没有返回 token'))
   }
 
   const payload = parseJwt(data.access_token)
   if (!payload) {
-    throw new Error('登录失败：token 无法解析')
+    throw new Error(i18n.t('登录失败：token 无法解析'))
   }
 
   saveToken(data.access_token)

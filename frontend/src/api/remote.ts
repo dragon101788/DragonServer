@@ -9,6 +9,7 @@ import {
 } from '../p2p/protocol'
 import { throttleP2P } from '../p2p/transferControl'
 import type { DirectoryListing, Entry } from './types'
+import i18n from '../i18n'
 
 export const REMOTE_ROOT = '/_remote'
 
@@ -101,8 +102,8 @@ async function remoteRequest<T>(
 ): Promise<T> {
   const devices = await loadRemotePeers()
   const device = findDevice(devices, deviceId)
-  if (!device) throw new Error('设备不存在或无权访问')
-  if (!device.online) throw new Error('目标设备离线')
+  if (!device) throw new Error(i18n.t('设备不存在或无权访问'))
+  if (!device.online) throw new Error(i18n.t('目标设备离线'))
   return p2pClient.request<T>(deviceId, method, params, timeoutMs, binary)
 }
 
@@ -185,7 +186,7 @@ export async function remoteList(
   signal?: AbortSignal,
   options: RemoteListOptions = {},
 ): Promise<DirectoryListing> {
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   const normalized = normalizeRemotePath(virtualPath)
 
   if (normalized === REMOTE_ROOT) {
@@ -203,25 +204,25 @@ export async function remoteList(
       .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
     return {
       entries,
-      self: { ...selfDirectory(REMOTE_ROOT, '远程设备', []), readonly: true },
+      self: { ...selfDirectory(REMOTE_ROOT, i18n.t('远程设备'), []), readonly: true },
       quota: null,
       etag: `remote:${Date.now()}`,
     }
   }
 
   const parsed = parseRemotePath(normalized)
-  if (!parsed || !parsed.deviceId) throw new Error('远程路径无效')
+  if (!parsed || !parsed.deviceId) throw new Error(i18n.t('远程路径无效'))
   const devices = await loadRemotePeers()
   const device = findDevice(devices, parsed.deviceId)
-  if (!device) throw new Error('设备不存在或无权访问')
+  if (!device) throw new Error(i18n.t('设备不存在或无权访问'))
 
   if (!parsed.accessId) {
-    if (!device.online) throw new Error('目标设备离线')
+    if (!device.online) throw new Error(i18n.t('目标设备离线'))
     const accessList = device.access || []
     const entries = accessList.map((access) => {
       const readwrite = access.access === 'readwrite'
       const suffix = access.prefix ? ` / ${access.prefix}` : ''
-      const readonlyTag = readwrite ? '' : '（只读）'
+      const readonlyTag = readwrite ? '' : i18n.t('（只读）')
       return {
         ...baseEntry(
           buildRemotePath(device.id, access.id),
@@ -240,8 +241,8 @@ export async function remoteList(
   }
 
   const access = findAccess(device, parsed.accessId)
-  if (!access) throw new Error('无权访问该目录或授权已撤销')
-  if (!device.online) throw new Error('目标设备离线')
+  if (!access) throw new Error(i18n.t('无权访问该目录或授权已撤销'))
+  if (!device.online) throw new Error(i18n.t('目标设备离线'))
   const etagPrefix = `remote:${device.id}:${access.id}:${parsed.rel}:`
   const providerEtag =
     options.ifNoneMatch?.startsWith(etagPrefix)
@@ -284,7 +285,7 @@ export async function remoteSearch(
   query: string,
   signal?: AbortSignal,
 ): Promise<Entry[]> {
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   const term = String(query || '').trim()
   if (!term) return []
   const normalized = normalizeRemotePath(virtualPath)
@@ -292,8 +293,8 @@ export async function remoteSearch(
   if (!parsed || !parsed.deviceId) return []
   const devices = await loadRemotePeers()
   const device = findDevice(devices, parsed.deviceId)
-  if (!device) throw new Error('设备不存在或无权访问')
-  if (!device.online) throw new Error('目标设备离线')
+  if (!device) throw new Error(i18n.t('设备不存在或无权访问'))
+  if (!device.online) throw new Error(i18n.t('目标设备离线'))
   if (!parsed.accessId) {
     const results: Entry[] = []
     for (const access of device.access || []) {
@@ -312,7 +313,7 @@ export async function remoteSearch(
     return results
   }
   const access = findAccess(device, parsed.accessId)
-  if (!access) throw new Error('无权访问该目录或授权已撤销')
+  if (!access) throw new Error(i18n.t('无权访问该目录或授权已撤销'))
   const result = await remoteRequest<{ entries?: ProviderRawEntry[] }>(
     device.id,
     'search',
@@ -325,7 +326,7 @@ export async function remoteSearch(
 export async function remoteGetEntry(virtualPath: string): Promise<Entry | null> {
   const normalized = normalizeRemotePath(virtualPath)
   if (normalized === REMOTE_ROOT) {
-    return { ...selfDirectory(REMOTE_ROOT, '远程设备', []), readonly: true }
+    return { ...selfDirectory(REMOTE_ROOT, i18n.t('远程设备'), []), readonly: true }
   }
   const parsed = parseRemotePath(normalized)
   if (!parsed || !parsed.deviceId) return null
@@ -385,7 +386,7 @@ export interface RemoteReadOptions {
 const REMOTE_PIPELINE_WINDOW = 4
 
 function abortError(): DOMException {
-  return new DOMException('已取消', 'AbortError')
+  return new DOMException(i18n.t('已取消'), 'AbortError')
 }
 
 function waitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -487,24 +488,24 @@ async function remoteOpenRead(
 }> {
   const parsed = parseRemotePath(virtualPath)
   if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
-    throw new Error('不是可读取的远程文件')
+    throw new Error(i18n.t('不是可读取的远程文件'))
   }
   const devices = await loadRemotePeers()
   const device = findDevice(devices, parsed.deviceId)
-  if (!device) throw new Error('设备不存在或无权访问')
+  if (!device) throw new Error(i18n.t('设备不存在或无权访问'))
   const access = findAccess(device, parsed.accessId)
-  if (!access) throw new Error('无权访问该文件或授权已撤销')
-  if (!device.online) throw new Error('目标设备离线')
+  if (!access) throw new Error(i18n.t('无权访问该文件或授权已撤销'))
+  if (!device.online) throw new Error(i18n.t('目标设备离线'))
   const stat = await remoteRequest<ProviderRawEntry>(
     device.id,
     'stat',
     { accessId: access.id, rel: parsed.rel },
     15000,
   )
-  if (stat.dir) throw new Error('不能读取目录')
+  if (stat.dir) throw new Error(i18n.t('不能读取目录'))
   const size = Number(stat.size) || 0
   if (options.maxBytes !== undefined && size > options.maxBytes) {
-    throw new Error('文件过大，无法在线预览，请下载后查看')
+    throw new Error(i18n.t('文件过大，无法在线预览，请下载后查看'))
   }
   return {
     deviceId: device.id,
@@ -584,15 +585,15 @@ interface RemoteTarget {
 async function resolveRemoteWrite(virtualPath: string): Promise<RemoteTarget> {
   const parsed = parseRemotePath(virtualPath)
   if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
-    throw new Error('不是可写入的远程路径')
+    throw new Error(i18n.t('不是可写入的远程路径'))
   }
   const devices = await loadRemotePeers()
   const device = findDevice(devices, parsed.deviceId)
-  if (!device) throw new Error('设备不存在或无权访问')
+  if (!device) throw new Error(i18n.t('设备不存在或无权访问'))
   const access = findAccess(device, parsed.accessId)
-  if (!access) throw new Error('无权访问该目录或授权已撤销')
-  if (access.access !== 'readwrite') throw new Error('当前授权为只读，不能上传文件')
-  if (!device.online) throw new Error('目标设备离线')
+  if (!access) throw new Error(i18n.t('无权访问该目录或授权已撤销'))
+  if (access.access !== 'readwrite') throw new Error(i18n.t('当前授权为只读，不能上传文件'))
+  if (!device.online) throw new Error(i18n.t('目标设备离线'))
   return { deviceId: device.id, accessId: access.id, rel: parsed.rel }
 }
 
@@ -608,7 +609,7 @@ async function readRemoteTargetRange(
   length: number,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
   const start = Math.max(0, Math.floor(offset))
   const end = Math.min(target.size, start + Math.max(0, Math.floor(length)))
   if (end <= start) return new Uint8Array(0)
@@ -634,7 +635,7 @@ export async function openRemoteRangeReader(
   virtualPath: string,
   signal?: AbortSignal,
 ): Promise<RemoteRangeReader> {
-  if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
   const target = await remoteOpenRead(virtualPath, {})
   return {
     size: target.size,
@@ -653,7 +654,7 @@ export async function remoteReadRange(
   length: number,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
   const target = await remoteOpenRead(virtualPath, {})
   return readRemoteTargetRange(target, offset, length, signal)
 }
@@ -665,8 +666,8 @@ export async function remoteWriteChunk(
   bytes: Uint8Array,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (signal?.aborted) throw new DOMException('传输已取消', 'AbortError')
-  if (bytes.length > CHUNK_BYTES) throw new Error('写入分块过大')
+  if (signal?.aborted) throw new DOMException(i18n.t('传输已取消'), 'AbortError')
+  if (bytes.length > CHUNK_BYTES) throw new Error(i18n.t('写入分块过大'))
   const target = await resolveRemoteWrite(virtualPath)
   await throttleP2P(bytes.length, signal)
   await remoteRequest(
@@ -751,7 +752,7 @@ export async function remotePut(
     supportsPipeline = begin.pipeline === true
     writeResumeId(storageKey, uploadId)
   } catch (error) {
-    if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+    if (signal?.aborted) throw new DOMException(i18n.t('上传已取消'), 'AbortError')
     if (!unsupportedMethod(error)) throw error
     resumable = false
     offset = 0
@@ -803,22 +804,22 @@ export async function remotePut(
       }
       try {
         while (nextCursor < total) {
-          if (hasFailed) throw failed ?? new Error('上传失败')
-          if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+          if (hasFailed) throw failed ?? new Error(i18n.t('上传失败'))
+          if (signal?.aborted) throw new DOMException(i18n.t('上传已取消'), 'AbortError')
           while (queue.length >= pipelineWindow) {
             await queue.shift()
           }
-          if (hasFailed) throw failed ?? new Error('上传失败')
-          if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+          if (hasFailed) throw failed ?? new Error(i18n.t('上传失败'))
+          if (signal?.aborted) throw new DOMException(i18n.t('上传已取消'), 'AbortError')
           const start = nextCursor
           const end = Math.min(start + CHUNK_BYTES, total)
           nextCursor = end
           const bytes = new Uint8Array(await file.slice(start, end).arrayBuffer())
-          if (hasFailed) throw failed ?? new Error('上传失败')
-          if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+          if (hasFailed) throw failed ?? new Error(i18n.t('上传失败'))
+          if (signal?.aborted) throw new DOMException(i18n.t('上传已取消'), 'AbortError')
           await throttleP2P(bytes.length, signal)
-          if (hasFailed) throw failed ?? new Error('上传失败')
-          if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+          if (hasFailed) throw failed ?? new Error(i18n.t('上传失败'))
+          if (signal?.aborted) throw new DOMException(i18n.t('上传已取消'), 'AbortError')
           const task = writeChunk(start, bytes).then(() => {
             completedBytes += bytes.length
             reportProgress(completedBytes)
@@ -834,7 +835,7 @@ export async function remotePut(
           )
         }
         while (queue.length) await queue.shift()
-        if (hasFailed) throw failed ?? new Error('上传失败')
+        if (hasFailed) throw failed ?? new Error(i18n.t('上传失败'))
       } catch (error) {
         recordFailure(error)
         // 等已在途写入结束，避免 uploadAbort 删除临时文件后又被晚到的写入重建。
@@ -863,7 +864,7 @@ export async function remotePut(
         ).catch(() => undefined)
         writeResumeId(storageKey, '')
       }
-      throw error instanceof DOMException ? error : new DOMException('上传已取消', 'AbortError')
+      throw error instanceof DOMException ? error : new DOMException(i18n.t('上传已取消'), 'AbortError')
     }
     // 网络/超时等错误保留临时文件与 uploadId，下次上传同一文件可续传。
     throw error
@@ -873,7 +874,7 @@ export async function remotePut(
 export async function remoteMkdir(virtualPath: string): Promise<void> {
   const parsed = parseRemotePath(virtualPath)
   if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
-    throw new Error('不是可创建的远程路径')
+    throw new Error(i18n.t('不是可创建的远程路径'))
   }
   await remoteRequest(parsed.deviceId, 'mkdir', { accessId: parsed.accessId, rel: parsed.rel })
 }
@@ -883,10 +884,10 @@ export async function remoteThumb(
   size: number,
   signal?: AbortSignal,
 ): Promise<{ data: Uint8Array; mime: string }> {
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   const parsed = parseRemotePath(virtualPath)
   if (!parsed || !parsed.deviceId || !parsed.accessId) {
-    throw new Error('无法读取该远程项目的缩略图')
+    throw new Error(i18n.t('无法读取该远程项目的缩略图'))
   }
   const requested = Math.max(64, Math.min(1024, Math.round(size) || 256))
   const result = await remoteRequest<ReadResult>(
@@ -910,7 +911,7 @@ interface RemoteEndpoint {
 function resolveRemoteEndpoint(value: string, action: string): RemoteEndpoint {
   const parsed = parseRemotePath(value)
   if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
-    throw new Error(`不是可${action}的远程路径`)
+    throw new Error(i18n.t('不是可{{action}}的远程路径', { action: i18n.t(action) }))
   }
   return { deviceId: parsed.deviceId, accessId: parsed.accessId, rel: parsed.rel }
 }
@@ -918,12 +919,12 @@ function resolveRemoteEndpoint(value: string, action: string): RemoteEndpoint {
 async function ensureRemoteEndpoint(endpoint: RemoteEndpoint, needWrite: boolean): Promise<void> {
   const devices = await loadRemotePeers()
   const device = findDevice(devices, endpoint.deviceId)
-  if (!device) throw new Error('设备不存在或无权访问')
+  if (!device) throw new Error(i18n.t('设备不存在或无权访问'))
   const access = findAccess(device, endpoint.accessId)
-  if (!access) throw new Error('无权访问该目录或授权已撤销')
-  if (!device.online) throw new Error('目标设备离线')
+  if (!access) throw new Error(i18n.t('无权访问该目录或授权已撤销'))
+  if (!device.online) throw new Error(i18n.t('目标设备离线'))
   if (needWrite && access.access !== 'readwrite') {
-    throw new Error('当前授权为只读，不能修改文件')
+    throw new Error(i18n.t('当前授权为只读，不能修改文件'))
   }
 }
 
@@ -950,7 +951,7 @@ async function copyRemoteAcross(
   let rootIsDir = false
 
   const planEntry = async (srcRel: string, dstRel: string, top: boolean): Promise<void> => {
-    if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+    if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
     const stat = await remoteRequest<ProviderRawEntry>(
       source.deviceId,
       'stat',
@@ -1015,7 +1016,7 @@ async function copyRemoteAcross(
           0,
           size,
           async (offset, bytes) => {
-            if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+            if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
             await throttleP2P(bytes.length, signal)
             await remoteRequest(
               destination.deviceId,
@@ -1029,9 +1030,9 @@ async function copyRemoteAcross(
           },
           signal,
         )
-        if (bytesRead !== size) throw new Error('远程文件读取不完整')
+        if (bytesRead !== size) throw new Error(i18n.t('远程文件读取不完整'))
       }
-      if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+      if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
       await remoteRequest(
         destination.deviceId,
         'move',
@@ -1051,7 +1052,7 @@ async function copyRemoteAcross(
 
   try {
     for (const dir of dirs) {
-      if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+      if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
       await remoteRequest(destination.deviceId, 'mkdir', {
         accessId: destination.accessId,
         rel: dir.dst,
@@ -1059,7 +1060,7 @@ async function copyRemoteAcross(
       if (dir.dst === destination.rel) createdTopDir = true
     }
     for (const file of files) {
-      if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+      if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
       await copyFile(file.src, file.dst, file.size)
     }
     report(true)
@@ -1083,7 +1084,7 @@ export async function remoteMove(
   signal?: AbortSignal,
   onProgress?: RemoteTransferProgressHandler,
 ): Promise<void> {
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   const from = resolveRemoteEndpoint(source, '移动')
   const to = resolveRemoteEndpoint(destination, '移动')
   if (from.deviceId === to.deviceId && from.accessId === to.accessId) {
@@ -1098,7 +1099,7 @@ export async function remoteMove(
   // 跨共享目录/跨设备移动：先完整复制到目标（临时文件原子替换），成功后再删除源。
   await ensureRemoteEndpoint(from, true)
   await copyRemoteAcross(from, to, signal, onProgress)
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   await remoteRequest(from.deviceId, 'delete', {
     accessId: from.accessId,
     rel: from.rel,
@@ -1112,7 +1113,7 @@ export async function remoteCopy(
   signal?: AbortSignal,
   onProgress?: RemoteTransferProgressHandler,
 ): Promise<void> {
-  if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
+  if (signal?.aborted) throw new DOMException(i18n.t('已取消'), 'AbortError')
   const from = resolveRemoteEndpoint(source, '复制')
   const to = resolveRemoteEndpoint(destination, '复制')
   if (from.deviceId === to.deviceId && from.accessId === to.accessId) {
@@ -1130,7 +1131,7 @@ export async function remoteCopy(
 export async function remoteRemove(virtualPath: string, permanent = false): Promise<void> {
   const parsed = parseRemotePath(virtualPath)
   if (!parsed || !parsed.deviceId || !parsed.accessId || !parsed.rel) {
-    throw new Error('不是可删除的远程路径')
+    throw new Error(i18n.t('不是可删除的远程路径'))
   }
   await remoteRequest(parsed.deviceId, 'delete', {
     accessId: parsed.accessId,
@@ -1183,7 +1184,7 @@ export function revokeRemoteBlobUrls(): void {
 }
 
 export function remoteCrumbLabel(segment: string): string {
-  if (segment === '_remote') return '远程设备'
+  if (segment === '_remote') return i18n.t('远程设备')
   const device = lastPeers.find((item) => item.id === segment)
   if (device) return device.name
   for (const item of lastPeers) {

@@ -58,6 +58,7 @@ import {
   setUploadConcurrency,
 } from '../../p2p/transferControl'
 import LocalDirectoryPickerModal from './LocalDirectoryPickerModal'
+import i18n from '../../i18n'
 
 const PLATFORM_LABELS: Record<string, string> = {
   desktop: 'Windows 电脑',
@@ -67,7 +68,8 @@ const PLATFORM_LABELS: Record<string, string> = {
 }
 
 function platformLabel(platform: string): string {
-  return PLATFORM_LABELS[platform] || platform
+  const label = PLATFORM_LABELS[platform]
+  return label ? i18n.t(label) : platform
 }
 
 function formatTime(ts: number): string {
@@ -518,7 +520,7 @@ export default function P2PDevicesPanel({
         </Space>
       )
     }
-    return <Tag color="cyan">P2P 直连</Tag>
+    return <Tag color="cyan">{t('P2P 直连')}</Tag>
   }
 
   if (loading && !me) {
@@ -550,7 +552,7 @@ export default function P2PDevicesPanel({
             {statusTag}
             {p2pState.transport && (
               <Tag color={p2pState.transport === 'p2p' ? 'cyan' : 'default'}>
-                {p2pState.transport === 'p2p' ? 'P2P 直连' : t('主服务器中继')}
+                {p2pState.transport === 'p2p' ? t('P2P 直连') : t('主服务器中继')}
               </Tag>
             )}
           </Space>

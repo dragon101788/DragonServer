@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import { MicVocal } from 'lucide-react'
 import { currentLyricIndex } from '../../music/lyrics'
 import type { MusicLyrics } from '../../music/types'
@@ -11,6 +12,7 @@ interface LyricsViewProps {
 }
 
 export function LyricsView({ lyrics, position, onSeek, compact = false }: LyricsViewProps) {
+  const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
   const lineRefs = useRef<(HTMLParagraphElement | null)[]>([])
   const active =
@@ -29,8 +31,8 @@ export function LyricsView({ lyrics, position, onSeek, compact = false }: Lyrics
     return (
       <div className={`dragon-music-lyrics dragon-music-lyrics-empty${compact ? ' compact' : ''}`}>
         <MicVocal size={30} />
-        <p>暂无歌词</p>
-        <span>把同名 .lrc 放到歌曲旁边，或在歌曲标签里写入歌词即可显示</span>
+        <p>{t('暂无歌词')}</p>
+        <span>{t('把同名 .lrc 放到歌曲旁边，或在歌曲标签里写入歌词即可显示')}</span>
       </div>
     )
   }

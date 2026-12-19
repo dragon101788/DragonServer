@@ -1,4 +1,5 @@
 import { getStoredToken } from './token'
+import i18n from '../i18n'
 
 declare global {
   interface Window {
@@ -122,7 +123,7 @@ export async function apiFetch(
           : ''
       throw new ApiError(
         response.status,
-        detailMessage || text || `请求失败（HTTP ${response.status}）`,
+        detailMessage || text || i18n.t('请求失败（HTTP {{status}}）', { status: response.status }),
         detail,
       )
     }

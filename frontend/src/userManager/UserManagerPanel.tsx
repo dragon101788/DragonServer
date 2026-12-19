@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   App as AntdApp,
@@ -60,13 +61,6 @@ const ROLE_OPTIONS = [
   { value: 'SuperAdmin', label: 'SuperAdmin' },
 ]
 
-const LIMIT_OPTIONS = [
-  { value: 'download', label: '下载' },
-  { value: 'upload', label: '上传' },
-  { value: 'delete', label: '删除' },
-  { value: 'shared', label: '分享' },
-]
-
 function rolesOf(profile: Record<string, unknown> | undefined): string[] {
   const role = profile?.role
   if (Array.isArray(role)) return role.map(String)
@@ -88,6 +82,7 @@ export default function UserManagerPanel({
   active?: boolean
   backRef?: MutableRefObject<(() => boolean) | null>
 }) {
+  const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const queryClient = useQueryClient()
   const isMobile = useIsMobile()
@@ -186,7 +181,7 @@ export default function UserManagerPanel({
   if (profileQuery.isError || !username) {
     return (
       <div className="um-center">
-        <Result status="error" title="无法读取当前用户资料" />
+        <Result status="error" title={t('无法读取当前用户资料')} />
       </div>
     )
   }
@@ -196,8 +191,8 @@ export default function UserManagerPanel({
       <div className="um-center">
         <Result
           status="403"
-          title="仅 SuperAdmin 可访问"
-          subTitle="用户管理用于配置账号与 WebDAV 目录映射。"
+          title={t('仅 SuperAdmin 可访问')}
+          subTitle={t('用户管理用于配置账号与 WebDAV 目录映射。')}
         />
       </div>
     )
@@ -212,12 +207,12 @@ export default function UserManagerPanel({
           icon={<UserPlus size={16} />}
           onClick={() => setCreateOpen(true)}
         >
-          新建用户
+          {t('新建用户')}
         </Button>
         <Input
           allowClear
           prefix={<Search size={14} />}
-          placeholder="搜索用户名 / 昵称"
+          placeholder={t('搜索用户名 / 昵称')}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
@@ -228,7 +223,7 @@ export default function UserManagerPanel({
             <Spin />
           </div>
         ) : filtered.length === 0 ? (
-          <Empty description="没有匹配的用户" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <Empty description={t('没有匹配的用户')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
         ) : (
           filtered.map((user) => (
             <button
@@ -248,7 +243,7 @@ export default function UserManagerPanel({
                 <span className="um-user-name">{user.nickname || user.username}</span>
                 <span className="um-user-meta">
                   {user.username}
-                  {user.has_webdav ? ' · WebDAV' : ' · 未配置'}
+                  {user.has_webdav ? ' · WebDAV' : ` · ${t('未配置')}`}
                 </span>
               </span>
               <span className="um-user-roles">
@@ -275,7 +270,7 @@ export default function UserManagerPanel({
             refreshUsers()
           }}
         >
-          刷新列表
+          {t('刷新列表')}
         </Button>
       </div>
     </aside>
@@ -295,7 +290,7 @@ export default function UserManagerPanel({
       }}
     />
   ) : (
-    <Empty description="左侧选择用户，或新建一个账号" />
+    <Empty description={t('左侧选择用户，或新建一个账号')} />
   )
 
   return (
@@ -321,7 +316,7 @@ export default function UserManagerPanel({
           setCreateOpen(false)
           refreshUsers()
           openUser(user.username)
-          message.success(`已创建用户 ${user.username}`)
+          message.success(t('已创建用户 {{name}}', { name: user.username }))
         }}
       />
     </div>
@@ -339,6 +334,7 @@ function CreateUserModal({
   onClose: () => void
   onCreated: (user: AdminUserSummary) => void
 }) {
+  const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const [form] = Form.useForm()
   const [loading, setLoading] = useState(false)
@@ -365,11 +361,11 @@ function CreateUserModal({
 
   return (
     <Modal
-      title="新建用户"
+      title={t('新建用户')}
       open={open}
       onCancel={onClose}
       onOk={() => void submit()}
-      okText="创建"
+      okText={t('创建')}
       confirmLoading={loading}
       destroyOnHidden
       width={isMobile ? '92vw' : 520}
@@ -382,26 +378,26 @@ function CreateUserModal({
       >
         <Form.Item
           name="username"
-          label="用户名"
-          rules={[{ required: true, message: '请输入用户名' }]}
+          label={t('用户名')}
+          rules={[{ required: true, message: t('请输入用户名') }]}
         >
-          <Input autoComplete="off" placeholder="只允许字母、数字、中文、-、_" />
+          <Input autoComplete="off" placeholder={t('只允许字母、数字、中文、-、_')} />
         </Form.Item>
         <Form.Item
           name="password"
-          label="初始密码"
-          rules={[{ required: true, message: '请输入初始密码' }]}
+          label={t('初始密码')}
+          rules={[{ required: true, message: t('请输入初始密码') }]}
         >
           <Input.Password autoComplete="new-password" />
         </Form.Item>
-        <Form.Item name="nickname" label="昵称">
-          <Input placeholder="留空则同用户名" />
+        <Form.Item name="nickname" label={t('昵称')}>
+          <Input placeholder={t('留空则同用户名')} />
         </Form.Item>
-        <Form.Item name="role" label="角色">
+        <Form.Item name="role" label={t('角色')}>
           <Select mode="multiple" options={ROLE_OPTIONS} />
         </Form.Item>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          创建账号时会自动创建默认 WebDAV 配置。
+          {t('创建账号时会自动创建默认 WebDAV 配置。')}
         </Typography.Text>
       </Form>
     </Modal>
@@ -421,6 +417,7 @@ function UserDetail({
   onBack: () => void
   onDeleted: () => void
 }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: ['adminUser', username],
@@ -440,7 +437,7 @@ function UserDetail({
     )
   }
   if (query.isError || !query.data) {
-    return <Result status="error" title="读取用户失败" subTitle={String(query.error || '')} />
+    return <Result status="error" title={t('读取用户失败')} subTitle={String(query.error || '')} />
   }
 
   const { profile, webdav } = query.data
@@ -454,7 +451,7 @@ function UserDetail({
           <Button
             type="text"
             icon={<ArrowLeft size={18} />}
-            aria-label="返回用户列表"
+            aria-label={t('返回用户列表')}
             onClick={onBack}
           />
         )}
@@ -476,7 +473,7 @@ function UserDetail({
               </Tag>
             ))}
             <Tag color={webdav ? 'green' : 'default'}>
-              {webdav ? 'WebDAV 已配置' : 'WebDAV 未配置'}
+              {webdav ? t('WebDAV 已配置') : t('WebDAV 未配置')}
             </Tag>
           </Space>
         </div>
@@ -486,7 +483,7 @@ function UserDetail({
         items={[
           {
             key: 'profile',
-            label: '资料',
+            label: t('资料'),
             children: (
               <ProfilePanel
                 username={username}
@@ -508,14 +505,14 @@ function UserDetail({
             label: (
               <span>
                 <Globe size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
-                网站
+                {t('网站')}
               </span>
             ),
             children: <SiteSettingsPanel username={username} admin onSaved={refresh} />,
           },
           {
             key: 'security',
-            label: '安全',
+            label: t('安全'),
             children: (
               <SecurityPanel
                 username={username}
@@ -541,6 +538,7 @@ function ProfilePanel({
   isSelf: boolean
   onSaved: () => void
 }) {
+  const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const [form] = Form.useForm()
   const [saving, setSaving] = useState(false)
@@ -563,7 +561,7 @@ function ProfilePanel({
     try {
       const values = await form.validateFields()
       if (isSelf && !(values.role || []).includes('SuperAdmin')) {
-        message.error('不能移除自己的 SuperAdmin 角色')
+        message.error(t('不能移除自己的 SuperAdmin 角色'))
         return
       }
       if (isSuperAdmin) {
@@ -573,7 +571,7 @@ function ProfilePanel({
       }
       setSaving(true)
       await updateUserProfile(username, values)
-      message.success('资料已保存')
+      message.success(t('资料已保存'))
       onSaved()
     } catch (error) {
       if (error instanceof Error) message.error(error.message)
@@ -586,10 +584,10 @@ function ProfilePanel({
     try {
       await uploadAvatar(username, file)
       setAvatarVersion((value) => value + 1)
-      message.success('头像已更新')
+      message.success(t('头像已更新'))
       onSaved()
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '头像上传失败')
+      message.error(error instanceof Error ? error.message : t('头像上传失败'))
     }
   }
 
@@ -611,54 +609,54 @@ function ProfilePanel({
             return false
           }}
         >
-          <Button>更换头像</Button>
+          <Button>{t('更换头像')}</Button>
         </Upload>
       </div>
 
       <Form form={form} layout="vertical" requiredMark={false} style={{ maxWidth: 640 }}>
         <Form.Item
           name="nickname"
-          label="昵称"
-          rules={[{ required: true, message: '请输入昵称' }]}
+          label={t('昵称')}
+          rules={[{ required: true, message: t('请输入昵称') }]}
         >
           <Input />
         </Form.Item>
-        <Form.Item name="description" label="描述">
-          <Input.TextArea rows={3} placeholder="可选" />
+        <Form.Item name="description" label={t('描述')}>
+          <Input.TextArea rows={3} placeholder={t('可选')} />
         </Form.Item>
-        <Form.Item name="role" label="角色">
+        <Form.Item name="role" label={t('角色')}>
           <Select mode="multiple" options={ROLE_OPTIONS} />
         </Form.Item>
         <Form.Item
           name="ai_server_enabled"
-          label="AI 能力 · 服务器 AI"
+          label={t('AI 能力 · 服务器 AI')}
           valuePropName="checked"
           extra={
             isSuperAdmin
-              ? 'SuperAdmin 始终拥有全部 AI 能力，无需开启。'
-              : '允许该用户使用服务器端工具（服务器主机 / 云盘文件）。关闭后该用户无权让 AI 管理服务端。'
+              ? t('SuperAdmin 始终拥有全部 AI 能力，无需开启。')
+              : t('允许该用户使用服务器端工具（服务器主机 / 云盘文件）。关闭后该用户无权让 AI 管理服务端。')
           }
         >
-          <Switch checkedChildren="允许" unCheckedChildren="关闭" disabled={isSuperAdmin} />
+          <Switch checkedChildren={t('允许')} unCheckedChildren={t('关闭')} disabled={isSuperAdmin} />
         </Form.Item>
         <Form.Item
           name="ai_local_enabled"
-          label="AI 能力 · 本地 AI（仅当前电脑）"
+          label={t('AI 能力 · 本地 AI（仅当前电脑）')}
           valuePropName="checked"
-          extra="允许该用户在电脑客户端里让 AI 只操作当前这台电脑。"
+          extra={t('允许该用户在电脑客户端里让 AI 只操作当前这台电脑。')}
         >
-          <Switch checkedChildren="允许" unCheckedChildren="关闭" disabled={isSuperAdmin} />
+          <Switch checkedChildren={t('允许')} unCheckedChildren={t('关闭')} disabled={isSuperAdmin} />
         </Form.Item>
         <Form.Item
           name="ai_p2p_enabled"
-          label="AI 能力 · 客户端 AI（P2P）"
+          label={t('AI 能力 · 客户端 AI（P2P）')}
           valuePropName="checked"
-          extra="允许该用户用手机/其他设备通过 P2P 管理自己同账号的电脑（例如手机发指令让家里电脑执行）。"
+          extra={t('允许该用户用手机/其他设备通过 P2P 管理自己同账号的电脑（例如手机发指令让家里电脑执行）。')}
         >
-          <Switch checkedChildren="允许" unCheckedChildren="关闭" disabled={isSuperAdmin} />
+          <Switch checkedChildren={t('允许')} unCheckedChildren={t('关闭')} disabled={isSuperAdmin} />
         </Form.Item>
         <Button type="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>
-          保存资料
+          {t('保存资料')}
         </Button>
       </Form>
     </div>
@@ -687,7 +685,14 @@ function WebdavPanel({
   webdav: WebdavConfig | null
   onSaved: () => void
 }) {
+  const { t } = useTranslation()
   const { message } = AntdApp.useApp()
+  const limitOptions = [
+    { value: 'download', label: t('下载') },
+    { value: 'upload', label: t('上传') },
+    { value: 'delete', label: t('删除') },
+    { value: 'shared', label: t('分享') },
+  ]
   const [path, setPath] = useState('')
   const [readonly, setReadonly] = useState(false)
   const [quotaAmount, setQuotaAmount] = useState(1)
@@ -746,8 +751,8 @@ function WebdavPanel({
     for (const row of rows) {
       const name = row.name.trim().replace(/^\/+|\/+$/g, '')
       const rowError: VirtualError = {}
-      if (!name) rowError.name = 'URL 名称不能为空'
-      if (!row.path.trim()) rowError.path = '主机路径不能为空'
+      if (!name) rowError.name = t('URL 名称不能为空')
+      if (!row.path.trim()) rowError.path = t('主机路径不能为空')
       if (rowError.name || rowError.path) {
         nextErrors[row.key] = rowError
         continue
@@ -760,7 +765,7 @@ function WebdavPanel({
     }
     if (Object.keys(nextErrors).length) {
       setErrors(nextErrors)
-      message.error('请先修正标红的虚拟目录')
+      message.error(t('请先修正标红的虚拟目录'))
       const first = rows.find((row) => nextErrors[row.key])
       if (first) {
         requestAnimationFrame(() => {
@@ -779,10 +784,10 @@ function WebdavPanel({
       })
       setErrors({})
       setWarnings(result.warnings || [])
-      message.success('WebDAV 配置已保存')
+      message.success(t('WebDAV 配置已保存'))
       onSaved()
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存失败')
+      message.error(error instanceof Error ? error.message : t('保存失败'))
     } finally {
       setSaving(false)
     }
@@ -795,7 +800,7 @@ function WebdavPanel({
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message="该用户还没有 WebDAV 配置；保存时会自动创建默认配置。"
+          message={t('该用户还没有 WebDAV 配置；保存时会自动创建默认配置。')}
         />
       )}
       {warnings.length > 0 && (
@@ -803,7 +808,7 @@ function WebdavPanel({
           type="warning"
           showIcon
           style={{ marginBottom: 16 }}
-          message="保存成功，但有以下提醒"
+          message={t('保存成功，但有以下提醒')}
           description={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {warnings.map((item) => (
@@ -816,15 +821,15 @@ function WebdavPanel({
 
       <div className="um-webdav-grid">
         <label className="um-field">
-          <span>主目录（主机路径）</span>
+          <span>{t('主目录（主机路径）')}</span>
           <Input value={path} onChange={(event) => setPath(event.target.value)} />
         </label>
         <label className="um-field um-field-small">
-          <span>主目录只读</span>
+          <span>{t('主目录只读')}</span>
           <Switch checked={readonly} onChange={setReadonly} />
         </label>
         <label className="um-field">
-          <span>磁盘配额</span>
+          <span>{t('磁盘配额')}</span>
           <Space.Compact style={{ width: '100%' }}>
             <InputNumber
               min={1}
@@ -843,12 +848,12 @@ function WebdavPanel({
       </div>
 
       <Divider titlePlacement="start" plain>
-        虚拟目录
+        {t('虚拟目录')}
       </Divider>
 
       <div className="um-vp-cards">
         {rows.length === 0 && (
-          <Empty description="暂无虚拟目录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <Empty description={t('暂无虚拟目录')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
         )}
         {rows.map((row, index) => {
           const rowError = errors[row.key]
@@ -864,21 +869,21 @@ function WebdavPanel({
                 <span className="um-vp-index">{index + 1}</span>
                 <div className="um-vp-fields">
                   <label className="um-field um-vp-name">
-                    <span>URL 名称</span>
+                    <span>{t('URL 名称')}</span>
                     <Input
                       status={rowError?.name ? 'error' : undefined}
                       value={row.name}
-                      placeholder="例如 docs/"
+                      placeholder={t('例如 docs/')}
                       onChange={(event) => updateRow(row.key, { name: event.target.value })}
                     />
                     {rowError?.name && <span className="um-vp-error">{rowError.name}</span>}
                   </label>
                   <label className="um-field um-vp-path">
-                    <span>主机路径</span>
+                    <span>{t('主机路径')}</span>
                     <Input
                       status={rowError?.path ? 'error' : undefined}
                       value={row.path}
-                      placeholder="D:\\data\\docs 或 account/user/docs"
+                      placeholder={t('D:\\data\\docs 或 account/user/docs')}
                       onChange={(event) => updateRow(row.key, { path: event.target.value })}
                     />
                     {rowError?.path && <span className="um-vp-error">{rowError.path}</span>}
@@ -887,20 +892,20 @@ function WebdavPanel({
                 <Button
                   danger
                   type="text"
-                  aria-label="删除虚拟目录"
+                  aria-label={t('删除虚拟目录')}
                   icon={<Trash2 size={16} />}
                   onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}
                 />
               </div>
               <div className="um-vp-meta">
-                <span className="um-vp-meta-label">只读</span>
+                <span className="um-vp-meta-label">{t('只读')}</span>
                 <Switch
                   checked={row.readonly}
                   onChange={(checked) => updateRow(row.key, { readonly: checked })}
                 />
-                <span className="um-vp-meta-label">权限</span>
+                <span className="um-vp-meta-label">{t('权限')}</span>
                 <Checkbox.Group
-                  options={LIMIT_OPTIONS}
+                  options={limitOptions}
                   value={row.limits}
                   onChange={(values) => updateRow(row.key, { limits: values as string[] })}
                 />
@@ -910,7 +915,7 @@ function WebdavPanel({
         })}
         <div className="um-vp-actions">
           <Button block type="dashed" icon={<Plus size={16} />} onClick={addRow}>
-            添加虚拟目录
+            {t('添加虚拟目录')}
           </Button>
           <Button
             block
@@ -919,7 +924,7 @@ function WebdavPanel({
             loading={saving}
             onClick={() => void save()}
           >
-            保存 WebDAV 配置
+            {t('保存 WebDAV 配置')}
           </Button>
         </div>
       </div>
@@ -936,22 +941,23 @@ function SecurityPanel({
   isSelf: boolean
   onDeleted: () => void
 }) {
+  const { t } = useTranslation()
   const { message, modal } = AntdApp.useApp()
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
 
   const resetPassword = async () => {
     if (!password) {
-      message.error('请输入新密码')
+      message.error(t('请输入新密码'))
       return
     }
     try {
       setBusy(true)
       await resetAdminPassword(username, password)
       setPassword('')
-      message.success('密码已重置')
+      message.success(t('密码已重置'))
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '重置失败')
+      message.error(error instanceof Error ? error.message : t('重置失败'))
     } finally {
       setBusy(false)
     }
@@ -959,18 +965,18 @@ function SecurityPanel({
 
   const confirmDelete = () => {
     if (isSelf) {
-      message.error('不能删除当前登录用户')
+      message.error(t('不能删除当前登录用户'))
       return
     }
     modal.confirm({
-      title: `删除用户 ${username}？`,
-      content: '会递归删除 account 目录下的用户目录、WebDAV 配置和文件，操作不可恢复。',
-      okText: '确认删除',
+      title: t('删除用户 {{name}}？', { name: username }),
+      content: t('会递归删除 account 目录下的用户目录、WebDAV 配置和文件，操作不可恢复。'),
+      okText: t('确认删除'),
       okButtonProps: { danger: true },
-      cancelText: '取消',
+      cancelText: t('取消'),
       onOk: async () => {
         await deleteUser(username)
-        message.success('用户已删除')
+        message.success(t('用户已删除'))
         onDeleted()
       },
     })
@@ -978,36 +984,36 @@ function SecurityPanel({
 
   return (
     <div className="um-panel" style={{ maxWidth: 720 }}>
-      <Typography.Title level={5}>重置密码</Typography.Title>
+      <Typography.Title level={5}>{t('重置密码')}</Typography.Title>
       <Space.Compact style={{ width: '100%', maxWidth: 420 }}>
         <Input.Password
           value={password}
-          placeholder="新密码"
+          placeholder={t('新密码')}
           onChange={(event) => setPassword(event.target.value)}
           prefix={<KeyRound size={14} />}
         />
         <Button loading={busy} onClick={() => void resetPassword()}>
-          重置
+          {t('重置')}
         </Button>
       </Space.Compact>
 
       <Divider />
 
       <Typography.Title level={5} style={{ color: 'var(--dragon-muted)' }}>
-        危险操作
+        {t('危险操作')}
       </Typography.Title>
       <Alert
         type="error"
         showIcon
-        message="删除用户会同时删除该用户的 account 目录和全部文件，请谨慎操作。"
+        message={t('删除用户会同时删除该用户的 account 目录和全部文件，请谨慎操作。')}
         style={{ marginBottom: 12 }}
       />
       <Button danger icon={<Trash2 size={15} />} disabled={isSelf} onClick={confirmDelete}>
-        删除用户
+        {t('删除用户')}
       </Button>
       {isSelf && (
         <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
-          不能删除当前登录用户。
+          {t('不能删除当前登录用户。')}
         </Typography.Text>
       )}
     </div>

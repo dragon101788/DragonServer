@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
+import { useTranslation } from 'react-i18next'
 import { App as AntdApp, Button, Input, Modal } from 'antd'
 import {
   ArrowLeft,
@@ -24,10 +25,37 @@ import {
 } from './api'
 import { useCalendarStore } from './store'
 import { parseQuickAdd } from './nlp'
+import i18n from '../i18n'
 import './calendar.css'
 
-const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
+const WEEKDAYS_ZH = ['一', '二', '三', '四', '五', '六', '日']
+const WEEKDAYS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAY_MS = 86_400_000
+
+function isEnglish(): boolean {
+  return i18n.language === 'en'
+}
+
+function weekdayShort(date: Date): string {
+  const index = (date.getDay() + 6) % 7
+  return isEnglish() ? WEEKDAYS_EN[index] : WEEKDAYS_ZH[index]
+}
+
+function weekdayLabel(date: Date): string {
+  const index = (date.getDay() + 6) % 7
+  return isEnglish() ? WEEKDAYS_EN[index] : `周${WEEKDAYS_ZH[index]}`
+}
+
+function formatMonthDay(date: Date): string {
+  if (isEnglish()) return `${MONTHS_EN[date.getMonth()]} ${date.getDate()}`
+  return `${date.getMonth() + 1}月${date.getDate()}日`
+}
+
+function formatYearMonth(date: Date): string {
+  if (isEnglish()) return `${MONTHS_EN[date.getMonth()]} ${date.getFullYear()}`
+  return `${date.getFullYear()}年${date.getMonth() + 1}月`
+}
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0')
@@ -84,11 +112,11 @@ function formatHM(ts: number | null | undefined): string {
 function formatItemTime(item: CalendarItem): string {
   if (!item.start_at) return ''
   const start = new Date(item.start_at)
-  const startDay = `${start.getMonth() + 1}月${start.getDate()}日`
+  const startDay = formatMonthDay(start)
   const dateText = item.all_day ? startDay : `${startDay} ${formatHM(item.start_at)}`
   if (item.end_at && item.end_at > item.start_at) {
     const end = new Date(item.end_at)
-    const endDay = `${end.getMonth() + 1}月${end.getDate()}日`
+    const endDay = formatMonthDay(end)
     const sameDay = dateKeyOf(item.end_at) === dateKeyOf(item.start_at)
     if (item.all_day) {
       if (!sameDay) return `${startDay} - ${endDay}`
@@ -104,9 +132,9 @@ function formatItemTime(item: CalendarItem): string {
 function formatRepeatInterval(minutes: number): string {
   const value = Math.round(minutes)
   if (!Number.isFinite(value) || value <= 0) return ''
-  if (value % 1440 === 0) return `${value / 1440} 天`
-  if (value % 60 === 0) return `${value / 60} 小时`
-  return `${value} 分钟`
+  if (value % 1440 === 0) return i18n.t('{{count}} 天', { count: value / 1440 })
+  if (value % 60 === 0) return i18n.t('{{count}} 小时', { count: value / 60 })
+  return i18n.t('{{count}} 分钟', { count: value })
 }
 
 type RepeatUnit = 'minute' | 'hour' | 'day'
@@ -122,15 +150,15 @@ function splitRepeatInterval(minutes: number): { every: string; unit: RepeatUnit
 function formatRemindText(ts: number | null | undefined): string {
   if (!ts) return ''
   const date = new Date(ts)
-  return `${date.getMonth() + 1}月${date.getDate()}日 ${formatHM(ts)}`
+  return `${formatMonthDay(date)} ${formatHM(ts)}`
 }
 
 type EventRepeatRule = '' | 'daily' | 'weekly' | 'monthly'
 
 function formatRepeatRule(rule: EventRepeatRule | string): string {
-  if (rule === 'daily') return '每天'
-  if (rule === 'weekly') return '每周'
-  if (rule === 'monthly') return '每月'
+  if (rule === 'daily') return i18n.t('每天')
+  if (rule === 'weekly') return i18n.t('每周')
+  if (rule === 'monthly') return i18n.t('每月')
   return ''
 }
 
@@ -246,23 +274,27 @@ function itemsOnDay(
   })
 }
 
-const TIMED_REMIND_OPTIONS = [
-  { value: 'none', label: '不提醒' },
-  { value: 'at', label: '准时提醒' },
-  { value: '5', label: '提前 5 分钟' },
-  { value: '15', label: '提前 15 分钟' },
-  { value: '60', label: '提前 1 小时' },
-  { value: '1440', label: '提前 1 天' },
-  { value: 'custom', label: '自定义时间…' },
-]
+function timedRemindOptions(t: (key: string) => string) {
+  return [
+    { value: 'none', label: t('不提醒') },
+    { value: 'at', label: t('准时提醒') },
+    { value: '5', label: t('提前 5 分钟') },
+    { value: '15', label: t('提前 15 分钟') },
+    { value: '60', label: t('提前 1 小时') },
+    { value: '1440', label: t('提前 1 天') },
+    { value: 'custom', label: t('自定义时间…') },
+  ]
+}
 
-const ALLDAY_REMIND_OPTIONS = [
-  { value: 'none', label: '不提醒' },
-  { value: 'at', label: '当天 09:00' },
-  { value: '1440', label: '前一天 09:00' },
-  { value: '4320', label: '前三天 09:00' },
-  { value: 'custom', label: '自定义时间…' },
-]
+function alldayRemindOptions(t: (key: string) => string) {
+  return [
+    { value: 'none', label: t('不提醒') },
+    { value: 'at', label: t('当天 09:00') },
+    { value: '1440', label: t('前一天 09:00') },
+    { value: '4320', label: t('前三天 09:00') },
+    { value: 'custom', label: t('自定义时间…') },
+  ]
+}
 
 function computeRemindAt(
   mode: string,
@@ -287,11 +319,12 @@ function reminderModeFor(item: CalendarItem): string {
   const effective = effectiveRemindAt(item)
   if (!effective) return 'none'
   if (!item.start_at) return 'custom'
-  const options = item.all_day ? ALLDAY_REMIND_OPTIONS : TIMED_REMIND_OPTIONS
-  for (const option of options) {
-    if (option.value === 'none' || option.value === 'custom') continue
-    if (computeRemindAt(option.value, item.start_at, item.all_day) === effective) {
-      return option.value
+  const optionValues = item.all_day
+    ? ['at', '1440', '4320']
+    : ['at', '5', '15', '60', '1440']
+  for (const value of optionValues) {
+    if (computeRemindAt(value, item.start_at, item.all_day) === effective) {
+      return value
     }
   }
   return 'custom'
@@ -397,6 +430,7 @@ interface CalendarPanelProps {
 }
 
 export default function CalendarPanel({ onBack }: CalendarPanelProps) {
+  const { t } = useTranslation()
   const { message, modal } = AntdApp.useApp()
   const items = useCalendarStore((state) => state.items)
   const loading = useCalendarStore((state) => state.loading)
@@ -515,10 +549,9 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
   )
   const selectedLabel = useMemo(() => {
     const date = keyToDate(selectedKey)
-    const week = ['日', '一', '二', '三', '四', '五', '六'][date.getDay()]
-    const prefix = selectedKey === todayKey() ? '今天 · ' : ''
-    return `${prefix}${date.getMonth() + 1}月${date.getDate()}日 周${week}`
-  }, [selectedKey])
+    const prefix = selectedKey === todayKey() ? `${t('今天')} · ` : ''
+    return `${prefix}${formatMonthDay(date)} ${weekdayLabel(date)}`
+  }, [selectedKey, t])
 
   const openCreate = useCallback((key?: string) => {
     setEditor(emptyEditor(key || selectedKey))
@@ -551,7 +584,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       const result = await calendarApi.update(item.id, { status: nextStatus })
       applyEvent({ action: 'updated', item: result.item })
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '更新待办失败')
+      message.error(error instanceof Error ? error.message : t('更新待办失败'))
     }
   }
 
@@ -559,9 +592,12 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     try {
       const result = await calendarApi.snooze(item.id, minutes)
       applyEvent({ action: 'updated', item: result.item })
-      message.success(`已推迟 ${minutes >= 60 ? `${minutes / 60} 小时` : `${minutes} 分钟`}`)
+      const timeText = minutes >= 60
+        ? t('{{count}} 小时', { count: minutes / 60 })
+        : t('{{count}} 分钟', { count: minutes })
+      message.success(t('已推迟 {{time}}', { time: timeText }))
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '稍后提醒失败')
+      message.error(error instanceof Error ? error.message : t('稍后提醒失败'))
     }
   }
 
@@ -575,7 +611,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         const result = await calendarApi.update(item.id, { start_at: start })
         applyEvent({ action: 'updated', item: result.item })
       } catch (error) {
-        message.error(error instanceof Error ? error.message : '改期失败')
+        message.error(error instanceof Error ? error.message : t('改期失败'))
       }
       return
     }
@@ -612,7 +648,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       const result = await calendarApi.update(item.id, body)
       applyEvent({ action: 'updated', item: result.item })
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '改期失败')
+      message.error(error instanceof Error ? error.message : t('改期失败'))
     }
   }
 
@@ -657,18 +693,18 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
 
   const handleDelete = (item: CalendarItem) => {
     modal.confirm({
-      title: '删除这条内容？',
+      title: t('删除这条内容？'),
       content: item.title,
-      okText: '删除',
+      okText: t('删除'),
       okButtonProps: { danger: true },
-      cancelText: '取消',
+      cancelText: t('取消'),
       onOk: async () => {
         try {
           await calendarApi.remove(item.id)
           applyEvent({ action: 'deleted', item_id: item.id })
           setEditor(null)
         } catch (error) {
-          message.error(error instanceof Error ? error.message : '删除失败')
+          message.error(error instanceof Error ? error.message : t('删除失败'))
           throw error
         }
       },
@@ -754,7 +790,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     if (!editor || saving) return
     const title = editor.title.trim()
     if (!title) {
-      message.warning('请填写标题')
+      message.warning(t('请填写标题'))
       return
     }
     const allDay = editor.kind === 'event' && editor.allDay
@@ -779,33 +815,33 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         endAt = parseLocalDateTime(editor.endValue)
       }
       if (startAt == null) {
-        message.warning('请选择开始时间')
+        message.warning(t('请选择开始时间'))
         return
       }
       if (endAt != null && endAt < startAt) {
-        message.warning('结束时间不能早于开始时间')
+        message.warning(t('结束时间不能早于开始时间'))
         return
       }
       if (repeatUntilAt != null && repeatUntilAt < startAt) {
-        message.warning('重复截止日期不能早于开始时间')
+        message.warning(t('重复截止日期不能早于开始时间'))
         return
       }
     } else if (repeatEnabled) {
       startAt = parseLocalDateTime(editor.startValue)
       if (startAt == null) {
-        message.warning('请选择开始时间')
+        message.warning(t('请选择开始时间'))
         return
       }
       endAt = parseLocalDateTime(editor.endValue)
       if (endAt != null && endAt < startAt) {
-        message.warning('结束时间不能早于开始时间')
+        message.warning(t('结束时间不能早于开始时间'))
         return
       }
       const every = Number(editor.repeatEvery)
       const factor = editor.repeatUnit === 'day' ? 1440 : editor.repeatUnit === 'hour' ? 60 : 1
       repeatIntervalMin = Math.round(every * factor)
       if (!Number.isFinite(every) || every <= 0 || repeatIntervalMin < 1) {
-        message.warning('请填写有效的重复提醒间隔')
+        message.warning(t('请填写有效的重复提醒间隔'))
         return
       }
     } else {
@@ -818,12 +854,12 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       if (editor.remindMode === 'custom') {
         remindAt = parseLocalDateTime(editor.customRemindValue)
         if (remindAt == null) {
-          message.warning('请选择自定义提醒时间')
+          message.warning(t('请选择自定义提醒时间'))
           return
         }
       } else if (editor.remindMode !== 'none') {
         if (startAt == null) {
-          message.warning('请先设置时间再开启提醒')
+          message.warning(t('请先设置时间再开启提醒'))
           return
         }
         remindAt = computeRemindAt(editor.remindMode, startAt, allDay)
@@ -861,7 +897,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       }
       setEditor(null)
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存失败')
+      message.error(error instanceof Error ? error.message : t('保存失败'))
     } finally {
       setSaving(false)
     }
@@ -882,7 +918,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     const focused = focusItemId === item.id
     const displayItem = dayKey ? occurrenceDisplayItem(item, dayKey) : item
     const repeatLabel = item.kind === 'todo'
-      ? `每 ${formatRepeatInterval(item.repeat_interval_min)}`
+      ? t('每 {{interval}}', { interval: formatRepeatInterval(item.repeat_interval_min) })
       : formatRepeatRule(item.repeat_rule)
     const canSnooze = item.status !== 'done' && (
       item.kind === 'todo' || item.remind_at != null
@@ -909,7 +945,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           <button
             type="button"
             className={`calendar-check${done ? ' checked' : ''}`}
-            aria-label={done ? '标记为未完成' : '标记为已完成'}
+            aria-label={done ? t('标记为未完成') : t('标记为已完成')}
             onClick={(event) => {
               event.stopPropagation()
               void toggleTodo(item)
@@ -924,7 +960,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           <button type="button" className="calendar-agenda-main" onClick={() => openEdit(item)}>
             <span className="calendar-agenda-title">
               {item.title}
-              {item.kind === 'todo' && <span className="calendar-tag todo">待办</span>}
+              {item.kind === 'todo' && <span className="calendar-tag todo">{t('待办')}</span>}
               {repeating && repeatLabel && (
                 <span className="calendar-tag repeat">
                   <Repeat size={10} /> {repeatLabel}
@@ -939,10 +975,10 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 <span><MapPin size={12} /> {item.location}</span>
               )}
               {repeating && !done && item.remind_at && (
-                <span><Bell size={12} /> 下次提醒 {formatRemindText(item.remind_at)}</span>
+                <span><Bell size={12} /> {t('下次提醒 {{time}}', { time: formatRemindText(item.remind_at) })}</span>
               )}
               {repeating && !done && !item.remind_at && (
-                <span><Bell size={12} /> 重复提醒已结束</span>
+                <span><Bell size={12} /> {t('重复提醒已结束')}</span>
               )}
               {!repeating && item.remind_at && (
                 <span><Bell size={12} /> {formatRemindText(item.remind_at)}</span>
@@ -961,7 +997,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                     void toggleTodo(item)
                   }}
                 >
-                  <Check size={11} /> 完成
+                  <Check size={11} /> {t('完成')}
                 </button>
               )}
               {canSnooze && (
@@ -974,7 +1010,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                       void snoozeItem(item, 10)
                     }}
                   >
-                    <Bell size={11} /> 稍后 10 分钟
+                    <Bell size={11} /> {t('稍后 10 分钟')}
                   </button>
                   <button
                     type="button"
@@ -984,7 +1020,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                       void snoozeItem(item, 60)
                     }}
                   >
-                    <Bell size={11} /> 稍后 1 小时
+                    <Bell size={11} /> {t('稍后 1 小时')}
                   </button>
                 </>
               )}
@@ -996,8 +1032,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
   }
 
   const remindOptions = editor && editor.kind === 'event' && editor.allDay
-    ? ALLDAY_REMIND_OPTIONS
-    : TIMED_REMIND_OPTIONS
+    ? alldayRemindOptions(t)
+    : timedRemindOptions(t)
 
   const changeRemindMode = (value: string) => {
     setEditor((prev) => {
@@ -1021,8 +1057,13 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     const startTs = parseLocalDateTime(editor.startValue)
     const endTs = parseLocalDateTime(editor.endValue)
     if (!startTs || !intervalText) return ''
-    const fmt = (ts: number) => `${new Date(ts).getMonth() + 1}月${new Date(ts).getDate()}日 ${formatHM(ts)}`
-    return `从 ${fmt(startTs)} 开始，${endTs ? `到 ${fmt(endTs)} 结束，` : '不设结束时间，'}每 ${intervalText} 提醒一次，直到手动确认完成为止。`
+    const fmt = (ts: number) => `${formatMonthDay(new Date(ts))} ${formatHM(ts)}`
+    const endText = endTs ? t('到 {{time}} 结束', { time: fmt(endTs) }) : t('不设结束时间')
+    return t('从 {{start}} 开始，{{end}}，每 {{interval}} 提醒一次，直到手动确认完成为止。', {
+      start: fmt(startTs),
+      end: endText,
+      interval: intervalText,
+    })
   })()
 
   return (
@@ -1031,7 +1072,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         <button
           type="button"
           className="inbox-back-btn"
-          aria-label="返回消息列表"
+          aria-label={t('返回消息列表')}
           onClick={onBack}
         >
           <ArrowLeft size={18} />
@@ -1039,8 +1080,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         <div className="inbox-main-title">
           <span className="inbox-main-icon"><CalendarDays size={17} /></span>
           <div>
-            <strong>日历 · 待办 · 行程</strong>
-            <span>跨端同步 · 到点通过消息通知提醒</span>
+            <strong>{t('日历 · 待办 · 行程')}</strong>
+            <span>{t('跨端同步 · 到点通过消息通知提醒')}</span>
           </div>
         </div>
         <Button
@@ -1049,7 +1090,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           icon={<Plus size={15} />}
           onClick={() => openCreate()}
         >
-          新建
+          {t('新建')}
         </Button>
       </header>
 
@@ -1060,7 +1101,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
             <input
               className="calendar-native-input"
               value={quickText}
-              placeholder="快速添加：明天 9:30 开会，提前 15 分钟提醒"
+              placeholder={t('快速添加：明天 9:30 开会，提前 15 分钟提醒')}
               onChange={(event) => setQuickText(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
@@ -1075,7 +1116,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
               disabled={!quickText.trim()}
               onClick={submitQuickAdd}
             >
-              识别
+              {t('识别')}
             </Button>
           </div>
           <div className="calendar-search">
@@ -1083,14 +1124,14 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
             <input
               className="calendar-native-input"
               value={searchQuery}
-              placeholder="搜索日程 / 待办"
+              placeholder={t('搜索日程 / 待办')}
               onChange={(event) => setSearchQuery(event.target.value)}
             />
             {searchQuery && (
               <button
                 type="button"
                 className="calendar-search-clear"
-                aria-label="清空搜索"
+                aria-label={t('清空搜索')}
                 onClick={() => setSearchQuery('')}
               >
                 <X size={13} />
@@ -1104,16 +1145,16 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
             <button
               type="button"
               className="calendar-nav-btn"
-              aria-label={viewMode === 'week' ? '上一周' : '上个月'}
+              aria-label={viewMode === 'week' ? t('上一周') : t('上个月')}
               onClick={() => changeRange(-1)}
             >
               <ChevronLeft size={18} />
             </button>
             <div className="calendar-month-label">
               {viewMode === 'week'
-                ? `${weekDays[0].date.getMonth() + 1}月${weekDays[0].date.getDate()}日 - ${weekDays[6].date.getMonth() + 1}月${weekDays[6].date.getDate()}日`
-                : `${cursor.getFullYear()}年${cursor.getMonth() + 1}月`}
-              {loading && <span className="calendar-syncing">同步中…</span>}
+                ? `${formatMonthDay(weekDays[0].date)} - ${formatMonthDay(weekDays[6].date)}`
+                : formatYearMonth(cursor)}
+              {loading && <span className="calendar-syncing">{t('同步中…')}</span>}
             </div>
             <div className="calendar-view-toggle">
               <button
@@ -1121,26 +1162,26 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 className={viewMode === 'month' ? 'active' : ''}
                 onClick={() => setViewMode('month')}
               >
-                月
+                {t('月')}
               </button>
               <button
                 type="button"
                 className={viewMode === 'week' ? 'active' : ''}
                 onClick={() => setViewMode('week')}
               >
-                周
+                {t('周')}
               </button>
             </div>
             <button
               type="button"
               className="calendar-nav-btn"
-              aria-label={viewMode === 'week' ? '下一周' : '下个月'}
+              aria-label={viewMode === 'week' ? t('下一周') : t('下个月')}
               onClick={() => changeRange(1)}
             >
               <ChevronRight size={18} />
             </button>
             <button type="button" className="calendar-today-btn" onClick={goToday}>
-              今天
+              {t('今天')}
             </button>
           </div>
 
@@ -1165,7 +1206,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                     onDrop={(event) => handleDropOnDay(event, key)}
                   >
                     <div className="calendar-week-day-head">
-                      <span>{WEEKDAYS[(date.getDay() + 6) % 7]}</span>
+                      <span>{weekdayShort(date)}</span>
                       <strong>{date.getMonth() + 1}/{date.getDate()}</strong>
                     </div>
                     <div className="calendar-week-day-items">
@@ -1198,7 +1239,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                             }}
                           >
                             <span className="calendar-week-time">
-                              {item.all_day ? '全天' : (occ.start ? formatHM(occ.start) : '')}
+                              {item.all_day ? t('全天') : (occ.start ? formatHM(occ.start) : '')}
                             </span>
                             <span className="calendar-week-title">{item.title}</span>
                           </button>
@@ -1212,7 +1253,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           ) : (
             <>
               <div className="calendar-weekdays">
-                {WEEKDAYS.map((name) => (
+                {(isEnglish() ? WEEKDAYS_EN : WEEKDAYS_ZH).map((name) => (
                   <span key={name}>{name}</span>
                 ))}
               </div>
@@ -1269,11 +1310,11 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           {searchQuery.trim() && (
             <section className="calendar-card calendar-search-card">
               <div className="calendar-card-head">
-                <strong>搜索「{searchQuery.trim()}」</strong>
-                <span className="calendar-search-count">{searchResults.length} 条</span>
+                <strong>{t('搜索「{{query}}」', { query: searchQuery.trim() })}</strong>
+                <span className="calendar-search-count">{t('{{count}} 条', { count: searchResults.length })}</span>
               </div>
               {searchResults.length === 0 ? (
-                <div className="calendar-empty">没有匹配的日程或待办</div>
+                <div className="calendar-empty">{t('没有匹配的日程或待办')}</div>
               ) : (
                 searchResults.map((item) => renderAgendaItem(item))
               )}
@@ -1289,11 +1330,11 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 icon={<Plus size={14} />}
                 onClick={() => openCreate(selectedKey)}
               >
-                添加
+                {t('添加')}
               </Button>
             </div>
             {dayItems.length === 0 ? (
-              <div className="calendar-empty">这一天没有日程或待办</div>
+              <div className="calendar-empty">{t('这一天没有日程或待办')}</div>
             ) : (
               dayItems.map((item) => renderAgendaItem(item, selectedKey))
             )}
@@ -1302,7 +1343,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           <section className="calendar-card">
             <div className="calendar-card-head">
               <strong>
-                待办
+                {t('待办')}
                 {openTodos.length > 0 && (
                   <span className="calendar-count-pill">{openTodos.length}</span>
                 )}
@@ -1322,11 +1363,11 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                   })
                 }}
               >
-                新建待办
+                {t('新建待办')}
               </Button>
             </div>
             {openTodos.length === 0 ? (
-              <div className="calendar-empty">暂无待办</div>
+              <div className="calendar-empty">{t('暂无待办')}</div>
             ) : (
               openTodos.map((item) => renderAgendaItem(item))
             )}
@@ -1337,7 +1378,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                   className="calendar-done-toggle"
                   onClick={() => setShowDone((value) => !value)}
                 >
-                  {showDone ? '收起' : '展开'}已完成（{doneTodos.length}）
+                  {showDone ? t('收起') : t('展开')}
+                  {t('已完成（{{count}}）', { count: doneTodos.length })}
                 </button>
                 {showDone && doneTodos.map((item) => renderAgendaItem(item))}
               </div>
@@ -1348,7 +1390,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
 
       <Modal
         open={editor !== null}
-        title={editor?.id == null ? '新建日程 / 待办' : '编辑日程 / 待办'}
+        title={editor?.id == null ? t('新建日程 / 待办') : t('编辑日程 / 待办')}
         onCancel={() => setEditor(null)}
         destroyOnHidden
         width={520}
@@ -1364,13 +1406,13 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                   if (current) handleDelete(current)
                 }}
               >
-                删除
+                {t('删除')}
               </Button>
             )}
             <span className="calendar-editor-spacer" />
-            <Button onClick={() => setEditor(null)}>取消</Button>
+            <Button onClick={() => setEditor(null)}>{t('取消')}</Button>
             <Button type="primary" loading={saving} onClick={() => void submitEditor()}>
-              保存
+              {t('保存')}
             </Button>
           </div>
         }
@@ -1383,24 +1425,24 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 className={editor.kind === 'event' ? 'active' : ''}
                 onClick={() => changeEditorKind('event')}
               >
-                日程
+                {t('日程')}
               </button>
               <button
                 type="button"
                 className={editor.kind === 'todo' ? 'active' : ''}
                 onClick={() => changeEditorKind('todo')}
               >
-                待办
+                {t('待办')}
               </button>
             </div>
 
             <label className="calendar-field">
-              <span>标题</span>
+              <span>{t('标题')}</span>
               <Input
                 value={editor.title}
                 autoFocus
                 maxLength={200}
-                placeholder={editor.kind === 'event' ? '例如：团队会议' : '例如：交周报'}
+                placeholder={editor.kind === 'event' ? t('例如：团队会议') : t('例如：交周报')}
                 onChange={(event) => updateEditor({ title: event.target.value })}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
@@ -1418,7 +1460,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                   checked={editor.allDay}
                   onChange={toggleEditorAllDay}
                 />
-                <span>全天</span>
+                <span>{t('全天')}</span>
               </label>
             )}
 
@@ -1426,8 +1468,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
               <label className="calendar-field">
                 <span>
                   {editor.kind === 'todo'
-                    ? (editor.repeatEnabled ? '开始时间' : '截止时间（可选）')
-                    : '开始时间'}
+                    ? (editor.repeatEnabled ? t('开始时间') : t('截止时间（可选）'))
+                    : t('开始时间')}
                 </span>
                 <input
                   className="calendar-native-input"
@@ -1442,7 +1484,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 && (editor.kind === 'event' || (editor.kind === 'todo' && editor.repeatEnabled)) && (
                 <label className="calendar-field">
                   <span>
-                    {editor.kind === 'todo' ? '结束时间（可选，到此后不再提醒）' : '结束时间（可选）'}
+                    {editor.kind === 'todo' ? t('结束时间（可选，到此后不再提醒）') : t('结束时间（可选）')}
                   </span>
                   <input
                     className="calendar-native-input"
@@ -1459,7 +1501,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
             {editor.kind === 'event' && (
               <div className="calendar-repeat-block">
                 <label className="calendar-field">
-                  <span>重复</span>
+                  <span>{t('重复')}</span>
                   <select
                     className="calendar-native-input"
                     value={editor.repeatRule}
@@ -1467,15 +1509,15 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                       repeatRule: event.target.value as EventRepeatRule,
                     })}
                   >
-                    <option value="">不重复</option>
-                    <option value="daily">每天</option>
-                    <option value="weekly">每周</option>
-                    <option value="monthly">每月</option>
+                    <option value="">{t('不重复')}</option>
+                    <option value="daily">{t('每天')}</option>
+                    <option value="weekly">{t('每周')}</option>
+                    <option value="monthly">{t('每月')}</option>
                   </select>
                 </label>
                 {editor.repeatRule && (
                   <label className="calendar-field">
-                    <span>重复截止日期（可选）</span>
+                    <span>{t('重复截止日期（可选）')}</span>
                     <input
                       className="calendar-native-input"
                       type="date"
@@ -1486,7 +1528,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 )}
                 {editor.repeatRule && (
                   <small className="calendar-hint">
-                    修改将应用于整个重复系列；提醒按与开始时间的相对提前量应用到每次。
+                    {t('修改将应用于整个重复系列；提醒按与开始时间的相对提前量应用到每次。')}
                   </small>
                 )}
               </div>
@@ -1500,12 +1542,12 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                     checked={editor.repeatEnabled}
                     onChange={toggleEditorRepeat}
                   />
-                  <span>重复提醒，直到手动标记完成</span>
+                  <span>{t('重复提醒，直到手动标记完成')}</span>
                 </label>
                 {editor.repeatEnabled && (
                   <>
                     <div className="calendar-repeat-row">
-                      <span>每隔</span>
+                      <span>{t('每隔')}</span>
                       <input
                         className="calendar-native-input calendar-repeat-number"
                         type="number"
@@ -1521,17 +1563,17 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                           repeatUnit: event.target.value as RepeatUnit,
                         })}
                       >
-                        <option value="minute">分钟</option>
-                        <option value="hour">小时</option>
-                        <option value="day">天</option>
+                        <option value="minute">{t('分钟')}</option>
+                        <option value="hour">{t('小时')}</option>
+                        <option value="day">{t('天')}</option>
                       </select>
-                      <span>提醒一次</span>
+                      <span>{t('提醒一次')}</span>
                     </div>
                     {repeatSummary && (
                       <small className="calendar-hint calendar-repeat-summary">{repeatSummary}</small>
                     )}
                     <small className="calendar-hint">
-                      首次提醒为开始时间；每次到点通过消息中心提醒，手动勾选完成后停止。
+                      {t('首次提醒为开始时间；每次到点通过消息中心提醒，手动勾选完成后停止。')}
                     </small>
                   </>
                 )}
@@ -1540,7 +1582,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
 
             {!(editor.kind === 'todo' && editor.repeatEnabled) && (
               <label className="calendar-field">
-                <span>提醒</span>
+                <span>{t('提醒')}</span>
                 <select
                   className="calendar-native-input"
                   value={editor.remindMode}
@@ -1566,11 +1608,11 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                   />
                 )}
                 {editor.kind === 'todo' && !editor.startValue && editor.remindMode !== 'custom' && (
-                  <small className="calendar-hint">设置截止时间后可以选择提醒</small>
+                  <small className="calendar-hint">{t('设置截止时间后可以选择提醒')}</small>
                 )}
                 {editor.remindMode !== 'none' && (
                   <small className="calendar-hint">
-                    到点后会通过消息中心发送提醒（应用内提示 + 手机系统通知）
+                    {t('到点后会通过消息中心发送提醒（应用内提示 + 手机系统通知）')}
                   </small>
                 )}
               </label>
@@ -1578,23 +1620,23 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
 
             {editor.kind === 'event' && (
               <label className="calendar-field">
-                <span>地点（可选）</span>
+                <span>{t('地点（可选）')}</span>
                 <Input
                   value={editor.location}
                   maxLength={300}
-                  placeholder="例如：会议室 / 线上"
+                  placeholder={t('例如：会议室 / 线上')}
                   onChange={(event) => updateEditor({ location: event.target.value })}
                 />
               </label>
             )}
 
             <label className="calendar-field">
-              <span>备注（可选）</span>
+              <span>{t('备注（可选）')}</span>
               <Input.TextArea
                 value={editor.notes}
                 rows={3}
                 maxLength={5000}
-                placeholder="补充说明…"
+                placeholder={t('补充说明…')}
                 onChange={(event) => updateEditor({ notes: event.target.value })}
               />
             </label>

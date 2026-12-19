@@ -20,6 +20,7 @@ import {
   writeUploadMeta,
   type PersistedUploadTask,
 } from './uploadPersistence'
+import i18n from '../i18n'
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'error' | 'canceled'
 
@@ -220,7 +221,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
             ),
           }))
           const folder = dirname(task.path)
-          notifyAndroidUploadFinished(id, task.name, true, `已上传到 ${folder}`, folder)
+          notifyAndroidUploadFinished(id, task.name, true, i18n.t('已上传到 {{folder}}', { folder }), folder)
           // 已上传完成，释放 IndexedDB 中保存的文件内容。
           void deleteUploadFile(id)
           invalidateDirs([task.destination, dirname(task.path)])

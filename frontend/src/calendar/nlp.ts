@@ -68,6 +68,9 @@ export function parseQuickAdd(
   baseKey: string,
   now: Date = new Date(),
 ): QuickParseResult {
+  if (!/[一-鿿]/.test(text) && /[a-zA-Z]/.test(text)) {
+    return parseEnglishQuickAdd(text, baseKey)
+  }
   let rest = ` ${text.trim()} `
   let dateKey = baseKey
   let dateSpecified = false
@@ -333,6 +336,315 @@ export function parseQuickAdd(
   }
 
   // 9) 提醒模式
+  let remindMode = 'none'
+  let customRemindValue = ''
+  if (remindBeforeMin !== null || remindExact) {
+    if (kind === 'todo' && repeatEnabled) {
+      remindMode = 'none'
+    } else if (!startValue) {
+      remindMode = 'at'
+    } else if (allDay && kind === 'event') {
+      const day = keyToDate(startValue.slice(0, 10))
+      if (remindExact || remindBeforeMin === 0) {
+        remindMode = 'at'
+      } else if (remindBeforeMin === 1440) {
+        remindMode = '1440'
+      } else if (remindBeforeMin === 4320) {
+        remindMode = '4320'
+      } else {
+        day.setHours(9, 0, 0, 0)
+        const target = day.getTime() - (remindBeforeMin ?? 0) * 60_000
+        remindMode = 'custom'
+        customRemindValue = formatDateInput(target)
+      }
+    } else {
+      const minutes = remindExact ? 0 : (remindBeforeMin as number)
+      if (minutes === 0) remindMode = 'at'
+      else if ([5, 15, 60, 1440].includes(minutes)) remindMode = String(minutes)
+      else {
+        const startTs = keyToDate(startValue.slice(0, 10)).getTime() +
+          (Number(startValue.slice(11, 13)) * 60 + Number(startValue.slice(14, 16))) * 60_000
+        remindMode = 'custom'
+        customRemindValue = formatDateInput(startTs - minutes * 60_000)
+      }
+    }
+  }
+
+  return {
+    kind: repeatRule && kind !== 'todo' ? 'event' : kind,
+    title,
+    allDay,
+    startValue,
+    endValue,
+    remindMode,
+    customRemindValue,
+    repeatEnabled,
+    repeatEvery,
+    repeatUnit,
+    repeatRule,
+    repeatUntil: '',
+    matched,
+  }
+}
+
+const MONTH_NAMES: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+  apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+  aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10,
+  nov: 11, november: 11, dec: 12, december: 12,
+}
+
+const WEEKDAY_NAMES: Record<string, number> = {
+  monday: 1, mon: 1, tuesday: 2, tue: 2, tues: 2, wednesday: 3, wed: 3,
+  thursday: 4, thu: 4, thur: 4, thurs: 4, friday: 5, fri: 5,
+  saturday: 6, sat: 6, sunday: 7, sun: 7,
+}
+
+function unitMinutes(unit: string): number {
+  const value = unit.toLowerCase()
+  if (value.startsWith('d')) return 1440
+  if (value.startsWith('h')) return 60
+  return 1
+}
+
+function parseEnglishQuickAdd(
+  text: string,
+  baseKey: string,
+): QuickParseResult {
+  let rest = ` ${text.trim().toLowerCase()} `
+  let dateKey = baseKey
+  let dateSpecified = false
+  let hour: number | null = null
+  let minute = 0
+  let allDay = false
+  let remindBeforeMin: number | null = null
+  let remindExact = false
+  let durationMin: number | null = null
+  let repeatEnabled = false
+  let repeatEvery = '30'
+  let repeatUnit: RepeatUnit = 'minute'
+  let repeatRule: EventRepeatRule = ''
+  let kind: 'event' | 'todo' = 'event'
+  let matched = false
+
+  const hasReminderWord = /\b(remind|reminder|notify|remember)\b/.test(rest)
+  if (/\b(todo|task)\b/.test(rest)) {
+    kind = 'todo'
+  }
+
+  // 1) Repeat rules
+  const intervalMatch = /\bevery\s+(\d+)\s*(minutes?|mins?|hours?|hrs?|days?)\b/.exec(rest)
+  if (intervalMatch) {
+    repeatEnabled = true
+    kind = 'todo'
+    repeatEvery = intervalMatch[1]
+    const unit = intervalMatch[2]
+    repeatUnit = unit.startsWith('h') ? 'hour' : unit.startsWith('d') ? 'day' : 'minute'
+    rest = rest.replace(intervalMatch[0], ' ')
+    matched = true
+  } else if (/\b(every\s+day|daily)\b/.test(rest)) {
+    rest = rest.replace(/\b(every\s+day|daily)\b/, ' ')
+    matched = true
+    if (hasReminderWord) {
+      repeatEnabled = true
+      kind = 'todo'
+      repeatEvery = '1'
+      repeatUnit = 'day'
+    } else {
+      repeatRule = 'daily'
+    }
+  } else if (/\b(every\s+week|weekly)\b/.test(rest)) {
+    rest = rest.replace(/\b(every\s+week|weekly)\b/, ' ')
+    matched = true
+    repeatRule = 'weekly'
+    const onDay = /\bon\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/.exec(rest)
+    if (onDay) {
+      rest = rest.replace(onDay[0], ' ')
+      const target = WEEKDAY_NAMES[onDay[1]] ?? 1
+      const baseDate = keyToDate(baseKey)
+      const current = baseDate.getDay() === 0 ? 7 : baseDate.getDay()
+      const diff = (target - current + 7) % 7
+      dateKey = addDaysKey(baseKey, diff)
+      dateSpecified = true
+    }
+  } else if (/\b(every\s+month|monthly)\b/.test(rest)) {
+    rest = rest.replace(/\b(every\s+month|monthly)\b/, ' ')
+    repeatRule = 'monthly'
+    matched = true
+  }
+
+  // 2) Reminder
+  const beforeMatch = /(?:remind(?:\s+me)?\s+)?(\d+)\s*(minutes?|mins?|hours?|hrs?|days?)\s*(?:before|early)/.exec(rest)
+  if (beforeMatch) {
+    const value = Number(beforeMatch[1])
+    remindBeforeMin = value * unitMinutes(beforeMatch[2])
+    rest = rest.replace(beforeMatch[0], ' ')
+    matched = true
+  }
+  if (/\b(on time|at the time|remind(?:\s+me)?|reminder|notify(?:\s+me)?|remember)\b/.test(rest)) {
+    if (remindBeforeMin === null) remindExact = true
+    rest = rest.replace(/\b(on time|at the time|remind(?:\s+me)?|reminder|notify(?:\s+me)?|remember)\b/g, ' ')
+    matched = true
+  }
+
+  // 3) Duration
+  const durationMatch = /\b(?:for\s+)?(\d+(?:\.\d+)?)\s*(hours?|hrs?|minutes?|mins?)\b(?:\s*long)?/.exec(rest)
+  if (durationMatch) {
+    durationMin = Math.max(1, Math.round(Number(durationMatch[1]) * unitMinutes(durationMatch[2])))
+    rest = rest.replace(durationMatch[0], ' ')
+    matched = true
+  }
+
+  // 4) Date
+  const relativeDays: [RegExp, number][] = [
+    [/\bday\s+after\s+tomorrow\b/, 2],
+    [/\btomorrow\b/, 1],
+    [/\b(today|tonight)\b/, 0],
+  ]
+  for (const [regex, offset] of relativeDays) {
+    if (regex.test(rest)) {
+      rest = rest.replace(regex, ' ')
+      dateKey = addDaysKey(baseKey, offset)
+      dateSpecified = true
+      matched = true
+      break
+    }
+  }
+  if (!dateSpecified) {
+    const isoDate = /(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(rest)
+    if (isoDate) {
+      rest = rest.replace(isoDate[0], ' ')
+      dateKey = `${isoDate[1]}-${pad2(Number(isoDate[2]))}-${pad2(Number(isoDate[3]))}`
+      dateSpecified = true
+      matched = true
+    } else {
+      const monthDay = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\b/.exec(rest)
+      const dayMonth = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/.exec(rest)
+      if (monthDay || dayMonth) {
+        const month = Number(MONTH_NAMES[(monthDay ? monthDay[1] : dayMonth![2])])
+        const day = Number(monthDay ? monthDay[2] : dayMonth![1])
+        rest = rest.replace((monthDay ?? dayMonth)![0], ' ')
+        const baseYear = keyToDate(baseKey).getFullYear()
+        dateKey = `${baseYear}-${pad2(month)}-${pad2(day)}`
+        dateSpecified = true
+        matched = true
+      }
+    }
+  }
+  if (!dateSpecified) {
+    const weekdayMatch = /\b(?:(next|this)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/.exec(rest)
+    if (weekdayMatch) {
+      rest = rest.replace(weekdayMatch[0], ' ')
+      const target = WEEKDAY_NAMES[weekdayMatch[2]]
+      const baseDate = keyToDate(baseKey)
+      const current = baseDate.getDay() === 0 ? 7 : baseDate.getDay()
+      let diff = (target - current + 7) % 7
+      if (weekdayMatch[1] === 'next') diff += 7
+      dateKey = addDaysKey(baseKey, diff)
+      dateSpecified = true
+      matched = true
+    }
+  }
+
+  // 5) Time
+  const ampmTime = /\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/.exec(rest)
+  const colonTime = /\b(?:at\s+)?(\d{1,2}):(\d{2})\b/.exec(rest)
+  const atTime = /\bat\s+(\d{1,2})\b/.exec(rest)
+  if (ampmTime) {
+    let h = Number(ampmTime[1])
+    const m = Number(ampmTime[2] || 0)
+    if (ampmTime[3] === 'pm' && h < 12) h += 12
+    if (ampmTime[3] === 'am' && h === 12) h = 0
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      hour = h
+      minute = m
+      rest = rest.replace(ampmTime[0], ' ')
+      matched = true
+    }
+  } else if (colonTime) {
+    const h = Number(colonTime[1])
+    const m = Number(colonTime[2])
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      hour = h
+      minute = m
+      rest = rest.replace(colonTime[0], ' ')
+      matched = true
+    }
+  } else if (/\bnoon\b/.test(rest)) {
+    rest = rest.replace(/\bnoon\b/, ' ')
+    hour = 12
+    minute = 0
+    matched = true
+  } else if (/\bmidnight\b/.test(rest)) {
+    rest = rest.replace(/\bmidnight\b/, ' ')
+    hour = 0
+    minute = 0
+    matched = true
+  } else if (atTime) {
+    const h = Number(atTime[1])
+    if (h >= 0 && h <= 23) {
+      hour = h
+      minute = 0
+      rest = rest.replace(atTime[0], ' ')
+      matched = true
+    }
+  }
+
+  // 6) All day
+  if (/\ball[\s-]?day\b/.test(rest)) {
+    rest = rest.replace(/\ball[\s-]?day\b/, ' ')
+    allDay = true
+    matched = true
+  }
+
+  // 7) Title cleanup (preserve original capitalization)
+  const monthPattern = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?'
+  const title = text.trim()
+    .replace(/\b(?:every\s+\d+\s+(?:minutes?|mins?|hours?|hrs?|days?)|every\s+day|daily|every\s+week|weekly|every\s+month|monthly)\b/gi, ' ')
+    .replace(new RegExp(`\\b(?:remind(?:\\s+me)?\\s+)?\\d+\\s*(?:minutes?|mins?|hours?|hrs?|days?)\\s*(?:before|early)\\b`, 'gi'), ' ')
+    .replace(/\b(on time|at the time|remind(?:\s+me)?|reminder|notify(?:\s+me)?|remember)\b/gi, ' ')
+    .replace(/\b(?:for\s+)?\d+(?:\.\d+)?\s*(?:(hours?|hrs?|minutes?|mins?)\b)(?:\s*long)?/gi, ' ')
+    .replace(/\b(day\s+after\s+tomorrow|tomorrow|today|tonight)\b/gi, ' ')
+    .replace(new RegExp(`\\b(?:(?:next|this)\\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\\b`, 'gi'), ' ')
+    .replace(new RegExp(`\\b(?:${monthPattern})\\s+\\d{1,2}(?:st|nd|rd|th)?\\b`, 'gi'), ' ')
+    .replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${monthPattern})\\b`, 'gi'), ' ')
+    .replace(/\b(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, ' ')
+    .replace(/\b(?:at\s+)?\d{1,2}:\d{2}\b/gi, ' ')
+    .replace(/\bat\s+\d{1,2}\b/gi, ' ')
+    .replace(/\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b/g, ' ')
+    .replace(/\b\d{1,2}\/\d{1,2}\b/g, ' ')
+    .replace(/\b(noon|midnight|all[\s-]?day|todo|task|on|for)\b/gi, ' ')
+    .replace(/[,.;:!?]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || text.trim()
+
+  // 8) Start / end
+  let startValue = ''
+  let endValue = ''
+  if (hour !== null) {
+    if (!dateSpecified) dateKey = baseKey
+    startValue = `${dateKey}T${pad2(hour)}:${pad2(minute)}`
+    allDay = false
+  } else if (dateSpecified) {
+    if (kind === 'todo') {
+      startValue = `${dateKey}T09:00`
+    } else {
+      allDay = true
+      startValue = dateKey
+    }
+  }
+  if (kind === 'event' && startValue) {
+    if (allDay) {
+      endValue = ''
+    } else {
+      const startTs = keyToDate(startValue.slice(0, 10)).getTime() +
+        (Number(startValue.slice(11, 13)) * 60 + Number(startValue.slice(14, 16))) * 60_000
+      const duration = durationMin ?? 60
+      endValue = formatDateInput(startTs + duration * 60_000)
+    }
+  }
+
+  // 9) Reminder mode
   let remindMode = 'none'
   let customRemindValue = ''
   if (remindBeforeMin !== null || remindExact) {

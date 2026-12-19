@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
@@ -29,6 +30,7 @@ export default function SiteSettingsPanel({
   prefillSource?: string | null
   onSaved?: () => void
 }) {
+  const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const queryClient = useQueryClient()
   const query = useQuery({
@@ -66,11 +68,11 @@ export default function SiteSettingsPanel({
 
   const save = async () => {
     if (!source.trim()) {
-      message.error('请填写站点目录')
+      message.error(t('请填写站点目录'))
       return
     }
     if (visibility === 'password' && !data?.has_password && !password) {
-      message.error('密码访问需要设置密码')
+      message.error(t('密码访问需要设置密码'))
       return
     }
     setSaving(true)
@@ -89,10 +91,10 @@ export default function SiteSettingsPanel({
         : await siteApi.updateMine(body)
       queryClient.setQueryData(['site', admin ? 'admin' : 'mine', username], updated)
       setPassword('')
-      message.success('站点设置已保存')
+      message.success(t('站点设置已保存'))
       onSaved?.()
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存站点设置失败')
+      message.error(error instanceof Error ? error.message : t('保存站点设置失败'))
     } finally {
       setSaving(false)
     }
@@ -102,9 +104,9 @@ export default function SiteSettingsPanel({
     if (!data?.url) return
     try {
       await navigator.clipboard.writeText(data.url)
-      message.success('站点地址已复制')
+      message.success(t('站点地址已复制'))
     } catch {
-      message.warning('复制失败，请手动复制地址')
+      message.warning(t('复制失败，请手动复制地址'))
     }
   }
 
@@ -120,7 +122,7 @@ export default function SiteSettingsPanel({
       <Alert
         type="error"
         showIcon
-        message="读取站点设置失败"
+        message={t('读取站点设置失败')}
         description={String(query.error || '')}
       />
     )
@@ -130,10 +132,10 @@ export default function SiteSettingsPanel({
     <div className="dragon-site-settings">
       <Space size={6} wrap style={{ marginBottom: 12 }}>
         <Globe size={16} />
-        <Typography.Text strong>个人网站</Typography.Text>
-        {data.enabled ? <Tag color="green">已启用</Tag> : <Tag>未启用</Tag>}
-        {data.ready ? <Tag color="blue">可访问</Tag> : <Tag color="orange">未就绪</Tag>}
-        {data.visibility === 'password' && data.has_password && <Tag color="gold">密码访问</Tag>}
+        <Typography.Text strong>{t('个人网站')}</Typography.Text>
+        {data.enabled ? <Tag color="green">{t('已启用')}</Tag> : <Tag>{t('未启用')}</Tag>}
+        {data.ready ? <Tag color="blue">{t('可访问')}</Tag> : <Tag color="orange">{t('未就绪')}</Tag>}
+        {data.visibility === 'password' && data.has_password && <Tag color="gold">{t('密码访问')}</Tag>}
       </Space>
 
       {!data.ready && data.reason && (
@@ -141,20 +143,20 @@ export default function SiteSettingsPanel({
           type="warning"
           showIcon
           style={{ marginBottom: 12 }}
-          message="站点还未就绪"
+          message={t('站点还未就绪')}
           description={data.reason}
         />
       )}
 
       <div className="dragon-site-url">
-        <Typography.Text type="secondary">访问地址</Typography.Text>
+        <Typography.Text type="secondary">{t('访问地址')}</Typography.Text>
         <div className="dragon-site-url-row">
           <Typography.Text copyable={false} code>
-            {data.url || '尚未配置站点域名'}
+            {data.url || t('尚未配置站点域名')}
           </Typography.Text>
           <Space size={4}>
             <Button size="small" type="text" icon={<Copy size={14} />} onClick={() => void copyUrl()} disabled={!data.url}>
-              复制
+              {t('复制')}
             </Button>
             <Button
               size="small"
@@ -163,7 +165,7 @@ export default function SiteSettingsPanel({
               disabled={!data.url || !data.ready}
               onClick={() => window.open(data.url, '_blank', 'noopener')}
             >
-              打开
+              {t('打开')}
             </Button>
           </Space>
         </div>
@@ -172,7 +174,7 @@ export default function SiteSettingsPanel({
       <Divider style={{ margin: '14px 0' }} />
 
       <div className="dragon-site-field">
-        <span>站点目录</span>
+        <span>{t('站点目录')}</span>
         <Input
           value={source}
           onChange={(event) => setSource(event.target.value)}
@@ -181,7 +183,7 @@ export default function SiteSettingsPanel({
         />
         {currentPath && (
           <Button size="small" type="link" onClick={() => setSource(currentPath)}>
-            使用当前目录：{currentPath}
+            {t('使用当前目录：{{path}}', { path: currentPath })}
           </Button>
         )}
       </div>
@@ -191,12 +193,12 @@ export default function SiteSettingsPanel({
           type="warning"
           showIcon
           style={{ marginBottom: 12 }}
-          message="站点目录是用户根目录：根目录下的所有文件都会按站点暴露（隐藏文件除外）。"
+          message={t('站点目录是用户根目录：根目录下的所有文件都会按站点暴露（隐藏文件除外）。')}
         />
       )}
 
       <div className="dragon-site-field">
-        <span>入口文件</span>
+        <span>{t('入口文件')}</span>
         <Input
           value={entry}
           onChange={(event) => setEntry(event.target.value)}
@@ -206,7 +208,7 @@ export default function SiteSettingsPanel({
 
       {admin && (
         <div className="dragon-site-field">
-          <span>域名前缀</span>
+          <span>{t('域名前缀')}</span>
           <Input
             value={slug}
             onChange={(event) => setSlug(event.target.value)}
@@ -217,37 +219,37 @@ export default function SiteSettingsPanel({
       )}
 
       <div className="dragon-site-field dragon-site-field-inline">
-        <span>启用站点</span>
+        <span>{t('启用站点')}</span>
         <Switch checked={enabled} onChange={setEnabled} />
       </div>
 
       <div className="dragon-site-field dragon-site-field-inline">
-        <span>单页应用回退</span>
+        <span>{t('单页应用回退')}</span>
         <Switch checked={spaFallback} onChange={setSpaFallback} />
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          未知路径返回入口文件，适合前端路由
+          {t('未知路径返回入口文件，适合前端路由')}
         </Typography.Text>
       </div>
 
       <div className="dragon-site-field">
-        <span>访问方式</span>
+        <span>{t('访问方式')}</span>
         <Select
           value={visibility}
           onChange={(value) => setVisibility(value)}
           options={[
-            { value: 'public', label: '公开访问' },
-            { value: 'password', label: '密码访问' },
+            { value: 'public', label: t('公开访问') },
+            { value: 'password', label: t('密码访问') },
           ]}
         />
       </div>
 
       {visibility === 'password' && (
         <div className="dragon-site-field">
-          <span>访问密码</span>
+          <span>{t('访问密码')}</span>
           <Input.Password
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            placeholder={data.has_password ? '留空保持不变' : '设置访问密码'}
+            placeholder={data.has_password ? t('留空保持不变') : t('设置访问密码')}
             autoComplete="new-password"
           />
         </div>
@@ -257,12 +259,12 @@ export default function SiteSettingsPanel({
         type="info"
         showIcon
         style={{ margin: '12px 0' }}
-        message="站点只托管静态文件（HTML/CSS/JS/WASM），不会执行服务端代码。"
-        description="站点与主站是不同域名，无法读取主站登录态。子域名的 DNS 记录需要管理员一次性配置。"
+        message={t('站点只托管静态文件（HTML/CSS/JS/WASM），不会执行服务端代码。')}
+        description={t('站点与主站是不同域名，无法读取主站登录态。子域名的 DNS 记录需要管理员一次性配置。')}
       />
 
       <Button type="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>
-        保存站点设置
+        {t('保存站点设置')}
       </Button>
     </div>
   )

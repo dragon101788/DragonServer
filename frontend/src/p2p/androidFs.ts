@@ -1,3 +1,4 @@
+import i18n from '../i18n'
 /**
  * Android 被访问端文件适配器。
  *
@@ -68,11 +69,11 @@ async function request(
   pathAndQuery: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  if (!base) throw new Error('本机存储服务不可用')
+  if (!base) throw new Error(i18n.t('本机存储服务不可用'))
   const response = await fetch(`${base}${pathAndQuery}`, { ...init, cache: 'no-store' })
   if (!response.ok) {
     const text = await response.text().catch(() => '')
-    throw new Error(text || `本机操作失败（HTTP ${response.status}）`)
+    throw new Error(text || i18n.t('本机操作失败（HTTP {{status}}）', { status: response.status }))
   }
   return response
 }
@@ -93,7 +94,7 @@ export function createAndroidFs(): ProviderFs | null {
     async read(nativePath, offset, length) {
       if (length <= 0) return new Uint8Array(0)
       const server = base()
-      if (!server) throw new Error('本机存储服务不可用')
+      if (!server) throw new Error(i18n.t('本机存储服务不可用'))
       const start = Math.max(0, Math.floor(offset))
       const end = start + Math.max(1, Math.floor(length)) - 1
       const response = await fetch(`${server}/raw/${encodeNative(nativePath)}`, {
@@ -104,7 +105,7 @@ export function createAndroidFs(): ProviderFs | null {
       if (response.status === 416) return new Uint8Array(0)
       if (!response.ok) {
         const text = await response.text().catch(() => '')
-        throw new Error(text || `读取文件失败（HTTP ${response.status}）`)
+        throw new Error(text || i18n.t('读取文件失败（HTTP {{status}}）', { status: response.status }))
       }
       return new Uint8Array(await response.arrayBuffer())
     },
@@ -138,7 +139,7 @@ export function createAndroidFs(): ProviderFs | null {
     },
     async thumb(nativePath, size) {
       const server = base()
-      if (!server) throw new Error('本机存储服务不可用')
+      if (!server) throw new Error(i18n.t('本机存储服务不可用'))
       const requested = Math.max(64, Math.min(1024, Math.round(size) || 256))
       const response = await fetch(
         `${server}/thumb?path=${encodeURIComponent(nativePath)}&size=${requested}`,
@@ -146,7 +147,7 @@ export function createAndroidFs(): ProviderFs | null {
       )
       if (!response.ok) {
         const text = await response.text().catch(() => '')
-        throw new Error(text || `生成缩略图失败（HTTP ${response.status}）`)
+        throw new Error(text || i18n.t('生成缩略图失败（HTTP {{status}}）', { status: response.status }))
       }
       const data = new Uint8Array(await response.arrayBuffer())
       const mime = response.headers.get('content-type') || 'image/jpeg'

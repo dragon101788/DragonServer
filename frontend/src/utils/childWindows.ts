@@ -1,4 +1,5 @@
 import type { DragonAuxWindowInfo } from '../types/desktop'
+import i18n from '../i18n'
 
 /**
  * 桌面客户端多窗口子窗口工具。
@@ -121,7 +122,7 @@ export async function openFolderInNewWindow(
 ): Promise<OpenChildWindowResult> {
   const bridge = window.dragonDesktop
   if (!bridge?.openAuxWindow) {
-    return { ok: false, error: '当前客户端版本不支持多窗口，请更新桌面客户端' }
+    return { ok: false, error: i18n.t('当前客户端版本不支持多窗口，请更新桌面客户端') }
   }
   const normalized = normalizeVirtualPath(path)
   const id = await allocateWindowId('folder')
@@ -135,7 +136,7 @@ export async function openFolderInNewWindow(
         openPath: normalized,
         view: view || 'list',
       },
-      title: label ? `${label} - Dragon 云盘` : 'Dragon 云盘',
+      title: label ? `${label} - ${i18n.t('Dragon 云盘')}` : i18n.t('Dragon 云盘'),
       width: 1180,
       height: 780,
       minWidth: 640,
@@ -151,13 +152,13 @@ export async function openFolderInNewWindow(
       return {
         ok: false,
         error: result?.error === 'forbidden'
-          ? '当前客户端版本较低，请更新桌面客户端后再打开新窗口'
-          : result?.error || '打开新窗口失败',
+          ? i18n.t('当前客户端版本较低，请更新桌面客户端后再打开新窗口')
+          : result?.error || i18n.t('打开新窗口失败'),
       }
     }
     return { ok: true, id: result.id || id }
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : '打开新窗口失败' }
+    return { ok: false, error: error instanceof Error ? error.message : i18n.t('打开新窗口失败') }
   }
 }
 
@@ -170,7 +171,7 @@ export async function openChatInNewWindow(options?: {
 }): Promise<OpenChildWindowResult> {
   const bridge = window.dragonDesktop
   if (!bridge?.openAuxWindow) {
-    return { ok: false, error: '当前客户端版本不支持多窗口，请更新桌面客户端' }
+    return { ok: false, error: i18n.t('当前客户端版本不支持多窗口，请更新桌面客户端') }
   }
   const id = await allocateWindowId('chat')
   const query: Record<string, string | number | boolean> = { chatWindow: '1' }
@@ -183,7 +184,7 @@ export async function openChatInNewWindow(options?: {
     const result = await bridge.openAuxWindow({
       id,
       query,
-      title: contextLabel ? `${contextLabel} · AI 对话` : 'AI 对话 · DragonClient',
+      title: contextLabel ? `${contextLabel} · ${i18n.t('AI 对话')}` : `${i18n.t('AI 对话')} · DragonClient`,
       width: 1020,
       height: 780,
       minWidth: 600,
@@ -199,13 +200,13 @@ export async function openChatInNewWindow(options?: {
       return {
         ok: false,
         error: result?.error === 'forbidden'
-          ? '当前客户端版本较低，请更新桌面客户端后再打开新窗口'
-          : result?.error || '打开新窗口失败',
+          ? i18n.t('当前客户端版本较低，请更新桌面客户端后再打开新窗口')
+          : result?.error || i18n.t('打开新窗口失败'),
       }
     }
     return { ok: true, id: result.id || id }
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : '打开新窗口失败' }
+    return { ok: false, error: error instanceof Error ? error.message : i18n.t('打开新窗口失败') }
   }
 }
 

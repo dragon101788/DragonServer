@@ -1,3 +1,4 @@
+import i18n from '../i18n'
 /**
  * P2P 传输控制：全局限速（令牌/排队）与上传并发数设置。
  * 设置保存在 localStorage，供设备互联面板与传输层共享。
@@ -71,7 +72,7 @@ export function subscribeTransferSettings(listener: Listener): () => void {
 }
 
 function abortError(): DOMException {
-  return new DOMException('传输已取消', 'AbortError')
+  return new DOMException(i18n.t('传输已取消'), 'AbortError')
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {

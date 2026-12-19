@@ -8,6 +8,7 @@ import { previewKind } from '../utils/preview'
 import { readContentBlob, writeContentBlob } from './blobCache'
 import { currentCacheScope } from './dirCache'
 import { getCachePreferences, type CacheFileType } from './settings'
+import i18n from '../i18n'
 
 /**
  * 小文件内容缓存（文本/文档/图片/音乐/视频/压缩包等）。
@@ -84,15 +85,15 @@ async function fetchRemoteBlob(path: string, maxBytes: number): Promise<Blob> {
     ? await fetch(webdavUrl(path))
     : await apiFetch(`/WEBDAV${webdavPath(path)}`)
   if (!response.ok) {
-    throw new Error(`读取文件失败（HTTP ${response.status}）`)
+    throw new Error(i18n.t('读取文件失败（HTTP {{status}}）', { status: response.status }))
   }
   const length = Number(response.headers.get('content-length') || 0)
   if (length > maxBytes) {
-    throw new Error('文件过大，无法在线预览，请下载后查看')
+    throw new Error(i18n.t('文件过大，无法在线预览，请下载后查看'))
   }
   const buffer = await response.arrayBuffer()
   if (buffer.byteLength > maxBytes) {
-    throw new Error('文件过大，无法在线预览，请下载后查看')
+    throw new Error(i18n.t('文件过大，无法在线预览，请下载后查看'))
   }
   const contentType = response.headers.get('content-type') || 'application/octet-stream'
   return new Blob([buffer], { type: contentType })

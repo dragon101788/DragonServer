@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { Button, Progress } from 'antd'
 import { RotateCcw, Trash2, X } from 'lucide-react'
 import { useDownloadStore } from '../../stores/downloads'
@@ -6,6 +7,7 @@ import { formatSpeed } from '../../utils/speed'
 
 /** 文件下载队列：远程设备与云盘下载共用，显示进度/速度，支持取消、重试与续传。 */
 export function RemoteDownloadPanel() {
+  const { t } = useTranslation()
   const tasks = useDownloadStore((state) => state.tasks)
   const cancel = useDownloadStore((state) => state.cancel)
   const retry = useDownloadStore((state) => state.retry)
@@ -19,16 +21,16 @@ export function RemoteDownloadPanel() {
   ).length
 
   return (
-    <div className="dragon-upload-panel" role="region" aria-label="下载队列">
+    <div className="dragon-upload-panel" role="region" aria-label={t('下载队列')}>
       <div className="upload-head">
-        <span>下载队列{active ? ` · ${active} 进行中` : ''}</span>
+        <span>{t('下载队列')}{active ? ` · ${t('{{count}} 进行中', { count: active })}` : ''}</span>
         <Button
           size="small"
           type="text"
-          title="从列表中移除已完成、失败和已取消的任务"
+          title={t('从列表中移除已完成、失败和已取消的任务')}
           onClick={clearFinished}
         >
-          清除已结束任务
+          {t('清除已结束任务')}
         </Button>
       </div>
       <div className="upload-list">
@@ -52,8 +54,8 @@ export function RemoteDownloadPanel() {
                   size="small"
                   type="text"
                   icon={<X size={14} />}
-                  aria-label="取消下载"
-                  title="取消下载"
+                  aria-label={t('取消下载')}
+                  title={t('取消下载')}
                   onClick={() => cancel(task.id)}
                 />
               )}
@@ -62,8 +64,8 @@ export function RemoteDownloadPanel() {
                   size="small"
                   type="text"
                   icon={<X size={14} />}
-                  aria-label="取消下载"
-                  title="取消下载"
+                  aria-label={t('取消下载')}
+                  title={t('取消下载')}
                   onClick={() => cancel(task.id)}
                 />
               )}
@@ -72,8 +74,8 @@ export function RemoteDownloadPanel() {
                   size="small"
                   type="text"
                   icon={<RotateCcw size={14} />}
-                  aria-label="重试下载"
-                  title="重试下载"
+                  aria-label={t('重试下载')}
+                  title={t('重试下载')}
                   onClick={() => retry(task.id)}
                 />
               )}
@@ -81,8 +83,8 @@ export function RemoteDownloadPanel() {
                 size="small"
                 type="text"
                 icon={<Trash2 size={14} />}
-                aria-label="移除任务"
-                title="移除任务"
+                aria-label={t('移除任务')}
+                title={t('移除任务')}
                 onClick={() => remove(task.id)}
               />
             </div>
@@ -102,12 +104,12 @@ export function RemoteDownloadPanel() {
             />
             {task.error && <div className="upload-error">{task.error}</div>}
             {task.status === 'downloading' && task.resumedFrom !== undefined && (
-              <div className="upload-hint">已从 {task.resumedFrom}% 继续下载</div>
+              <div className="upload-hint">{t('已从 {{percent}}% 继续下载', { percent: task.resumedFrom })}</div>
             )}
-            {task.status === 'queued' && <div className="upload-hint">等待中</div>}
-            {task.status === 'canceled' && <div className="upload-hint">已取消</div>}
+            {task.status === 'queued' && <div className="upload-hint">{t('等待中')}</div>}
+            {task.status === 'canceled' && <div className="upload-hint">{t('已取消')}</div>}
             {task.status === 'done' && task.location && (
-              <div className="upload-hint">已保存到 {task.location}</div>
+              <div className="upload-hint">{t('已保存到 {{path}}', { path: task.location })}</div>
             )}
           </div>
         ))}

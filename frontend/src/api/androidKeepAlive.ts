@@ -6,6 +6,8 @@
  * - 这里统一暴露状态读取、启动/停止、权限跳转回调与恢复事件订阅。
  */
 
+import i18n from '../i18n'
+
 export interface KeepAliveState {
   running: boolean
   idleTimeoutMs: number
@@ -51,9 +53,9 @@ export function keepAliveTimeoutLabel(timeoutMs: number): string {
   const match = KEEP_ALIVE_TIMEOUT_OPTIONS.find((option) => option.value === timeoutMs)
   if (match) return match.label
   const ms = Number(timeoutMs) > 0 ? Number(timeoutMs) : DEFAULT_KEEP_ALIVE_TIMEOUT_MS
-  if (ms >= DAY_MS && ms % DAY_MS === 0) return `${ms / DAY_MS} 天`
-  if (ms >= HOUR_MS && ms % HOUR_MS === 0) return `${ms / HOUR_MS} 小时`
-  return `${Math.max(1, Math.round(ms / MINUTE_MS))} 分钟`
+  if (ms >= DAY_MS && ms % DAY_MS === 0) return i18n.t('{{count}} 天', { count: ms / DAY_MS })
+  if (ms >= HOUR_MS && ms % HOUR_MS === 0) return i18n.t('{{count}} 小时', { count: ms / HOUR_MS })
+  return i18n.t('{{count}} 分钟', { count: Math.max(1, Math.round(ms / MINUTE_MS)) })
 }
 
 const DEFAULT_STATE: KeepAliveState = {

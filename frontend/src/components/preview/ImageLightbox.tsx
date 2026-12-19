@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import Lightbox from 'yet-another-react-lightbox'
 import type { Plugin, Slide } from 'yet-another-react-lightbox'
 import Captions from 'yet-another-react-lightbox/plugins/captions'
@@ -51,6 +52,7 @@ export function ImageLightbox({
   onIndexChange,
   allowDownload = true,
 }: ImageLightboxProps) {
+  const { t } = useTranslation()
   const plugins = allowDownload ? [...BASE_PLUGINS, Download] : BASE_PLUGINS
   const readySlides: Slide[] = slides.map((item) => ({
     src: item.src,
@@ -84,19 +86,19 @@ export function ImageLightbox({
       slideshow={{ delay: 3500 }}
       zoom={{ maxZoomPixelRatio: 3, scrollToZoom: true }}
       labels={{
-        Previous: '上一张',
-        Next: '下一张',
-        Close: '关闭',
-        Download: '下载',
-        Play: '播放',
-        Pause: '暂停',
-        'Enter Fullscreen': '全屏',
-        'Exit Fullscreen': '退出全屏',
-        'Zoom in': '放大',
-        'Zoom out': '缩小',
-        'Show thumbnails': '显示缩略图',
-        'Hide thumbnails': '隐藏缩略图',
-        'Photo gallery': '图片查看器',
+        Previous: t('上一张'),
+        Next: t('下一张'),
+        Close: t('关闭'),
+        Download: t('下载'),
+        Play: t('播放'),
+        Pause: t('暂停'),
+        'Enter Fullscreen': t('全屏'),
+        'Exit Fullscreen': t('退出全屏'),
+        'Zoom in': t('放大'),
+        'Zoom out': t('缩小'),
+        'Show thumbnails': t('显示缩略图'),
+        'Hide thumbnails': t('隐藏缩略图'),
+        'Photo gallery': t('图片查看器'),
       }}
       on={{
         view: ({ index: nextIndex }) => {

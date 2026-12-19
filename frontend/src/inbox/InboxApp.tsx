@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { App as AntdApp, Button, Input, Modal, Spin, Tag, Tooltip } from 'antd'
 import {
   ArrowLeft,
@@ -28,6 +29,7 @@ import { useAuthStore } from '../stores/auth'
 import CalendarPanel from '../calendar/CalendarPanel'
 import { calendarApi, type CalendarItem } from '../calendar/api'
 import { openCalendarPanel, useCalendarStore } from '../calendar/store'
+import i18n from '../i18n'
 import './inbox.css'
 
 function formatTime(ts?: number | null): string {
@@ -57,11 +59,11 @@ function displayTitle(
   if (thread.title) return thread.title
   if (thread.type === 'direct') {
     const peer = directPeer(thread, currentUsername)
-    return peer ? nicknameOf(peer) : '私信'
+    return peer ? nicknameOf(peer) : i18n.t('私信')
   }
-  if (thread.type === 'system') return '系统通知'
-  if (thread.type === 'task') return '任务消息'
-  return '消息'
+  if (thread.type === 'system') return i18n.t('系统通知')
+  if (thread.type === 'task') return i18n.t('任务消息')
+  return i18n.t('消息')
 }
 
 const THREAD_ICON: Record<string, React.ReactNode> = {
@@ -94,18 +96,21 @@ function calendarSidebarSummary(items: CalendarItem[]) {
       if (!nextItem || (nextItem.start_at as number) > item.start_at) nextItem = item
     }
   }
-  let subtitle = '暂无日程'
+  let subtitle = i18n.t('暂无日程')
   if (nextItem && nextItem.start_at) {
     const date = new Date(nextItem.start_at)
     const timeText = nextItem.all_day
-      ? '全天'
+      ? i18n.t('全天')
       : `${two(date.getHours())}:${two(date.getMinutes())}`
     const datePrefix = nextItem.start_at < dayEnd
       ? ''
       : `${date.getMonth() + 1}/${date.getDate()} `
-    subtitle = `下一项：${nextItem.title} · ${datePrefix}${timeText}`
+    subtitle = i18n.t('下一项：{{title}} · {{time}}', {
+      title: nextItem.title,
+      time: `${datePrefix}${timeText}`,
+    })
   } else if (openTodos > 0) {
-    subtitle = `${openTodos} 项待办`
+    subtitle = i18n.t('{{count}} 项待办', { count: openTodos })
   }
   return { todayCount, subtitle }
 }
@@ -116,6 +121,7 @@ interface QuestionCardProps {
 }
 
 function QuestionCard({ message, onAnswer }: QuestionCardProps) {
+  const { t } = useTranslation()
   const [text, setText] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const pending = message.status === 'pending'
@@ -145,10 +151,10 @@ function QuestionCard({ message, onAnswer }: QuestionCardProps) {
     <div className={`inbox-question${pending ? '' : ' resolved'}`}>
       <div className="inbox-question-head">
         {pending ? (
-          <span className="inbox-question-badge pending">需要你回复</span>
+          <span className="inbox-question-badge pending">{t('需要你回复')}</span>
         ) : (
           <span className="inbox-question-badge done">
-            <CheckCircle2 size={13} /> 已处理
+            <CheckCircle2 size={13} /> {t('已处理')}
           </span>
         )}
         <span className="inbox-question-time">{formatTime(message.created_at)}</span>
@@ -178,16 +184,16 @@ function QuestionCard({ message, onAnswer }: QuestionCardProps) {
               type="button"
               className="inbox-draft-hint"
               onClick={() => setText(draft)}
-              title="点击填入建议回复"
+              title={t('点击填入建议回复')}
             >
-              建议：{draft}
+              {t('建议：{{draft}}', { draft })}
             </button>
           )}
           <div className="inbox-question-input">
             <Input.TextArea
               value={text}
               onChange={(event) => setText(event.target.value)}
-              placeholder="输入你的回答…"
+              placeholder={t('输入你的回答…')}
               autoSize={{ minRows: 1, maxRows: 4 }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
@@ -203,14 +209,17 @@ function QuestionCard({ message, onAnswer }: QuestionCardProps) {
               loading={submitting}
               onClick={() => void submit(text)}
             >
-              回答
+              {t('回答')}
             </Button>
           </div>
         </div>
       )}
       {!pending && message.resolved_by && (
         <div className="inbox-question-resolved-by">
-          {message.resolved_by} 已回复 · {formatTime(message.resolved_at)}
+          {t('{{name}} 已回复 · {{time}}', {
+            name: message.resolved_by,
+            time: formatTime(message.resolved_at),
+          })}
         </div>
       )}
     </div>
@@ -219,6 +228,7 @@ function QuestionCard({ message, onAnswer }: QuestionCardProps) {
 
 /** 日历提醒消息附带的快捷操作：完成、稍后提醒、打开日历。 */
 function ReminderMessageActions({ message }: { message: InboxMessage }) {
+  const { t } = useTranslation()
   const { message: toast } = AntdApp.useApp()
   const items = useCalendarStore((state) => state.items)
   const applyEvent = useCalendarStore((state) => state.applyEvent)
@@ -236,9 +246,9 @@ function ReminderMessageActions({ message }: { message: InboxMessage }) {
     try {
       const result = await calendarApi.update(item.id, { status: 'done' })
       applyEvent({ action: 'updated', item: result.item })
-      toast.success('已标记完成')
+      toast.success(t('已标记完成'))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '操作失败')
+      toast.error(error instanceof Error ? error.message : t('操作失败'))
     } finally {
       setBusy(null)
     }
@@ -250,9 +260,12 @@ function ReminderMessageActions({ message }: { message: InboxMessage }) {
     try {
       const result = await calendarApi.snooze(item.id, minutes)
       applyEvent({ action: 'updated', item: result.item })
-      toast.success(`已推迟 ${minutes >= 60 ? `${minutes / 60} 小时` : `${minutes} 分钟`}`)
+      const timeText = minutes >= 60
+        ? t('{{count}} 小时', { count: minutes / 60 })
+        : t('{{count}} 分钟', { count: minutes })
+      toast.success(t('已推迟 {{time}}', { time: timeText }))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '操作失败')
+      toast.error(error instanceof Error ? error.message : t('操作失败'))
     } finally {
       setBusy(null)
     }
@@ -268,7 +281,7 @@ function ReminderMessageActions({ message }: { message: InboxMessage }) {
           loading={busy === 'done'}
           onClick={() => void complete()}
         >
-          完成
+          {t('完成')}
         </Button>
       )}
       {open && (
@@ -279,7 +292,7 @@ function ReminderMessageActions({ message }: { message: InboxMessage }) {
             loading={busy === 'snooze-10'}
             onClick={() => void snooze(10)}
           >
-            稍后 10 分钟
+            {t('稍后 10 分钟')}
           </Button>
           <Button
             size="small"
@@ -287,7 +300,7 @@ function ReminderMessageActions({ message }: { message: InboxMessage }) {
             loading={busy === 'snooze-60'}
             onClick={() => void snooze(60)}
           >
-            稍后 1 小时
+            {t('稍后 1 小时')}
           </Button>
         </>
       )}
@@ -298,7 +311,7 @@ function ReminderMessageActions({ message }: { message: InboxMessage }) {
           icon={<CalendarDays size={12} />}
           onClick={() => openCalendarPanel(itemId)}
         >
-          打开日历
+          {t('打开日历')}
         </Button>
       )}
     </div>
@@ -306,6 +319,7 @@ function ReminderMessageActions({ message }: { message: InboxMessage }) {
 }
 
 export default function InboxApp() {
+  const { t } = useTranslation()
   const { message: toast } = AntdApp.useApp()
   const username = useAuthStore((state) => state.username)
   const threads = useInboxStore((state) => state.threads)
@@ -456,7 +470,7 @@ export default function InboxApp() {
       }
       setNewChatOpen(false)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '发起对话失败')
+      toast.error(error instanceof Error ? error.message : t('发起对话失败'))
     } finally {
       setCreatingFor(null)
     }
@@ -512,7 +526,7 @@ export default function InboxApp() {
           await loadMessages(threadId)
         }
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : '回答失败')
+        toast.error(error instanceof Error ? error.message : t('回答失败'))
       }
     },
     [applyThread, loadMessages, toast],
@@ -529,7 +543,7 @@ export default function InboxApp() {
       if (result.thread) applyThread(result.thread)
       await loadMessages(threadId)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '发送失败')
+      toast.error(error instanceof Error ? error.message : t('发送失败'))
     } finally {
       setSending(false)
     }
@@ -549,19 +563,19 @@ export default function InboxApp() {
       <div className="inbox-sidebar-head">
         <div className="inbox-sidebar-title">
           <Inbox size={18} />
-          <span>消息</span>
+          <span>{t('消息')}</span>
         </div>
         <div className="inbox-sidebar-actions">
-          <Tooltip title="发起私信">
+          <Tooltip title={t('发起私信')}>
             <Button
               type="text"
               size="small"
               icon={<Plus size={17} />}
-              aria-label="发起私信"
+              aria-label={t('发起私信')}
               onClick={openNewChat}
             />
           </Tooltip>
-          <Tooltip title="刷新">
+          <Tooltip title={t('刷新')}>
             <Button
               type="text"
               size="small"
@@ -583,7 +597,7 @@ export default function InboxApp() {
           </span>
           <span className="inbox-thread-main">
             <span className="inbox-thread-top">
-              <span className="inbox-thread-title">日历 · 待办 · 行程</span>
+              <span className="inbox-thread-title">{t('日历 · 待办 · 行程')}</span>
               {calendarSummary.todayCount > 0 && (
                 <span className="inbox-pinned-badge">{calendarSummary.todayCount}</span>
               )}
@@ -597,7 +611,7 @@ export default function InboxApp() {
       </div>
       <div className="inbox-thread-list">
         {threads.length === 0 && !loading && (
-          <div className="inbox-empty-list">暂无消息</div>
+          <div className="inbox-empty-list">{t('暂无消息')}</div>
         )}
         {threads.map((thread) => (
           <button
@@ -616,11 +630,11 @@ export default function InboxApp() {
               </span>
               <span className="inbox-thread-bottom">
                 <span className="inbox-thread-preview">
-                  {thread.last_message?.body || '暂无消息'}
+                  {thread.last_message?.body || t('暂无消息')}
                 </span>
                 {thread.pending_count > 0 && (
                   <Tag color="orange" className="inbox-thread-tag">
-                    待回复 {thread.pending_count}
+                    {t('待回复 {{count}}', { count: thread.pending_count })}
                   </Tag>
                 )}
                 {thread.unread_count > 0 && (
@@ -650,8 +664,8 @@ export default function InboxApp() {
     const payload = (item.payload || {}) as Record<string, unknown>
     const isCalendarReminder = item.kind === 'notice' && payload.action === 'open_calendar'
     const senderName = mine
-      ? '我'
-      : item.sender_id || (item.sender_type === 'agent' ? 'AI' : '系统')
+      ? t('我')
+      : item.sender_id || (item.sender_type === 'agent' ? 'AI' : t('系统'))
     return (
       <div className={`inbox-msg-row${mine ? ' mine' : ' other'}${isAlert ? ' alert' : ''}`} key={item.id}>
         {!mine && (
@@ -684,8 +698,8 @@ export default function InboxApp() {
         ) : !currentThread ? (
           <div className="inbox-placeholder">
             <Inbox size={42} />
-            <div>选择一个会话查看消息</div>
-            <span>AI 和脚本发来的通知与提问都会出现在这里</span>
+            <div>{t('选择一个会话查看消息')}</div>
+            <span>{t('AI 和脚本发来的通知与提问都会出现在这里')}</span>
           </div>
         ) : (
           <>
@@ -693,7 +707,7 @@ export default function InboxApp() {
               <button
                 type="button"
                 className="inbox-back-btn"
-                aria-label="返回会话列表"
+                aria-label={t('返回会话列表')}
                 onClick={() => selectThread(null)}
               >
                 <ArrowLeft size={18} />
@@ -702,10 +716,10 @@ export default function InboxApp() {
                 <span className="inbox-main-icon">{THREAD_ICON[currentThread.type] || <Inbox size={17} />}</span>
                 <div>
                   <strong>{displayTitle(currentThread, username, nicknameOf)}</strong>
-                  <span>{currentThread.type === 'task' ? '任务助手' : currentThread.type === 'system' ? '系统通知' : currentThread.type === 'direct' ? '私信' : '消息'}</span>
+                  <span>{currentThread.type === 'task' ? t('任务助手') : currentThread.type === 'system' ? t('系统通知') : currentThread.type === 'direct' ? t('私信') : t('消息')}</span>
                 </div>
               </div>
-              <Tooltip title="刷新">
+              <Tooltip title={t('刷新')}>
                 <Button
                   type="text"
                   size="small"
@@ -723,7 +737,7 @@ export default function InboxApp() {
                     icon={<ChevronUp size={14} />}
                     onClick={() => void loadMessages(currentThread.id, { beforeSeq: messages[0]?.seq })}
                   >
-                    加载更早的消息
+                    {t('加载更早的消息')}
                   </Button>
                 </div>
               )}
@@ -731,7 +745,7 @@ export default function InboxApp() {
                 <div className="inbox-loading"><Spin /></div>
               )}
               {!messagesLoading && messages.length === 0 && (
-                <div className="inbox-empty-messages">还没有消息</div>
+                <div className="inbox-empty-messages">{t('还没有消息')}</div>
               )}
               {messages.map(renderMessage)}
             </div>
@@ -739,7 +753,7 @@ export default function InboxApp() {
               <Input.TextArea
                 value={composer}
                 onChange={(event) => setComposer(event.target.value)}
-                placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+                placeholder={t('输入消息，Enter 发送，Shift+Enter 换行')}
                 autoSize={{ minRows: 1, maxRows: 5 }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey) {
@@ -755,7 +769,7 @@ export default function InboxApp() {
                 disabled={!composer.trim()}
                 onClick={() => void handleSend()}
               >
-                发送
+                {t('发送')}
               </Button>
             </footer>
           </>
@@ -763,7 +777,7 @@ export default function InboxApp() {
       </section>
       <Modal
         open={newChatOpen}
-        title="发起私信"
+        title={t('发起私信')}
         footer={null}
         width={420}
         onCancel={() => setNewChatOpen(false)}
@@ -773,7 +787,7 @@ export default function InboxApp() {
           <Input
             value={userQuery}
             onChange={(event) => setUserQuery(event.target.value)}
-            placeholder="搜索用户名或昵称"
+            placeholder={t('搜索用户名或昵称')}
             allowClear
             autoFocus
           />
@@ -782,7 +796,7 @@ export default function InboxApp() {
               <div className="inbox-user-empty"><Spin size="small" /></div>
             )}
             {!usersLoading && users.length === 0 && (
-              <div className="inbox-user-empty">没有可发送私信的用户</div>
+              <div className="inbox-user-empty">{t('没有可发送私信的用户')}</div>
             )}
             {users
               .filter((item) => {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import {
   Alert,
@@ -32,6 +33,7 @@ import {
 } from '../../api/connection'
 import { publicBaseUrl, serverOrigin } from '../../api/http'
 import { useAuthStore } from '../../stores/auth'
+import i18n from '../../i18n'
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -89,17 +91,17 @@ async function writeClientBridge(
 ): Promise<{ ok: boolean; serverUrl?: string; error?: string }> {
   if (kind === 'desktop') {
     const desktop = window.dragonDesktop
-    if (!desktop?.saveServerUrl) return { ok: false, error: '当前客户端不支持修改服务器地址' }
+    if (!desktop?.saveServerUrl) return { ok: false, error: i18n.t('当前客户端不支持修改服务器地址') }
     return desktop.saveServerUrl(url)
   }
   const android = window.DragonAndroid
-  if (!android?.saveServerUrl) return { ok: false, error: '当前客户端不支持修改服务器地址' }
+  if (!android?.saveServerUrl) return { ok: false, error: i18n.t('当前客户端不支持修改服务器地址') }
   const raw = android.saveServerUrl(url)
   if (typeof raw === 'string') {
     try {
       return JSON.parse(raw) as { ok: boolean; serverUrl?: string; error?: string }
     } catch {
-      return { ok: false, error: raw || '保存失败' }
+      return { ok: false, error: raw || i18n.t('保存失败') }
     }
   }
   return raw as unknown as { ok: boolean; serverUrl?: string; error?: string }
@@ -136,11 +138,11 @@ function buildServerUrl(
   let targetScheme = scheme
   let host = String(rawHost || '').trim()
   let port = rawPort
-  if (!host) throw new Error('请输入服务器地址（域名或 IP）')
+  if (!host) throw new Error(i18n.t('请输入服务器地址（域名或 IP）'))
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(host)) {
     const schemeMatch = host.match(/^([a-z][a-z0-9+.-]*):\/\//i)
     if (!schemeMatch || !['http', 'https'].includes(schemeMatch[1].toLowerCase())) {
-      throw new Error('服务器地址只支持 http:// 或 https://')
+      throw new Error(i18n.t('服务器地址只支持 http:// 或 https://'))
     }
     const parsed = parseServerUrl(host)
     targetScheme = parsed.scheme
@@ -148,13 +150,13 @@ function buildServerUrl(
     if (parsed.port) port = parsed.port
   }
   if (!host || /[\s/?#]/.test(host)) {
-    throw new Error('服务器地址只填域名或 IP，不要包含路径、空格或参数')
+    throw new Error(i18n.t('服务器地址只填域名或 IP，不要包含路径、空格或参数'))
   }
   host = host.replace(/^\[|\]$/g, '')
   const hostForUrl = host.includes(':') ? `[${host}]` : host
   const effectivePort = port ?? (targetScheme === 'https' ? 443 : 80)
   if (!Number.isInteger(effectivePort) || effectivePort < 1 || effectivePort > 65535) {
-    throw new Error('端口必须在 1-65535 之间')
+    throw new Error(i18n.t('端口必须在 1-65535 之间'))
   }
   const suffix =
     (targetScheme === 'https' && effectivePort === 443) ||
@@ -166,7 +168,7 @@ function buildServerUrl(
 
 function CopyButton({
   text,
-  label = '复制',
+  label,
   onCopied,
   onFailed,
 }: {
@@ -175,6 +177,7 @@ function CopyButton({
   onCopied: () => void
   onFailed: () => void
 }) {
+  const { t } = useTranslation()
   return (
     <Button
       size="small"
@@ -185,7 +188,7 @@ function CopyButton({
         else onFailed()
       }}
     >
-      {label}
+      {label ?? t('复制')}
     </Button>
   )
 }
@@ -197,6 +200,7 @@ export default function ServerConnectionPanel({
   active?: boolean
   admin?: boolean
 }) {
+  const { t } = useTranslation()
   const { message } = AntdApp.useApp()
   const username = useAuthStore((state) => state.username)
   const [recommendedInput, setRecommendedInput] = useState('')
@@ -234,15 +238,15 @@ export default function ServerConnectionPanel({
     setConnPort(parsed.port)
   }, [active])
 
-  const copyOk = () => message.success('已复制到剪贴板')
-  const copyFail = () => message.error('复制失败，请手动选择复制')
+  const copyOk = () => message.success(t('已复制到剪贴板'))
+  const copyFail = () => message.error(t('复制失败，请手动选择复制'))
 
   let targetPreview = ''
   let targetError = ''
   try {
     targetPreview = buildServerUrl(connScheme, connHost, connPort)
   } catch (error) {
-    targetError = error instanceof Error ? error.message : '地址格式不正确'
+    targetError = error instanceof Error ? error.message : t('地址格式不正确')
   }
 
   const restoreDefaultAddress = () => {
@@ -252,12 +256,12 @@ export default function ServerConnectionPanel({
       data?.auto_client_url ||
       ''
     if (!fallback) {
-      message.info('没有可用的默认地址')
+      message.info(t('没有可用的默认地址'))
       return
     }
     const parsed = parseServerUrl(fallback)
     if (!parsed.host) {
-      message.error('默认地址格式不正确')
+      message.error(t('默认地址格式不正确'))
       return
     }
     setConnScheme(parsed.scheme)
@@ -270,32 +274,32 @@ export default function ServerConnectionPanel({
     try {
       target = buildServerUrl(connScheme, connHost, connPort)
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '地址格式不正确')
+      message.error(error instanceof Error ? error.message : t('地址格式不正确'))
       return
     }
     if (clientBridge) {
       if (!clientBridge.canSave) {
-        message.error('当前客户端不支持修改服务器地址')
+        message.error(t('当前客户端不支持修改服务器地址'))
         return
       }
       setSavingClient(true)
       try {
         const result = await writeClientBridge(clientBridge.kind, target)
         if (!result?.ok) {
-          message.error(result?.error || '保存失败')
+          message.error(result?.error || t('保存失败'))
           return
         }
         const savedUrl = result.serverUrl || target
         setClientBridge({ ...clientBridge, url: savedUrl })
-        message.success('客户端服务器地址已保存，正在重新连接…')
+        message.success(t('客户端服务器地址已保存，正在重新连接…'))
       } catch (error) {
-        message.error(error instanceof Error ? error.message : '保存失败')
+        message.error(error instanceof Error ? error.message : t('保存失败'))
       } finally {
         setSavingClient(false)
       }
       return
     }
-    message.success(`正在连接 ${target}`)
+    message.success(t('正在连接 {{target}}', { target }))
     window.location.assign(target)
   }
 
@@ -303,10 +307,10 @@ export default function ServerConnectionPanel({
     setSavingAdmin(true)
     try {
       await saveAdminConnectionInfo({ client_default_url: recommendedInput.trim() })
-      message.success('服务器连接设置已保存')
+      message.success(t('服务器连接设置已保存'))
       await query.refetch()
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存失败')
+      message.error(error instanceof Error ? error.message : t('保存失败'))
     } finally {
       setSavingAdmin(false)
     }
@@ -317,12 +321,12 @@ export default function ServerConnectionPanel({
     setTestResult(null)
     try {
       const latency = await testCurrentConnection()
-      setTestResult({ ok: true, text: `当前服务器连接正常（${latency} ms）` })
-      message.success('连接正常')
+      setTestResult({ ok: true, text: t('当前服务器连接正常（{{latency}} ms）', { latency }) })
+      message.success(t('连接正常'))
     } catch (error) {
-      const text = error instanceof Error ? error.message : '连接失败'
-      setTestResult({ ok: false, text: `连接失败：${text}` })
-      message.error(`连接失败：${text}`)
+      const text = error instanceof Error ? error.message : t('连接失败')
+      setTestResult({ ok: false, text: t('连接失败：{{error}}', { error: text }) })
+      message.error(t('连接失败：{{error}}', { error: text }))
     } finally {
       setTesting(false)
     }
@@ -365,9 +369,9 @@ export default function ServerConnectionPanel({
         <Alert
           type="error"
           showIcon
-          message="读取服务器连接信息失败"
-          description={query.error instanceof Error ? query.error.message : '请检查后端服务'}
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          message={t('读取服务器连接信息失败')}
+          description={query.error instanceof Error ? query.error.message : t('请检查后端服务')}
+          action={<Button onClick={() => void query.refetch()}>{t('重试')}</Button>}
         />
       </div>
     )
@@ -378,13 +382,13 @@ export default function ServerConnectionPanel({
       <div className="ss-cards">
         <div className="ss-card">
           <span className="ss-card-label">
-            <Server size={14} /> 当前访问地址
+            <Server size={14} /> {t('当前访问地址')}
           </span>
           <div className="ss-card-value">
-            <Tag color="green">连接中</Tag>
+            <Tag color="green">{t('连接中')}</Tag>
           </div>
-          <span className="ss-card-hint">页面地址：{currentUrl}</span>
-          <span className="ss-card-hint">API 根地址：{currentOrigin}</span>
+          <span className="ss-card-hint">{t('页面地址：{{url}}', { url: currentUrl })}</span>
+          <span className="ss-card-hint">{t('API 根地址：{{url}}', { url: currentOrigin })}</span>
           <Space size={6} style={{ marginTop: 4 }}>
             <CopyButton text={currentUrl} onCopied={copyOk} onFailed={copyFail} />
             <Button
@@ -393,17 +397,17 @@ export default function ServerConnectionPanel({
               loading={testing}
               onClick={() => void testConnection()}
             >
-              测试连接
+              {t('测试连接')}
             </Button>
           </Space>
         </div>
 
         <div className="ss-card">
           <span className="ss-card-label">
-            <Globe size={14} /> 公网访问地址
+            <Globe size={14} /> {t('公网访问地址')}
           </span>
           <div className="ss-card-value">
-            {modelInput.domain ? <code>{modelInput.domain}</code> : <Tag>未配置域名</Tag>}
+            {modelInput.domain ? <code>{modelInput.domain}</code> : <Tag>{t('未配置域名')}</Tag>}
           </div>
           <span className="ss-card-hint">{modelInput.public_url || '—'}</span>
           <Space size={6} style={{ marginTop: 4 }}>
@@ -416,19 +420,19 @@ export default function ServerConnectionPanel({
         </div>
 
         <div className="ss-card">
-          <span className="ss-card-label">局域网 / 本机入口</span>
+          <span className="ss-card-label">{t('局域网 / 本机入口')}</span>
           <span className="ss-card-hint">HTTP：{modelInput.http_url}</span>
           <span className="ss-card-hint">HTTPS：{modelInput.https_url}</span>
           <Space size={6} style={{ marginTop: 4 }} wrap>
             <CopyButton
               text={modelInput.http_url}
-              label="复制 HTTP"
+              label={t('复制 HTTP')}
               onCopied={copyOk}
               onFailed={copyFail}
             />
             <CopyButton
               text={modelInput.https_url}
-              label="复制 HTTPS"
+              label={t('复制 HTTPS')}
               onCopied={copyOk}
               onFailed={copyFail}
             />
@@ -438,20 +442,20 @@ export default function ServerConnectionPanel({
 
       <div className="ss-cards">
         <div className="ss-card">
-          <span className="ss-card-label">端口</span>
-          <span className="ss-card-hint">HTTP：{modelInput.http_port}</span>
-          <span className="ss-card-hint">HTTPS：{modelInput.https_port}</span>
-          <span className="ss-card-hint">监管服务 8804：{modelInput.supervisor_port}</span>
+          <span className="ss-card-label">{t('端口')}</span>
+          <span className="ss-card-hint">HTTP: {modelInput.http_port}</span>
+          <span className="ss-card-hint">HTTPS: {modelInput.https_port}</span>
+          <span className="ss-card-hint">{t('监管服务 8804：{{port}}', { port: modelInput.supervisor_port })}</span>
         </div>
         <div className="ss-card">
-          <span className="ss-card-label">推荐客户端连接地址</span>
+          <span className="ss-card-label">{t('推荐客户端连接地址')}</span>
           <div className="ss-card-value">
             <code>{modelInput.effective_client_url || '—'}</code>
           </div>
           <span className="ss-card-hint">
             {modelInput.client_default_url
-              ? '已自定义服务器推荐地址'
-              : '自动使用公网访问地址'}
+              ? t('已自定义服务器推荐地址')
+              : t('自动使用公网访问地址')}
           </span>
           <Space size={6} style={{ marginTop: 4 }}>
             <CopyButton
@@ -462,7 +466,7 @@ export default function ServerConnectionPanel({
           </Space>
         </div>
         <div className="ss-card">
-          <span className="ss-card-label">监管服务</span>
+          <span className="ss-card-label">{t('监管服务')}</span>
           <span className="ss-card-hint">{modelInput.supervisor_url}</span>
           <Space size={6} style={{ marginTop: 4 }}>
             <CopyButton
@@ -483,7 +487,7 @@ export default function ServerConnectionPanel({
       )}
 
       <Divider titlePlacement="start" plain>
-        服务器地址与端口
+        {t('服务器地址与端口')}
       </Divider>
 
       <div className="ss-card" style={{ marginBottom: 12 }}>
@@ -495,21 +499,21 @@ export default function ServerConnectionPanel({
           )}
           {clientBridge
             ? clientBridge.kind === 'desktop'
-              ? '桌面客户端'
-              : 'Android 客户端'
-            : '浏览器访问'}
+              ? t('桌面客户端')
+              : t('Android 客户端')
+            : t('浏览器访问')}
         </span>
         <span className="ss-card-hint">
-          当前连接地址：{clientBridge?.url || currentUrl}
+          {t('当前连接地址：{{url}}', { url: clientBridge?.url || currentUrl })}
         </span>
         {clientBridge?.defaultUrl && (
-          <span className="ss-card-hint">默认地址：{clientBridge.defaultUrl}</span>
+          <span className="ss-card-hint">{t('默认地址：{{url}}', { url: clientBridge.defaultUrl })}</span>
         )}
       </div>
 
       <Form layout="vertical" requiredMark={false} className="ss-form">
         <Space wrap size={12} align="start" style={{ width: '100%' }}>
-          <Form.Item label="协议">
+          <Form.Item label={t('协议')}>
             <Select
               id="conn-scheme"
               value={connScheme}
@@ -521,18 +525,18 @@ export default function ServerConnectionPanel({
               onChange={(value) => setConnScheme(value)}
             />
           </Form.Item>
-          <Form.Item label="服务器地址">
+          <Form.Item label={t('服务器地址')}>
             <Input
               id="conn-host"
               value={connHost}
               style={{ width: 260 }}
               autoComplete="off"
               spellCheck={false}
-              placeholder="dragon101788.top 或 192.168.1.10"
+              placeholder={t('dragon101788.top 或 192.168.1.10')}
               onChange={(event) => setConnHost(event.target.value)}
             />
           </Form.Item>
-          <Form.Item label="端口">
+          <Form.Item label={t('端口')}>
             <InputNumber
               id="conn-port"
               min={1}
@@ -544,7 +548,7 @@ export default function ServerConnectionPanel({
           </Form.Item>
         </Space>
         <div className="hint" style={{ marginBottom: 10 }}>
-          目标地址：<code>{targetPreview || '—'}</code>
+          {t('目标地址：')}<code>{targetPreview || '—'}</code>
           {targetError && (
             <span style={{ color: '#dc2626' }}> · {targetError}</span>
           )}
@@ -557,10 +561,10 @@ export default function ServerConnectionPanel({
             disabled={Boolean(targetError)}
             onClick={() => void connectToServer()}
           >
-            {clientBridge ? '保存并重连' : '前往连接'}
+            {clientBridge ? t('保存并重连') : t('前往连接')}
           </Button>
           <Button icon={<RefreshCw size={14} />} onClick={restoreDefaultAddress}>
-            恢复默认
+            {t('恢复默认')}
           </Button>
         </Space>
       </Form>
@@ -571,29 +575,29 @@ export default function ServerConnectionPanel({
         style={{ marginTop: 12 }}
         message={
           clientBridge
-            ? '修改后会保存到本机客户端并自动重新连接；可用于连接朋友部署的不同域名/端口服务器。'
-            : '在浏览器中修改后会跳转到目标服务器地址并重新登录；可用于连接朋友部署的不同域名/端口服务器。桌面/Android 客户端内修改会保存本机地址并自动重连。'
+            ? t('修改后会保存到本机客户端并自动重新连接；可用于连接朋友部署的不同域名/端口服务器。')
+            : t('在浏览器中修改后会跳转到目标服务器地址并重新登录；可用于连接朋友部署的不同域名/端口服务器。桌面/Android 客户端内修改会保存本机地址并自动重连。')
         }
       />
 
       {admin && (
         <>
           <Divider titlePlacement="start" plain>
-            服务器推荐连接地址（SuperAdmin）
+            {t('服务器推荐连接地址（SuperAdmin）')}
           </Divider>
           <Alert
             type="info"
             showIcon
             style={{ marginBottom: 12 }}
-            message="这里保存的是服务器推荐的客户端连接地址，用于在连接设置中展示和复制；留空则自动使用上面的公网访问地址。客户端本机地址仍以客户端自己的设置为准。"
+            message={t('这里保存的是服务器推荐的客户端连接地址，用于在连接设置中展示和复制；留空则自动使用上面的公网访问地址。客户端本机地址仍以客户端自己的设置为准。')}
           />
           <Form layout="vertical" requiredMark={false} className="ss-form">
-            <Form.Item label="推荐客户端连接地址">
+            <Form.Item label={t('推荐客户端连接地址')}>
               <Input
                 value={recommendedInput}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder={modelInput.auto_client_url || '留空自动使用公网访问地址'}
+                placeholder={modelInput.auto_client_url || t('留空自动使用公网访问地址')}
                 onChange={(event) => setRecommendedInput(event.target.value)}
               />
             </Form.Item>
@@ -604,10 +608,10 @@ export default function ServerConnectionPanel({
                 loading={savingAdmin}
                 onClick={() => void saveAdmin()}
               >
-                保存服务器连接设置
+                {t('保存服务器连接设置')}
               </Button>
               <Button icon={<RefreshCw size={14} />} onClick={() => void query.refetch()}>
-                刷新
+                {t('刷新')}
               </Button>
             </Space>
           </Form>

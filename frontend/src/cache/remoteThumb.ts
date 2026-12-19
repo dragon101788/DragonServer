@@ -2,6 +2,7 @@ import { remoteThumb } from '../api/remote'
 import { readContentBlob, writeContentBlob } from './blobCache'
 import { thumbCacheKey } from './contentCache'
 import { getCachePreferences } from './settings'
+import i18n from '../i18n'
 
 /**
  * 远程缩略图本地缓存（不走 Service Worker 的环境使用）：
@@ -52,7 +53,7 @@ export function loadRemoteThumbUrl(
     }
     if (!blob) {
       const result = await remoteThumb(path, size)
-      if (!result.data.length) throw new Error('缩略图为空')
+      if (!result.data.length) throw new Error(i18n.t('缩略图为空'))
       const copy = new Uint8Array(result.data.length)
       copy.set(result.data)
       blob = new Blob([copy.buffer], { type: result.mime || 'image/jpeg' })

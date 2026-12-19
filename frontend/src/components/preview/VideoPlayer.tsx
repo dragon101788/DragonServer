@@ -17,6 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import i18n from '../../i18n'
 import './videoPlayer.css'
 
 export interface VideoPlayerEntry {
@@ -129,11 +130,13 @@ function saveVideoPlayMode(mode: 'pip' | 'fullscreen'): void {
 
 type EndAction = 'stop' | 'next' | 'loop'
 
-const END_ACTION_OPTIONS: { value: EndAction; label: string }[] = [
-  { value: 'stop', label: '停止' },
-  { value: 'next', label: '自动下一个' },
-  { value: 'loop', label: '单个循环' },
-]
+function endActionOptions(): { value: EndAction; label: string }[] {
+  return [
+    { value: 'stop', label: i18n.t('停止') },
+    { value: 'next', label: i18n.t('自动下一个') },
+    { value: 'loop', label: i18n.t('单个循环') },
+  ]
+}
 
 const IS_MOBILE_DEVICE =
   typeof navigator !== 'undefined' &&
@@ -490,7 +493,7 @@ export function VideoPlayer({
     if (!art) return
     const duration = Number.isFinite(art.duration) ? art.duration : art.video.duration || 0
     art.seek = Math.max(0, Math.min(duration || Infinity, art.currentTime + delta))
-    art.notice.show = `${delta > 0 ? '快进' : '快退'} ${Math.abs(delta)} 秒`
+    art.notice.show = `${delta > 0 ? i18n.t('快进') : i18n.t('快退')} ${Math.abs(delta)} ${i18n.t('秒')}`
   }, [])
 
   const changeSpeed = useCallback((delta: number) => {
@@ -499,7 +502,7 @@ export function VideoPlayer({
     const current = Number(art.playbackRate) || 1
     const next = Math.min(3, Math.max(0.25, Math.round((current + delta) * 100) / 100))
     art.playbackRate = next
-    art.notice.show = `倍速 ${next}×`
+    art.notice.show = i18n.t('倍速 {{speed}}×', { speed: next })
   }, [])
 
   // 移动端隐藏了底部传统控制条，播放/暂停和设置入口改由浮动按钮提供。
@@ -518,7 +521,9 @@ export function VideoPlayer({
     const current = ratios.find((item) => item === art.aspectRatio) ?? 'default'
     const next = ratios[(ratios.indexOf(current) + 1) % ratios.length]
     art.aspectRatio = next
-    art.notice.show = `画面比例 ${next === 'default' ? '自适应' : next}`
+    art.notice.show = i18n.t('画面比例 {{value}}', {
+      value: next === 'default' ? i18n.t('自适应') : next,
+    })
   }, [])
 
   const handleDelete = useCallback(() => {
@@ -574,12 +579,12 @@ export function VideoPlayer({
     if (progressEl instanceof HTMLElement) {
       const marker = document.createElement('span')
       marker.className = 'dragon-resume-marker'
-      marker.title = `上次看到 ${formatClock(saved)}`
+      marker.title = i18n.t('上次看到 {{time}}', { time: formatClock(saved) })
       marker.style.left = `${Math.min(100, Math.max(0, (saved / duration) * 100))}%`
       progressEl.appendChild(marker)
       resumeMarkerRef.current = marker
     }
-    art.notice.show = `已从上次进度 ${formatClock(saved)} 继续播放`
+    art.notice.show = i18n.t('已从上次进度 {{time}} 继续播放', { time: formatClock(saved) })
   }, [clearResumeMarker])
 
   const applySubtitleSetting = useCallback((art: Artplayer, tracks: VideoPlayerSubtitle[]) => {
@@ -591,7 +596,7 @@ export function VideoPlayer({
     if (tracks.length <= 1) return
     art.setting.add({
       name: 'dragon-subtitle',
-      html: '字幕',
+      html: i18n.t('字幕'),
       selector: tracks.map((track, index) => ({
         html: track.label,
         default: index === 0,
@@ -785,9 +790,9 @@ export function VideoPlayer({
 
     art.setting.add({
       name: 'dragon-end-action',
-      html: '播放结束',
-      tooltip: '播放结束后停止、播放下一个或循环当前视频',
-      selector: END_ACTION_OPTIONS.map((option) => ({
+      html: i18n.t('播放结束'),
+      tooltip: i18n.t('播放结束后停止、播放下一个或循环当前视频'),
+      selector: endActionOptions().map((option) => ({
         html: option.label,
         value: option.value,
         default: endActionRef.current === option.value,
@@ -798,8 +803,8 @@ export function VideoPlayer({
         saveEndAction(action)
         art.video.loop = action === 'loop'
         const label =
-          END_ACTION_OPTIONS.find((option) => option.value === action)?.label ?? ''
-        art.notice.show = `播放结束：${label}`
+          endActionOptions().find((option) => option.value === action)?.label ?? ''
+        art.notice.show = i18n.t('播放结束：{{label}}', { label })
         if (action === 'loop' && art.video.ended) {
           art.currentTime = 0
           void art.play().catch(() => {})
@@ -834,7 +839,7 @@ export function VideoPlayer({
         position: 'right',
         index: 15,
         html: DELETE_ICON,
-        tooltip: '删除视频',
+        tooltip: i18n.t('删除视频'),
         click: handleDelete,
       })
     }
@@ -844,7 +849,7 @@ export function VideoPlayer({
       position: 'left',
       index: 5,
       html: PREV_VIDEO_ICON,
-      tooltip: '上一个视频（PageUp / Shift+←）',
+      tooltip: i18n.t('上一个视频（PageUp / Shift+←）'),
       mounted: (element) => {
         previousControlRef.current = element
         syncNavAvailability()
@@ -856,7 +861,7 @@ export function VideoPlayer({
       position: 'left',
       index: 15,
       html: NEXT_VIDEO_ICON,
-      tooltip: '下一个视频（PageDown / Shift+→）',
+      tooltip: i18n.t('下一个视频（PageDown / Shift+→）'),
       mounted: (element) => {
         nextControlRef.current = element
         syncNavAvailability()
@@ -868,7 +873,7 @@ export function VideoPlayer({
       position: 'right',
       index: 25,
       html: SHUFFLE_ICON,
-      tooltip: '随机播放开关',
+      tooltip: i18n.t('随机播放开关'),
       mounted: (element) => {
         shuffleControlRef.current = element
         syncShuffleState()
@@ -882,7 +887,7 @@ export function VideoPlayer({
         position: 'right',
         index: 55,
         html: ROTATE_ICON,
-        tooltip: '横屏/竖屏播放',
+        tooltip: i18n.t('横屏/竖屏播放'),
         mounted: (element) => {
           rotateControlRef.current = element
           element.style.color = rotatedRef.current ? '#4c9aff' : ''
@@ -902,7 +907,7 @@ export function VideoPlayer({
       // 桌面端滚轮调音量时，复用播放器中央的提示浮层。
       const hint = gestureHintRef.current
       if (hint) {
-        hint.textContent = `音量 ${Math.round(art.volume * 100)}%`
+        hint.textContent = i18n.t('音量 {{percent}}%', { percent: Math.round(art.volume * 100) })
         hint.classList.add('dragon-visible')
         window.clearTimeout(wheelHintTimer)
         wheelHintTimer = window.setTimeout(() => {
@@ -983,7 +988,7 @@ export function VideoPlayer({
         pinchStartScale = zoomRef.current
         event.preventDefault()
         event.stopPropagation()
-        showGestureHint(`缩放 ${pinchStartScale.toFixed(1)}×`)
+        showGestureHint(i18n.t('缩放 {{scale}}×', { scale: pinchStartScale.toFixed(1) }))
         return
       }
       const touch = event.touches[0]
@@ -1013,7 +1018,7 @@ export function VideoPlayer({
           ),
         )
         applyZoom(scale)
-        showGestureHint(`缩放 ${scale.toFixed(1)}×`)
+        showGestureHint(i18n.t('缩放 {{scale}}×', { scale: scale.toFixed(1) }))
         return
       }
       if (gestureMode === 'pinch') return
@@ -1038,11 +1043,11 @@ export function VideoPlayer({
           Math.max(min, touchStartBrightness + ratio * (nativeBrightness ? 1 : 1.2)),
         )
         applyBrightness(value)
-        showGestureHint(`亮度 ${Math.round(value * 100)}%`)
+        showGestureHint(i18n.t('亮度 {{percent}}%', { percent: Math.round(value * 100) }))
       } else {
         const value = Math.min(1, Math.max(0, touchStartVolume + ratio))
         art.volume = value
-        showGestureHint(`音量 ${Math.round(value * 100)}%`)
+        showGestureHint(i18n.t('音量 {{percent}}%', { percent: Math.round(value * 100) }))
       }
     }
 
@@ -1127,7 +1132,7 @@ export function VideoPlayer({
       if (closeViewer) {
         stateRef.current.onClose?.()
       } else {
-        art.notice.show = '已退出画中画'
+        art.notice.show = i18n.t('已退出画中画')
       }
     }
 
@@ -1164,10 +1169,10 @@ export function VideoPlayer({
           if (document.pictureInPictureEnabled && art.video.requestPictureInPicture) {
             await art.video.requestPictureInPicture()
           } else {
-            art.notice.show = '当前环境不支持画中画'
+            art.notice.show = i18n.t('当前环境不支持画中画')
           }
         } catch {
-          art.notice.show = '画中画打开失败'
+          art.notice.show = i18n.t('画中画打开失败')
         }
         return
       }
@@ -1233,7 +1238,7 @@ export function VideoPlayer({
       }
       setPipActive(false)
       stateRef.current.onPipChange?.(false)
-      if (state) art.notice.show = '已退出画中画'
+      if (state) art.notice.show = i18n.t('已退出画中画')
       try {
         window.focus()
       } catch {
@@ -1318,7 +1323,7 @@ export function VideoPlayer({
             void (async () => {
               const handler = stateRef.current.onPipDelete
               if (!desktopPipOpen || !handler || !targetPath) {
-                reply({ ok: false, error: '当前客户端不支持从画中画删除' })
+                reply({ ok: false, error: i18n.t('当前客户端不支持从画中画删除') })
                 return
               }
               // 先释放主窗口播放器占用的文件/流句柄，否则 Windows 上无法删除。
@@ -1343,7 +1348,10 @@ export function VideoPlayer({
               try {
                 result = await handler(targetPath)
               } catch (error) {
-                result = { ok: false, error: error instanceof Error ? error.message : '删除失败' }
+                result = {
+                  ok: false,
+                  error: error instanceof Error ? error.message : i18n.t('删除失败'),
+                }
               }
               if (result.ok) {
                 reply({ ok: true })
@@ -1358,7 +1366,7 @@ export function VideoPlayer({
                   /* ignore */
                 }
               }
-              reply({ ok: false, error: result.error || '删除失败' })
+              reply({ ok: false, error: result.error || i18n.t('删除失败') })
             })()
           }
         }
@@ -1389,7 +1397,7 @@ export function VideoPlayer({
           loop: endActionRef.current === 'loop',
         })
       } catch {
-        result = { ok: false, error: '打开画中画窗口失败' }
+        result = { ok: false, error: i18n.t('打开画中画窗口失败') }
       }
       if (!result?.ok) {
         if (desktopPipChannel) {
@@ -1400,7 +1408,7 @@ export function VideoPlayer({
           }
           desktopPipChannel = null
         }
-        art.notice.show = result?.error || '打开画中画窗口失败'
+        art.notice.show = result?.error || i18n.t('打开画中画窗口失败')
         if (forcePlay) void art.play().catch(() => {})
         return
       }
@@ -1426,7 +1434,7 @@ export function VideoPlayer({
         position: 'right',
         index: 40,
         html: PIP_ICON,
-        tooltip: IS_VIDEO_PIP_WINDOW ? '退出画中画' : '画中画',
+        tooltip: IS_VIDEO_PIP_WINDOW ? i18n.t('退出画中画') : i18n.t('画中画'),
         click: () => {
           // 浮窗内再点一次画中画按钮：退出浮窗，回到主窗口全屏继续播放。
           if (IS_VIDEO_PIP_WINDOW) {
@@ -1752,8 +1760,8 @@ export function VideoPlayer({
             <button
               type="button"
               className="dragon-video-close dragon-video-exit-pip"
-              aria-label="全屏播放"
-              title="切回主窗口全屏播放"
+              aria-label={i18n.t('全屏播放')}
+              title={i18n.t('切回主窗口全屏播放')}
               onClick={() => onExitPip()}
             >
               <Maximize2 size={18} />
@@ -1763,7 +1771,7 @@ export function VideoPlayer({
             <button
               type="button"
               className="dragon-video-close"
-              aria-label="关闭"
+              aria-label={i18n.t('关闭')}
               onClick={() => {
                 if (autoPip) saveVideoPlayMode('fullscreen')
                 onClose?.()
@@ -1784,7 +1792,7 @@ export function VideoPlayer({
           <button
             type="button"
             className="dragon-video-quick-btn side left"
-            aria-label="上一个视频"
+            aria-label={i18n.t('上一个视频')}
             disabled={!canPrevious}
             onClick={goPrevious}
           >
@@ -1793,7 +1801,7 @@ export function VideoPlayer({
           <button
             type="button"
             className="dragon-video-quick-btn side right"
-            aria-label="下一个视频"
+            aria-label={i18n.t('下一个视频')}
             disabled={!canNext}
             onClick={goNext}
           >
@@ -1802,7 +1810,7 @@ export function VideoPlayer({
           <button
             type="button"
             className="dragon-video-quick-btn secondary settings"
-            aria-label="播放设置"
+            aria-label={i18n.t('播放设置')}
             onClick={toggleSettings}
           >
             <Settings size={22} strokeWidth={2} />
@@ -1811,7 +1819,7 @@ export function VideoPlayer({
             <button
               type="button"
               className="dragon-video-quick-btn"
-              aria-label={playing ? '暂停' : '播放'}
+              aria-label={playing ? i18n.t('暂停') : i18n.t('播放')}
               onClick={togglePlay}
             >
               {playing ? (
@@ -1824,7 +1832,7 @@ export function VideoPlayer({
               <button
                 type="button"
                 className={`dragon-video-quick-btn secondary${shuffleOn ? ' active' : ''}`}
-                aria-label="随机播放"
+                aria-label={i18n.t('随机播放')}
                 aria-pressed={shuffleOn}
                 onClick={toggleShuffle}
               >
@@ -1835,7 +1843,7 @@ export function VideoPlayer({
               <button
                 type="button"
                 className={`dragon-video-quick-btn secondary${rotated ? ' active' : ''}`}
-                aria-label="横屏/竖屏播放"
+                aria-label={i18n.t('横屏/竖屏播放')}
                 aria-pressed={rotated}
                 onClick={toggleRotate}
               >
@@ -1845,8 +1853,10 @@ export function VideoPlayer({
             <button
               type="button"
               className={`dragon-video-quick-btn secondary${aspectRatio !== 'default' ? ' active' : ''}`}
-              aria-label="切换画面比例"
-              title={`画面比例：${aspectRatio === 'default' ? '自适应' : aspectRatio}`}
+              aria-label={i18n.t('切换画面比例')}
+              title={i18n.t('画面比例：{{value}}', {
+                value: aspectRatio === 'default' ? i18n.t('自适应') : aspectRatio,
+              })}
               onClick={cycleAspectRatio}
             >
               <Proportions size={22} strokeWidth={2} />
@@ -1855,7 +1865,7 @@ export function VideoPlayer({
               <button
                 type="button"
                 className="dragon-video-quick-btn tiny danger"
-                aria-label="删除视频"
+                aria-label={i18n.t('删除视频')}
                 onClick={handleDelete}
               >
                 <Trash2 size={18} strokeWidth={2} />
@@ -1866,7 +1876,7 @@ export function VideoPlayer({
             <button
               type="button"
               className="dragon-video-quick-btn secondary"
-              aria-label="快退 10 秒"
+              aria-label={i18n.t('快退 10 秒')}
               onClick={() => seekBy(-10)}
             >
               <Rewind size={22} strokeWidth={2} />
@@ -1874,18 +1884,18 @@ export function VideoPlayer({
             <button
               type="button"
               className="dragon-video-quick-btn secondary"
-              aria-label="减速"
+              aria-label={i18n.t('减速')}
               onClick={() => changeSpeed(-0.25)}
             >
               <Minus size={22} strokeWidth={2} />
             </button>
-            <span className="dragon-video-quick-rate" title="当前倍速">
+            <span className="dragon-video-quick-rate" title={i18n.t('当前倍速')}>
               {Number(playbackRate.toFixed(2))}×
             </span>
             <button
               type="button"
               className="dragon-video-quick-btn secondary"
-              aria-label="加速"
+              aria-label={i18n.t('加速')}
               onClick={() => changeSpeed(0.25)}
             >
               <Plus size={22} strokeWidth={2} />
@@ -1893,7 +1903,7 @@ export function VideoPlayer({
             <button
               type="button"
               className="dragon-video-quick-btn secondary"
-              aria-label="快进 10 秒"
+              aria-label={i18n.t('快进 10 秒')}
               onClick={() => seekBy(10)}
             >
               <FastForward size={22} strokeWidth={2} />

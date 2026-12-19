@@ -7,6 +7,7 @@ import type {
   DragonOpenWithMode,
   DragonOpenWithResult,
 } from '../types/desktop'
+import i18n from '../i18n'
 
 export interface OpenWithInfo {
   apps: DragonOpenWithApp[]
@@ -123,8 +124,8 @@ export async function openWithExternal(
 ): Promise<DragonOpenWithResult> {
   const bridge = window.dragonDesktop
   const token = getStoredToken()
-  if (!bridge?.openWith) return { ok: false, error: '当前客户端版本不支持打开方式' }
-  if (!token) return { ok: false, error: '登录状态异常' }
+  if (!bridge?.openWith) return { ok: false, error: i18n.t('当前客户端版本不支持打开方式') }
+  if (!token) return { ok: false, error: i18n.t('登录状态异常') }
 
   try {
     const result = await bridge.openWith({
@@ -156,7 +157,7 @@ export async function openWithExternal(
 export async function forgetOpenWith(entry: Entry): Promise<{ ok: boolean; error?: string }> {
   const bridge = window.dragonDesktop
   const ext = extensionOf(entry.name)
-  if (!bridge?.forgetOpenWith || !ext) return { ok: false, error: '当前客户端版本不支持打开方式' }
+  if (!bridge?.forgetOpenWith || !ext) return { ok: false, error: i18n.t('当前客户端版本不支持打开方式') }
   try {
     const result = await bridge.forgetOpenWith(ext)
     if (result.ok) {
