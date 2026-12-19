@@ -379,6 +379,7 @@ export default function FilesView() {
   const setClipboard = useClipboardStore((state) => state.setClipboard)
   const clearClipboard = useClipboardStore((state) => state.clear)
   const username = useAuthStore((state) => state.username)
+  const inboxUnread = useInboxStore((state) => state.unreadCount)
   const logout = useAuthStore((state) => state.logout)
   const token = useAuthStore((state) => state.token)
   const loggedIn = Boolean(token)
@@ -4244,12 +4245,17 @@ export default function FilesView() {
       {isMobile && !embed && !moduleView && !treeOverlayOpen && (
         <button
           type="button"
-          className="dragon-sidebar-handle"
-          aria-label={t('打开侧边栏')}
-          title={t('打开侧边栏（也可从屏幕左边缘向右滑动）')}
+          className={`dragon-sidebar-handle${inboxUnread > 0 ? ' has-unread' : ''}`}
+          aria-label={inboxUnread > 0 ? t('打开侧边栏（{{count}} 条新消息）', { count: inboxUnread }) : t('打开侧边栏')}
+          title={inboxUnread > 0 ? t('{{count}} 条新消息', { count: inboxUnread }) : t('打开侧边栏（也可从屏幕左边缘向右滑动）')}
           onClick={() => setTreeOverlayOpen(true)}
         >
-          <PanelLeftOpen size={15} aria-hidden />
+          <PanelLeftOpen size={18} aria-hidden />
+          {inboxUnread > 0 && (
+            <span className="dragon-sidebar-handle-dot">
+              {inboxUnread > 99 ? '99+' : inboxUnread}
+            </span>
+          )}
         </button>
       )}
 
