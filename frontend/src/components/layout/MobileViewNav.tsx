@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Bell, Images, LayoutGrid, List, MessageCircle } from 'lucide-react'
+import { Images, LayoutGrid, List, MessageCircle } from 'lucide-react'
 import type { ViewMode } from '../../stores/files'
 import { FILE_VIEW_ORDER } from './viewMeta'
 
@@ -11,20 +11,14 @@ interface MobileViewNavProps {
   onChange: (mode: ViewMode) => void
   /** 未登录时隐藏 AI 对话，只保留文件。 */
   showChat?: boolean
-  /** 是否显示消息中心入口。 */
-  showInbox?: boolean
-  /** 消息中心未读数量。 */
-  inboxUnread?: number
 }
 
-/** 移动端底部模块导航：文件 / AI 对话 / 消息；在文件页再次点击「文件」切换布局。 */
+/** 移动端底部模块导航：文件 / AI 对话；在文件页再次点击「文件」切换布局。 */
 export function MobileViewNav({
   viewMode,
   fileView,
   onChange,
   showChat = true,
-  showInbox = true,
-  inboxUnread = 0,
 }: MobileViewNavProps) {
   const { t } = useTranslation()
   const inChat = viewMode === 'chat'
@@ -66,19 +60,6 @@ export function MobileViewNav({
           },
         ]
       : []),
-    ...(showInbox
-      ? [
-          {
-            key: 'inbox',
-            label: t('消息'),
-            icon: <Bell size={18} />,
-            active: inInbox,
-            badge: inboxUnread,
-            ariaCurrent: inInbox ? ('page' as const) : undefined,
-            onClick: () => onChange('inbox'),
-          },
-        ]
-      : []),
   ]
   return (
     <nav className="dragon-mobile-nav" aria-label={t('切换视图')}>
@@ -93,9 +74,6 @@ export function MobileViewNav({
         >
           {item.icon}
           <span>{item.label}</span>
-          {item.badge && item.badge > 0 ? (
-            <em className="dragon-mobile-nav-badge">{item.badge > 99 ? '99+' : item.badge}</em>
-          ) : null}
         </button>
       ))}
     </nav>

@@ -13,7 +13,7 @@ export const VIEW_META: Record<ViewMode, { label: string; icon: ReactNode }> = {
 /** 文件浏览器的三种布局；AI 对话与消息中心是独立模块，不属于文件视图。 */
 export const FILE_VIEW_ORDER: ViewMode[] = ['list', 'grid', 'photos']
 
-export const VIEW_ORDER: ViewMode[] = [...FILE_VIEW_ORDER, 'chat', 'inbox']
+export const VIEW_ORDER: ViewMode[] = [...FILE_VIEW_ORDER, 'chat']
 
 export function isFileView(mode: ViewMode): mode is 'list' | 'grid' | 'photos' {
   return mode === 'list' || mode === 'grid' || mode === 'photos'

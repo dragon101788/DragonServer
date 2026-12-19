@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, App as AntdApp, Button, Drawer, Input, Modal, Progress, Select, Slider, Space, Switch, Tag,
+  Alert, App as AntdApp, Badge, Button, Drawer, Input, Modal, Progress, Select, Slider, Space, Switch, Tag,
   Tooltip,
 } from 'antd'
 import {
@@ -20,6 +20,7 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
 import { useMusicStore } from '../music/store'
 import { useUiStore } from '../stores/ui'
+import { openInboxThread, useInboxStore } from '../inbox/store'
 import {
   agentApi, getAgentPreferences, getAgentPrompt, saveAgentPreferences, saveAgentPrompt,
   type AgentPreferences,
@@ -309,6 +310,7 @@ export default function ChatApp({
   const theme = useUiStore((state) => state.theme)
   const toggleTheme = useUiStore((state) => state.toggleTheme)
   const language = useUiStore((state) => state.language)
+  const inboxUnread = useInboxStore((state) => state.unreadCount)
 
   const embed = useMemo(
     () => new URLSearchParams(window.location.search).get('embed') === '1',
@@ -2589,6 +2591,24 @@ export default function ChatApp({
         <div className="dragon-chat-sidebar-user">
           <span title={username || ''}>{username || t('未登录')}</span>
           <div className="dragon-chat-sidebar-actions">
+            <Tooltip title={t('消息')}>
+              <Badge count={inboxUnread} size="small" overflowCount={99}>
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={t('消息')}
+                  icon={<Bell size={15} />}
+                  onClick={() => {
+                    setSidebarOpen(false)
+                    if (manageHash) {
+                      window.location.assign('/inbox/')
+                    } else {
+                      openInboxThread()
+                    }
+                  }}
+                />
+              </Badge>
+            </Tooltip>
             <Tooltip title={t('对话设置')}>
               <Button
                 type="text"

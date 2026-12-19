@@ -504,7 +504,6 @@ export default function FilesView() {
   const chatMode = viewMode === 'chat'
   const inboxMode = viewMode === 'inbox'
   const moduleView = chatMode || inboxMode
-  const inboxUnread = useInboxStore((state) => state.unreadCount)
   const [busy, setBusy] = useState(false)
   const [dragActive, setDragActive] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
@@ -4125,8 +4124,6 @@ export default function FilesView() {
       viewMode={viewMode}
       onViewMode={changeView}
       showChat={canShowChat}
-      showInbox={loggedIn}
-      inboxUnread={inboxUnread}
       selectMode={selectMode}
       onToggleSelectMode={toggleSelectMode}
       moreMenu={moreMenu}
@@ -4227,8 +4224,6 @@ export default function FilesView() {
           fileView={mobileView}
           onChange={changeView}
           showChat={canShowChat}
-          showInbox={loggedIn}
-          inboxUnread={inboxUnread}
         />
       )}
 
