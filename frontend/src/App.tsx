@@ -9,9 +9,10 @@ import DesktopWindowControls from './components/layout/DesktopWindowControls'
 import { MusicHost } from './components/music/MusicHost'
 import { AppRouter } from './router'
 import { p2pClient } from './p2p/client'
-import { stopAndroidKeepAlive } from './api/androidKeepAlive'
+import { setAndroidAiTaskActive, setAndroidInboxGuardActive, stopAndroidKeepAlive } from './api/androidKeepAlive'
 import { isChildAppWindow } from './utils/childWindows'
 import { installP2PRemoteResponder } from './utils/p2pRelay'
+import InboxNotifier from './inbox/InboxNotifier'
 
 export default function App() {
   const ready = useAuthStore((state) => state.ready)
@@ -40,9 +41,12 @@ export default function App() {
     if (!token) {
       p2pClient.stop()
       stopAndroidKeepAlive()
+      setAndroidAiTaskActive(false)
+      setAndroidInboxGuardActive(false)
       return
     }
     if (childWindow) return
+    setAndroidInboxGuardActive(true)
     void p2pClient.start().catch(() => {
       /* 失败状态保存在 p2pClient，设置面板可查看并重试 */
     })
@@ -60,6 +64,7 @@ export default function App() {
   return (
     <DragonProviders>
       {!childWindow && <UiUpdateNotifier />}
+      {!childWindow && token && <InboxNotifier />}
       <MusicHost />
       {!ready || !routeReady ? (
         <div className="app-boot">

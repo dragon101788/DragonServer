@@ -566,6 +566,11 @@ export interface AndroidBridge {
   stopKeepAlive?: () => void
   /** 远程访问/传输发生时上报，重置保活空闲计时。 */
   p2pActivity?: () => void
+  /** AI 回合运行期间开启/关闭临时后台保活（前台服务 + 唤醒锁）。 */
+  setAiTaskActive?: (active: boolean) => boolean
+  /** 消息守护：登录后常驻后台连接，接收息屏时的消息与提问。 */
+  setInboxGuardActive?: (active: boolean) => boolean
+  isInboxGuardActive?: () => boolean
   /** 页面把 P2P 状态变化写入保活诊断日志。 */
   keepAliveEvent?: (name: string, detail: string) => void
   hasNotificationPermission?: () => boolean
@@ -648,6 +653,16 @@ export interface AndroidBridge {
   enterMusicPip?: () => void
   /** 走系统通知音频流（USAGE_NOTIFICATION）播放提示音；返回 false 时前端回退 Web Audio。 */
   playNotificationSound?: (preset: string, volume: number) => boolean
+  /** 消息中心：弹出系统通知（可带通知栏直接回复），点击打开对应会话。 */
+  showInboxNotification?: (
+    threadId: string,
+    title: string,
+    body: string,
+    kind: string,
+    messageId: number,
+  ) => boolean
+  /** 消息中心：移除指定会话的系统通知。 */
+  cancelInboxNotification?: (threadId: string) => void
 }
 
 interface DocumentPictureInPictureBridge {
@@ -674,6 +689,8 @@ declare global {
     __dragonKeepAliveChanged?: (reason: string) => void
     /** 原生保活服务定时触发 P2P 心跳/重连。 */
     __dragonP2pTick?: () => void
+    /** 原生保活 / AI 任务服务定时触发 AI WebSocket 心跳与重连。 */
+    __dragonAgentTick?: () => void
     /** Android 网络切换回调，触发 P2P 探测或重连。 */
     __dragonP2pNetworkChanged?: () => void
     /** 界面热更新检查结果。 */
@@ -700,5 +717,14 @@ declare global {
     __dragonUploadCancel?: (requestId: string) => void
     /** Android 通知点击后在文件管理器中打开指定虚拟路径。 */
     __dragonOpenPath?: (path: string) => void
+    /** Android 消息通知点击后打开消息中心并定位到指定会话。 */
+    __dragonOpenInbox?: (threadId: string) => void
+    /** Android 通知栏直接回复：返回是否发送成功。 */
+    __dragonInboxReply?: (
+      threadId: string,
+      messageId: number,
+      kind: string,
+      text: string,
+    ) => Promise<boolean> | boolean
   }
 }

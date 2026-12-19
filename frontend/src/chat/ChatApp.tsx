@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, App as AntdApp, Button, Drawer, Input, Modal, Progress, Select, Slider, Space, Switch, Tag,
+  Alert, App as AntdApp, Badge, Button, Drawer, Input, Modal, Progress, Select, Slider, Space, Switch, Tag,
   Tooltip,
 } from 'antd'
 import {
   Bell, Bot, ClipboardList, Clock, Copy, Cpu, Folder, ListCollapse, LogOut, Menu,
-  MessageSquarePlus, Monitor, Moon, Play, ScrollText, Server, Settings, ShieldCheck,
-  SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
+  MessageSquarePlus, Monitor, Moon, Play, ScrollText, Server, Settings,
+  ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
+import { setAndroidAiTaskActive } from '../api/androidKeepAlive'
 import { listP2PDevices, listP2PPeers, type P2PDevice } from '../api/p2p'
 import { buildRemotePath, isRemotePath, parseRemotePath } from '../api/remote'
 import { DEVICE_ROOT, isDevicePath, toNativePath } from '../api/device'
@@ -19,6 +20,7 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
 import { useMusicStore } from '../music/store'
 import { useUiStore } from '../stores/ui'
+import { openInboxThread, useInboxStore } from '../inbox/store'
 import {
   agentApi, getAgentPreferences, getAgentPrompt, saveAgentPreferences, saveAgentPrompt,
   type AgentPreferences,
@@ -39,6 +41,7 @@ import {
 } from './notify'
 import { readFoldThinking, writeFoldThinking } from './prefs'
 import ChatTitleButton from './ScrollingTitle'
+import SidebarHandle from '../components/SidebarHandle'
 import { useTurnNoticeStore } from './turnNotice'
 import { useAgentSocket } from './useAgentSocket'
 import {
@@ -308,6 +311,7 @@ export default function ChatApp({
   const theme = useUiStore((state) => state.theme)
   const toggleTheme = useUiStore((state) => state.toggleTheme)
   const language = useUiStore((state) => state.language)
+  const inboxUnread = useInboxStore((state) => state.unreadCount)
 
   const embed = useMemo(
     () => new URLSearchParams(window.location.search).get('embed') === '1',
@@ -472,6 +476,15 @@ export default function ChatApp({
   const stoppedRef = useRef<Set<string>>(new Set())
   // 已经响过的提问，避免同一审批被重复推送时反复响铃。
   const soundedQuestionsRef = useRef<Set<string>>(new Set())
+
+  // Android：只要有 AI 回合在运行或等待回答，就临时开启后台保活（前台服务 +
+  // 唤醒锁 + Wi-Fi 锁），避免息屏后进程被冻结 / 网络休眠收不到完成事件和提示音。
+  const aiTurnActive = busy
+    || Object.values(activity).some((item) => item.running || item.waiting)
+  useEffect(() => {
+    setAndroidAiTaskActive(aiTurnActive)
+  }, [aiTurnActive])
+  useEffect(() => () => setAndroidAiTaskActive(false), [])
 
   // 移动端：从屏幕左边缘向右滑动打开对话侧栏（抽屉）。
   useEffect(() => {
@@ -2579,6 +2592,24 @@ export default function ChatApp({
         <div className="dragon-chat-sidebar-user">
           <span title={username || ''}>{username || t('未登录')}</span>
           <div className="dragon-chat-sidebar-actions">
+            <Tooltip title={t('消息')}>
+              <Badge count={inboxUnread} size="small" overflowCount={99}>
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={t('消息')}
+                  icon={<Bell size={15} />}
+                  onClick={() => {
+                    setSidebarOpen(false)
+                    if (manageHash) {
+                      window.location.assign('/inbox/')
+                    } else {
+                      openInboxThread()
+                    }
+                  }}
+                />
+              </Badge>
+            </Tooltip>
             <Tooltip title={t('对话设置')}>
               <Button
                 type="text"
@@ -3726,6 +3757,10 @@ export default function ChatApp({
           maxLength={100}
         />
       </Modal>
+
+      {isMobile && !sidebarOpen && !embed && (
+        <SidebarHandle unread={inboxUnread} onOpen={() => setSidebarOpen(true)} />
+      )}
     </div>
   )
 }

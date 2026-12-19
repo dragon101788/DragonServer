@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { DEVICE_ROOT } from '../api/device'
 
-export type ViewMode = 'list' | 'grid' | 'photos' | 'chat'
+export type ViewMode = 'list' | 'grid' | 'photos' | 'chat' | 'inbox'
 export type SortKey = 'name' | 'modified' | 'size'
 
 export type FileLayout = 'list' | 'grid' | 'photos'

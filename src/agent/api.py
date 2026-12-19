@@ -92,6 +92,15 @@ async def _require_superadmin(request):
     return username
 
 
+async def _inbox_auth(request):
+    """消息中心鉴权：任意已登录非 guest 用户均可使用。"""
+    await verfiy_by_request(request)
+    username = getattr(request, "username", None)
+    if not username or username == "guest":
+        raise HTTPException(status_code=401, detail="需要登录用户")
+    return username
+
+
 async def _json_body(request):
     body = await request.body()
     if not body:
@@ -499,6 +508,151 @@ def create_agent_router(service):
                               result="ok" if result.get("sent") else "failed",
                               detail={"dry_run": result.get("dry_run")})
         return result
+
+    # ---------- 通用消息中心（Inbox） ----------
+    @router.get("/api/inbox/users")
+    async def inbox_users(request: Request):
+        """消息中心可选用户列表（用户名 + 昵称，不含自己和 guest）。"""
+        username = await _inbox_auth(request)
+        from src import account as account_mod
+
+        users = []
+        try:
+            names = os.listdir(account_mod.ACCOUNT_DIR)
+        except OSError:
+            names = []
+        for name in names:
+            if name in ("guest", username):
+                continue
+            user_dir = os.path.join(account_mod.ACCOUNT_DIR, name)
+            if not os.path.isdir(user_dir):
+                continue
+            try:
+                safe_name = account_mod.validate_username(name)
+            except ValueError:
+                continue
+            nickname = safe_name
+            profile_path = os.path.join(user_dir, "profile.json")
+            if os.path.isfile(profile_path):
+                try:
+                    with open(profile_path, "r", encoding="utf-8") as handle:
+                        profile = json.load(handle)
+                    nickname = str(profile.get("nickname") or safe_name)
+                except Exception:
+                    nickname = safe_name
+            users.append({"username": safe_name, "nickname": nickname})
+        users.sort(key=lambda item: item["username"].lower())
+        return {"users": users}
+
+    @router.post("/api/inbox/direct")
+    async def inbox_direct(request: Request):
+        """发起（或复用）与指定用户的私信会话。"""
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        try:
+            thread = service.inbox.create_direct(username, body)
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"thread": thread}
+
+    @router.get("/api/inbox/threads")
+    async def inbox_threads(request: Request):
+        username = await _inbox_auth(request)
+        threads = service.inbox.storage.list_threads(username)
+        unread = sum(int(item.get("unread_count") or 0) for item in threads)
+        pending = sum(int(item.get("pending_count") or 0) for item in threads)
+        return {"threads": threads, "unread_count": unread, "pending_count": pending}
+
+    @router.post("/api/inbox/threads")
+    async def inbox_create_thread(request: Request):
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        try:
+            thread = service.inbox.create_thread(
+                username, body, allow_other_participants=is_superadmin(username)
+            )
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"thread": service.inbox.storage.thread_for_user(thread["id"], username)}
+
+    @router.get("/api/inbox/threads/{thread_id}")
+    async def inbox_thread_detail(request: Request, thread_id: str):
+        username = await _inbox_auth(request)
+        thread = service.inbox.storage.thread_for_user(thread_id, username)
+        if thread is None:
+            raise HTTPException(status_code=404, detail="会话不存在")
+        return {"thread": thread}
+
+    @router.get("/api/inbox/threads/{thread_id}/messages")
+    async def inbox_messages(request: Request, thread_id: str):
+        username = await _inbox_auth(request)
+        if not service.inbox.storage.get_participant(thread_id, username):
+            raise HTTPException(status_code=404, detail="会话不存在")
+        before_seq = request.query_params.get("before_seq") or None
+        limit = request.query_params.get("limit") or 50
+        messages, has_more = service.inbox.storage.get_messages(
+            thread_id, before_seq=before_seq, limit=limit
+        )
+        return {
+            "thread_id": thread_id,
+            "messages": messages,
+            "has_more": has_more,
+            "thread": service.inbox.storage.thread_for_user(thread_id, username),
+        }
+
+    @router.post("/api/inbox/threads/{thread_id}/messages")
+    async def inbox_send(request: Request, thread_id: str):
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        try:
+            return service.inbox.send_message(username, thread_id, body)
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.post("/api/inbox/threads/{thread_id}/read")
+    async def inbox_read(request: Request, thread_id: str):
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        try:
+            thread = service.inbox.mark_read(username, thread_id, body.get("seq"))
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"thread": thread}
+
+    @router.post("/api/inbox/threads/{thread_id}/answer")
+    async def inbox_answer(request: Request, thread_id: str):
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        try:
+            return service.inbox.answer(username, thread_id, body)
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.post("/api/inbox/publish")
+    async def inbox_publish(request: Request):
+        """脚本 / 服务 / AI 主动发布通知或提问。"""
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+        try:
+            return service.inbox.publish(
+                username, body, allow_other_participants=is_superadmin(username)
+            )
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     # ---------- services ----------
     @router.get("/api/services")

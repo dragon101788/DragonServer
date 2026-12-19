@@ -79,6 +79,101 @@ public class MainActivity extends BridgeActivity {
     };
     private String pendingOpenPath;
     private int openPathAttempts;
+    /** 消息通知点击 / 通知栏直接回复的待处理 JS 调用。 */
+    private String pendingInboxOpen;
+    private String pendingInboxReplyThread;
+    private int pendingInboxReplyMessageId;
+    private String pendingInboxReplyKind = "text";
+    private String pendingInboxReplyText;
+    private int inboxTaskAttempts;
+    private final Runnable inboxTask = new Runnable() {
+        @Override
+        public void run() {
+            final String openThread = pendingInboxOpen;
+            final String replyThread = pendingInboxReplyThread;
+            final String replyText = pendingInboxReplyText;
+            final int replyMessageId = pendingInboxReplyMessageId;
+            final String replyKind = pendingInboxReplyKind;
+            if (openThread == null && replyThread == null) return;
+            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            if (webView == null) {
+                scheduleInboxRetry();
+                return;
+            }
+            inboxTaskAttempts += 1;
+            if (inboxTaskAttempts > 120) {
+                pendingInboxOpen = null;
+                pendingInboxReplyThread = null;
+                return;
+            }
+            if (openThread != null) {
+                String script = "(function(){try{if(typeof window.__dragonOpenInbox==='function')"
+                        + "{window.__dragonOpenInbox(" + JSONObject.quote(openThread)
+                        + ");return 'ok'}return 'missing'}catch(e){return 'error:'+e}})()";
+                try {
+                    webView.evaluateJavascript(script, value -> {
+                        if (value != null && value.contains("ok")
+                                && openThread.equals(pendingInboxOpen)) {
+                            pendingInboxOpen = null;
+                        }
+                    });
+                } catch (Exception ignored) {
+                    // WebView 尚未就绪时等待下次重试
+                }
+            }
+            if (replyThread != null && replyText != null) {
+                String script = "(function(){try{if(typeof window.__dragonInboxReply!=='function')"
+                        + "return 'missing';window.__dragonInboxReply("
+                        + JSONObject.quote(replyThread) + ","
+                        + replyMessageId + ","
+                        + JSONObject.quote(replyKind == null ? "text" : replyKind) + ","
+                        + JSONObject.quote(replyText)
+                        + ");return 'ok'}catch(e){return 'error:'+e}})()";
+                try {
+                    webView.evaluateJavascript(script, value -> {
+                        if (value != null && value.contains("ok")
+                                && replyThread.equals(pendingInboxReplyThread)) {
+                            pendingInboxReplyThread = null;
+                            pendingInboxReplyText = null;
+                        }
+                    });
+                } catch (Exception ignored) {
+                    // 等待下次重试
+                }
+            }
+            scheduleInboxRetry();
+        }
+    };
+
+    private void scheduleInboxRetry() {
+        if (pendingInboxOpen == null && pendingInboxReplyThread == null) return;
+        musicHandler.removeCallbacks(inboxTask);
+        musicHandler.postDelayed(inboxTask, 500);
+    }
+
+    private void handleInboxIntent(Intent intent) {
+        if (intent == null) return;
+        String threadId = intent.getStringExtra(InboxNotifier.EXTRA_THREAD_ID);
+        if (threadId == null || threadId.isEmpty()) return;
+        String replyText = intent.getStringExtra(InboxNotifier.EXTRA_REPLY_TEXT);
+        int messageId = intent.getIntExtra(InboxNotifier.EXTRA_MESSAGE_ID, 0);
+        String kind = intent.getStringExtra(InboxNotifier.EXTRA_KIND);
+        intent.removeExtra(InboxNotifier.EXTRA_THREAD_ID);
+        intent.removeExtra(InboxNotifier.EXTRA_REPLY_TEXT);
+        intent.removeExtra(InboxNotifier.EXTRA_MESSAGE_ID);
+        intent.removeExtra(InboxNotifier.EXTRA_KIND);
+        boolean hasReply = replyText != null && !replyText.trim().isEmpty();
+        if (!hasReply) pendingInboxOpen = threadId;
+        if (hasReply) {
+            pendingInboxReplyThread = threadId;
+            pendingInboxReplyMessageId = messageId;
+            pendingInboxReplyKind = kind == null ? "text" : kind;
+            pendingInboxReplyText = replyText;
+        }
+        inboxTaskAttempts = 0;
+        musicHandler.removeCallbacks(inboxTask);
+        musicHandler.post(inboxTask);
+    }
     private final Runnable openPathTask = new Runnable() {
         @Override
         public void run() {
@@ -160,6 +255,7 @@ public class MainActivity extends BridgeActivity {
         connectMusicController();
         musicHandler.post(musicTick);
         if (pendingOpenPath == null) handleOpenPathIntent(getIntent());
+        handleInboxIntent(getIntent());
     }
 
     @Override
@@ -167,6 +263,7 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         if (intent != null) setIntent(intent);
         handleOpenPathIntent(intent);
+        handleInboxIntent(intent);
     }
 
     /**
@@ -1127,6 +1224,39 @@ public class MainActivity extends BridgeActivity {
         public boolean playNotificationSound(String preset, float volume) {
             return NotificationSoundPlayer.play(preset, volume);
         }
+
+        /**
+         * AI 回合运行期间开启/关闭临时后台保活：前台服务 + 唤醒锁 + Wi-Fi 锁，
+         * 避免息屏后进程被冻结或网络休眠导致收不到完成事件和提示音。
+         */
+        @JavascriptInterface
+        public boolean setAiTaskActive(boolean active) {
+            return AiTaskService.setActive(MainActivity.this, active);
+        }
+
+        /** 消息守护：登录后常驻后台连接，接收息屏时的消息与提问。 */
+        @JavascriptInterface
+        public boolean setInboxGuardActive(boolean active) {
+            return InboxGuardService.setActive(MainActivity.this, active);
+        }
+
+        @JavascriptInterface
+        public boolean isInboxGuardActive() {
+            return InboxGuardService.isActive();
+        }
+
+        /** 通用消息中心：弹出系统通知（question 类带通知栏直接回复）。 */
+        @JavascriptInterface
+        public boolean showInboxNotification(
+                String threadId, String title, String body, String kind, int messageId) {
+            return InboxNotifier.show(
+                    MainActivity.this, threadId, title, body, kind, messageId);
+        }
+
+        @JavascriptInterface
+        public void cancelInboxNotification(String threadId) {
+            InboxNotifier.cancel(MainActivity.this, threadId);
+        }
     }
 
     @Override
@@ -1281,7 +1411,7 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
-    /** 驱动页面 P2P 心跳，并在 JS 真正执行后回调，用于诊断 WebView 是否被系统冻结。 */
+    /** 驱动页面 P2P / AI 心跳，并在 JS 真正执行后回调，用于诊断 WebView 是否被系统冻结。 */
     static void evalTick(final Runnable onAck) {
         final MainActivity activity = activeInstance;
         if (activity == null) return;
@@ -1291,8 +1421,10 @@ public class MainActivity extends BridgeActivity {
             if (webView == null) return;
             try {
                 webView.evaluateJavascript(
-                        "(function(){try{if(window.__dragonP2pTick){window.__dragonP2pTick();return 'ok'}"
-                                + "return 'missing'}catch(e){return 'error:'+e}})()",
+                        "(function(){try{"
+                                + "if(window.__dragonP2pTick){window.__dragonP2pTick();}"
+                                + "if(window.__dragonAgentTick){window.__dragonAgentTick();}"
+                                + "return 'ok'}catch(e){return 'error:'+e}})()",
                         value -> {
                             if (value != null && value.contains("ok") && onAck != null) {
                                 onAck.run();
@@ -1304,11 +1436,18 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    /** AI 任务保活服务定时调用：驱动页面 AI WebSocket 心跳、僵死检测与重连。 */
+    static void evalAgentTick() {
+        evalInPage("window.__dragonAgentTick&&window.__dragonAgentTick()");
+    }
+
     @Override
     public void onDestroy() {
         // Activity 销毁后 WebView 里的 P2P 链路随之结束，保活服务没有意义，避免留下僵尸通知。
         if (!isChangingConfigurations()) {
             KeepAliveService.stopForActivity(getApplicationContext());
+            AiTaskService.stop(getApplicationContext());
+            InboxGuardService.setActive(getApplicationContext(), false);
         }
         NotificationSoundPlayer.stop();
         musicHandler.removeCallbacks(musicTick);

@@ -4,9 +4,9 @@ import type { ViewMode } from '../../stores/files'
 import { FILE_VIEW_ORDER } from './viewMeta'
 
 interface MobileViewNavProps {
-  /** 当前处于文件视图（list/grid/photos）还是 AI 对话。 */
+  /** 当前处于文件视图（list/grid/photos）、AI 对话还是消息中心。 */
   viewMode: ViewMode
-  /** 文件视图最近一次的布局，从对话切回文件时恢复。 */
+  /** 文件视图最近一次的布局，从对话/消息切回文件时恢复。 */
   fileView: ViewMode
   onChange: (mode: ViewMode) => void
   /** 未登录时隐藏 AI 对话，只保留文件。 */
@@ -22,6 +22,8 @@ export function MobileViewNav({
 }: MobileViewNavProps) {
   const { t } = useTranslation()
   const inChat = viewMode === 'chat'
+  const inInbox = viewMode === 'inbox'
+  const inModule = inChat || inInbox
   const backToFiles = fileView === 'list' || fileView === 'grid' || fileView === 'photos'
     ? fileView
     : 'grid'
@@ -29,7 +31,7 @@ export function MobileViewNav({
     const index = FILE_VIEW_ORDER.indexOf(viewMode)
     return FILE_VIEW_ORDER[(index + 1) % FILE_VIEW_ORDER.length]
   }
-  const activeFileView = inChat ? backToFiles : viewMode
+  const activeFileView = inModule ? backToFiles : viewMode
   const fileIcon = activeFileView === 'list'
     ? <List size={18} />
     : activeFileView === 'photos'
@@ -40,10 +42,10 @@ export function MobileViewNav({
       key: 'files',
       label: t('文件'),
       icon: fileIcon,
-      active: !inChat,
-      ariaCurrent: !inChat ? ('page' as const) : undefined,
+      active: !inModule,
+      ariaCurrent: !inModule ? ('page' as const) : undefined,
       onClick: () => {
-        onChange(inChat ? backToFiles : nextFileView())
+        onChange(inModule ? backToFiles : nextFileView())
       },
     },
     ...(showChat
