@@ -15,6 +15,7 @@ export interface CalendarItem {
   reminded_at: number | null
   status: 'open' | 'done'
   color: string
+  repeat_interval_min: number
   created_at: number
   updated_at: number
 }
@@ -30,6 +31,7 @@ export interface CalendarItemInput {
   remind_at?: number | null
   status?: 'open' | 'done'
   color?: string
+  repeat_interval_min?: number | null
 }
 
 export interface CalendarEventBody {

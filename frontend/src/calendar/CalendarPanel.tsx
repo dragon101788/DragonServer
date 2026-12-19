@@ -10,6 +10,7 @@ import {
   Clock,
   MapPin,
   Plus,
+  Repeat,
   Trash2,
 } from 'lucide-react'
 import {
@@ -78,22 +79,40 @@ function formatHM(ts: number | null | undefined): string {
 
 function formatItemTime(item: CalendarItem): string {
   if (!item.start_at) return ''
-  const start = keyToDate(dateKeyOf(item.start_at))
-  const dateText = item.all_day
-    ? `${start.getMonth() + 1}月${start.getDate()}日`
-    : `${start.getMonth() + 1}月${start.getDate()}日 ${formatHM(item.start_at)}`
+  const start = new Date(item.start_at)
+  const startDay = `${start.getMonth() + 1}月${start.getDate()}日`
+  const dateText = item.all_day ? startDay : `${startDay} ${formatHM(item.start_at)}`
   if (item.end_at && item.end_at > item.start_at) {
+    const end = new Date(item.end_at)
+    const endDay = `${end.getMonth() + 1}月${end.getDate()}日`
+    const sameDay = dateKeyOf(item.end_at) === dateKeyOf(item.start_at)
     if (item.all_day) {
-      const end = keyToDate(dateKeyOf(item.end_at))
-      if (end.getTime() !== start.getTime()) {
-        return `${dateText} - ${end.getMonth() + 1}月${end.getDate()}日`
-      }
-    } else {
-      const endText = formatHM(item.end_at)
-      if (endText !== formatHM(item.start_at)) return `${dateText} - ${endText}`
+      if (!sameDay) return `${startDay} - ${endDay}`
+      return startDay
     }
+    if (!sameDay) return `${dateText} - ${endDay} ${formatHM(item.end_at)}`
+    const endTime = formatHM(item.end_at)
+    if (endTime !== formatHM(item.start_at)) return `${dateText} - ${endTime}`
   }
   return dateText
+}
+
+function formatRepeatInterval(minutes: number): string {
+  const value = Math.round(minutes)
+  if (!Number.isFinite(value) || value <= 0) return ''
+  if (value % 1440 === 0) return `${value / 1440} 天`
+  if (value % 60 === 0) return `${value / 60} 小时`
+  return `${value} 分钟`
+}
+
+type RepeatUnit = 'minute' | 'hour' | 'day'
+
+function splitRepeatInterval(minutes: number): { every: string; unit: RepeatUnit } {
+  const value = Math.round(minutes || 0)
+  if (value <= 0) return { every: '30', unit: 'minute' }
+  if (value % 1440 === 0) return { every: String(value / 1440), unit: 'day' }
+  if (value % 60 === 0) return { every: String(value / 60), unit: 'hour' }
+  return { every: String(value), unit: 'minute' }
 }
 
 function formatRemindText(ts: number | null | undefined): string {
@@ -103,12 +122,27 @@ function formatRemindText(ts: number | null | undefined): string {
 }
 
 /** 某个日期（YYYY-MM-DD）上显示的所有日程与到期待办。 */
-function itemsOnDay(items: CalendarItem[], key: string): CalendarItem[] {
+function itemsOnDay(
+  items: CalendarItem[],
+  key: string,
+  includeRepeating = false,
+): CalendarItem[] {
   const dayStart = keyToDate(key).getTime()
   const dayEnd = dayStart + DAY_MS
   return items.filter((item) => {
     if (item.kind === 'todo') {
-      return item.start_at != null && dateKeyOf(item.start_at) === key
+      if (item.start_at != null && dateKeyOf(item.start_at) === key) return true
+      if (
+        includeRepeating
+        && item.repeat_interval_min > 0
+        && item.status !== 'done'
+        && item.start_at != null
+      ) {
+        const startKey = dateKeyOf(item.start_at)
+        const endKey = item.end_at != null ? dateKeyOf(item.end_at) : null
+        return key >= startKey && (endKey == null || key <= endKey)
+      }
+      return false
     }
     if (item.start_at == null) return false
     if (item.all_day) {
@@ -182,7 +216,19 @@ interface EditorState {
   endValue: string
   remindMode: string
   customRemindValue: string
+  repeatEnabled: boolean
+  repeatEvery: string
+  repeatUnit: RepeatUnit
   status: 'open' | 'done'
+}
+
+function defaultStartValue(selectedKey: string): string {
+  const isToday = selectedKey === todayKey()
+  if (!isToday) return `${selectedKey}T09:00`
+  const now = new Date()
+  now.setMinutes(0, 0, 0)
+  now.setHours(now.getHours() + 1)
+  return `${dateKeyOf(now.getTime())}T${pad2(now.getHours())}:00`
 }
 
 /** 选择「自定义时间」时的默认提醒时间：全天取当天 09:00，其余取开始/截止时间。 */
@@ -198,14 +244,7 @@ function defaultCustomRemindValue(editor: EditorState): string {
 }
 
 function emptyEditor(selectedKey: string): EditorState {
-  const isToday = selectedKey === todayKey()
-  let startValue = `${selectedKey}T09:00`
-  if (isToday) {
-    const now = new Date()
-    now.setMinutes(0, 0, 0)
-    now.setHours(now.getHours() + 1)
-    startValue = `${dateKeyOf(now.getTime())}T${pad2(now.getHours())}:00`
-  }
+  const startValue = defaultStartValue(selectedKey)
   const startTs = parseLocalDateTime(startValue) ?? Date.now()
   return {
     id: null,
@@ -218,12 +257,16 @@ function emptyEditor(selectedKey: string): EditorState {
     endValue: formatDateInput(startTs + 3_600_000, false),
     remindMode: 'none',
     customRemindValue: '',
+    repeatEnabled: false,
+    repeatEvery: '30',
+    repeatUnit: 'minute',
     status: 'open',
   }
 }
 
 function editorFromItem(item: CalendarItem): EditorState {
   const mode = reminderModeFor(item)
+  const repeat = splitRepeatInterval(item.repeat_interval_min)
   return {
     id: item.id,
     kind: item.kind,
@@ -235,10 +278,15 @@ function editorFromItem(item: CalendarItem): EditorState {
     endValue:
       item.kind === 'event'
         ? formatDateInput(item.end_at, Boolean(item.all_day))
-        : '',
+        : item.repeat_interval_min > 0
+          ? formatDateInput(item.end_at, false)
+          : '',
     remindMode: mode,
     customRemindValue:
       mode === 'custom' ? formatDateInput(item.remind_at, false) : '',
+    repeatEnabled: item.kind === 'todo' && item.repeat_interval_min > 0,
+    repeatEvery: repeat.every,
+    repeatUnit: repeat.unit,
     status: item.status,
   }
 }
@@ -288,7 +336,10 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     })
   }, [cursor])
 
-  const dayItems = useMemo(() => itemsOnDay(items, selectedKey), [items, selectedKey])
+  const dayItems = useMemo(
+    () => itemsOnDay(items, selectedKey, true),
+    [items, selectedKey],
+  )
   const openTodos = useMemo(
     () => items.filter((item) => item.kind === 'todo' && item.status !== 'done'),
     [items],
@@ -378,9 +429,28 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         ...prev,
         kind,
         allDay: false,
+        repeatEnabled: false,
         startValue: startTs ? formatDateInput(startTs, false) : '',
         endValue: endTs ? formatDateInput(endTs, false) : '',
       }
+    })
+  }
+
+  const toggleEditorRepeat = () => {
+    setEditor((prev) => {
+      if (!prev) return prev
+      const nextEnabled = !prev.repeatEnabled
+      if (nextEnabled && !prev.startValue) {
+        return {
+          ...prev,
+          kind: 'todo',
+          repeatEnabled: true,
+          startValue: defaultStartValue(selectedKey),
+          endValue: '',
+          remindMode: 'none',
+        }
+      }
+      return { ...prev, repeatEnabled: nextEnabled }
     })
   }
 
@@ -412,8 +482,10 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       return
     }
     const allDay = editor.kind === 'event' && editor.allDay
+    const repeatEnabled = editor.kind === 'todo' && editor.repeatEnabled
     let startAt: number | null
     let endAt: number | null = null
+    let repeatIntervalMin = 0
     if (editor.kind === 'event') {
       if (allDay) {
         startAt = editor.startValue ? keyToDate(editor.startValue.slice(0, 10)).getTime() : null
@@ -430,24 +502,44 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         message.warning('结束时间不能早于开始时间')
         return
       }
+    } else if (repeatEnabled) {
+      startAt = parseLocalDateTime(editor.startValue)
+      if (startAt == null) {
+        message.warning('请选择开始时间')
+        return
+      }
+      endAt = parseLocalDateTime(editor.endValue)
+      if (endAt != null && endAt < startAt) {
+        message.warning('结束时间不能早于开始时间')
+        return
+      }
+      const every = Number(editor.repeatEvery)
+      const factor = editor.repeatUnit === 'day' ? 1440 : editor.repeatUnit === 'hour' ? 60 : 1
+      repeatIntervalMin = Math.round(every * factor)
+      if (!Number.isFinite(every) || every <= 0 || repeatIntervalMin < 1) {
+        message.warning('请填写有效的重复提醒间隔')
+        return
+      }
     } else {
       startAt = parseLocalDateTime(editor.startValue)
       endAt = null
     }
 
     let remindAt: number | null = null
-    if (editor.remindMode === 'custom') {
-      remindAt = parseLocalDateTime(editor.customRemindValue)
-      if (remindAt == null) {
-        message.warning('请选择自定义提醒时间')
-        return
+    if (!repeatEnabled) {
+      if (editor.remindMode === 'custom') {
+        remindAt = parseLocalDateTime(editor.customRemindValue)
+        if (remindAt == null) {
+          message.warning('请选择自定义提醒时间')
+          return
+        }
+      } else if (editor.remindMode !== 'none') {
+        if (startAt == null) {
+          message.warning('请先设置时间再开启提醒')
+          return
+        }
+        remindAt = computeRemindAt(editor.remindMode, startAt, allDay)
       }
-    } else if (editor.remindMode !== 'none') {
-      if (startAt == null) {
-        message.warning('请先设置时间再开启提醒')
-        return
-      }
-      remindAt = computeRemindAt(editor.remindMode, startAt, allDay)
     }
 
     const payload: CalendarItemInput = {
@@ -458,7 +550,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       all_day: allDay,
       start_at: startAt,
       end_at: endAt,
-      remind_at: remindAt,
+      remind_at: repeatEnabled ? null : remindAt,
+      repeat_interval_min: repeatIntervalMin,
       status: editor.kind === 'event' ? 'open' : editor.status,
     }
     setSaving(true)
@@ -483,8 +576,13 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
 
   const renderAgendaItem = (item: CalendarItem) => {
     const done = item.kind === 'todo' && item.status === 'done'
+    const repeating = item.kind === 'todo' && item.repeat_interval_min > 0
     const overdue = Boolean(
-      item.kind === 'todo' && item.status !== 'done' && item.start_at && item.start_at < Date.now(),
+      item.kind === 'todo'
+      && item.status !== 'done'
+      && !repeating
+      && item.start_at
+      && item.start_at < Date.now(),
     )
     return (
       <div
@@ -510,6 +608,11 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           <span className="calendar-agenda-title">
             {item.title}
             {item.kind === 'todo' && <span className="calendar-tag todo">待办</span>}
+            {repeating && (
+              <span className="calendar-tag repeat">
+                <Repeat size={10} /> 每 {formatRepeatInterval(item.repeat_interval_min)}
+              </span>
+            )}
           </span>
           <span className="calendar-agenda-meta">
             {item.start_at && (
@@ -518,7 +621,13 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
             {item.location && (
               <span><MapPin size={12} /> {item.location}</span>
             )}
-            {item.remind_at && (
+            {repeating && !done && item.remind_at && (
+              <span><Bell size={12} /> 下次提醒 {formatRemindText(item.remind_at)}</span>
+            )}
+            {repeating && !done && !item.remind_at && (
+              <span><Bell size={12} /> 重复提醒已结束</span>
+            )}
+            {!repeating && item.remind_at && (
               <span><Bell size={12} /> {formatRemindText(item.remind_at)}</span>
             )}
           </span>
@@ -545,6 +654,18 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       return { ...prev, remindMode: value }
     })
   }
+
+  const repeatSummary = (() => {
+    if (!editor || editor.kind !== 'todo' || !editor.repeatEnabled) return ''
+    const every = Number(editor.repeatEvery)
+    const factor = editor.repeatUnit === 'day' ? 1440 : editor.repeatUnit === 'hour' ? 60 : 1
+    const intervalText = formatRepeatInterval(Math.round(every * factor))
+    const startTs = parseLocalDateTime(editor.startValue)
+    const endTs = parseLocalDateTime(editor.endValue)
+    if (!startTs || !intervalText) return ''
+    const fmt = (ts: number) => `${new Date(ts).getMonth() + 1}月${new Date(ts).getDate()}日 ${formatHM(ts)}`
+    return `从 ${fmt(startTs)} 开始，${endTs ? `到 ${fmt(endTs)} 结束，` : '不设结束时间，'}每 ${intervalText} 提醒一次，直到手动确认完成为止。`
+  })()
 
   return (
     <div className="calendar-panel">
@@ -785,9 +906,13 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
               </label>
             )}
 
-            <div className="calendar-field-row">
+            <div className={`calendar-field-row${editor.kind === 'todo' && !editor.repeatEnabled ? ' single' : ''}`}>
               <label className="calendar-field">
-                <span>{editor.kind === 'todo' ? '截止时间（可选）' : '开始时间'}</span>
+                <span>
+                  {editor.kind === 'todo'
+                    ? (editor.repeatEnabled ? '开始时间' : '截止时间（可选）')
+                    : '开始时间'}
+                </span>
                 <input
                   className="calendar-native-input"
                   type={editor.kind === 'event' && editor.allDay ? 'date' : 'datetime-local'}
@@ -797,54 +922,106 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                   onChange={(event) => updateEditor({ startValue: event.target.value })}
                 />
               </label>
-              {editor.kind === 'event' && (
+              {(editor.kind === 'event' || (editor.kind === 'todo' && editor.repeatEnabled)) && (
                 <label className="calendar-field">
-                  <span>结束时间（可选）</span>
+                  <span>
+                    {editor.kind === 'todo' ? '结束时间（可选，到此后不再提醒）' : '结束时间（可选）'}
+                  </span>
                   <input
                     className="calendar-native-input"
-                    type={editor.allDay ? 'date' : 'datetime-local'}
-                    value={editor.allDay ? editor.endValue.slice(0, 10) : editor.endValue}
+                    type={editor.kind === 'event' && editor.allDay ? 'date' : 'datetime-local'}
+                    value={editor.kind === 'event' && editor.allDay
+                      ? editor.endValue.slice(0, 10)
+                      : editor.endValue}
                     onChange={(event) => updateEditor({ endValue: event.target.value })}
                   />
                 </label>
               )}
             </div>
 
-            <label className="calendar-field">
-              <span>提醒</span>
-              <select
-                className="calendar-native-input"
-                value={editor.remindMode}
-                disabled={
-                  editor.kind === 'todo'
-                  && !editor.startValue
-                  && editor.remindMode !== 'custom'
-                }
-                onChange={(event) => changeRemindMode(event.target.value)}
-              >
-                {remindOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              {editor.remindMode === 'custom' && (
-                <input
-                  className="calendar-native-input calendar-custom-remind"
-                  type="datetime-local"
-                  value={editor.customRemindValue}
-                  onChange={(event) => updateEditor({ customRemindValue: event.target.value })}
-                />
-              )}
-              {editor.kind === 'todo' && !editor.startValue && editor.remindMode !== 'custom' && (
-                <small className="calendar-hint">设置截止时间后可以选择提醒</small>
-              )}
-              {editor.remindMode !== 'none' && (
-                <small className="calendar-hint">
-                  到点后会通过消息中心发送提醒（应用内提示 + 手机系统通知）
-                </small>
-              )}
-            </label>
+            {editor.kind === 'todo' && (
+              <div className="calendar-repeat-block">
+                <label className="calendar-checkbox-line">
+                  <input
+                    type="checkbox"
+                    checked={editor.repeatEnabled}
+                    onChange={toggleEditorRepeat}
+                  />
+                  <span>重复提醒，直到手动标记完成</span>
+                </label>
+                {editor.repeatEnabled && (
+                  <>
+                    <div className="calendar-repeat-row">
+                      <span>每隔</span>
+                      <input
+                        className="calendar-native-input calendar-repeat-number"
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={editor.repeatEvery}
+                        onChange={(event) => updateEditor({ repeatEvery: event.target.value })}
+                      />
+                      <select
+                        className="calendar-native-input calendar-repeat-unit"
+                        value={editor.repeatUnit}
+                        onChange={(event) => updateEditor({
+                          repeatUnit: event.target.value as RepeatUnit,
+                        })}
+                      >
+                        <option value="minute">分钟</option>
+                        <option value="hour">小时</option>
+                        <option value="day">天</option>
+                      </select>
+                      <span>提醒一次</span>
+                    </div>
+                    {repeatSummary && (
+                      <small className="calendar-hint calendar-repeat-summary">{repeatSummary}</small>
+                    )}
+                    <small className="calendar-hint">
+                      首次提醒为开始时间；每次到点通过消息中心提醒，手动勾选完成后停止。
+                    </small>
+                  </>
+                )}
+              </div>
+            )}
+
+            {!(editor.kind === 'todo' && editor.repeatEnabled) && (
+              <label className="calendar-field">
+                <span>提醒</span>
+                <select
+                  className="calendar-native-input"
+                  value={editor.remindMode}
+                  disabled={
+                    editor.kind === 'todo'
+                    && !editor.startValue
+                    && editor.remindMode !== 'custom'
+                  }
+                  onChange={(event) => changeRemindMode(event.target.value)}
+                >
+                  {remindOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {editor.remindMode === 'custom' && (
+                  <input
+                    className="calendar-native-input calendar-custom-remind"
+                    type="datetime-local"
+                    value={editor.customRemindValue}
+                    onChange={(event) => updateEditor({ customRemindValue: event.target.value })}
+                  />
+                )}
+                {editor.kind === 'todo' && !editor.startValue && editor.remindMode !== 'custom' && (
+                  <small className="calendar-hint">设置截止时间后可以选择提醒</small>
+                )}
+                {editor.remindMode !== 'none' && (
+                  <small className="calendar-hint">
+                    到点后会通过消息中心发送提醒（应用内提示 + 手机系统通知）
+                  </small>
+                )}
+              </label>
+            )}
 
             {editor.kind === 'event' && (
               <label className="calendar-field">

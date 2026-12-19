@@ -329,6 +329,14 @@
   color: #d46b08;
 }
 
+.calendar-tag.repeat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--dragon-icon-dir-bg);
+  color: var(--dragon-primary);
+}
+
 .calendar-agenda-meta {
   display: flex;
   flex-wrap: wrap;
@@ -419,6 +427,52 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.calendar-field-row.single {
+  grid-template-columns: 1fr;
+}
+
+.calendar-repeat-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 9px;
+  background: var(--dragon-bg);
+}
+
+.calendar-repeat-block .calendar-checkbox-line {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.calendar-repeat-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--dragon-text);
+}
+
+.calendar-repeat-number {
+  width: 72px;
+  flex: 0 0 72px;
+  text-align: center;
+  padding: 5px 6px;
+}
+
+.calendar-repeat-unit {
+  width: 86px;
+  flex: 0 0 86px;
+  padding: 5px 6px;
+}
+
+.calendar-repeat-summary {
+  color: var(--dragon-text);
+  opacity: 0.82;
 }
 
 .calendar-native-input {

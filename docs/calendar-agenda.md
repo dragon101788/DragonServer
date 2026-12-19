@@ -8,6 +8,7 @@
 
 - **日程（event）**：有开始/结束时间，可选全天、地点、备注；
 - **待办（todo）**：可选截止时间，可勾选完成 / 重新打开；
+- **重复提醒待办**：可设置开始时间、结束时间（可选）、重复间隔（每 xx 分钟 / 小时 / 天），从开始时间起循环提醒；到结束时间后不再提醒，或随时手动勾选完成立即停止；重新打开已完成的任务会按原开始时间锚点重新排到下一个未来时间点；
 - **提醒**：可选不提醒、准时、提前 5 分钟 / 15 分钟 / 1 小时 / 1 天；全天日程可选当天 09:00 / 前一天 09:00 / 前三天 09:00；也可选「自定义时间…」任意指定提醒的日期和时间；
 - **多端同步**：服务端统一存储，所有登录同一账号的网页、桌面客户端、安卓客户端实时同步（WebSocket `cal_event`），断线重连 / 重新打开面板自动补拉。
 
@@ -24,7 +25,7 @@
 | PATCH | `/api/calendar/items/{id}` | 修改字段（标题、时间、提醒、状态等） |
 | DELETE | `/api/calendar/items/{id}` | 删除 |
 
-时间字段统一使用毫秒时间戳（也接受秒级时间戳或 ISO 字符串）。字段：`kind`、`title`、`notes`、`location`、`start_at`、`end_at`、`all_day`、`remind_at`、`reminded_at`、`status`、`color`。
+时间字段统一使用毫秒时间戳（也接受秒级时间戳或 ISO 字符串）。字段：`kind`、`title`、`notes`、`location`、`start_at`、`end_at`、`all_day`、`remind_at`、`reminded_at`、`status`、`color`、`repeat_interval_min`（仅待办；0 表示不重复，重复时 `start_at` 为开始时间、`end_at` 为可选的结束时间）。
 
 - WebSocket：`AgentBroker.publish_user(username, "cal_event", {action, item|item_id})`，`action` 为 `created / updated / deleted`。
 
@@ -32,6 +33,7 @@
 
 - `AgentService` 启动后台循环 `_agenda_reminder_loop`，每 15 秒检查一次到期提醒（`remind_at <= now` 且 `reminded_at IS NULL`，已完成待办不提醒）。
 - 触发后标记 `reminded_at` 防止重复，并调用 `InboxService.publish` 向该用户专属会话「日历提醒」（`thread_id = calendar-reminders-<sha1 前 16 位>`，`thread_type=system`）发送 `notice` 消息。
+- 重复提醒（`repeat_interval_min > 0`）：`remind_at` 保存下一次提醒时间；首次从 `start_at` 起算，每次触发后推进到下一个严格晚于当前时间的间隔整点（服务停机错过多个周期只补发一次并顺延），超过 `end_at` 或待办被标记完成即停止；推进后会推送 `cal_event(updated)` 同步各端。
 - 提醒复用现有消息通道即可获得：消息页未读与历史、Web / 桌面端应用内提示与提示音、安卓系统通知（含息屏 / 后台消息守护送达）。
 - 新建 / 修改时若 `remind_at` 已早于当前时间，会直接记为已提醒而不补发；服务停机期间错过的提醒会在恢复后补发一次。
 

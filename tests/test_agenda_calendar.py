@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -139,6 +140,101 @@ class AgendaServiceTests(unittest.TestCase):
         })
         self.assertIsNotNone(past_item["reminded_at"])
         self.assertEqual(self.service.process_due_reminders(now=future), 0)
+
+    def test_repeat_reminder_until_done_or_end(self):
+        start = 4_000_000_000_000
+        minute = 60_000
+        item = self.service.create_item("alice", {
+            "kind": "todo", "title": "定时吃药",
+            "start_at": start,
+            "end_at": start + 45 * minute,
+            "repeat_interval_min": 30,
+        })
+        self.assertEqual(item["repeat_interval_min"], 30)
+        self.assertEqual(item["remind_at"], start)
+        self.assertIsNone(item["reminded_at"])
+
+        # 第一次触发 -> 下一次自动排到 +30 分钟
+        self.assertEqual(self.service.process_due_reminders(now=start), 1)
+        self.assertIn("定时吃药", self.inbox.published[-1][1]["body"])
+        self.assertIn("每 30 分钟", self.inbox.published[-1][1]["body"])
+        updated = self.service.storage.get_item("alice", item["id"])
+        self.assertEqual(updated["remind_at"], start + 30 * minute)
+        self.assertIsNone(updated["reminded_at"])
+
+        # 第二次触发 -> 下一次 +60 分钟超过结束时间，不再提醒
+        self.assertEqual(self.service.process_due_reminders(now=start + 30 * minute), 1)
+        updated = self.service.storage.get_item("alice", item["id"])
+        self.assertIsNone(updated["remind_at"])
+        self.assertEqual(self.service.process_due_reminders(now=start + 60 * minute), 0)
+        # 任务仍保持未完成，等待手动确认
+        self.assertEqual(updated["status"], "open")
+
+    def test_repeat_stops_after_done_and_resumes_on_reopen(self):
+        now = int(time.time() * 1000)
+        minute = 60_000
+        start = now - 35 * minute
+        item = self.service.create_item("alice", {
+            "kind": "todo", "title": "提醒喝水",
+            "start_at": start,
+            "repeat_interval_min": 10,
+        })
+        # 开始时间在过去：首次提醒顺延到下一个未来的整点
+        self.assertGreater(item["remind_at"], now)
+        self.assertEqual((item["remind_at"] - start) % (10 * minute), 0)
+        self.service.update_item("alice", item["id"], {"status": "done"})
+        self.assertEqual(
+            self.service.process_due_reminders(now=now + 60 * minute), 0
+        )
+        self.assertEqual(len(self.inbox.published), 0)
+
+        # 重新打开：按开始时间锚点重新排到下一个未来整点并继续提醒
+        reopened = self.service.update_item("alice", item["id"], {"status": "open"})
+        self.assertEqual(reopened["status"], "open")
+        self.assertGreater(reopened["remind_at"], int(time.time() * 1000))
+        self.assertEqual((reopened["remind_at"] - start) % (10 * minute), 0)
+        due_at = reopened["remind_at"]
+        self.assertEqual(self.service.process_due_reminders(now=due_at), 1)
+        after = self.service.storage.get_item("alice", item["id"])
+        self.assertEqual(after["remind_at"], due_at + 10 * minute)
+
+    def test_repeat_validation_and_missed_interval_fast_forward(self):
+        with self.assertRaises(ValueError):
+            self.service.create_item("alice", {
+                "kind": "todo", "title": "无开始时间",
+                "repeat_interval_min": 15,
+            })
+        start = 4_000_000_000_000
+        with self.assertRaises(ValueError):
+            self.service.create_item("alice", {
+                "kind": "todo", "title": "结束早于开始",
+                "start_at": start, "end_at": start - 60_000,
+                "repeat_interval_min": 5,
+            })
+        # 日程不支持重复提醒字段
+        event = self.service.create_item("alice", {
+            "kind": "event", "title": "会议",
+            "start_at": start, "repeat_interval_min": 15,
+        })
+        self.assertEqual(event["repeat_interval_min"], 0)
+        # 服务停机错过多个周期：顺延到当前时间之后的下一整点，不连续补发
+        todo = self.service.create_item("alice", {
+            "kind": "todo", "title": "巡检",
+            "start_at": start, "repeat_interval_min": 10,
+        })
+        now = start + 35 * 60_000
+        self.service.storage._conn.execute(
+            "UPDATE cal_items SET remind_at=?, reminded_at=NULL WHERE id=?",
+            (start, todo["id"]),
+        )
+        self.service.storage._conn.commit()
+        self.assertEqual(self.service.process_due_reminders(now=now), 1)
+        updated = self.service.storage.get_item("alice", todo["id"])
+        self.assertEqual(updated["remind_at"], start + 40 * 60_000)
+        # 下一次推进
+        self.assertEqual(self.service.process_due_reminders(now=start + 40 * 60_000), 1)
+        updated = self.service.storage.get_item("alice", todo["id"])
+        self.assertEqual(updated["remind_at"], start + 50 * 60_000)
 
 
 if __name__ == "__main__":
