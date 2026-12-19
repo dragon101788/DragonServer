@@ -695,6 +695,21 @@ def create_agent_router(service):
             raise HTTPException(status_code=404, detail=str(e))
         return {"ok": True}
 
+    @router.post("/api/calendar/items/{item_id}/snooze")
+    async def calendar_snooze(request: Request, item_id: int):
+        """稍后提醒：把下一次提醒推迟到指定分钟之后。"""
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+        try:
+            item = service.agenda.snooze_item(username, item_id, body.get("minutes"))
+        except LookupError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"item": item}
+
     # ---------- services ----------
     @router.get("/api/services")
     async def services(request: Request):

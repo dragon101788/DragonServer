@@ -16,6 +16,9 @@ export interface CalendarItem {
   status: 'open' | 'done'
   color: string
   repeat_interval_min: number
+  repeat_rule: '' | 'daily' | 'weekly' | 'monthly'
+  repeat_until: number | null
+  remind_offset_ms: number | null
   created_at: number
   updated_at: number
 }
@@ -32,6 +35,8 @@ export interface CalendarItemInput {
   status?: 'open' | 'done'
   color?: string
   repeat_interval_min?: number | null
+  repeat_rule?: '' | 'daily' | 'weekly' | 'monthly' | null
+  repeat_until?: number | null
 }
 
 export interface CalendarEventBody {
@@ -54,4 +59,9 @@ export const calendarApi = {
     }),
   remove: (id: number) =>
     apiJson<{ ok: boolean }>(`/api/calendar/items/${id}`, { method: 'DELETE' }),
+  snooze: (id: number, minutes: number) =>
+    apiJson<{ item: CalendarItem }>(`/api/calendar/items/${id}/snooze`, {
+      method: 'POST',
+      body: JSON.stringify({ minutes }),
+    }),
 }

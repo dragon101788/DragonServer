@@ -1,10 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { App as AntdApp } from 'antd'
 import { useAgentSocket } from '../chat/useAgentSocket'
 import { playTurnSound, readTurnSound } from '../chat/notify'
 import { useAuthStore } from '../stores/auth'
-import type { CalendarEventBody } from '../calendar/api'
-import { useCalendarStore } from '../calendar/store'
+import { calendarApi, type CalendarEventBody } from '../calendar/api'
+import { openCalendarPanel, useCalendarStore } from '../calendar/store'
 import { inboxApi, type InboxEventBody, type InboxMessage, type InboxThread } from './api'
 import { openInboxThread, useInboxStore } from './store'
 
@@ -18,6 +18,7 @@ export default function InboxNotifier() {
   const { notification } = AntdApp.useApp()
   const token = useAuthStore((state) => state.token)
   const username = useAuthStore((state) => state.username)
+  const lastCalendarItemRef = useRef<number | null>(null)
 
   useEffect(() => {
     if (!token) return
@@ -27,6 +28,10 @@ export default function InboxNotifier() {
 
   useEffect(() => {
     const open = (threadId?: string | null) => {
+      if (threadId && threadId.startsWith('calendar-reminders-')) {
+        openCalendarPanel(lastCalendarItemRef.current)
+        return 'ok'
+      }
       openInboxThread(threadId)
       return 'ok'
     }
@@ -50,9 +55,29 @@ export default function InboxNotifier() {
         return false
       }
     }
+    // 安卓日历提醒通知快捷操作：完成 / 稍后提醒。
+    window.__dragonCalendarAction = async (itemId: number, action: string) => {
+      try {
+        if (!itemId || !action) return false
+        if (action === 'done') {
+          const result = await calendarApi.update(itemId, { status: 'done' })
+          useCalendarStore.getState().applyEvent({ action: 'updated', item: result.item })
+        } else if (action.startsWith('snooze:')) {
+          const minutes = Number(action.slice('snooze:'.length)) || 10
+          const result = await calendarApi.snooze(itemId, minutes)
+          useCalendarStore.getState().applyEvent({ action: 'updated', item: result.item })
+        } else {
+          return false
+        }
+        return true
+      } catch {
+        return false
+      }
+    }
     return () => {
       if (window.__dragonOpenInbox === open) delete window.__dragonOpenInbox
       delete window.__dragonInboxReply
+      delete window.__dragonCalendarAction
     }
   }, [])
 
@@ -72,6 +97,14 @@ export default function InboxNotifier() {
     const message = event.message as InboxMessage | undefined
     if (event.action !== 'message' || !message) return
     if (message.sender_type === 'user' && message.sender_id === username) return
+    const payload = (message.payload || {}) as Record<string, unknown>
+    const isCalendarReminder = payload.action === 'open_calendar'
+    const calendarItemId = typeof payload.calendar_item_id === 'number'
+      ? payload.calendar_item_id
+      : null
+    if (isCalendarReminder && calendarItemId != null) {
+      lastCalendarItemRef.current = calendarItemId
+    }
     const thread = (event.thread as InboxThread | null | undefined)
       || useInboxStore.getState().threads.find((item) => item.id === event.thread_id)
     const threadId = event.thread_id || thread?.id || message.thread_id
@@ -88,15 +121,29 @@ export default function InboxNotifier() {
     if (viewing) return
 
     const android = typeof window !== 'undefined' ? window.DragonAndroid : undefined
-    if (document.hidden && typeof android?.showInboxNotification === 'function') {
+    if (document.hidden && android) {
       try {
-        android.showInboxNotification(
-          threadId,
-          title,
-          text,
-          message.kind,
-          message.id,
-        )
+        if (
+          isCalendarReminder
+          && calendarItemId != null
+          && typeof android.showCalendarReminderNotification === 'function'
+        ) {
+          android.showCalendarReminderNotification(
+            threadId,
+            title,
+            text,
+            calendarItemId,
+            payload.calendar_kind === 'todo',
+          )
+        } else if (typeof android.showInboxNotification === 'function') {
+          android.showInboxNotification(
+            threadId,
+            title,
+            text,
+            message.kind,
+            message.id,
+          )
+        }
       } catch {
         /* 原生通知失败时退回页面内提示 */
       }
@@ -106,7 +153,13 @@ export default function InboxNotifier() {
         message: title,
         description: text.length > 120 ? `${text.slice(0, 120)}…` : text,
         duration: message.kind === 'question' || message.kind === 'alert' ? 0 : 6,
-        onClick: () => openInboxThread(threadId),
+        onClick: () => {
+          if (isCalendarReminder) {
+            openCalendarPanel(calendarItemId)
+          } else {
+            openInboxThread(threadId)
+          }
+        },
       })
     }
   })

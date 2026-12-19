@@ -663,6 +663,14 @@ export interface AndroidBridge {
   ) => boolean
   /** 消息中心：移除指定会话的系统通知。 */
   cancelInboxNotification?: (threadId: string) => void
+  /** 日历提醒：系统通知（点击打开日历，附带完成 / 稍后提醒快捷按钮）。 */
+  showCalendarReminderNotification?: (
+    threadId: string,
+    title: string,
+    body: string,
+    itemId: number,
+    isTodo: boolean,
+  ) => boolean
 }
 
 interface DocumentPictureInPictureBridge {
@@ -725,6 +733,11 @@ declare global {
       messageId: number,
       kind: string,
       text: string,
+    ) => Promise<boolean> | boolean
+    /** Android 日历提醒通知快捷操作（完成 / 稍后提醒）：返回是否成功。 */
+    __dragonCalendarAction?: (
+      itemId: number,
+      action: string,
     ) => Promise<boolean> | boolean
   }
 }

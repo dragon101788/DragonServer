@@ -847,12 +847,19 @@ export default function FilesView() {
     const onOpenInbox = () => {
       changeView('inbox')
     }
+    const onOpenCalendar = () => {
+      changeView('inbox')
+    }
     window.addEventListener('dragon:open-inbox', onOpenInbox)
+    window.addEventListener('dragon:open-calendar', onOpenCalendar)
     if (useInboxStore.getState().pendingOpen) {
       useInboxStore.getState().consumePendingOpen()
       changeView('inbox')
     }
-    return () => window.removeEventListener('dragon:open-inbox', onOpenInbox)
+    return () => {
+      window.removeEventListener('dragon:open-inbox', onOpenInbox)
+      window.removeEventListener('dragon:open-calendar', onOpenCalendar)
+    }
   }, [changeView])
 
   // 桌面端 Ctrl + 滚轮循环切换文件视图（列表 / 网格 / 照片墙），并阻止页面缩放。

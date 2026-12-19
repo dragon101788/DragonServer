@@ -85,6 +85,8 @@ public class MainActivity extends BridgeActivity {
     private int pendingInboxReplyMessageId;
     private String pendingInboxReplyKind = "text";
     private String pendingInboxReplyText;
+    private int pendingCalendarItemId;
+    private String pendingCalendarAction;
     private int inboxTaskAttempts;
     private final Runnable inboxTask = new Runnable() {
         @Override
@@ -94,7 +96,9 @@ public class MainActivity extends BridgeActivity {
             final String replyText = pendingInboxReplyText;
             final int replyMessageId = pendingInboxReplyMessageId;
             final String replyKind = pendingInboxReplyKind;
-            if (openThread == null && replyThread == null) return;
+            final int calendarItemId = pendingCalendarItemId;
+            final String calendarAction = pendingCalendarAction;
+            if (openThread == null && replyThread == null && calendarItemId <= 0) return;
             WebView webView = getBridge() != null ? getBridge().getWebView() : null;
             if (webView == null) {
                 scheduleInboxRetry();
@@ -104,6 +108,8 @@ public class MainActivity extends BridgeActivity {
             if (inboxTaskAttempts > 120) {
                 pendingInboxOpen = null;
                 pendingInboxReplyThread = null;
+                pendingCalendarItemId = 0;
+                pendingCalendarAction = null;
                 return;
             }
             if (openThread != null) {
@@ -141,12 +147,31 @@ public class MainActivity extends BridgeActivity {
                     // 等待下次重试
                 }
             }
+            if (calendarItemId > 0 && calendarAction != null) {
+                String script = "(function(){try{if(typeof window.__dragonCalendarAction!=='function')"
+                        + "return 'missing';window.__dragonCalendarAction("
+                        + calendarItemId + ","
+                        + JSONObject.quote(calendarAction)
+                        + ");return 'ok'}catch(e){return 'error:'+e}})()";
+                try {
+                    webView.evaluateJavascript(script, value -> {
+                        if (value != null && value.contains("ok")
+                                && calendarItemId == pendingCalendarItemId) {
+                            pendingCalendarItemId = 0;
+                            pendingCalendarAction = null;
+                        }
+                    });
+                } catch (Exception ignored) {
+                    // 等待下次重试
+                }
+            }
             scheduleInboxRetry();
         }
     };
 
     private void scheduleInboxRetry() {
-        if (pendingInboxOpen == null && pendingInboxReplyThread == null) return;
+        if (pendingInboxOpen == null && pendingInboxReplyThread == null
+                && pendingCalendarItemId <= 0) return;
         musicHandler.removeCallbacks(inboxTask);
         musicHandler.postDelayed(inboxTask, 500);
     }
@@ -155,6 +180,9 @@ public class MainActivity extends BridgeActivity {
         if (intent == null) return;
         String threadId = intent.getStringExtra(InboxNotifier.EXTRA_THREAD_ID);
         if (threadId == null || threadId.isEmpty()) return;
+        // 日历快捷操作由 handleCalendarActionIntent 处理，这里不重复打开消息页。
+        String calendarAction = intent.getStringExtra(InboxNotifier.EXTRA_CALENDAR_ACTION);
+        if (calendarAction != null && !calendarAction.isEmpty()) return;
         String replyText = intent.getStringExtra(InboxNotifier.EXTRA_REPLY_TEXT);
         int messageId = intent.getIntExtra(InboxNotifier.EXTRA_MESSAGE_ID, 0);
         String kind = intent.getStringExtra(InboxNotifier.EXTRA_KIND);
@@ -170,6 +198,21 @@ public class MainActivity extends BridgeActivity {
             pendingInboxReplyKind = kind == null ? "text" : kind;
             pendingInboxReplyText = replyText;
         }
+        inboxTaskAttempts = 0;
+        musicHandler.removeCallbacks(inboxTask);
+        musicHandler.post(inboxTask);
+    }
+
+    private void handleCalendarActionIntent(Intent intent) {
+        if (intent == null) return;
+        int itemId = intent.getIntExtra(InboxNotifier.EXTRA_CALENDAR_ITEM_ID, 0);
+        String action = intent.getStringExtra(InboxNotifier.EXTRA_CALENDAR_ACTION);
+        if (itemId <= 0 || action == null || action.isEmpty()) return;
+        intent.removeExtra(InboxNotifier.EXTRA_CALENDAR_ITEM_ID);
+        intent.removeExtra(InboxNotifier.EXTRA_CALENDAR_ACTION);
+        intent.removeExtra(InboxNotifier.EXTRA_THREAD_ID);
+        pendingCalendarItemId = itemId;
+        pendingCalendarAction = action;
         inboxTaskAttempts = 0;
         musicHandler.removeCallbacks(inboxTask);
         musicHandler.post(inboxTask);
@@ -256,6 +299,7 @@ public class MainActivity extends BridgeActivity {
         musicHandler.post(musicTick);
         if (pendingOpenPath == null) handleOpenPathIntent(getIntent());
         handleInboxIntent(getIntent());
+        handleCalendarActionIntent(getIntent());
     }
 
     @Override
@@ -264,6 +308,7 @@ public class MainActivity extends BridgeActivity {
         if (intent != null) setIntent(intent);
         handleOpenPathIntent(intent);
         handleInboxIntent(intent);
+        handleCalendarActionIntent(intent);
     }
 
     /**
@@ -1256,6 +1301,14 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void cancelInboxNotification(String threadId) {
             InboxNotifier.cancel(MainActivity.this, threadId);
+        }
+
+        /** 日历提醒通知：点击打开日历，附带完成 / 稍后提醒快捷操作。 */
+        @JavascriptInterface
+        public boolean showCalendarReminderNotification(
+                String threadId, String title, String body, int itemId, boolean isTodo) {
+            return InboxNotifier.showCalendar(
+                    MainActivity.this, threadId, title, body, itemId, isTodo);
         }
     }
 

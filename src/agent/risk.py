@@ -21,6 +21,18 @@ AUTO_TOOLS = {
     "mcp__launcher__list_tasks",
     "mcp__launcher__get_task",
     "mcp__launcher__get_task_logs",
+    "mcp__calendar__calendar_list",
+    "mcp__calendar__calendar_create",
+    "mcp__calendar__calendar_update",
+    "mcp__calendar__calendar_delete",
+    "mcp__calendar__calendar_snooze",
+}
+CALENDAR_MCP = {
+    "mcp__calendar__calendar_list",
+    "mcp__calendar__calendar_create",
+    "mcp__calendar__calendar_update",
+    "mcp__calendar__calendar_delete",
+    "mcp__calendar__calendar_snooze",
 }
 
 # 客户端只读诊断工具：只读取用户自己的电脑客户端，不修改任何内容。
@@ -603,6 +615,11 @@ class RiskPolicy:
     def assess_admin(self, tool_name, input_data):
         """SuperAdmin：全盘可访问，写操作/命令仍需审批；仅硬拦高危系统命令。"""
         input_data = input_data or {}
+        if tool_name in CALENDAR_MCP:
+            return RiskAssessment(
+                level=RISK_LOW, auto_allow=True, reason="读写个人日历与待办",
+                summary=tool_name, category="read_only",
+            )
         if tool_name in CLIENT_READONLY_MCP:
             return RiskAssessment(level=RISK_LOW, auto_allow=True,
                                   reason="客户端只读诊断", summary=tool_name,

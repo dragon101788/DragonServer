@@ -6,17 +6,19 @@
 发送 notice，从而复用消息页未读、应用内提示与安卓系统通知。
 """
 
+import calendar
 import hashlib
 import os
 import sqlite3
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import events
 
 ITEM_KINDS = {"event", "todo"}
 ITEM_STATUS = {"open", "done"}
+EVENT_REPEAT_RULES = {"daily", "weekly", "monthly"}
 
 MAX_TITLE_CHARS = 200
 MAX_NOTES_CHARS = 5000
@@ -96,6 +98,9 @@ CREATE TABLE IF NOT EXISTS cal_items(
     status TEXT NOT NULL DEFAULT 'open',
     color TEXT NOT NULL DEFAULT '',
     repeat_interval_min INTEGER NOT NULL DEFAULT 0,
+    repeat_rule TEXT NOT NULL DEFAULT '',
+    repeat_until INTEGER,
+    remind_offset_ms INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -139,6 +144,66 @@ def format_interval(minutes):
     return f"{value} 分钟"
 
 
+def _dt_from_ms(ms):
+    return datetime.fromtimestamp(int(ms) / 1000)
+
+
+def _ms_from_dt(dt):
+    return int(dt.timestamp() * 1000)
+
+
+def _add_months(anchor, months):
+    month_index = anchor.month - 1 + months
+    year = anchor.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(anchor.day, calendar.monthrange(year, month)[1])
+    return anchor.replace(year=year, month=month, day=day)
+
+
+def event_occurrence_ms(anchor_ms, rule, index):
+    """按重复规则计算第 index 次（从 0 开始）日程的开始时间。"""
+    anchor = _dt_from_ms(anchor_ms)
+    if rule == "daily":
+        return _ms_from_dt(anchor + timedelta(days=index))
+    if rule == "weekly":
+        return _ms_from_dt(anchor + timedelta(weeks=index))
+    if rule == "monthly":
+        return _ms_from_dt(_add_months(anchor, index))
+    return anchor_ms if index == 0 else None
+
+
+def find_next_event_reminder(start_ms, end_at, rule, until_ms, offset_ms, threshold_ms):
+    """找到不早于 threshold 的下一次重复日程提醒时间；超出截止返回 None。"""
+    if not start_ms or rule not in EVENT_REPEAT_RULES or offset_ms is None:
+        return None
+    # 按「开始时间 >= 阈值 - 偏移」估算起始下标，避免长期重复日程逐次遍历
+    start_dt = _dt_from_ms(start_ms)
+    target_dt = _dt_from_ms(int(threshold_ms) - int(offset_ms))
+    if target_dt <= start_dt:
+        index = 0
+    elif rule == "daily":
+        index = max(0, (target_dt.date() - start_dt.date()).days - 1)
+    elif rule == "weekly":
+        index = max(0, (target_dt.date() - start_dt.date()).days // 7 - 1)
+    else:
+        months = (target_dt.year - start_dt.year) * 12 + (
+            target_dt.month - start_dt.month
+        )
+        index = max(0, months - 1)
+    for _ in range(20000):
+        occ = event_occurrence_ms(start_ms, rule, index)
+        if occ is None:
+            return None
+        if until_ms is not None and occ > int(until_ms):
+            return None
+        remind_at = occ + int(offset_ms)
+        if remind_at >= int(threshold_ms):
+            # 提醒时间可能早于开始时间：确保即使很晚才开始也落在当前阈值之后
+            return remind_at
+        index += 1
+    return None
+
+
 class AgendaStorage:
     """日历与待办 SQLite 存储（线程安全）。"""
 
@@ -161,6 +226,19 @@ class AgendaStorage:
                 self._conn.execute(
                     "ALTER TABLE cal_items ADD COLUMN "
                     "repeat_interval_min INTEGER NOT NULL DEFAULT 0"
+                )
+            if "repeat_rule" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE cal_items ADD COLUMN "
+                    "repeat_rule TEXT NOT NULL DEFAULT ''"
+                )
+            if "repeat_until" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE cal_items ADD COLUMN repeat_until INTEGER"
+                )
+            if "remind_offset_ms" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE cal_items ADD COLUMN remind_offset_ms INTEGER"
                 )
             self._conn.commit()
 
@@ -187,6 +265,9 @@ class AgendaStorage:
             "status": row["status"],
             "color": row["color"],
             "repeat_interval_min": int(row["repeat_interval_min"] or 0),
+            "repeat_rule": row["repeat_rule"] or "",
+            "repeat_until": row["repeat_until"],
+            "remind_offset_ms": row["remind_offset_ms"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -265,6 +346,28 @@ class AgendaStorage:
         if data["kind"] == "todo" and repeat_min == 0:
             data["end_at"] = None
 
+        # 重复日程规则（仅日程支持：daily / weekly / monthly）
+        if "repeat_rule" in fields:
+            raw_rule = str(fields.get("repeat_rule") or "").strip().lower()
+        else:
+            raw_rule = (existing["repeat_rule"] or "") if existing else ""
+        if raw_rule and raw_rule not in EVENT_REPEAT_RULES:
+            raise ValueError("重复规则只能是 daily / weekly / monthly")
+        if data["kind"] != "event":
+            raw_rule = ""
+        data["repeat_rule"] = raw_rule
+        if raw_rule:
+            if "repeat_until" in fields:
+                data["repeat_until"] = _parse_ts_field(fields, "repeat_until")
+            else:
+                data["repeat_until"] = existing["repeat_until"] if existing else None
+            if data["repeat_until"] is not None and data["start_at"] is not None \
+                    and data["repeat_until"] < data["start_at"]:
+                raise ValueError("重复截止时间不能早于开始时间")
+        else:
+            data["repeat_until"] = None
+        data["remind_offset_ms"] = None
+
         if data["kind"] == "event":
             if data["start_at"] is None:
                 raise ValueError("日程需要开始时间")
@@ -321,6 +424,55 @@ class AgendaStorage:
                     data["reminded_at"] = existing["reminded_at"]
             return data
 
+        # 重复日程：保存提醒相对每次开始时间的偏移，并排下一次提醒
+        if data["kind"] == "event" and data["repeat_rule"]:
+            if "remind_at" in fields:
+                body_remind = _parse_ts_field(fields, "remind_at")
+                offset_ms = (
+                    body_remind - data["start_at"]
+                    if body_remind is not None and data["start_at"] is not None
+                    else None
+                )
+            elif existing is not None and existing["repeat_rule"]:
+                offset_ms = existing["remind_offset_ms"]
+                if offset_ms is None and existing["remind_at"] is not None \
+                        and existing["start_at"] is not None:
+                    offset_ms = existing["remind_at"] - existing["start_at"]
+            else:
+                offset_ms = None
+            data["remind_offset_ms"] = offset_ms
+            if offset_ms is None:
+                data["remind_at"] = None
+                data["reminded_at"] = existing["reminded_at"] if existing else None
+                return data
+            reschedule = True
+            if existing is not None and existing["repeat_rule"]:
+                existing_offset = existing["remind_offset_ms"]
+                if existing_offset is None and existing["remind_at"] is not None \
+                        and existing["start_at"] is not None:
+                    existing_offset = existing["remind_at"] - existing["start_at"]
+                reschedule = (
+                    existing["start_at"] != data["start_at"]
+                    or existing["repeat_until"] != data["repeat_until"]
+                    or existing["repeat_rule"] != data["repeat_rule"]
+                    or existing_offset != offset_ms
+                    or (
+                        existing["remind_at"] is None
+                        and existing["reminded_at"] is None
+                    )
+                )
+            if reschedule:
+                nxt = find_next_event_reminder(
+                    data["start_at"], data["end_at"], data["repeat_rule"],
+                    data["repeat_until"], offset_ms, now,
+                )
+                data["remind_at"] = nxt
+                data["reminded_at"] = None if nxt is not None else now
+            else:
+                data["remind_at"] = existing["remind_at"]
+                data["reminded_at"] = existing["reminded_at"]
+            return data
+
         if "remind_at" in fields:
             data["remind_at"] = _parse_ts_field(fields, "remind_at")
         else:
@@ -355,8 +507,8 @@ class AgendaStorage:
             cursor = self._conn.execute(
                 "INSERT INTO cal_items(username, kind, title, notes, location, "
                 "start_at, end_at, all_day, remind_at, reminded_at, status, color, "
-                "repeat_interval_min, created_at, updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "repeat_interval_min, repeat_rule, repeat_until, remind_offset_ms, "
+                "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     username,
                     data["kind"],
@@ -371,6 +523,9 @@ class AgendaStorage:
                     data["status"],
                     data["color"],
                     data["repeat_interval_min"],
+                    data["repeat_rule"],
+                    data["repeat_until"],
+                    data["remind_offset_ms"],
                     now,
                     now,
                 ),
@@ -389,7 +544,8 @@ class AgendaStorage:
             self._conn.execute(
                 "UPDATE cal_items SET kind=?, title=?, notes=?, location=?, "
                 "start_at=?, end_at=?, all_day=?, remind_at=?, reminded_at=?, "
-                "status=?, color=?, repeat_interval_min=?, updated_at=? "
+                "status=?, color=?, repeat_interval_min=?, repeat_rule=?, "
+                "repeat_until=?, remind_offset_ms=?, updated_at=? "
                 "WHERE id=? AND username=?",
                 (
                     data["kind"],
@@ -404,6 +560,9 @@ class AgendaStorage:
                     data["status"],
                     data["color"],
                     data["repeat_interval_min"],
+                    data["repeat_rule"],
+                    data["repeat_until"],
+                    data["remind_offset_ms"],
                     now,
                     int(item_id),
                     username,
@@ -447,21 +606,51 @@ class AgendaStorage:
     def reschedule_repeat(self, username, item_id, next_remind_at):
         """重复提醒发送后推进到下一次；next_remind_at 为 None 表示本轮结束。"""
         now = _now_ms()
+        guard = "AND NOT (kind='todo' AND status='done')"
         with self._lock:
             if next_remind_at is None:
                 self._conn.execute(
                     "UPDATE cal_items SET remind_at=NULL, updated_at=? "
-                    "WHERE id=? AND username=? AND kind='todo' AND status='open'",
+                    f"WHERE id=? AND username=? {guard}",
                     (now, int(item_id), username),
                 )
             else:
                 self._conn.execute(
                     "UPDATE cal_items SET remind_at=?, reminded_at=NULL, updated_at=? "
-                    "WHERE id=? AND username=? AND kind='todo' AND status='open'",
+                    f"WHERE id=? AND username=? {guard}",
                     (int(next_remind_at), now, int(item_id), username),
                 )
             self._conn.commit()
         return self.get_item(username, item_id)
+
+    def next_pending_remind(self):
+        """最早的待触发提醒时间戳（毫秒）；没有则返回 None。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MIN(remind_at) AS next_at FROM cal_items "
+                "WHERE reminded_at IS NULL AND remind_at IS NOT NULL "
+                "AND NOT (kind='todo' AND status='done')"
+            ).fetchone()
+        if not row or row["next_at"] is None:
+            return None
+        return int(row["next_at"])
+
+    def set_reminder(self, username, item_id, remind_at):
+        """直接设置下一次提醒时间（用于稍后提醒等快捷操作）。"""
+        now = _now_ms()
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE cal_items SET remind_at=?, reminded_at=NULL, updated_at=? "
+                "WHERE id=? AND username=? AND NOT (kind='todo' AND status='done')",
+                (
+                    int(remind_at) if remind_at is not None else None,
+                    now,
+                    int(item_id),
+                    username,
+                ),
+            )
+            self._conn.commit()
+        return self.get_item(username, item_id) if cursor.rowcount else None
 
 
 def reminder_thread_id(username):
@@ -471,7 +660,11 @@ def reminder_thread_id(username):
 
 
 def _format_when(item):
-    start = item.get("start_at") or item.get("remind_at")
+    if item.get("repeat_rule") and item.get("remind_at") is not None \
+            and item.get("remind_offset_ms") is not None:
+        start = int(item["remind_at"]) - int(item["remind_offset_ms"])
+    else:
+        start = item.get("start_at") or item.get("remind_at")
     if not start:
         return ""
     local = time.localtime(int(start) / 1000)
@@ -487,6 +680,20 @@ class AgendaService:
         self.storage = AgendaStorage(db_path)
         self._broker_getter = broker_getter or (lambda: None)
         self._inbox_getter = inbox_getter or (lambda: None)
+        self._wakeup = None
+
+    def set_wakeup(self, event):
+        """由 AgentService 注入 asyncio.Event，新增/修改提醒时立即唤醒检查循环。"""
+        self._wakeup = event
+
+    def _notify_change(self):
+        event = self._wakeup
+        if event is None:
+            return
+        try:
+            event.set()
+        except Exception:
+            pass
 
     def close(self):
         self.storage.close()
@@ -519,6 +726,7 @@ class AgendaService:
     def create_item(self, username, body):
         item = self.storage.create_item(username, body)
         self._push(username, "created", item=item)
+        self._notify_change()
         return item
 
     def update_item(self, username, item_id, body):
@@ -527,6 +735,7 @@ class AgendaService:
         except LookupError:
             raise
         self._push(username, "updated", item=item)
+        self._notify_change()
         return item
 
     def delete_item(self, username, item_id):
@@ -534,7 +743,37 @@ class AgendaService:
         if not deleted:
             raise LookupError("日程不存在")
         self._push(username, "deleted", item_id=item_id)
+        self._notify_change()
         return True
+
+    def snooze_item(self, username, item_id, minutes):
+        """稍后提醒：把下一次提醒推迟到指定分钟之后。"""
+        try:
+            mins = int(minutes)
+        except (TypeError, ValueError):
+            raise ValueError("稍后提醒时间无效")
+        if mins < 1 or mins > 7 * 24 * 60:
+            raise ValueError("稍后提醒时间需在 1 分钟到 7 天之间")
+        item = self.storage.get_item(username, item_id)
+        if item is None:
+            raise LookupError("日程不存在")
+        if item["kind"] == "todo" and item["status"] == "done":
+            raise ValueError("已完成的事项无法稍后提醒")
+        now = _now_ms()
+        base = now
+        if item.get("remind_at") and int(item["remind_at"]) > now:
+            base = int(item["remind_at"])
+        updated = self.storage.set_reminder(
+            username, item_id, base + mins * 60_000
+        )
+        if updated is None:
+            raise LookupError("日程不存在")
+        self._push(username, "updated", item=updated)
+        self._notify_change()
+        return updated
+
+    def next_reminder_at(self):
+        return self.storage.next_pending_remind()
 
     def _deliver_reminder(self, username, item):
         inbox = self._inbox_getter()
@@ -542,9 +781,25 @@ class AgendaService:
             print(f"[agenda] 消息中心不可用，跳过提醒 {username}#{item['id']}")
             return False
         repeat_min = int(item.get("repeat_interval_min") or 0)
+        repeat_rule = item.get("repeat_rule") or ""
         label = "待办" if item.get("kind") == "todo" else "日程"
         lines = [f"⏰ {label}提醒：{item.get('title') or ''}"]
-        if repeat_min > 0:
+        if repeat_rule:
+            when = _format_when(item)
+            if when:
+                lines.append(f"本次日程：{when}")
+            rule_label = {
+                "daily": "每天", "weekly": "每周", "monthly": "每月",
+            }.get(repeat_rule, repeat_rule)
+            until = item.get("repeat_until")
+            if until:
+                local_until = time.localtime(int(until) / 1000)
+                lines.append(
+                    f"重复日程：{rule_label}，至 {time.strftime('%Y-%m-%d', local_until)}"
+                )
+            else:
+                lines.append(f"重复日程：{rule_label}")
+        elif repeat_min > 0:
             slot = item.get("remind_at")
             if slot:
                 local = time.localtime(int(slot) / 1000)
@@ -570,9 +825,15 @@ class AgendaService:
         if item.get("notes"):
             lines.append(str(item["notes"])[:600])
         body = "\n".join(lines)
+        thread_id = reminder_thread_id(username)
+        # 重复提醒先去重：把该会话里更早的提醒标为已读，未读只保留最新一条
+        try:
+            inbox.storage.mark_read(thread_id, username)
+        except Exception:
+            pass
         try:
             inbox.publish(username, {
-                "thread_id": reminder_thread_id(username),
+                "thread_id": thread_id,
                 "thread_title": "日历提醒",
                 "thread_type": "system",
                 "sender_type": "system",
@@ -586,6 +847,7 @@ class AgendaService:
                     "start_at": item.get("start_at"),
                     "remind_at": item.get("remind_at"),
                     "repeat_interval_min": repeat_min,
+                    "repeat_rule": repeat_rule,
                     "action": "open_calendar",
                 },
             })
@@ -619,4 +881,22 @@ class AgendaService:
                 )
                 if updated is not None:
                     self._push(username, "updated", item=updated)
+            elif (
+                item.get("kind") == "event"
+                and item.get("repeat_rule")
+                and item.get("remind_offset_ms") is not None
+                and item.get("remind_at") is not None
+            ):
+                threshold = max(now_ms, int(item["remind_at"]) + 1)
+                next_ts = find_next_event_reminder(
+                    item.get("start_at"), item.get("end_at"),
+                    item["repeat_rule"], item.get("repeat_until"),
+                    item["remind_offset_ms"], threshold,
+                )
+                updated = self.storage.reschedule_repeat(
+                    username, item["id"], next_ts
+                )
+                if updated is not None:
+                    self._push(username, "updated", item=updated)
+                    self._notify_change()
         return delivered

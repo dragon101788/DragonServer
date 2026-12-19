@@ -70,6 +70,7 @@ class AgentService:
         self._cancel_watchers = set()
         self._reaper = None
         self._agenda_loop = None
+        self._agenda_wakeup = None
         self.task_manager = None
         self._callbacks_registered = False
         self.started = False
@@ -102,21 +103,34 @@ class AgentService:
         except Exception as exc:
             print(f"[agent] 清理空会话失败: {exc}")
         self._reaper = asyncio.create_task(self._reap_sessions())
+        self._agenda_wakeup = asyncio.Event()
+        self.agenda.set_wakeup(self._agenda_wakeup)
         self._agenda_loop = asyncio.create_task(self._agenda_reminder_loop())
         self.started = True
 
     async def _agenda_reminder_loop(self):
-        """每 15 秒检查一次日历/待办到期提醒，复用消息中心发通知。"""
+        """按最近提醒时间精确休眠，到点即发；新增/修改提醒时立即唤醒。"""
         while True:
+            timeout = 30.0
             try:
                 count = self.agenda.process_due_reminders()
                 if count:
                     print(f"[agenda] 已发送 {count} 条日历提醒")
+                next_at = self.agenda.next_reminder_at()
+                if next_at is not None:
+                    timeout = max(0.05, min(30.0, (next_at - events.now_ms()) / 1000.0))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 print(f"[agenda] 日历提醒检查失败: {exc}")
-            await asyncio.sleep(15)
+                timeout = 15.0
+            try:
+                await asyncio.wait_for(self._agenda_wakeup.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                pass
+            except asyncio.CancelledError:
+                raise
+            self._agenda_wakeup.clear()
 
     async def shutdown(self):
         for task in list(self.active_turns.values()):
@@ -355,6 +369,11 @@ class AgentService:
     def build_mcp_server(self, conversation_id, username):
         return build_launcher_mcp(self, conversation_id, username)
 
+    def build_calendar_mcp_server(self, username):
+        from .calendar_tools import build_calendar_mcp
+
+        return build_calendar_mcp(self, username)
+
     def build_client_mcp_server(self, conversation_id, username):
         return build_client_mcp(self, conversation_id, username)
 
@@ -370,7 +389,13 @@ class AgentService:
                     conversation_id, tool_name, input_data, context, admin=admin
                 )
             if not admin:
-                # 普通用户可使用客户端 AI 工具（能力分级由 client_ai_caps 控制）。
+                # 普通用户可使用客户端 AI 工具（能力分级由 client_ai_caps 控制）与个人日历工具。
+                from .calendar_tools import CALENDAR_MCP_TOOLS
+
+                if tool_name in CALENDAR_MCP_TOOLS:
+                    return await self.approvals.can_use_tool(
+                        conversation_id, tool_name, input_data, context, admin=False
+                    )
                 if tool_name in CLIENT_MCP_TOOLS:
                     return await self.approvals.can_use_tool(
                         conversation_id, tool_name, input_data, context, admin=False
@@ -402,10 +427,12 @@ class AgentService:
                 current_admin = username is None
 
             if not current_admin:
-                # 普通用户只能使用 WebDAV 文件代理；真实路径和读写边界由代理内部解析。
+                # 普通用户只能使用 WebDAV 文件代理与个人日历工具；真实路径和读写边界由代理内部解析。
                 # 写工具是否注册由用户级 file_write 开关决定，这里不额外放行其它工具。
+                from .calendar_tools import CALENDAR_MCP_TOOLS
+
                 if tool_name in FILE_PROXY_TOOLS or tool_name in SAFE_INTERNAL_TOOLS or \
-                        tool_name in CLIENT_MCP_TOOLS:
+                        tool_name in CLIENT_MCP_TOOLS or tool_name in CALENDAR_MCP_TOOLS:
                     return {}
                 return decision("deny", "普通用户只能使用 WebDAV 文件工具，请新建对话")
 

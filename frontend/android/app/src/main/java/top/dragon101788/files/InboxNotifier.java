@@ -23,10 +23,13 @@ public class InboxNotifier {
     public static final String CHANNEL_ID = "dragon_inbox";
     public static final String ACTION_OPEN_INBOX = "top.dragon101788.files.inbox.OPEN";
     public static final String ACTION_INBOX_REPLY = "top.dragon101788.files.inbox.REPLY";
+    public static final String ACTION_CALENDAR_ACTION = "top.dragon101788.files.calendar.ACTION";
     public static final String EXTRA_THREAD_ID = "inbox_thread_id";
     public static final String EXTRA_MESSAGE_ID = "inbox_message_id";
     public static final String EXTRA_KIND = "inbox_kind";
     public static final String EXTRA_REPLY_TEXT = "inbox_reply_text";
+    public static final String EXTRA_CALENDAR_ITEM_ID = "calendar_item_id";
+    public static final String EXTRA_CALENDAR_ACTION = "calendar_action";
     public static final String KEY_TEXT_REPLY = "inbox_reply_input";
 
     private static int notificationId(String threadId) {
@@ -141,6 +144,89 @@ public class InboxNotifier {
             manager.cancel(notificationId(threadId));
         } catch (Exception ignored) {
             // 忽略
+        }
+    }
+
+    private static NotificationCompat.Action calendarAction(
+            Context app,
+            String threadId,
+            int itemId,
+            String action,
+            String label,
+            int iconRes,
+            int requestOffset) {
+        Intent intent = new Intent(app, CalendarActionReceiver.class);
+        intent.setAction(ACTION_CALENDAR_ACTION);
+        intent.putExtra(EXTRA_THREAD_ID, threadId == null ? "" : threadId);
+        intent.putExtra(EXTRA_CALENDAR_ITEM_ID, itemId);
+        intent.putExtra(EXTRA_CALENDAR_ACTION, action);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        int base = notificationId(threadId);
+        PendingIntent pending = PendingIntent.getBroadcast(
+                app, base + requestOffset, intent, flags);
+        return new NotificationCompat.Action.Builder(iconRes, label, pending).build();
+    }
+
+    /** 日历提醒通知：点击打开日历并定位条目，附带完成 / 稍后提醒快捷按钮。 */
+    public static boolean showCalendar(
+            Context context,
+            String threadId,
+            String title,
+            String body,
+            int itemId,
+            boolean isTodo) {
+        Context app = context.getApplicationContext();
+        ensureChannel(app);
+        if (!canNotify(app)) return false;
+
+        String safeThread = threadId == null ? "" : threadId;
+        String safeTitle = title == null || title.isEmpty() ? "日历提醒" : title;
+        String safeBody = body == null ? "" : body;
+
+        Intent open = new Intent(app, MainActivity.class);
+        open.setAction(ACTION_OPEN_INBOX);
+        open.putExtra(EXTRA_THREAD_ID, safeThread);
+        open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent contentIntent = PendingIntent.getActivity(
+                app,
+                notificationId(safeThread),
+                open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(app, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_p2p)
+                .setContentTitle(safeTitle)
+                .setContentText(safeBody)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setDefaults(NotificationCompat.DEFAULT_ALL);
+
+        if (isTodo) {
+            builder.addAction(calendarAction(
+                    app, safeThread, itemId, "done",
+                    "完成", android.R.drawable.ic_menu_agenda, 2));
+        }
+        builder.addAction(calendarAction(
+                app, safeThread, itemId, "snooze:10",
+                "稍后 10 分钟", android.R.drawable.ic_popup_reminder, 3));
+        builder.addAction(calendarAction(
+                app, safeThread, itemId, "snooze:60",
+                "稍后 1 小时", android.R.drawable.ic_popup_reminder, 4));
+
+        NotificationManager manager =
+                (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return false;
+        try {
+            manager.notify(notificationId(safeThread), builder.build());
+            return true;
+        } catch (Exception error) {
+            return false;
         }
     }
 }

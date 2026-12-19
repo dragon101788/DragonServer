@@ -412,6 +412,13 @@
   border-style: dashed;
 }
 
+.inbox-reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
 .inbox-msg-row.mine .inbox-msg-bubble.answer {
   border-style: solid;
 }

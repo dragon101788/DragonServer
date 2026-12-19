@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react'
 import { App as AntdApp, Button, Input, Modal } from 'antd'
 import {
   ArrowLeft,
@@ -11,7 +11,10 @@ import {
   MapPin,
   Plus,
   Repeat,
+  Search,
+  Sparkles,
   Trash2,
+  X,
 } from 'lucide-react'
 import {
   calendarApi,
@@ -20,6 +23,7 @@ import {
   type CalendarItemKind,
 } from './api'
 import { useCalendarStore } from './store'
+import { parseQuickAdd } from './nlp'
 import './calendar.css'
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
@@ -121,6 +125,90 @@ function formatRemindText(ts: number | null | undefined): string {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${formatHM(ts)}`
 }
 
+type EventRepeatRule = '' | 'daily' | 'weekly' | 'monthly'
+
+function formatRepeatRule(rule: EventRepeatRule | string): string {
+  if (rule === 'daily') return '每天'
+  if (rule === 'weekly') return '每周'
+  if (rule === 'monthly') return '每月'
+  return ''
+}
+
+function shiftLocalDate(ts: number, days: number): number {
+  const date = new Date(ts)
+  date.setDate(date.getDate() + days)
+  return date.getTime()
+}
+
+function dayDelta(oldKey: string, newKey: string): number {
+  const oldDate = keyToDate(oldKey)
+  const newDate = keyToDate(newKey)
+  return Math.round(
+    (Date.UTC(newDate.getFullYear(), newDate.getMonth(), newDate.getDate())
+      - Date.UTC(oldDate.getFullYear(), oldDate.getMonth(), oldDate.getDate())) / DAY_MS,
+  )
+}
+
+/** 重复日程是否在指定日期发生。 */
+function eventOccursOnDay(item: CalendarItem, key: string): boolean {
+  if (!item.repeat_rule || item.kind !== 'event' || item.start_at == null) return false
+  const startKey = dateKeyOf(item.start_at)
+  if (key < startKey) return false
+  if (item.repeat_until != null && key > dateKeyOf(item.repeat_until)) return false
+  if (item.repeat_rule === 'daily') return true
+  const anchor = keyToDate(startKey)
+  const date = keyToDate(key)
+  if (item.repeat_rule === 'weekly') return date.getDay() === anchor.getDay()
+  if (item.repeat_rule === 'monthly') {
+    const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()
+    return date.getDate() === Math.min(anchor.getDate(), lastDay)
+  }
+  return false
+}
+
+/** 某天发生的重复日程对应的开始/结束时间（沿用开始时间的时刻）。 */
+function occurrenceTimesForDay(
+  item: CalendarItem,
+  key: string,
+): { start: number | null; end: number | null } {
+  if (!item.repeat_rule || item.start_at == null) {
+    return { start: item.start_at, end: item.end_at }
+  }
+  const anchor = new Date(item.start_at)
+  const day = keyToDate(key)
+  const start = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    item.all_day ? 0 : anchor.getHours(),
+    item.all_day ? 0 : anchor.getMinutes(),
+    item.all_day ? 0 : anchor.getSeconds(),
+    0,
+  ).getTime()
+  const duration = item.end_at && item.end_at > item.start_at
+    ? item.end_at - item.start_at
+    : 0
+  return { start, end: duration > 0 ? start + duration : null }
+}
+
+function occurrenceDisplayItem(item: CalendarItem, dayKey: string): CalendarItem {
+  if (!item.repeat_rule) return item
+  const { start, end } = occurrenceTimesForDay(item, dayKey)
+  return { ...item, start_at: start, end_at: end }
+}
+
+/** 重复日程提醒相对开始时间的偏移（毫秒）。 */
+function effectiveRemindAt(item: CalendarItem): number | null {
+  if (
+    item.repeat_rule
+    && item.remind_offset_ms != null
+    && item.start_at != null
+  ) {
+    return item.start_at + item.remind_offset_ms
+  }
+  return item.remind_at
+}
+
 /** 某个日期（YYYY-MM-DD）上显示的所有日程与到期待办。 */
 function itemsOnDay(
   items: CalendarItem[],
@@ -145,6 +233,9 @@ function itemsOnDay(
       return false
     }
     if (item.start_at == null) return false
+    if (item.repeat_rule) {
+      return eventOccursOnDay(item, key)
+    }
     if (item.all_day) {
       const startKey = dateKeyOf(item.start_at)
       const endKey = dateKeyOf(item.end_at ?? item.start_at)
@@ -193,12 +284,13 @@ function computeRemindAt(
 }
 
 function reminderModeFor(item: CalendarItem): string {
-  if (!item.remind_at) return 'none'
+  const effective = effectiveRemindAt(item)
+  if (!effective) return 'none'
   if (!item.start_at) return 'custom'
   const options = item.all_day ? ALLDAY_REMIND_OPTIONS : TIMED_REMIND_OPTIONS
   for (const option of options) {
     if (option.value === 'none' || option.value === 'custom') continue
-    if (computeRemindAt(option.value, item.start_at, item.all_day) === item.remind_at) {
+    if (computeRemindAt(option.value, item.start_at, item.all_day) === effective) {
       return option.value
     }
   }
@@ -219,6 +311,8 @@ interface EditorState {
   repeatEnabled: boolean
   repeatEvery: string
   repeatUnit: RepeatUnit
+  repeatRule: EventRepeatRule
+  repeatUntil: string
   status: 'open' | 'done'
 }
 
@@ -260,12 +354,15 @@ function emptyEditor(selectedKey: string): EditorState {
     repeatEnabled: false,
     repeatEvery: '30',
     repeatUnit: 'minute',
+    repeatRule: '',
+    repeatUntil: '',
     status: 'open',
   }
 }
 
 function editorFromItem(item: CalendarItem): EditorState {
   const mode = reminderModeFor(item)
+  const effective = effectiveRemindAt(item)
   const repeat = splitRepeatInterval(item.repeat_interval_min)
   return {
     id: item.id,
@@ -277,16 +374,20 @@ function editorFromItem(item: CalendarItem): EditorState {
     startValue: formatDateInput(item.start_at, item.kind === 'event' && item.all_day),
     endValue:
       item.kind === 'event'
-        ? formatDateInput(item.end_at, Boolean(item.all_day))
+        ? (item.repeat_rule && item.all_day
+          ? ''
+          : formatDateInput(item.end_at, Boolean(item.all_day)))
         : item.repeat_interval_min > 0
           ? formatDateInput(item.end_at, false)
           : '',
     remindMode: mode,
     customRemindValue:
-      mode === 'custom' ? formatDateInput(item.remind_at, false) : '',
+      mode === 'custom' && effective ? formatDateInput(effective, false) : '',
     repeatEnabled: item.kind === 'todo' && item.repeat_interval_min > 0,
     repeatEvery: repeat.every,
     repeatUnit: repeat.unit,
+    repeatRule: item.kind === 'event' ? (item.repeat_rule || '') : '',
+    repeatUntil: item.repeat_until ? formatDateInput(item.repeat_until, true) : '',
     status: item.status,
   }
 }
@@ -310,6 +411,14 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [saving, setSaving] = useState(false)
   const [showDone, setShowDone] = useState(false)
+  const [viewMode, setViewMode] = useState<'month' | 'week'>('month')
+  const [quickText, setQuickText] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [dragItemId, setDragItemId] = useState<number | null>(null)
+  const focusItemId = useCalendarStore((state) => state.focusItemId)
+  const focusSeq = useCalendarStore((state) => state.focusSeq)
+  const setFocusItem = useCalendarStore((state) => state.setFocusItem)
+  const handledFocusRef = useRef(0)
 
   useEffect(() => {
     void refresh()
@@ -319,6 +428,43 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [refresh])
+
+  // 通知 / 外部跳转请求定位到指定条目
+  useEffect(() => {
+    if (focusSeq === handledFocusRef.current) return
+    if (focusItemId == null) {
+      handledFocusRef.current = focusSeq
+      return
+    }
+    const item = items.find((entry) => entry.id === focusItemId)
+    if (!item) {
+      if (useCalendarStore.getState().loaded) handledFocusRef.current = focusSeq
+      return
+    }
+    handledFocusRef.current = focusSeq
+    let key = item.start_at != null ? dateKeyOf(item.start_at) : todayKey()
+    if (item.kind === 'event' && item.repeat_rule && item.remind_at != null) {
+      const offset = item.remind_offset_ms || 0
+      key = dateKeyOf(item.remind_at - offset)
+    } else if (
+      item.kind === 'todo'
+      && item.repeat_interval_min > 0
+      && item.status !== 'done'
+      && item.start_at != null
+      && item.start_at < Date.now()
+    ) {
+      key = todayKey()
+    }
+    setSelectedKey(key)
+    setCursor(keyToDate(key))
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        document
+          .querySelector('.calendar-agenda-item.focused')
+          ?.scrollIntoView({ block: 'nearest' })
+      }, 50)
+    })
+  }, [focusSeq, focusItemId, items])
 
   const cells = useMemo(() => {
     const year = cursor.getFullYear()
@@ -335,6 +481,25 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       }
     })
   }, [cursor])
+
+  const weekDays = useMemo(() => {
+    const base = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate())
+    const offset = (base.getDay() + 6) % 7
+    const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset)
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + index)
+      return { date, key: dateKeyOf(date.getTime()) }
+    })
+  }, [cursor])
+
+  const searchResults = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase()
+    if (!query) return []
+    return items.filter((item) => {
+      const haystack = `${item.title} ${item.notes || ''} ${item.location || ''}`.toLowerCase()
+      return haystack.includes(query)
+    })
+  }, [items, searchQuery])
 
   const dayItems = useMemo(
     () => itemsOnDay(items, selectedKey, true),
@@ -365,12 +530,19 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
 
   const goToday = () => {
     const now = new Date()
-    setCursor(new Date(now.getFullYear(), now.getMonth(), 1))
+    setCursor(new Date(now.getFullYear(), now.getMonth(), now.getDate()))
     setSelectedKey(todayKey())
   }
 
-  const changeMonth = (delta: number) => {
-    setCursor((prev) => new Date(prev.getFullYear(), prev.getMonth() + delta, 1))
+  const changeRange = (delta: number) => {
+    setCursor((prev) => {
+      if (viewMode === 'week') {
+        const next = new Date(prev.getFullYear(), prev.getMonth(), prev.getDate())
+        next.setDate(next.getDate() + delta * 7)
+        return next
+      }
+      return new Date(prev.getFullYear(), prev.getMonth() + delta, 1)
+    })
   }
 
   const toggleTodo = async (item: CalendarItem) => {
@@ -381,6 +553,106 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     } catch (error) {
       message.error(error instanceof Error ? error.message : '更新待办失败')
     }
+  }
+
+  const snoozeItem = async (item: CalendarItem, minutes: number) => {
+    try {
+      const result = await calendarApi.snooze(item.id, minutes)
+      applyEvent({ action: 'updated', item: result.item })
+      message.success(`已推迟 ${minutes >= 60 ? `${minutes / 60} 小时` : `${minutes} 分钟`}`)
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '稍后提醒失败')
+    }
+  }
+
+  const moveItemToDay = async (itemId: number, targetKey: string) => {
+    const item = items.find((entry) => entry.id === itemId)
+    if (!item) return
+    if (item.start_at == null) {
+      const start = parseLocalDateTime(`${targetKey}T09:00`)
+      if (start == null) return
+      try {
+        const result = await calendarApi.update(item.id, { start_at: start })
+        applyEvent({ action: 'updated', item: result.item })
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : '改期失败')
+      }
+      return
+    }
+    const oldKey = dateKeyOf(item.start_at)
+    if (oldKey === targetKey) return
+    const delta = dayDelta(oldKey, targetKey)
+    if (!delta) return
+    const newStart = shiftLocalDate(item.start_at, delta)
+    const body: Partial<CalendarItemInput> = { start_at: newStart }
+    if (item.kind === 'event') {
+      if (item.end_at != null) body.end_at = shiftLocalDate(item.end_at, delta)
+      if (item.repeat_rule) {
+        body.repeat_rule = item.repeat_rule
+        if (item.repeat_until != null) {
+          body.repeat_until = shiftLocalDate(item.repeat_until, delta)
+        }
+        if (item.remind_offset_ms != null) {
+          body.remind_at = newStart + item.remind_offset_ms
+        } else if (item.remind_at != null) {
+          body.remind_at = shiftLocalDate(item.remind_at, delta)
+        }
+      } else if (item.remind_at != null) {
+        body.remind_at = shiftLocalDate(item.remind_at, delta)
+      }
+    } else {
+      if (item.end_at != null) body.end_at = shiftLocalDate(item.end_at, delta)
+      if (item.repeat_interval_min > 0) {
+        body.repeat_interval_min = item.repeat_interval_min
+      } else if (item.remind_at != null) {
+        body.remind_at = shiftLocalDate(item.remind_at, delta)
+      }
+    }
+    try {
+      const result = await calendarApi.update(item.id, body)
+      applyEvent({ action: 'updated', item: result.item })
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '改期失败')
+    }
+  }
+
+  const getDraggedItemId = (event: ReactDragEvent): number | null => {
+    const raw = event.dataTransfer.getData('text/plain')
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+    return dragItemId
+  }
+
+  const handleDropOnDay = (event: ReactDragEvent, key: string) => {
+    event.preventDefault()
+    const itemId = getDraggedItemId(event)
+    setDragItemId(null)
+    if (itemId) void moveItemToDay(itemId, key)
+  }
+
+  const submitQuickAdd = () => {
+    const text = quickText.trim()
+    if (!text) return
+    const parsed = parseQuickAdd(text, selectedKey)
+    const base = emptyEditor(selectedKey)
+    setEditor({
+      ...base,
+      kind: parsed.kind,
+      title: parsed.title,
+      allDay: parsed.kind === 'event' ? parsed.allDay : false,
+      startValue: parsed.startValue || base.startValue,
+      endValue: parsed.kind === 'event'
+        ? (parsed.startValue ? parsed.endValue : base.endValue)
+        : '',
+      remindMode: parsed.remindMode,
+      customRemindValue: parsed.customRemindValue,
+      repeatEnabled: parsed.repeatEnabled,
+      repeatEvery: parsed.repeatEvery,
+      repeatUnit: parsed.repeatUnit,
+      repeatRule: parsed.kind === 'event' ? parsed.repeatRule : '',
+      repeatUntil: '',
+    })
+    setQuickText('')
   }
 
   const handleDelete = (item: CalendarItem) => {
@@ -420,6 +692,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
           allDay: false,
           startValue: datePart ? `${datePart}T${timePart.slice(0, 5)}` : '',
           endValue: '',
+          repeatRule: '',
+          repeatUntil: '',
           remindMode: prev.remindMode === '4320' ? '1440' : prev.remindMode,
         }
       }
@@ -430,6 +704,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         kind,
         allDay: false,
         repeatEnabled: false,
+        repeatRule: '',
+        repeatUntil: '',
         startValue: startTs ? formatDateInput(startTs, false) : '',
         endValue: endTs ? formatDateInput(endTs, false) : '',
       }
@@ -483,13 +759,21 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     }
     const allDay = editor.kind === 'event' && editor.allDay
     const repeatEnabled = editor.kind === 'todo' && editor.repeatEnabled
+    const eventRepeatRule: EventRepeatRule = editor.kind === 'event' ? editor.repeatRule : ''
     let startAt: number | null
     let endAt: number | null = null
+    let repeatUntilAt: number | null = null
     let repeatIntervalMin = 0
     if (editor.kind === 'event') {
+      if (eventRepeatRule && editor.repeatUntil) {
+        const untilDate = keyToDate(editor.repeatUntil.slice(0, 10))
+        repeatUntilAt = untilDate.getTime() + DAY_MS - 1
+      }
       if (allDay) {
         startAt = editor.startValue ? keyToDate(editor.startValue.slice(0, 10)).getTime() : null
-        endAt = editor.endValue ? keyToDate(editor.endValue.slice(0, 10)).getTime() : startAt
+        endAt = eventRepeatRule
+          ? startAt
+          : (editor.endValue ? keyToDate(editor.endValue.slice(0, 10)).getTime() : startAt)
       } else {
         startAt = parseLocalDateTime(editor.startValue)
         endAt = parseLocalDateTime(editor.endValue)
@@ -500,6 +784,10 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       }
       if (endAt != null && endAt < startAt) {
         message.warning('结束时间不能早于开始时间')
+        return
+      }
+      if (repeatUntilAt != null && repeatUntilAt < startAt) {
+        message.warning('重复截止日期不能早于开始时间')
         return
       }
     } else if (repeatEnabled) {
@@ -552,6 +840,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       end_at: endAt,
       remind_at: repeatEnabled ? null : remindAt,
       repeat_interval_min: repeatIntervalMin,
+      repeat_rule: eventRepeatRule,
+      repeat_until: eventRepeatRule ? repeatUntilAt : null,
       status: editor.kind === 'event' ? 'open' : editor.status,
     }
     setSaving(true)
@@ -561,10 +851,13 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         : await calendarApi.update(editor.id, payload)
       applyEvent({ action: editor.id == null ? 'created' : 'updated', item: result.item })
       if (result.item.start_at) {
-        const key = dateKeyOf(result.item.start_at)
+        let key = dateKeyOf(result.item.start_at)
+        if (result.item.repeat_rule && result.item.remind_at != null) {
+          key = dateKeyOf(result.item.remind_at - (result.item.remind_offset_ms || 0))
+        }
         setSelectedKey(key)
         const date = keyToDate(key)
-        setCursor(new Date(date.getFullYear(), date.getMonth(), 1))
+        setCursor(date)
       }
       setEditor(null)
     } catch (error) {
@@ -574,9 +867,11 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     }
   }
 
-  const renderAgendaItem = (item: CalendarItem) => {
+  const renderAgendaItem = (item: CalendarItem, dayKey?: string) => {
     const done = item.kind === 'todo' && item.status === 'done'
-    const repeating = item.kind === 'todo' && item.repeat_interval_min > 0
+    const repeating = item.kind === 'todo'
+      ? item.repeat_interval_min > 0
+      : Boolean(item.repeat_rule)
     const overdue = Boolean(
       item.kind === 'todo'
       && item.status !== 'done'
@@ -584,10 +879,31 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       && item.start_at
       && item.start_at < Date.now(),
     )
+    const focused = focusItemId === item.id
+    const displayItem = dayKey ? occurrenceDisplayItem(item, dayKey) : item
+    const repeatLabel = item.kind === 'todo'
+      ? `每 ${formatRepeatInterval(item.repeat_interval_min)}`
+      : formatRepeatRule(item.repeat_rule)
+    const canSnooze = item.status !== 'done' && (
+      item.kind === 'todo' || item.remind_at != null
+    )
+    const showActions = item.status !== 'done' && (item.kind === 'todo' || item.remind_at != null)
+    const handleDragStart = (event: ReactDragEvent) => {
+      try {
+        event.dataTransfer.setData('text/plain', String(item.id))
+        event.dataTransfer.effectAllowed = 'move'
+      } catch {
+        /* 忽略 */
+      }
+      setDragItemId(item.id)
+    }
     return (
       <div
         key={`agenda-${item.id}`}
-        className={`calendar-agenda-item${done ? ' done' : ''}${overdue ? ' overdue' : ''}`}
+        className={`calendar-agenda-item${done ? ' done' : ''}${overdue ? ' overdue' : ''}${focused ? ' focused' : ''}`}
+        draggable
+        onDragStart={handleDragStart}
+        onDragEnd={() => setDragItemId(null)}
       >
         {item.kind === 'todo' ? (
           <button
@@ -604,35 +920,77 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         ) : (
           <span className="calendar-agenda-dot" />
         )}
-        <button type="button" className="calendar-agenda-main" onClick={() => openEdit(item)}>
-          <span className="calendar-agenda-title">
-            {item.title}
-            {item.kind === 'todo' && <span className="calendar-tag todo">待办</span>}
-            {repeating && (
-              <span className="calendar-tag repeat">
-                <Repeat size={10} /> 每 {formatRepeatInterval(item.repeat_interval_min)}
-              </span>
-            )}
-          </span>
-          <span className="calendar-agenda-meta">
-            {item.start_at && (
-              <span><Clock size={12} /> {formatItemTime(item)}</span>
-            )}
-            {item.location && (
-              <span><MapPin size={12} /> {item.location}</span>
-            )}
-            {repeating && !done && item.remind_at && (
-              <span><Bell size={12} /> 下次提醒 {formatRemindText(item.remind_at)}</span>
-            )}
-            {repeating && !done && !item.remind_at && (
-              <span><Bell size={12} /> 重复提醒已结束</span>
-            )}
-            {!repeating && item.remind_at && (
-              <span><Bell size={12} /> {formatRemindText(item.remind_at)}</span>
-            )}
-          </span>
-          {item.notes && <span className="calendar-agenda-notes">{item.notes}</span>}
-        </button>
+        <div className="calendar-agenda-body">
+          <button type="button" className="calendar-agenda-main" onClick={() => openEdit(item)}>
+            <span className="calendar-agenda-title">
+              {item.title}
+              {item.kind === 'todo' && <span className="calendar-tag todo">待办</span>}
+              {repeating && repeatLabel && (
+                <span className="calendar-tag repeat">
+                  <Repeat size={10} /> {repeatLabel}
+                </span>
+              )}
+            </span>
+            <span className="calendar-agenda-meta">
+              {displayItem.start_at && (
+                <span><Clock size={12} /> {formatItemTime(displayItem)}</span>
+              )}
+              {item.location && (
+                <span><MapPin size={12} /> {item.location}</span>
+              )}
+              {repeating && !done && item.remind_at && (
+                <span><Bell size={12} /> 下次提醒 {formatRemindText(item.remind_at)}</span>
+              )}
+              {repeating && !done && !item.remind_at && (
+                <span><Bell size={12} /> 重复提醒已结束</span>
+              )}
+              {!repeating && item.remind_at && (
+                <span><Bell size={12} /> {formatRemindText(item.remind_at)}</span>
+              )}
+            </span>
+            {item.notes && <span className="calendar-agenda-notes">{item.notes}</span>}
+          </button>
+          {showActions && (
+            <div className="calendar-quick-actions">
+              {item.kind === 'todo' && (
+                <button
+                  type="button"
+                  className="calendar-quick-btn done-btn"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void toggleTodo(item)
+                  }}
+                >
+                  <Check size={11} /> 完成
+                </button>
+              )}
+              {canSnooze && (
+                <>
+                  <button
+                    type="button"
+                    className="calendar-quick-btn"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void snoozeItem(item, 10)
+                    }}
+                  >
+                    <Bell size={11} /> 稍后 10 分钟
+                  </button>
+                  <button
+                    type="button"
+                    className="calendar-quick-btn"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void snoozeItem(item, 60)
+                    }}
+                  >
+                    <Bell size={11} /> 稍后 1 小时
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     )
   }
@@ -696,25 +1054,88 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
       </header>
 
       <div className="calendar-body">
+        <div className="calendar-tools">
+          <div className="calendar-quick-add">
+            <Sparkles size={15} className="calendar-tool-icon" />
+            <input
+              className="calendar-native-input"
+              value={quickText}
+              placeholder="快速添加：明天 9:30 开会，提前 15 分钟提醒"
+              onChange={(event) => setQuickText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  submitQuickAdd()
+                }
+              }}
+            />
+            <Button
+              size="small"
+              type="primary"
+              disabled={!quickText.trim()}
+              onClick={submitQuickAdd}
+            >
+              识别
+            </Button>
+          </div>
+          <div className="calendar-search">
+            <Search size={15} className="calendar-tool-icon" />
+            <input
+              className="calendar-native-input"
+              value={searchQuery}
+              placeholder="搜索日程 / 待办"
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="calendar-search-clear"
+                aria-label="清空搜索"
+                onClick={() => setSearchQuery('')}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="calendar-grid-card">
           <div className="calendar-toolbar">
             <button
               type="button"
               className="calendar-nav-btn"
-              aria-label="上个月"
-              onClick={() => changeMonth(-1)}
+              aria-label={viewMode === 'week' ? '上一周' : '上个月'}
+              onClick={() => changeRange(-1)}
             >
               <ChevronLeft size={18} />
             </button>
             <div className="calendar-month-label">
-              {cursor.getFullYear()}年{cursor.getMonth() + 1}月
+              {viewMode === 'week'
+                ? `${weekDays[0].date.getMonth() + 1}月${weekDays[0].date.getDate()}日 - ${weekDays[6].date.getMonth() + 1}月${weekDays[6].date.getDate()}日`
+                : `${cursor.getFullYear()}年${cursor.getMonth() + 1}月`}
               {loading && <span className="calendar-syncing">同步中…</span>}
+            </div>
+            <div className="calendar-view-toggle">
+              <button
+                type="button"
+                className={viewMode === 'month' ? 'active' : ''}
+                onClick={() => setViewMode('month')}
+              >
+                月
+              </button>
+              <button
+                type="button"
+                className={viewMode === 'week' ? 'active' : ''}
+                onClick={() => setViewMode('week')}
+              >
+                周
+              </button>
             </div>
             <button
               type="button"
               className="calendar-nav-btn"
-              aria-label="下个月"
-              onClick={() => changeMonth(1)}
+              aria-label={viewMode === 'week' ? '下一周' : '下个月'}
+              onClick={() => changeRange(1)}
             >
               <ChevronRight size={18} />
             </button>
@@ -722,48 +1143,143 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
               今天
             </button>
           </div>
-          <div className="calendar-weekdays">
-            {WEEKDAYS.map((name) => (
-              <span key={name}>{name}</span>
-            ))}
-          </div>
-          <div className="calendar-grid">
-            {cells.map(({ date, key, inMonth }) => {
-              const cellItems = itemsOnDay(items, key)
-              const isToday = key === todayKey()
-              const isSelected = key === selectedKey
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className={`calendar-cell${inMonth ? '' : ' outside'}${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}`}
-                  onClick={() => setSelectedKey(key)}
-                  onDoubleClick={() => openCreate(key)}
-                >
-                  <span className="calendar-day-num">{date.getDate()}</span>
-                  <span className="calendar-cell-items">
-                    {cellItems.slice(0, 2).map((item) => (
-                      <span
-                        key={item.id}
-                        className={`calendar-chip${item.kind === 'todo' ? ' todo' : ''}${item.status === 'done' ? ' done' : ''}`}
-                      >
-                        {item.kind === 'event' && !item.all_day && item.start_at
-                          ? `${formatHM(item.start_at)} `
-                          : ''}
-                        {item.title}
+
+          {viewMode === 'week' ? (
+            <div className="calendar-week-grid">
+              {weekDays.map(({ date, key }) => {
+                const cellItems = itemsOnDay(items, key)
+                const isToday = key === todayKey()
+                const isSelected = key === selectedKey
+                return (
+                  <div
+                    key={key}
+                    className={`calendar-week-day${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}`}
+                    onClick={() => {
+                      setSelectedKey(key)
+                      setFocusItem(null)
+                    }}
+                    onDragOver={(event) => {
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'move'
+                    }}
+                    onDrop={(event) => handleDropOnDay(event, key)}
+                  >
+                    <div className="calendar-week-day-head">
+                      <span>{WEEKDAYS[(date.getDay() + 6) % 7]}</span>
+                      <strong>{date.getMonth() + 1}/{date.getDate()}</strong>
+                    </div>
+                    <div className="calendar-week-day-items">
+                      {cellItems.length === 0 && (
+                        <span className="calendar-week-empty" />
+                      )}
+                      {cellItems.map((item) => {
+                        const occ = occurrenceTimesForDay(item, key)
+                        const done = item.kind === 'todo' && item.status === 'done'
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            draggable
+                            className={`calendar-week-item${item.kind === 'todo' ? ' todo' : ''}${done ? ' done' : ''}`}
+                            onDragStart={(event) => {
+                              try {
+                                event.dataTransfer.setData('text/plain', String(item.id))
+                                event.dataTransfer.effectAllowed = 'move'
+                              } catch {
+                                /* 忽略 */
+                              }
+                              setDragItemId(item.id)
+                            }}
+                            onDragEnd={() => setDragItemId(null)}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              setSelectedKey(key)
+                              openEdit(item)
+                            }}
+                          >
+                            <span className="calendar-week-time">
+                              {item.all_day ? '全天' : (occ.start ? formatHM(occ.start) : '')}
+                            </span>
+                            <span className="calendar-week-title">{item.title}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <>
+              <div className="calendar-weekdays">
+                {WEEKDAYS.map((name) => (
+                  <span key={name}>{name}</span>
+                ))}
+              </div>
+              <div className="calendar-grid">
+                {cells.map(({ date, key, inMonth }) => {
+                  const cellItems = itemsOnDay(items, key)
+                  const isToday = key === todayKey()
+                  const isSelected = key === selectedKey
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`calendar-cell${inMonth ? '' : ' outside'}${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}${dragItemId != null ? ' drop-ready' : ''}`}
+                      onClick={() => {
+                        setSelectedKey(key)
+                        setFocusItem(null)
+                      }}
+                      onDoubleClick={() => openCreate(key)}
+                      onDragOver={(event) => {
+                        event.preventDefault()
+                        event.dataTransfer.dropEffect = 'move'
+                      }}
+                      onDrop={(event) => handleDropOnDay(event, key)}
+                    >
+                      <span className="calendar-day-num">{date.getDate()}</span>
+                      <span className="calendar-cell-items">
+                        {cellItems.slice(0, 2).map((item) => {
+                          const occ = occurrenceTimesForDay(item, key)
+                          return (
+                            <span
+                              key={item.id}
+                              className={`calendar-chip${item.kind === 'todo' ? ' todo' : ''}${item.status === 'done' ? ' done' : ''}`}
+                            >
+                              {item.kind === 'event' && !item.all_day && occ.start
+                                ? `${formatHM(occ.start)} `
+                                : ''}
+                              {item.title}
+                            </span>
+                          )
+                        })}
+                        {cellItems.length > 2 && (
+                          <span className="calendar-more">+{cellItems.length - 2}</span>
+                        )}
                       </span>
-                    ))}
-                    {cellItems.length > 2 && (
-                      <span className="calendar-more">+{cellItems.length - 2}</span>
-                    )}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="calendar-side">
+          {searchQuery.trim() && (
+            <section className="calendar-card calendar-search-card">
+              <div className="calendar-card-head">
+                <strong>搜索「{searchQuery.trim()}」</strong>
+                <span className="calendar-search-count">{searchResults.length} 条</span>
+              </div>
+              {searchResults.length === 0 ? (
+                <div className="calendar-empty">没有匹配的日程或待办</div>
+              ) : (
+                searchResults.map((item) => renderAgendaItem(item))
+              )}
+            </section>
+          )}
+
           <section className="calendar-card">
             <div className="calendar-card-head">
               <strong>{selectedLabel}</strong>
@@ -779,7 +1295,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
             {dayItems.length === 0 ? (
               <div className="calendar-empty">这一天没有日程或待办</div>
             ) : (
-              dayItems.map(renderAgendaItem)
+              dayItems.map((item) => renderAgendaItem(item, selectedKey))
             )}
           </section>
 
@@ -812,7 +1328,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
             {openTodos.length === 0 ? (
               <div className="calendar-empty">暂无待办</div>
             ) : (
-              openTodos.map(renderAgendaItem)
+              openTodos.map((item) => renderAgendaItem(item))
             )}
             {doneTodos.length > 0 && (
               <div className="calendar-done-block">
@@ -823,7 +1339,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 >
                   {showDone ? '收起' : '展开'}已完成（{doneTodos.length}）
                 </button>
-                {showDone && doneTodos.map(renderAgendaItem)}
+                {showDone && doneTodos.map((item) => renderAgendaItem(item))}
               </div>
             )}
           </section>
@@ -906,7 +1422,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
               </label>
             )}
 
-            <div className={`calendar-field-row${editor.kind === 'todo' && !editor.repeatEnabled ? ' single' : ''}`}>
+            <div className={`calendar-field-row${(editor.kind === 'todo' && !editor.repeatEnabled) || (editor.kind === 'event' && editor.repeatRule && editor.allDay) ? ' single' : ''}`}>
               <label className="calendar-field">
                 <span>
                   {editor.kind === 'todo'
@@ -922,7 +1438,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                   onChange={(event) => updateEditor({ startValue: event.target.value })}
                 />
               </label>
-              {(editor.kind === 'event' || (editor.kind === 'todo' && editor.repeatEnabled)) && (
+              {!((editor.kind === 'event' && editor.repeatRule && editor.allDay))
+                && (editor.kind === 'event' || (editor.kind === 'todo' && editor.repeatEnabled)) && (
                 <label className="calendar-field">
                   <span>
                     {editor.kind === 'todo' ? '结束时间（可选，到此后不再提醒）' : '结束时间（可选）'}
@@ -938,6 +1455,42 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 </label>
               )}
             </div>
+
+            {editor.kind === 'event' && (
+              <div className="calendar-repeat-block">
+                <label className="calendar-field">
+                  <span>重复</span>
+                  <select
+                    className="calendar-native-input"
+                    value={editor.repeatRule}
+                    onChange={(event) => updateEditor({
+                      repeatRule: event.target.value as EventRepeatRule,
+                    })}
+                  >
+                    <option value="">不重复</option>
+                    <option value="daily">每天</option>
+                    <option value="weekly">每周</option>
+                    <option value="monthly">每月</option>
+                  </select>
+                </label>
+                {editor.repeatRule && (
+                  <label className="calendar-field">
+                    <span>重复截止日期（可选）</span>
+                    <input
+                      className="calendar-native-input"
+                      type="date"
+                      value={editor.repeatUntil}
+                      onChange={(event) => updateEditor({ repeatUntil: event.target.value })}
+                    />
+                  </label>
+                )}
+                {editor.repeatRule && (
+                  <small className="calendar-hint">
+                    修改将应用于整个重复系列；提醒按与开始时间的相对提前量应用到每次。
+                  </small>
+                )}
+              </div>
+            )}
 
             {editor.kind === 'todo' && (
               <div className="calendar-repeat-block">

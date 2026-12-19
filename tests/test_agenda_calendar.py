@@ -6,12 +6,18 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from src.agent.agenda import AgendaService, reminder_thread_id  # noqa: E402
+from src.agent.agenda import (  # noqa: E402
+    AgendaService,
+    event_occurrence_ms,
+    reminder_thread_id,
+)
+from src.agent.inbox import InboxService  # noqa: E402
 
 
 class FakeInbox:
@@ -235,6 +241,100 @@ class AgendaServiceTests(unittest.TestCase):
         self.assertEqual(self.service.process_due_reminders(now=start + 40 * 60_000), 1)
         updated = self.service.storage.get_item("alice", todo["id"])
         self.assertEqual(updated["remind_at"], start + 50 * 60_000)
+
+    def test_recurring_event_schedule_and_reminder(self):
+        start = 4_000_000_000_000
+        day = 86_400_000
+        item = self.service.create_item("alice", {
+            "kind": "event", "title": "每日站会",
+            "start_at": start, "end_at": start + 30 * 60_000,
+            "repeat_rule": "daily",
+            "repeat_until": start + day + 1,
+            "remind_at": start - 15 * 60_000,
+        })
+        self.assertEqual(item["repeat_rule"], "daily")
+        self.assertEqual(item["remind_at"], start - 15 * 60_000)
+        self.assertEqual(item["remind_offset_ms"], -15 * 60_000)
+        self.assertEqual(self.service.next_reminder_at(), start - 15 * 60_000)
+
+        # 第一次提醒 -> 自动排到第二天同一时间
+        self.assertEqual(
+            self.service.process_due_reminders(now=start - 15 * 60_000), 1
+        )
+        updated = self.service.storage.get_item("alice", item["id"])
+        self.assertEqual(updated["remind_at"], start + day - 15 * 60_000)
+        self.assertIsNone(updated["reminded_at"])
+
+        # 第二天提醒后超出 repeat_until，不再提醒，但日程仍保留
+        self.assertEqual(
+            self.service.process_due_reminders(now=start + day - 15 * 60_000), 1
+        )
+        updated = self.service.storage.get_item("alice", item["id"])
+        self.assertIsNone(updated["remind_at"])
+        self.assertEqual(updated["repeat_rule"], "daily")
+        self.assertIsNone(self.service.next_reminder_at())
+
+    def test_event_occurrence_monthly_clamps_to_month_end(self):
+        anchor = int(datetime(2027, 1, 31, 9, 0).timestamp() * 1000)
+        feb = event_occurrence_ms(anchor, "monthly", 1)
+        feb_dt = datetime.fromtimestamp(feb / 1000)
+        self.assertEqual((feb_dt.year, feb_dt.month, feb_dt.day), (2027, 2, 28))
+        mar = event_occurrence_ms(anchor, "monthly", 2)
+        mar_dt = datetime.fromtimestamp(mar / 1000)
+        self.assertEqual((mar_dt.year, mar_dt.month, mar_dt.day), (2027, 3, 31))
+
+    def test_snooze_and_validation(self):
+        now = int(time.time() * 1000)
+        item = self.service.create_item("alice", {
+            "kind": "todo", "title": "打电话",
+            "start_at": now + 3600_000, "remind_at": now + 3600_000,
+        })
+        snoozed = self.service.snooze_item("alice", item["id"], 10)
+        self.assertEqual(snoozed["remind_at"], now + 3600_000 + 10 * 60_000)
+        snoozed = self.service.snooze_item("alice", item["id"], 60)
+        self.assertEqual(
+            snoozed["remind_at"], now + 3600_000 + 70 * 60_000
+        )
+        with self.assertRaises(ValueError):
+            self.service.snooze_item("alice", item["id"], 0)
+        with self.assertRaises(LookupError):
+            self.service.snooze_item("bob", item["id"], 10)
+        done = self.service.update_item("alice", item["id"], {"status": "done"})
+        self.assertEqual(done["status"], "done")
+        with self.assertRaises(ValueError):
+            self.service.snooze_item("alice", item["id"], 10)
+
+    def test_repeat_reminder_unread_is_deduplicated(self):
+        root = tempfile.mkdtemp(prefix="dragon-agenda-inbox-")
+        inbox_service = InboxService(os.path.join(root, "inbox.db"))
+        service = AgendaService(
+            os.path.join(root, "agenda.db"),
+            lambda: self.broker,
+            lambda: inbox_service,
+        )
+        try:
+            now = int(time.time() * 1000)
+            start = now - 1000
+            item = service.create_item("alice", {
+                "kind": "todo", "title": "喝水",
+                "start_at": start, "repeat_interval_min": 10,
+            })
+            self.assertIsNotNone(item["remind_at"])
+            first = item["remind_at"]
+            service.process_due_reminders(now=first)
+            thread_id = reminder_thread_id("alice")
+            thread = inbox_service.storage.thread_for_user(thread_id, "alice")
+            self.assertEqual(thread["unread_count"], 1)
+            second = service.storage.get_item("alice", item["id"])["remind_at"]
+            service.process_due_reminders(now=second)
+            thread = inbox_service.storage.thread_for_user(thread_id, "alice")
+            self.assertEqual(thread["unread_count"], 1)
+            messages, _ = inbox_service.storage.get_messages(thread_id)
+            self.assertEqual(len(messages), 2)
+        finally:
+            service.close()
+            inbox_service.close()
+            shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ from claude_agent_sdk import (
 from src.account import is_superadmin
 
 from . import events
+from .calendar_tools import CALENDAR_MCP_TOOLS
 from .client_tools import client_mcp_tools_for_caps
 from .file_proxy import READ_PROXY_TOOLS, FILE_PROXY_TOOLS, build_user_file_mcp
 from .prompts import render_agent_system_prompt
@@ -243,12 +244,16 @@ class AgentSession:
                 if norm_cwd not in known:
                     add_dirs.append(cwd)
             allowed = (
-                ["Read", "Glob", "Grep", *READ_ONLY_MCP] if server_ai else []
+                ["Read", "Glob", "Grep", *READ_ONLY_MCP, *CALENDAR_MCP_TOOLS]
+                if server_ai else []
             ) + client_allowed
             mcp_servers = {}
             if server_ai:
                 mcp_servers["launcher"] = service.build_mcp_server(
                     self.conversation_id, self.username
+                )
+                mcp_servers["calendar"] = service.build_calendar_mcp_server(
+                    self.username
                 )
             if client_allowed:
                 mcp_servers["client"] = service.build_client_mcp_server(
@@ -268,13 +273,18 @@ class AgentSession:
             # 主机命令、原生 Read/Write/Bash 仍然全部禁用。
             file_write = self.config.user_write_enabled(self.username)
             allowed = (
-                list(FILE_PROXY_TOOLS if file_write else READ_PROXY_TOOLS) if server_ai else []
+                (list(FILE_PROXY_TOOLS if file_write else READ_PROXY_TOOLS)
+                 + list(CALENDAR_MCP_TOOLS))
+                if server_ai else []
             ) + client_allowed
             mcp_servers = {}
             if server_ai:
                 mcp_servers["files"] = build_user_file_mcp(
                     service, self.username, allow_write=file_write,
                     conversation_id=self.conversation_id,
+                )
+                mcp_servers["calendar"] = service.build_calendar_mcp_server(
+                    self.username
                 )
             if client_allowed:
                 mcp_servers["client"] = service.build_client_mcp_server(

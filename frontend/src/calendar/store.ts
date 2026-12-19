@@ -5,8 +5,13 @@ interface CalendarState {
   items: CalendarItem[]
   loading: boolean
   loaded: boolean
+  focusItemId: number | null
+  focusSeq: number
+  pendingCalendarOpen: boolean
   refresh: () => Promise<void>
   applyEvent: (body: CalendarEventBody) => void
+  setFocusItem: (itemId: number | null) => void
+  consumePendingCalendarOpen: () => boolean
 }
 
 /** 按开始时间排序；没有时间的待办排最后。 */
@@ -19,10 +24,13 @@ export function sortCalendarItems(items: CalendarItem[]): CalendarItem[] {
   })
 }
 
-export const useCalendarStore = create<CalendarState>((set) => ({
+export const useCalendarStore = create<CalendarState>((set, get) => ({
   items: [],
   loading: false,
   loaded: false,
+  focusItemId: null,
+  focusSeq: 0,
+  pendingCalendarOpen: false,
 
   refresh: async () => {
     set({ loading: true })
@@ -44,7 +52,10 @@ export const useCalendarStore = create<CalendarState>((set) => ({
       if (body.action === 'deleted') {
         const id = body.item_id ?? body.item?.id
         if (id == null) return state
-        return { items: state.items.filter((item) => item.id !== id) }
+        return {
+          items: state.items.filter((item) => item.id !== id),
+          focusItemId: state.focusItemId === id ? null : state.focusItemId,
+        }
       }
       const item = body.item
       if (!item || !item.id) return state
@@ -55,4 +66,28 @@ export const useCalendarStore = create<CalendarState>((set) => ({
       return { items: sortCalendarItems(next) }
     })
   },
+
+  setFocusItem: (itemId) => set({ focusItemId: itemId }),
+
+  consumePendingCalendarOpen: (): boolean => {
+    const pending = get().pendingCalendarOpen
+    if (pending) set({ pendingCalendarOpen: false })
+    return pending
+  },
 }))
+
+/** 通知点击 / 外部跳转：打开日历面板并定位到指定条目。 */
+export function openCalendarPanel(itemId?: number | null) {
+  try {
+    useCalendarStore.setState((state) => ({
+      focusItemId: itemId ?? null,
+      focusSeq: state.focusSeq + 1,
+      pendingCalendarOpen: true,
+    }))
+    window.dispatchEvent(
+      new CustomEvent('dragon:open-calendar', { detail: { itemId: itemId ?? null } }),
+    )
+  } catch {
+    /* 忽略 */
+  }
+}

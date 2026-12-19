@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { App as AntdApp, Button, Input, Modal, Spin, Tag, Tooltip } from 'antd'
 import {
   ArrowLeft,
+  Bell,
   Bot,
   CalendarDays,
+  Check,
   CheckCircle2,
   ChevronUp,
   Inbox,
@@ -24,8 +26,8 @@ import {
 import { useInboxStore } from './store'
 import { useAuthStore } from '../stores/auth'
 import CalendarPanel from '../calendar/CalendarPanel'
-import type { CalendarItem } from '../calendar/api'
-import { useCalendarStore } from '../calendar/store'
+import { calendarApi, type CalendarItem } from '../calendar/api'
+import { openCalendarPanel, useCalendarStore } from '../calendar/store'
 import './inbox.css'
 
 function formatTime(ts?: number | null): string {
@@ -215,6 +217,94 @@ function QuestionCard({ message, onAnswer }: QuestionCardProps) {
   )
 }
 
+/** 日历提醒消息附带的快捷操作：完成、稍后提醒、打开日历。 */
+function ReminderMessageActions({ message }: { message: InboxMessage }) {
+  const { message: toast } = AntdApp.useApp()
+  const items = useCalendarStore((state) => state.items)
+  const applyEvent = useCalendarStore((state) => state.applyEvent)
+  const [busy, setBusy] = useState<string | null>(null)
+  const payload = (message.payload || {}) as Record<string, unknown>
+  const itemId = typeof payload.calendar_item_id === 'number'
+    ? payload.calendar_item_id
+    : null
+  const item = itemId != null ? items.find((entry) => entry.id === itemId) : null
+  const open = item && item.status !== 'done'
+
+  const complete = async () => {
+    if (!item || busy) return
+    setBusy('done')
+    try {
+      const result = await calendarApi.update(item.id, { status: 'done' })
+      applyEvent({ action: 'updated', item: result.item })
+      toast.success('已标记完成')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '操作失败')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const snooze = async (minutes: number) => {
+    if (!item || busy) return
+    setBusy(`snooze-${minutes}`)
+    try {
+      const result = await calendarApi.snooze(item.id, minutes)
+      applyEvent({ action: 'updated', item: result.item })
+      toast.success(`已推迟 ${minutes >= 60 ? `${minutes / 60} 小时` : `${minutes} 分钟`}`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '操作失败')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="inbox-reminder-actions">
+      {open && item.kind === 'todo' && (
+        <Button
+          size="small"
+          type="primary"
+          icon={<Check size={12} />}
+          loading={busy === 'done'}
+          onClick={() => void complete()}
+        >
+          完成
+        </Button>
+      )}
+      {open && (
+        <>
+          <Button
+            size="small"
+            icon={<Bell size={12} />}
+            loading={busy === 'snooze-10'}
+            onClick={() => void snooze(10)}
+          >
+            稍后 10 分钟
+          </Button>
+          <Button
+            size="small"
+            icon={<Bell size={12} />}
+            loading={busy === 'snooze-60'}
+            onClick={() => void snooze(60)}
+          >
+            稍后 1 小时
+          </Button>
+        </>
+      )}
+      {itemId != null && (
+        <Button
+          size="small"
+          type="text"
+          icon={<CalendarDays size={12} />}
+          onClick={() => openCalendarPanel(itemId)}
+        >
+          打开日历
+        </Button>
+      )}
+    </div>
+  )
+}
+
 export default function InboxApp() {
   const { message: toast } = AntdApp.useApp()
   const username = useAuthStore((state) => state.username)
@@ -337,8 +427,16 @@ export default function InboxApp() {
   // 通知点击等外部请求打开消息页时，退出日历视图回到消息列表。
   useEffect(() => {
     const onOpenInbox = () => setCalendarView(false)
+    const onOpenCalendar = () => setCalendarView(true)
     window.addEventListener('dragon:open-inbox', onOpenInbox)
-    return () => window.removeEventListener('dragon:open-inbox', onOpenInbox)
+    window.addEventListener('dragon:open-calendar', onOpenCalendar)
+    if (useCalendarStore.getState().consumePendingCalendarOpen()) {
+      setCalendarView(true)
+    }
+    return () => {
+      window.removeEventListener('dragon:open-inbox', onOpenInbox)
+      window.removeEventListener('dragon:open-calendar', onOpenCalendar)
+    }
   }, [])
 
   const openNewChat = () => {
@@ -548,6 +646,8 @@ export default function InboxApp() {
     const mine = item.sender_type === 'user'
     const isAlert = item.kind === 'alert'
     const isResult = item.kind === 'result'
+    const payload = (item.payload || {}) as Record<string, unknown>
+    const isCalendarReminder = item.kind === 'notice' && payload.action === 'open_calendar'
     const senderName = mine
       ? '我'
       : item.sender_id || (item.sender_type === 'agent' ? 'AI' : '系统')
@@ -566,6 +666,7 @@ export default function InboxApp() {
           <div className={`inbox-msg-bubble${isResult ? ' result' : ''}${item.kind === 'answer' ? ' answer' : ''}`}>
             {item.body}
           </div>
+          {isCalendarReminder && <ReminderMessageActions message={item} />}
         </div>
       </div>
     )
