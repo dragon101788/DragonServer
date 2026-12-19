@@ -2137,19 +2137,15 @@ html[data-theme='dark'] .dragon-photo-plain.folder {
   transform: translateY(-50%);
   z-index: 60;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  width: 23px;
-  min-height: 54px;
-  padding: 6px 1px;
+  width: 22px;
+  height: 44px;
+  padding: 0;
   border: 0;
-  border-radius: 0 12px 12px 0;
-  background: linear-gradient(180deg, rgba(22, 93, 255, 0.55), rgba(54, 207, 201, 0.55));
-  color: #ffffff;
-  opacity: 0.8;
-  box-shadow: 2px 0 10px rgba(22, 93, 255, 0.2);
+  background: transparent;
+  color: var(--dragon-text);
+  opacity: 0.2;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
@@ -2158,16 +2154,7 @@ html[data-theme='dark'] .dragon-photo-plain.folder {
 
 .dragon-sidebar-handle:hover,
 .dragon-sidebar-handle:active {
-  opacity: 1;
-  filter: brightness(0.92);
-}
-
-.dragon-sidebar-handle span {
-  writing-mode: vertical-rl;
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 1px;
-  line-height: 1;
+  opacity: 0.75;
 }
 
 @keyframes dragon-sidebar-handle-hint {
