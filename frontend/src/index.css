@@ -4601,3 +4601,26 @@ html[data-theme='dark'] .dragon-cache-pie {
   min-width: 0;
   line-height: 1.5;
 }
+
+/* 客户端更新说明（检查更新通知内） */
+.dragon-update-notes {
+  margin: 4px 0 10px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.dragon-update-notes-title {
+  margin-bottom: 4px;
+  font-weight: 600;
+  color: var(--dragon-text);
+}
+
+.dragon-update-notes ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--dragon-text);
+}
+
+.dragon-update-notes li + li {
+  margin-top: 2px;
+}

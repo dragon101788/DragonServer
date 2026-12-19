@@ -49,6 +49,17 @@
 - 已授权「安装未知应用」时直接通过 `FileProvider` 拉起系统安装器；未授权则保留 APK 并跳转授权设置页，授权后再次点击「检查更新」即可安装。
 - 新 APK 必须使用与已安装版本相同的签名密钥，且 `versionCode` 需递增（当前 `build.gradle` 中版本由手工维护；构建脚本会在 `versionCode` 未递增时给出警告）。
 
+## 更新说明（Release Notes）
+
+- 根目录 `CHANGELOG.md` 按「平台 + 版本」记录每次发布更新要点，供 `release/client-release.json` 与 `/client_release/latest.json` 的 `notes` 字段引用。
+- 打包脚本发布时自动维护（`scripts/release-notes.mjs`）：
+  1. 若 `CHANGELOG.md` 已有该平台 + 版本条目，优先使用；
+  2. 否则读取环境变量 `DRAGON_RELEASE_NOTES`（多行文本，每行一条）；
+  3. 否则自动提取上次发布之后的 git 提交标题（按平台相关目录过滤）；
+  4. 自动把结果写入 `CHANGELOG.md`，并同步进 `release/client-release.json` 的 `notes`。
+- 客户端「检查更新」会展示新版本更新内容：桌面端与 Android 由原生层透传 `notes`，旧版客户端由前端从 `/client_release/latest.json` 补拉；Android 热更新 `version.json` 也带 `notes`。
+- 桌面端构建脚本 `scripts/write-release-meta.mjs`、Android 构建脚本 `frontend/scripts/build-android.mjs`、前端热更新脚本 `frontend/scripts/build-client-ui.mjs` 都会执行上述记录逻辑。
+
 ## 构建与发布
 
 1. Android：修改 `frontend/android/app/build.gradle` 的 `versionName` / `versionCode` 后执行：

@@ -2,6 +2,7 @@ import { cpSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkd
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { ensureReleaseNotes, formatLocalDate } from '../../scripts/release-notes.mjs'
 
 // 发布可热更新的客户端界面包：
 //   1. 以 base=/ 构建（供 WebView 的 https://localhost 使用）
@@ -24,6 +25,21 @@ if (build.status !== 0) {
 }
 
 const version = JSON.parse(readFileSync(join(dist, 'version.json'), 'utf8'))
+let previousUiBuiltAt = 0
+try {
+  const previous = JSON.parse(readFileSync(join(target, 'version.json'), 'utf8'))
+  previousUiBuiltAt = Number(previous?.builtAt) || 0
+} catch {
+  /* 首次发布 */
+}
+const uiNotes = ensureReleaseNotes({
+  root: rootDir,
+  platform: 'ui',
+  version: formatLocalDate(),
+  previousBuiltAt: previousUiBuiltAt,
+  fallback: '界面常规更新与问题修复',
+})
+version.notes = uiNotes
 mkdirSync(target, { recursive: true })
 const zipPath = join(target, `${version.version}.zip`)
 rmSync(zipPath, { force: true })
@@ -68,3 +84,4 @@ for (const old of zips.slice(2)) {
 }
 
 console.log(`客户端界面已发布: ${version.version}`)
+console.log(`更新说明已写入 CHANGELOG.md: ${uiNotes.length} 条`)

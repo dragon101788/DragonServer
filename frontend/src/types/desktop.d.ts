@@ -108,6 +108,7 @@ export interface DragonAppUpdateResult {
   version?: string
   file?: string
   error?: string
+  notes?: string[]
   alreadyDownloaded?: boolean
   permissionRequired?: boolean
 }

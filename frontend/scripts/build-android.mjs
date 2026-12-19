@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { pruneReleaseDir } from '../../scripts/release-layout.mjs'
+import { ensureReleaseNotes } from '../../scripts/release-notes.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const frontendDir = resolve(scriptDir, '..')
@@ -109,6 +110,17 @@ if (previousAndroid && previousAndroid.file !== `DragonFiles-${versionName}-debu
   }
 }
 const apkData = readFileSync(releaseTarget)
+const previousAndroidBuiltAt =
+  previousAndroid && previousAndroid.file !== `DragonFiles-${versionName}-debug.apk`
+    ? Number(previousAndroid.builtAt) || 0
+    : 0
+const notes = ensureReleaseNotes({
+  root: rootDir,
+  platform: 'android',
+  version: versionName,
+  previousBuiltAt: previousAndroidBuiltAt,
+  fallback: 'Android 客户端常规更新与问题修复',
+})
 releaseMeta.android = {
   version: versionName,
   versionCode,
@@ -116,8 +128,10 @@ releaseMeta.android = {
   size: apkData.length,
   sha256: createHash('sha256').update(apkData).digest('hex'),
   builtAt: Date.now(),
+  notes,
 }
 writeFileSync(releaseMetaPath, `${JSON.stringify(releaseMeta, null, 2)}\n`, 'utf8')
+console.log(`更新说明: ${notes.length} 条`)
 console.log(`发布元数据: ${releaseMetaPath}`)
 
 // release/ 只保留最新版本，旧安装包归档到 release/history/。

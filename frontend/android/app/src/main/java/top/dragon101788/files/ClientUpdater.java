@@ -3,6 +3,7 @@ package top.dragon101788.files;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
@@ -15,6 +16,8 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -34,24 +37,26 @@ final class ClientUpdater {
         final String version;
         final String error;
         final File apkFile;
+        final List<String> notes;
 
-        Result(String status, String version, String error, File apkFile) {
+        Result(String status, String version, String error, File apkFile, List<String> notes) {
             this.status = status;
             this.version = version == null ? "" : version;
             this.error = error == null ? "" : error;
             this.apkFile = apkFile;
+            this.notes = notes == null ? new ArrayList<>() : notes;
         }
 
         static Result latest(String version) {
-            return new Result("latest", version, "", null);
+            return new Result("latest", version, "", null, null);
         }
 
         static Result error(String message) {
-            return new Result("error", "", message, null);
+            return new Result("error", "", message, null, null);
         }
 
-        static Result downloaded(String version, File file) {
-            return new Result("downloaded", version, "", file);
+        static Result downloaded(String version, File file, List<String> notes) {
+            return new Result("downloaded", version, "", file, notes);
         }
     }
 
@@ -91,6 +96,7 @@ final class ClientUpdater {
             String fileName = safeApkName(android.optString("file", ""), version);
             long size = android.optLong("size", 0L);
             String sha256 = android.optString("sha256", "").trim().toLowerCase(Locale.ROOT);
+            List<String> notes = parseNotes(android.optJSONArray("notes"));
 
             File root = new File(context.getFilesDir(), "updates");
             if (!root.isDirectory() && !root.mkdirs()) {
@@ -108,11 +114,21 @@ final class ClientUpdater {
                 download(apiBase, android, target, size, sha256, progress);
             }
             cleanupOtherFiles(root, fileName);
-            return Result.downloaded(version, target);
+            return Result.downloaded(version, target, notes);
         } catch (Exception error) {
             String message = error.getMessage();
             return Result.error(message == null || message.isEmpty() ? "检查客户端更新失败" : message);
         }
+    }
+
+    private static List<String> parseNotes(JSONArray array) {
+        List<String> notes = new ArrayList<>();
+        if (array == null) return notes;
+        for (int index = 0; index < array.length() && notes.size() < 20; index += 1) {
+            String text = array.optString(index, "").trim();
+            if (!text.isEmpty()) notes.add(text);
+        }
+        return notes;
     }
 
     private static JSONObject fetchManifest(String apiBase) throws IOException {

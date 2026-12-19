@@ -46,6 +46,7 @@ async function main() {
       url: '/client_release/DragonClient-2.0.0-win-x64.zip',
       size: zipBuffer.length,
       sha256: sha256(zipBuffer),
+      notes: ['新增日历与待办同步', '修复私信消息气泡归属'],
     },
   };
   let zipPayload = zipBuffer;
@@ -78,6 +79,7 @@ async function main() {
     const available = await updater.check();
     assert.equal(available.status, 'available');
     assert.equal(available.version, '2.0.0');
+    assert.deepEqual(available.notes, ['新增日历与待办同步', '修复私信消息气泡归属']);
     assert.equal(zipRequests, 0, '检查阶段不应下载完整包');
     assert.ok(!fs.existsSync(path.join(userData, 'updates')), '不应创建旧自动更新目录');
     console.log('✓ 仅检查发现新版本，不自动下载');

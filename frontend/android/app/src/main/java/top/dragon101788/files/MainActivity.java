@@ -622,6 +622,11 @@ public class MainActivity extends BridgeActivity {
                         app.put("status", appStatus);
                         if (!finalApp.version.isEmpty()) app.put("version", finalApp.version);
                         if (!appError.isEmpty()) app.put("error", appError);
+                        if (!finalApp.notes.isEmpty()) {
+                            JSONArray notes = new JSONArray();
+                            for (String note : finalApp.notes) notes.put(note);
+                            app.put("notes", notes);
+                        }
                         if (permissionRequired) app.put("permissionRequired", true);
                         result.put("app", app);
                         result.put("ui", uiStatus);

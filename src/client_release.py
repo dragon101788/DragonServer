@@ -151,7 +151,27 @@ def _platform_entry(release_dir: str, platform: str, meta: Dict[str, Any]) -> Op
             entry["sha256"] = meta_entry["sha256"]
         if isinstance(meta_entry.get("version"), str) and meta_entry["version"]:
             entry["version"] = meta_entry["version"]
+        notes = _normalize_notes(meta_entry.get("notes"))
+        if notes:
+            entry["notes"] = notes
     return entry
+
+
+def _normalize_notes(value: Any) -> list:
+    if isinstance(value, str):
+        items = value.splitlines()
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        return []
+    notes = []
+    for item in items:
+        text = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s*", "", str(item or "")).strip()
+        if text:
+            notes.append(text)
+        if len(notes) >= 20:
+            break
+    return notes
 
 
 @router.get("/latest.json")

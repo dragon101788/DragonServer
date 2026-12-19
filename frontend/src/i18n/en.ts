@@ -740,6 +740,7 @@ const en: Record<string, string> = {
   '立即更新': 'Update now',
   '界面已是最新': 'Interface is up to date',
   '检查更新': 'Check for updates',
+  '更新内容': "What's new",
   '已更新到最新界面': 'Interface updated to the latest version',
   '正在检查更新…': 'Checking for updates…',
   '发现客户端新版本 {{version}}': 'New desktop client version {{version}} available',

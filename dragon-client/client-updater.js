@@ -8,6 +8,19 @@ const crypto = require('node:crypto');
 const AdmZip = require('adm-zip');
 
 const MANIFEST_PATH = '/client_release/latest.json';
+
+function normalizeNotes(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item == null ? '' : item).trim()).filter(Boolean);
+  }
+  if (typeof value === 'string') {
+    return value
+      .split(/\r?\n/)
+      .map((item) => item.replace(/^\s*(?:[-*+]|\d+[.)])\s*/, '').trim())
+      .filter(Boolean);
+  }
+  return [];
+}
 const LEGACY_UPDATE_DIR_NAME = 'updates';
 const LEGACY_HELPER_DIR_NAME = 'updater';
 
@@ -313,6 +326,7 @@ class ClientUpdater {
       version: release.version,
       file: release.file,
       size: Number(release.size) > 0 ? Number(release.size) : undefined,
+      notes: normalizeNotes(release.notes),
     };
   }
 

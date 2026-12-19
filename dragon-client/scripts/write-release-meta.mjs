@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pruneReleaseDir } from '../../scripts/release-layout.mjs'
+import { ensureReleaseNotes } from '../../scripts/release-notes.mjs'
 
 // 打包客户端后由 打包客户端.bat 调用：
 // 为 release/DragonClient-<version>-win-x64.zip 写入 client-release.json 元数据。
@@ -36,15 +37,29 @@ try {
 
 const data = readFileSync(zipPath)
 const stat = statSync(zipPath)
+const previousDesktop = meta.desktop
+const previousDesktopBuiltAt =
+  previousDesktop && previousDesktop.file !== fileName
+    ? Number(previousDesktop.builtAt) || 0
+    : 0
+const notes = ensureReleaseNotes({
+  root: rootDir,
+  platform: 'desktop',
+  version,
+  previousBuiltAt: previousDesktopBuiltAt,
+  fallback: '桌面客户端常规更新与问题修复',
+})
 meta.desktop = {
   version,
   file: fileName,
   size: data.length,
   sha256: createHash('sha256').update(data).digest('hex'),
   builtAt: Date.now(),
+  notes,
 }
 writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
 console.log(`桌面端发布元数据已写入: ${metaPath} (版本 ${version}, ${stat.size} 字节)`)
+console.log(`更新说明: ${notes.length} 条`)
 
 // release/ 只保留最新版本，旧安装包归档到 release/history/。
 pruneReleaseDir(releaseDir)

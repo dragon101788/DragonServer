@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { App as AntdApp, Button, Progress } from 'antd'
 import { isAndroidDevice } from '../api/device'
+import { serverOrigin } from '../api/http'
 import type {
   DragonAppUpdateResult,
   DragonUpdateProgress,
@@ -48,6 +49,58 @@ function getDownloadSnapshot(): DesktopDownloadState {
 function prepareDownloadState(version: string): void {
   if (downloadState.version === version) return
   setDownloadState({ ...INITIAL_DOWNLOAD_STATE, version })
+}
+
+function normalizeNotes(notes: unknown): string[] {
+  if (Array.isArray(notes)) {
+    return notes.map((item) => String(item ?? '').trim()).filter(Boolean)
+  }
+  if (typeof notes === 'string') {
+    return notes
+      .split(/\r?\n/)
+      .map((item) => item.replace(/^\s*(?:[-*+]|\d+[.)])\s*/, '').trim())
+      .filter(Boolean)
+  }
+  return []
+}
+
+function ReleaseNoteList({ notes }: { notes: string[] }) {
+  const { t } = useTranslation()
+  if (!notes.length) return null
+  return (
+    <div className="dragon-update-notes">
+      <div className="dragon-update-notes-title">{t('更新内容')}</div>
+      <ul>
+        {notes.map((note, index) => (
+          <li key={`${index}-${note}`}>{note}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+async function resolveReleaseNotes(app: DragonAppUpdateResult): Promise<string[]> {
+  const direct = normalizeNotes(app.notes)
+  if (direct.length) return direct
+  if (!app.version) return []
+  try {
+    const response = await fetch(`${serverOrigin()}/client_release/latest.json`, {
+      cache: 'no-store',
+    })
+    if (!response.ok) return []
+    const manifest = (await response.json()) as {
+      desktop?: { version?: string; notes?: unknown }
+      android?: { version?: string; notes?: unknown }
+    }
+    const platform = isAndroidDevice() ? 'android' : 'desktop'
+    const entry = manifest?.[platform]
+    if (entry && (!entry.version || entry.version === app.version)) {
+      return normalizeNotes(entry.notes)
+    }
+  } catch {
+    /* 旧版客户端未透传 notes 时尝试从发布清单补拉 */
+  }
+  return []
 }
 
 function DesktopUpdateDownloadContent() {
@@ -218,10 +271,22 @@ export default function UiUpdateNotifier() {
   const checkingRef = useRef(false)
 
   useEffect(() => {
-    const presentAppResult = (app: DragonAppUpdateResult) => {
+    const presentAppResult = async (app: DragonAppUpdateResult) => {
       if (app.status === 'busy') {
         message.info(t('正在检查更新…'))
         return
+      }
+      const notes = await resolveReleaseNotes(app)
+      const showNotesNotice = () => {
+        if (!notes.length) return
+        notification.info({
+          key: 'dragon-app-update',
+          message: t('发现客户端新版本 {{version}}', {
+            version: app.version || '',
+          }),
+          description: <ReleaseNoteList notes={notes} />,
+          duration: 12,
+        })
       }
       if (app.status === 'available') {
         const desktop = window.dragonDesktop
@@ -233,10 +298,15 @@ export default function UiUpdateNotifier() {
           message: t('发现客户端新版本 {{version}}', {
             version,
           }),
-          description: canDownload ? (
-            <DesktopUpdateDownloadContent />
-          ) : (
-            t('当前为便携版，可下载更新包到「下载」目录，解压替换原目录即可。')
+          description: (
+            <div>
+              <ReleaseNoteList notes={notes} />
+              {canDownload ? (
+                <DesktopUpdateDownloadContent />
+              ) : (
+                <div>{t('当前为便携版，可下载更新包到「下载」目录，解压替换原目录即可。')}</div>
+              )}
+            </div>
           ),
           duration: 0,
         })
@@ -244,12 +314,14 @@ export default function UiUpdateNotifier() {
       }
       if (app.status === 'downloaded') {
         if (app.permissionRequired) {
+          showNotesNotice()
           message.warning(t('新版本已下载，请允许安装未知应用后再次点击检查更新'))
           return
         }
         return
       }
       if (app.status === 'installed') {
+        showNotesNotice()
         message.success(t('新版本已下载并打开安装界面'))
         return
       }
@@ -281,7 +353,7 @@ export default function UiUpdateNotifier() {
         return
       }
       if (app) {
-        presentAppResult(app)
+        void presentAppResult(app)
       } else if (manual) {
         message.warning(t('检查更新失败，请确认服务器可访问'))
       }
@@ -399,7 +471,7 @@ export default function UiUpdateNotifier() {
         sessionStorage.removeItem(UPDATE_FLASH_KEY)
         const flash = JSON.parse(raw) as UpdateFlash
         if (flash.uiUpdated) message.success(t('界面已更新'))
-        if (flash.app) presentAppResult(flash.app)
+        if (flash.app) void presentAppResult(flash.app)
       } else if (sessionStorage.getItem(UI_FLASH_KEY)) {
         sessionStorage.removeItem(UI_FLASH_KEY)
         message.success(t('已更新到最新界面'))
