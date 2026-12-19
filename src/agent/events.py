@@ -40,6 +40,8 @@ EV_CLIENT_TOOL_CALL = "agent_client_tool_call"
 EV_MSG_EVENT = "msg_event"
 # 日历 / 待办跨端同步事件（created / updated / deleted）
 EV_CAL_EVENT = "cal_event"
+# 日历日志跨端同步事件（created / updated / deleted）
+EV_CAL_JOURNAL = "cal_journal"
 
 # client -> server
 CMD_SUBSCRIBE = "agent_subscribe"

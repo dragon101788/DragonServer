@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS conversations(
     resume_at TEXT,
     resume_drops_turn TEXT,
     client_target TEXT,
-    client_dir TEXT
+    client_dir TEXT,
+    active_turn_id TEXT,
+    auto_resume_chain INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_conv_user ON conversations(username, updated_at DESC);
 
@@ -198,7 +200,7 @@ CREATE TABLE IF NOT EXISTS incident_events(
 CREATE INDEX IF NOT EXISTS idx_incident_events ON incident_events(incident_id, id);
 """
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def _dumps(value):
@@ -260,6 +262,10 @@ class AgentStorage:
             # 客户端目标机器上的真实目录（如 D:\IMPORTANT\结构设计），
             # 用于提示模型当前工作目录；服务器会话留空。
             ("client_dir", "TEXT"),
+            # 正在执行的回合标记：进程在回合中被重启/崩溃后据此自动续跑。
+            ("active_turn_id", "TEXT"),
+            # 连续自动续跑次数（用户正常发新消息时清零），避免无限续跑。
+            ("auto_resume_chain", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if name not in columns:
                 self._conn.execute(
@@ -414,6 +420,21 @@ class AgentStorage:
             rows = self._conn.execute(sql, (username,)).fetchall()
         return [dict(r) for r in rows]
 
+    def list_interrupted_turns(self, max_age_ms=None):
+        """返回进程中断时仍标记为运行中的会话（按更新时间升序）。"""
+        sql = (
+            "SELECT * FROM conversations "
+            "WHERE active_turn_id IS NOT NULL AND active_turn_id != ''"
+        )
+        params = []
+        if max_age_ms is not None and int(max_age_ms) > 0:
+            sql += " AND updated_at >= ?"
+            params.append(now_ms() - int(max_age_ms))
+        sql += " ORDER BY updated_at ASC"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
     def update_conversation(self, conversation_id, **fields):
         allowed = {
             "title", "title_auto", "archived", "cli_session_id", "cwd", "context_path",
@@ -422,6 +443,7 @@ class AgentStorage:
             "last_usage_json", "last_error",
             "resume_at", "resume_drops_turn",
             "client_target", "client_dir",
+            "active_turn_id", "auto_resume_chain",
             "updated_at",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}

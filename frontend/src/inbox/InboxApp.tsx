@@ -436,6 +436,7 @@ export default function InboxApp() {
     void refresh()
     void loadUsers()
     void useCalendarStore.getState().refresh()
+    void useCalendarStore.getState().refreshJournals()
   }, [refresh, loadUsers])
 
   // 通知点击等外部请求打开消息页时，退出日历视图回到消息列表。
@@ -597,7 +598,7 @@ export default function InboxApp() {
           </span>
           <span className="inbox-thread-main">
             <span className="inbox-thread-top">
-              <span className="inbox-thread-title">{t('日历 · 待办 · 行程')}</span>
+              <span className="inbox-thread-title">{t('日历 · 待办 · 行程 · 日志')}</span>
               {calendarSummary.todayCount > 0 && (
                 <span className="inbox-pinned-badge">{calendarSummary.todayCount}</span>
               )}

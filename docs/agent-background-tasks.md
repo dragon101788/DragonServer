@@ -13,7 +13,7 @@
 - 后台任务完成后 CLI 自动发起续轮，AI 回复按普通 assistant 消息/工具卡展示并计入会话用量。
 - 前端任务卡展示描述、状态、耗时、token/工具次数、摘要，运行中可点「停止」；会话列表显示后台任务标记，任务完成/失败/停止弹 toast。
 - 历史记录（`/api/agent/conversations/{id}/history`）返回 `background_tasks`，刷新页面后可恢复任务卡。
-- 8805 重启或 CLI 连接断开时，仍处于运行中的任务会被标记为 `interrupted`，不做跨重启重连。
+- 8805 重启或 CLI 连接断开时，仍处于运行中的任务会被标记为 `interrupted`，不做跨重启重连；但被中断的会话回合会在 8805 启动后自动续跑（见 `docs/agent-auto-resume.md`），AI 可根据续跑提示重新发起后续操作。
 
 ## 8805 会话消息泵
 
@@ -57,5 +57,5 @@ SDK 会把以下消息解析为 `SystemMessage` 子类，由 `session._handle_me
 
 ## 限制
 
-- 8805/CLI 进程重启或异常退出会中断正在运行的后台任务；数据库标记 `interrupted`。
+- 8805/CLI 进程重启或异常退出会中断正在运行的后台任务；数据库标记 `interrupted`。被中断的对话回合会在 8805 启动后自动续跑（见 `docs/agent-auto-resume.md`）。
 - 后台任务输出文件是 CLI 会话临时目录内的路径，前端只展示路径与任务通知摘要；需要完整输出时由 AI 使用 `TaskOutput`/读取文件。

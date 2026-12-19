@@ -24,6 +24,9 @@ MAX_TITLE_CHARS = 200
 MAX_NOTES_CHARS = 5000
 MAX_LOCATION_CHARS = 300
 MAX_COLOR_CHARS = 24
+MAX_JOURNAL_TITLE_CHARS = 200
+MAX_JOURNAL_CONTENT_CHARS = 50000
+MAX_JOURNAL_MOOD_CHARS = 32
 
 
 def _now_ms():
@@ -106,7 +109,32 @@ CREATE TABLE IF NOT EXISTS cal_items(
 );
 CREATE INDEX IF NOT EXISTS idx_cal_user_time ON cal_items(username, start_at);
 CREATE INDEX IF NOT EXISTS idx_cal_remind ON cal_items(reminded_at, remind_at);
+CREATE TABLE IF NOT EXISTS cal_journals(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL,
+    entry_date TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    mood TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(username, entry_date)
+);
+CREATE INDEX IF NOT EXISTS idx_cal_journal_user_date
+    ON cal_journals(username, entry_date);
 """
+
+
+def validate_date_key(value):
+    """校验 YYYY-MM-DD 日期文本。"""
+    text = str(value or "").strip()
+    try:
+        parsed = datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        raise ValueError("日期格式应为 YYYY-MM-DD")
+    if parsed.strftime("%Y-%m-%d") != text:
+        raise ValueError("日期格式应为 YYYY-MM-DD")
+    return text
 
 MAX_REPEAT_INTERVAL_MIN = 366 * 24 * 60  # 最长 366 天
 
@@ -271,6 +299,92 @@ class AgendaStorage:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+
+    @staticmethod
+    def _journal_dict(row):
+        return {
+            "id": row["id"],
+            "date": row["entry_date"],
+            "title": row["title"],
+            "content": row["content"],
+            "mood": row["mood"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def list_journals(self, username, query=None, from_date=None, to_date=None):
+        sql = "SELECT * FROM cal_journals WHERE username=?"
+        params = [username]
+        if from_date:
+            sql += " AND entry_date >= ?"
+            params.append(validate_date_key(from_date))
+        if to_date:
+            sql += " AND entry_date <= ?"
+            params.append(validate_date_key(to_date))
+        sql += " ORDER BY entry_date DESC, id DESC"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        journals = [self._journal_dict(row) for row in rows]
+        needle = str(query or "").strip().lower()
+        if needle:
+            journals = [
+                journal for journal in journals
+                if needle in " ".join([
+                    journal["date"],
+                    journal["title"],
+                    journal["content"],
+                    journal["mood"],
+                ]).lower()
+            ]
+        return journals
+
+    def get_journal(self, username, entry_date):
+        date_key = validate_date_key(entry_date)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM cal_journals WHERE username=? AND entry_date=?",
+                (username, date_key),
+            ).fetchone()
+        return self._journal_dict(row) if row else None
+
+    def save_journal(self, username, entry_date, body):
+        date_key = validate_date_key(entry_date)
+        body = body if isinstance(body, dict) else {}
+        title = _clean_text(body.get("title"), MAX_JOURNAL_TITLE_CHARS)
+        content = _clean_text(body.get("content"), MAX_JOURNAL_CONTENT_CHARS)
+        mood = _clean_text(body.get("mood"), MAX_JOURNAL_MOOD_CHARS)
+        if not title and not content:
+            raise ValueError("日志内容不能为空")
+        now = _now_ms()
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT id FROM cal_journals WHERE username=? AND entry_date=?",
+                (username, date_key),
+            ).fetchone()
+            if existing:
+                self._conn.execute(
+                    "UPDATE cal_journals SET title=?, content=?, mood=?, updated_at=? "
+                    "WHERE id=? AND username=?",
+                    (title, content, mood, now, existing["id"], username),
+                )
+            else:
+                self._conn.execute(
+                    "INSERT INTO cal_journals(username, entry_date, title, content, "
+                    "mood, created_at, updated_at) VALUES(?,?,?,?,?,?,?)",
+                    (username, date_key, title, content, mood, now, now),
+                )
+            self._conn.commit()
+        return self.get_journal(username, date_key)
+
+    def delete_journal(self, username, entry_date):
+        date_key = validate_date_key(entry_date)
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM cal_journals WHERE username=? AND entry_date=?",
+                (username, date_key),
+            )
+            self._conn.commit()
+        return cursor.rowcount > 0
 
     def list_items(self, username):
         with self._lock:
@@ -719,6 +833,46 @@ class AgendaService:
             broker.publish_user(username, events.EV_CAL_EVENT, body)
         except Exception:
             pass
+
+    def _push_journal(self, username, action, journal=None, date_key=None):
+        broker = self.broker
+        if broker is None:
+            return
+        body = {"action": action}
+        if journal is not None:
+            body["journal"] = journal
+            body["date"] = journal["date"]
+        elif date_key is not None:
+            body["date"] = date_key
+        try:
+            broker.publish_user(username, events.EV_CAL_JOURNAL, body)
+        except Exception:
+            pass
+
+    def list_journals(self, username, query=None, from_date=None, to_date=None):
+        return self.storage.list_journals(
+            username, query=query, from_date=from_date, to_date=to_date
+        )
+
+    def get_journal(self, username, entry_date):
+        return self.storage.get_journal(username, entry_date)
+
+    def save_journal(self, username, entry_date, body):
+        date_key = validate_date_key(entry_date)
+        existing = self.storage.get_journal(username, date_key)
+        journal = self.storage.save_journal(username, date_key, body)
+        self._push_journal(
+            username, "updated" if existing else "created", journal=journal
+        )
+        return journal
+
+    def delete_journal(self, username, entry_date):
+        date_key = validate_date_key(entry_date)
+        deleted = self.storage.delete_journal(username, date_key)
+        if not deleted:
+            raise LookupError("日志不存在")
+        self._push_journal(username, "deleted", date_key=date_key)
+        return True
 
     def list_items(self, username):
         return self.storage.list_items(username)

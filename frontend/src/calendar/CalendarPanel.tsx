@@ -4,6 +4,7 @@ import { App as AntdApp, Button, Input, Modal } from 'antd'
 import {
   ArrowLeft,
   Bell,
+  BookOpen,
   CalendarDays,
   Check,
   ChevronLeft,
@@ -433,9 +434,12 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
   const { t } = useTranslation()
   const { message, modal } = AntdApp.useApp()
   const items = useCalendarStore((state) => state.items)
+  const journals = useCalendarStore((state) => state.journals)
   const loading = useCalendarStore((state) => state.loading)
   const refresh = useCalendarStore((state) => state.refresh)
+  const refreshJournals = useCalendarStore((state) => state.refreshJournals)
   const applyEvent = useCalendarStore((state) => state.applyEvent)
+  const applyJournalEvent = useCalendarStore((state) => state.applyJournalEvent)
 
   const [cursor, setCursor] = useState<Date>(() => {
     const now = new Date()
@@ -449,6 +453,9 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
   const [quickText, setQuickText] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [dragItemId, setDragItemId] = useState<number | null>(null)
+  const [jContent, setJContent] = useState('')
+  const [jDirty, setJDirty] = useState(false)
+  const [jSaving, setJSaving] = useState(false)
   const focusItemId = useCalendarStore((state) => state.focusItemId)
   const focusSeq = useCalendarStore((state) => state.focusSeq)
   const setFocusItem = useCalendarStore((state) => state.setFocusItem)
@@ -456,12 +463,76 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
 
   useEffect(() => {
     void refresh()
+    void refreshJournals()
     const onVisible = () => {
-      if (!document.hidden) void refresh()
+      if (!document.hidden) {
+        void refresh()
+        void refreshJournals()
+      }
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [refresh])
+  }, [refresh, refreshJournals])
+
+  const journalByDate = useMemo(
+    () => new Map(journals.map((journal) => [journal.date, journal])),
+    [journals],
+  )
+  const savedJournal = journalByDate.get(selectedKey) || null
+
+  // 切换日期或同步到其他端的修改时刷新编辑器（有未保存内容时不覆盖）
+  useEffect(() => {
+    if (jDirty) return
+    const entry = journalByDate.get(selectedKey)
+    setJContent(entry?.content || '')
+  }, [selectedKey, journalByDate, jDirty])
+
+  const saveJournal = useCallback(async (silent = false): Promise<boolean> => {
+    if (jSaving) return false
+    const content = jContent.trim()
+    if (!content) {
+      if (!silent) {
+        message.warning(t('请先写点内容'))
+        return false
+      }
+      return true
+    }
+    setJSaving(true)
+    try {
+      const result = await calendarApi.saveJournal(selectedKey, { content })
+      applyJournalEvent({ action: 'updated', journal: result.journal })
+      setJDirty(false)
+      if (!silent) message.success(t('日志已保存'))
+      return true
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('保存日志失败'))
+      return false
+    } finally {
+      setJSaving(false)
+    }
+  }, [jSaving, jContent, selectedKey, message, t, applyJournalEvent])
+
+  // 停止输入片刻后自动保存日志
+  useEffect(() => {
+    if (!jDirty) return
+    const timer = window.setTimeout(() => {
+      void saveJournal(true)
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [jDirty, jContent, saveJournal])
+
+  const selectDay = useCallback(async (key: string) => {
+    if (key === selectedKey) {
+      setFocusItem(null)
+      return
+    }
+    if (jDirty && !jSaving) {
+      const saved = await saveJournal(true)
+      if (!saved) return
+    }
+    setSelectedKey(key)
+    setFocusItem(null)
+  }, [selectedKey, jDirty, jSaving, saveJournal, setFocusItem])
 
   // 通知 / 外部跳转请求定位到指定条目
   useEffect(() => {
@@ -564,7 +635,29 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
   const goToday = () => {
     const now = new Date()
     setCursor(new Date(now.getFullYear(), now.getMonth(), now.getDate()))
-    setSelectedKey(todayKey())
+    void selectDay(todayKey())
+  }
+
+  const handleDeleteJournal = () => {
+    if (!savedJournal) return
+    modal.confirm({
+      title: t('删除这篇日志？'),
+      content: selectedLabel,
+      okText: t('删除'),
+      okButtonProps: { danger: true },
+      cancelText: t('取消'),
+      onOk: async () => {
+        try {
+          await calendarApi.removeJournal(selectedKey)
+          applyJournalEvent({ action: 'deleted', date: selectedKey })
+          setJContent('')
+          setJDirty(false)
+        } catch (error) {
+          message.error(error instanceof Error ? error.message : t('删除日志失败'))
+          throw error
+        }
+      },
+    })
   }
 
   const changeRange = (delta: number) => {
@@ -1080,8 +1173,8 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
         <div className="inbox-main-title">
           <span className="inbox-main-icon"><CalendarDays size={17} /></span>
           <div>
-            <strong>{t('日历 · 待办 · 行程')}</strong>
-            <span>{t('跨端同步 · 到点通过消息通知提醒')}</span>
+            <strong>{t('日历 · 待办 · 行程 · 日志')}</strong>
+            <span>{t('跨端同步 · 到点通过消息通知提醒 · 每天记录生活')}</span>
           </div>
         </div>
         <Button
@@ -1196,8 +1289,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                     key={key}
                     className={`calendar-week-day${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}`}
                     onClick={() => {
-                      setSelectedKey(key)
-                      setFocusItem(null)
+                      void selectDay(key)
                     }}
                     onDragOver={(event) => {
                       event.preventDefault()
@@ -1234,7 +1326,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                             onDragEnd={() => setDragItemId(null)}
                             onClick={(event) => {
                               event.stopPropagation()
-                              setSelectedKey(key)
+                              void selectDay(key)
                               openEdit(item)
                             }}
                           >
@@ -1268,8 +1360,7 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                       type="button"
                       className={`calendar-cell${inMonth ? '' : ' outside'}${isToday ? ' today' : ''}${isSelected ? ' selected' : ''}${dragItemId != null ? ' drop-ready' : ''}`}
                       onClick={() => {
-                        setSelectedKey(key)
-                        setFocusItem(null)
+                        void selectDay(key)
                       }}
                       onDoubleClick={() => openCreate(key)}
                       onDragOver={(event) => {
@@ -1278,7 +1369,14 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                       }}
                       onDrop={(event) => handleDropOnDay(event, key)}
                     >
-                      <span className="calendar-day-num">{date.getDate()}</span>
+                      <span className="calendar-day-top">
+                        <span className="calendar-day-num">{date.getDate()}</span>
+                        {journalByDate.has(key) && (
+                          <span className="calendar-journal-mark" title={t('有日志')}>
+                            <BookOpen size={10} />
+                          </span>
+                        )}
+                      </span>
                       <span className="calendar-cell-items">
                         {cellItems.slice(0, 2).map((item) => {
                           const occ = occurrenceTimesForDay(item, key)
@@ -1384,6 +1482,53 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 {showDone && doneTodos.map((item) => renderAgendaItem(item))}
               </div>
             )}
+          </section>
+
+          <section className="calendar-card calendar-journal-card">
+            <div className="calendar-card-head">
+              <strong><BookOpen size={14} /> {t('日志')}</strong>
+              <div className="calendar-journal-actions">
+                <span className="calendar-journal-status">
+                  {jSaving
+                    ? t('保存中…')
+                    : jDirty
+                      ? t('未保存')
+                      : savedJournal
+                        ? t('已保存 {{time}}', { time: formatRemindText(savedJournal.updated_at) })
+                        : ''}
+                </span>
+                {savedJournal && (
+                  <button
+                    type="button"
+                    className="calendar-journal-delete"
+                    aria-label={t('删除日志')}
+                    title={t('删除日志')}
+                    onClick={handleDeleteJournal}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            </div>
+            <textarea
+              className="calendar-journal-text calendar-journal-inline"
+              value={jContent}
+              maxLength={50000}
+              placeholder={t('写下今天的日志…')}
+              onChange={(event) => {
+                setJContent(event.target.value)
+                setJDirty(true)
+              }}
+              onBlur={() => {
+                if (jDirty && !jSaving) void saveJournal(true)
+              }}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+                  event.preventDefault()
+                  void saveJournal()
+                }
+              }}
+            />
           </section>
         </div>
       </div>

@@ -1,15 +1,26 @@
 import { create } from 'zustand'
-import { calendarApi, type CalendarEventBody, type CalendarItem } from './api'
+import {
+  calendarApi,
+  type CalendarEventBody,
+  type CalendarItem,
+  type CalendarJournal,
+  type CalendarJournalEventBody,
+} from './api'
 
 interface CalendarState {
   items: CalendarItem[]
+  journals: CalendarJournal[]
   loading: boolean
   loaded: boolean
+  journalsLoading: boolean
+  journalsLoaded: boolean
   focusItemId: number | null
   focusSeq: number
   pendingCalendarOpen: boolean
   refresh: () => Promise<void>
+  refreshJournals: () => Promise<void>
   applyEvent: (body: CalendarEventBody) => void
+  applyJournalEvent: (body: CalendarJournalEventBody) => void
   setFocusItem: (itemId: number | null) => void
   consumePendingCalendarOpen: () => boolean
 }
@@ -24,10 +35,18 @@ export function sortCalendarItems(items: CalendarItem[]): CalendarItem[] {
   })
 }
 
+/** 日志按日期倒序（最新在前）。 */
+export function sortCalendarJournals(journals: CalendarJournal[]): CalendarJournal[] {
+  return [...journals].sort((a, b) => b.date.localeCompare(a.date))
+}
+
 export const useCalendarStore = create<CalendarState>((set, get) => ({
   items: [],
+  journals: [],
   loading: false,
   loaded: false,
+  journalsLoading: false,
+  journalsLoaded: false,
   focusItemId: null,
   focusSeq: 0,
   pendingCalendarOpen: false,
@@ -43,6 +62,20 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
       })
     } catch {
       set({ loading: false })
+    }
+  },
+
+  refreshJournals: async () => {
+    set({ journalsLoading: true })
+    try {
+      const result = await calendarApi.listJournals()
+      set({
+        journals: sortCalendarJournals(result.journals || []),
+        journalsLoading: false,
+        journalsLoaded: true,
+      })
+    } catch {
+      set({ journalsLoading: false })
     }
   },
 
@@ -64,6 +97,24 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
         ? state.items.map((entry) => (entry.id === item.id ? item : entry))
         : [...state.items, item]
       return { items: sortCalendarItems(next) }
+    })
+  },
+
+  applyJournalEvent: (body) => {
+    if (!body) return
+    set((state) => {
+      if (body.action === 'deleted') {
+        const date = body.date ?? body.journal?.date
+        if (!date) return state
+        return { journals: state.journals.filter((entry) => entry.date !== date) }
+      }
+      const journal = body.journal
+      if (!journal || !journal.date) return state
+      const exists = state.journals.some((entry) => entry.date === journal.date)
+      const next = exists
+        ? state.journals.map((entry) => (entry.date === journal.date ? journal : entry))
+        : [...state.journals, journal]
+      return { journals: sortCalendarJournals(next) }
     })
   },
 

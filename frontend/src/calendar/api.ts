@@ -45,6 +45,28 @@ export interface CalendarEventBody {
   item_id?: number
 }
 
+export interface CalendarJournal {
+  id: number
+  date: string
+  title: string
+  content: string
+  mood: string
+  created_at: number
+  updated_at: number
+}
+
+export interface CalendarJournalInput {
+  title?: string
+  content?: string
+  mood?: string
+}
+
+export interface CalendarJournalEventBody {
+  action: 'created' | 'updated' | 'deleted'
+  journal?: CalendarJournal
+  date?: string
+}
+
 export const calendarApi = {
   list: () => apiJson<{ items: CalendarItem[] }>('/api/calendar/items'),
   create: (input: CalendarItemInput) =>
@@ -64,4 +86,16 @@ export const calendarApi = {
       method: 'POST',
       body: JSON.stringify({ minutes }),
     }),
+  listJournals: () =>
+    apiJson<{ journals: CalendarJournal[] }>('/api/calendar/journals'),
+  saveJournal: (date: string, input: CalendarJournalInput) =>
+    apiJson<{ journal: CalendarJournal }>(
+      `/api/calendar/journals/${encodeURIComponent(date)}`,
+      { method: 'PUT', body: JSON.stringify(input) },
+    ),
+  removeJournal: (date: string) =>
+    apiJson<{ ok: boolean }>(
+      `/api/calendar/journals/${encodeURIComponent(date)}`,
+      { method: 'DELETE' },
+    ),
 }

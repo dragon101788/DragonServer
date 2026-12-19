@@ -1015,11 +1015,36 @@ class AgentSession:
         except Exception:
             pass
 
+    def _set_active_turn_marker(self, turn_id):
+        """把当前运行回合写入会话，供 8805 重启后自动续跑。"""
+        try:
+            self.storage.update_conversation(self.conversation_id, active_turn_id=turn_id)
+        except Exception:
+            pass
+
+    def _clear_active_turn_marker(self, turn_id=None):
+        """回合正常结束后清除运行标记；停机时保留标记。"""
+        if getattr(self.service, "_shutting_down", False):
+            return
+        try:
+            getter = getattr(self.storage, "get_conversation", None)
+            if getter is not None:
+                conv = getter(self.conversation_id) or {}
+                active = conv.get("active_turn_id")
+                if not active:
+                    return
+                if turn_id is not None and active != turn_id:
+                    return
+            self.storage.update_conversation(self.conversation_id, active_turn_id=None)
+        except Exception:
+            pass
+
     def _start_synthetic_turn(self, origin="background"):
         if self._synthetic_turn is not None:
             return self._synthetic_turn["turn_id"]
         turn_id = f"bg-{uuid.uuid4().hex[:8]}"
         self._synthetic_turn = {"turn_id": turn_id, "origin": origin}
+        self._set_active_turn_marker(turn_id)
         self.broker.publish(self.conversation_id, events.EV_TURN_STARTED, {
             "turn_id": turn_id, "origin": "background",
         })
@@ -1031,6 +1056,7 @@ class AgentSession:
         if turn is None:
             return None
         self._synthetic_turn = None
+        self._clear_active_turn_marker(turn["turn_id"])
         self.broker.publish(self.conversation_id, events.EV_TURN_COMPLETE, {
             "turn_id": turn["turn_id"], "status": status, "origin": "background",
         })

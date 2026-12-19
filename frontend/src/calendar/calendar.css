@@ -777,6 +777,10 @@
     gap: 10px;
   }
 
+  .calendar-journal-inline {
+    min-height: 180px;
+  }
+
   .calendar-search {
     flex: 1 1 100%;
   }
@@ -805,5 +809,90 @@
 
   .calendar-field-row {
     grid-template-columns: 1fr;
+  }
+}
+
+/* 日历格子中的日志标记 */
+.calendar-day-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  min-width: 0;
+}
+
+.calendar-journal-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dragon-primary);
+  opacity: 0.75;
+  flex: 0 0 auto;
+}
+
+/* 右侧内联日志卡片 */
+.calendar-journal-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.calendar-journal-status {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--dragon-muted);
+  white-space: nowrap;
+}
+
+.calendar-journal-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dragon-muted);
+  cursor: pointer;
+}
+
+.calendar-journal-delete:hover {
+  color: #ff4d4f;
+  background: var(--dragon-hover);
+}
+
+.calendar-journal-text {
+  width: 100%;
+  resize: vertical;
+  padding: 9px 11px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  background: var(--dragon-bg);
+  color: var(--dragon-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+  outline: none;
+}
+
+.calendar-journal-inline {
+  min-height: 220px;
+  margin-top: 6px;
+}
+
+.calendar-journal-text:focus {
+  border-color: var(--dragon-primary);
+}
+
+@media (max-width: 860px) {
+  .calendar-journal-inline {
+    min-height: 180px;
+  }
+}
+
+@media (max-width: 860px) {
+  .calendar-journal-inline {
+    min-height: 180px;
   }
 }

@@ -735,6 +735,55 @@ def create_agent_router(service):
             raise HTTPException(status_code=400, detail=str(e))
         return {"item": item}
 
+    # ---------- 日历日志（日记） ----------
+    @router.get("/api/calendar/journals")
+    async def calendar_journals(request: Request):
+        username = await _inbox_auth(request)
+        try:
+            journals = service.agenda.list_journals(
+                username,
+                query=request.query_params.get("query"),
+                from_date=request.query_params.get("from"),
+                to_date=request.query_params.get("to"),
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"journals": journals}
+
+    @router.get("/api/calendar/journals/{entry_date}")
+    async def calendar_journal_get(request: Request, entry_date: str):
+        username = await _inbox_auth(request)
+        try:
+            journal = service.agenda.get_journal(username, entry_date)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        if journal is None:
+            raise HTTPException(status_code=404, detail="日志不存在")
+        return {"journal": journal}
+
+    @router.put("/api/calendar/journals/{entry_date}")
+    async def calendar_journal_save(request: Request, entry_date: str):
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+        try:
+            journal = service.agenda.save_journal(username, entry_date, body)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"journal": journal}
+
+    @router.delete("/api/calendar/journals/{entry_date}")
+    async def calendar_journal_delete(request: Request, entry_date: str):
+        username = await _inbox_auth(request)
+        try:
+            service.agenda.delete_journal(username, entry_date)
+        except LookupError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"ok": True}
+
     # ---------- services ----------
     @router.get("/api/services")
     async def services(request: Request):

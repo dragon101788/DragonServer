@@ -12,7 +12,7 @@ import uuid
 
 from claude_agent_sdk import CLIConnectionError, HookMatcher, PermissionResultDeny
 
-from src.account import is_superadmin
+from src.account import can_use_ai_chat, is_superadmin
 
 from . import events
 from .agenda import AgendaService
@@ -34,6 +34,14 @@ SAFE_INTERNAL_TOOLS = {
     "ToolSearch", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "TodoWrite",
 }
 EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
+
+# 8805 重启 / 崩溃后自动续跑被中断的回合：提示词发给模型，通知文案写入聊天时间线。
+AUTO_RESUME_PROMPT = (
+    "服务已重启完成，请继续刚才中断的任务。"
+    "刚才被中断的工具调用如果是在重启服务，说明重启已经完成，不要重复已完成的操作。"
+)
+AUTO_RESUME_NOTICE = "服务已重启，AI 已自动继续之前中断的任务。"
+AUTO_RESUME_FAILED_NOTICE = "服务多次中断，已停止自动续跑，请手动发送消息继续。"
 
 
 class AgentService:
@@ -71,6 +79,8 @@ class AgentService:
         self._reaper = None
         self._agenda_loop = None
         self._agenda_wakeup = None
+        self._resume_task = None
+        self._shutting_down = False
         self.task_manager = None
         self._callbacks_registered = False
         self.started = False
@@ -106,7 +116,9 @@ class AgentService:
         self._agenda_wakeup = asyncio.Event()
         self.agenda.set_wakeup(self._agenda_wakeup)
         self._agenda_loop = asyncio.create_task(self._agenda_reminder_loop())
+        self._shutting_down = False
         self.started = True
+        self._resume_task = asyncio.create_task(self._resume_interrupted_turns())
 
     async def _agenda_reminder_loop(self):
         """按最近提醒时间精确休眠，到点即发；新增/修改提醒时立即唤醒。"""
@@ -133,6 +145,15 @@ class AgentService:
             self._agenda_wakeup.clear()
 
     async def shutdown(self):
+        # 先标记停机：正在运行的回合被取消时保留 active_turn_id，供重启后自动续跑。
+        self._shutting_down = True
+        if self._resume_task is not None and not self._resume_task.done():
+            self._resume_task.cancel()
+            try:
+                await self._resume_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        self._resume_task = None
         for task in list(self.active_turns.values()):
             if not task.done():
                 task.cancel()
@@ -836,7 +857,135 @@ class AgentService:
             self.sessions[conversation_id] = session
         return session
 
-    async def send_message(self, username, conversation_id, text, attachments=None):
+    def _clear_active_turn(self, conversation_id, turn_id=None):
+        """回合正常结束 / 用户取消后清除运行标记；停机时不调用以保留续跑标记。"""
+        try:
+            storage = self.storage_for_conversation(conversation_id)
+            conv = storage.get_conversation(conversation_id)
+            if not conv:
+                return
+            active = conv.get("active_turn_id")
+            if not active:
+                return
+            if turn_id is not None and active != turn_id:
+                return
+            storage.update_conversation(conversation_id, active_turn_id=None)
+        except Exception:
+            pass
+
+    def _auto_resume_settings(self):
+        cfg = self.config.cfg
+
+        def number(key, default):
+            try:
+                value = cfg.get(key, default)
+                return float(value) if value is not None else float(default)
+            except (TypeError, ValueError):
+                return float(default)
+
+        max_age_ms = int(max(0.0, number("auto_resume_max_age_hours", 24)) * 3_600_000)
+        max_chain = max(1, int(number("auto_resume_max_chain", 20)))
+        delay = max(0.0, number("auto_resume_delay_sec", 2.0))
+        return max_age_ms, max_chain, delay
+
+    def _collect_interrupted_turns(self, max_age_ms=None):
+        """收集所有用户库中因进程中断而遗留 active_turn_id 的会话。"""
+        results = []
+        seen = set()
+
+        def collect(storage, fallback_username=None):
+            try:
+                rows = storage.list_interrupted_turns(max_age_ms)
+            except Exception:
+                return
+            for row in rows:
+                conversation_id = row.get("id")
+                username = row.get("username") or fallback_username
+                if not conversation_id or not username or conversation_id in seen:
+                    continue
+                seen.add(conversation_id)
+                results.append((username, row))
+
+        collect(self.storage)
+        names = set(self._known_usernames())
+        names.update(getattr(self, "_conversation_users", {}).values())
+        for name in sorted(names):
+            if not name:
+                continue
+            if name in self._storages:
+                collect(self._storages[name], name)
+                continue
+            try:
+                path = self.config.user_db_path(name)
+            except Exception:
+                continue
+            if not os.path.isfile(path):
+                continue
+            try:
+                collect(self.storage_for(name), name)
+            except Exception:
+                continue
+        results.sort(key=lambda item: int(item[1].get("updated_at") or 0))
+        return results
+
+    async def _resume_interrupted_turns(self):
+        """8805 重启后自动把被中断的回合接着跑，代替用户手动发“重启完成”。"""
+        try:
+            max_age_ms, max_chain, delay = self._auto_resume_settings()
+            if delay:
+                await asyncio.sleep(delay)
+            if self._shutting_down:
+                return
+            candidates = self._collect_interrupted_turns(max_age_ms)
+            for username, conv in candidates:
+                if self._shutting_down:
+                    return
+                conversation_id = conv.get("id")
+                try:
+                    if not can_use_ai_chat(username):
+                        storage = self.storage_for_conversation(conversation_id)
+                        storage.update_conversation(conversation_id, active_turn_id=None)
+                        continue
+                    storage = self.storage_for(username)
+                    fresh = storage.get_conversation(conversation_id, username)
+                    if not fresh or not fresh.get("active_turn_id"):
+                        continue
+                    if conversation_id in self.active_turns:
+                        continue
+                    chain = int(fresh.get("auto_resume_chain") or 0)
+                    if chain >= max_chain:
+                        notice = storage.add_message(
+                            conversation_id, "system", "notice",
+                            {"text": AUTO_RESUME_FAILED_NOTICE},
+                            turn_id=fresh.get("active_turn_id"), complete=1,
+                        )
+                        self.broker.publish(conversation_id, events.EV_MESSAGE, notice)
+                        storage.update_conversation(conversation_id, active_turn_id=None)
+                        continue
+                    storage.update_conversation(
+                        conversation_id, auto_resume_chain=chain + 1
+                    )
+                    await self.send_message(
+                        username, conversation_id, AUTO_RESUME_PROMPT,
+                        auto_resume=True,
+                    )
+                    print(
+                        f"[agent] 服务重启后已自动继续会话 "
+                        f"{username}/{conversation_id}"
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    print(
+                        f"[agent] 自动继续会话失败 {conversation_id}: {exc}"
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[agent] 自动继续会话检查失败: {exc}")
+
+    async def send_message(self, username, conversation_id, text, attachments=None,
+                           auto_resume=False):
         text = (text or "").strip()
         try:
             admin = is_superadmin(username)
@@ -864,11 +1013,19 @@ class AgentService:
             content["attachments"] = public
 
         turn_id = uuid.uuid4().hex[:8]
+        # 先落库运行标记：进程在回合中被重启/崩溃后，启动时可据此自动续跑。
+        marker = {"active_turn_id": turn_id}
+        if not auto_resume:
+            marker["auto_resume_chain"] = 0
+        storage.update_conversation(conversation_id, **marker)
         message = storage.add_message(
-            conversation_id, "user", "text", content,
+            conversation_id,
+            "system" if auto_resume else "user",
+            "notice" if auto_resume else "text",
+            {"text": AUTO_RESUME_NOTICE} if auto_resume else content,
             turn_id=turn_id, complete=1,
         )
-        if not conv.get("title") or conv["title"] == "新对话":
+        if not auto_resume and (not conv.get("title") or conv["title"] == "新对话"):
             title = text.replace("\n", " ").strip()[:30]
             if not title and public:
                 title = public[0].get("name", "")[:30]
@@ -912,6 +1069,8 @@ class AgentService:
             if self.active_turns.get(conversation_id) is finished:
                 self.active_turns.pop(conversation_id, None)
                 session.last_used = time.time()
+            if not self._shutting_down:
+                self._clear_active_turn(conversation_id, turn_id)
 
         task.add_done_callback(_cleanup)
         return {"turn_id": turn_id, "message": message}
@@ -955,6 +1114,8 @@ class AgentService:
                     })
             finally:
                 # 记录这一轮的用户消息 UUID / 会话，用于回退文件和对话。
+                if not self._shutting_down:
+                    self._clear_active_turn(conversation_id, turn_id)
                 if session.cli_session_id:
                     try:
                         user_uuid = await session.resolve_user_uuid()
@@ -1094,6 +1255,8 @@ class AgentService:
                 resume_at=keep_uuid,
                 resume_drops_turn=checkpoint.get("user_uuid"),
                 last_error=None,
+                active_turn_id=None,
+                auto_resume_chain=0,
             )
         else:
             # 回退的是第一轮：下一轮直接开新会话。
@@ -1103,6 +1266,8 @@ class AgentService:
                 resume_at=None,
                 resume_drops_turn=None,
                 last_error=None,
+                active_turn_id=None,
+                auto_resume_chain=0,
             )
 
         old = self.sessions.pop(conversation_id, None)
@@ -1170,6 +1335,11 @@ class AgentService:
             raise ValueError("会话不存在")
         session = self.sessions.get(conversation_id)
         task = self.active_turns.get(conversation_id)
+        # 用户主动停止：立刻清除续跑标记，避免之后重启时自动接着跑。
+        if conv.get("active_turn_id"):
+            storage.update_conversation(
+                conversation_id, active_turn_id=None, auto_resume_chain=0
+            )
         if task and not task.done():
             if session is not None:
                 await session.cancel()

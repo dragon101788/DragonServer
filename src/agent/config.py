@@ -27,6 +27,10 @@ DEFAULT_CONFIG = {
     "legacy_db_path": "data/agent/agent.db",
     "max_concurrent_turns": 2,
     "idle_timeout_min": 30,
+    # 8805 重启/崩溃后自动继续被中断的 AI 任务
+    "auto_resume_max_age_hours": 24,
+    "auto_resume_max_chain": 20,
+    "auto_resume_delay_sec": 2.0,
     "approval_timeout_sec": 300,
     # AskUserQuestion 单独计时；0 表示不自动超时，等用户回答或主动取消。
     "question_timeout_sec": 0,

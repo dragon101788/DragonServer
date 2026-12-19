@@ -336,6 +336,63 @@ class AgendaServiceTests(unittest.TestCase):
             inbox_service.close()
             shutil.rmtree(root, ignore_errors=True)
 
+    def test_journal_crud_isolation_and_events(self):
+        created = self.service.save_journal("alice", "2026-12-20", {
+            "title": "  周末  ",
+            "content": "今天去公园散步了。\n天气不错。",
+            "mood": "happy",
+        })
+        self.assertEqual(created["date"], "2026-12-20")
+        self.assertEqual(created["title"], "周末")
+        self.assertEqual(created["mood"], "happy")
+        self.assertEqual(self.broker.events[-1][1], "cal_journal")
+        self.assertEqual(self.broker.events[-1][2]["action"], "created")
+
+        updated = self.service.save_journal("alice", "2026-12-20", {
+            "title": "周末",
+            "content": "改了正文",
+            "mood": "calm",
+        })
+        self.assertEqual(updated["content"], "改了正文")
+        self.assertEqual(updated["mood"], "calm")
+        self.assertEqual(self.broker.events[-1][2]["action"], "updated")
+        self.assertEqual(len(self.service.list_journals("alice")), 1)
+
+        self.service.save_journal("alice", "2026-12-19", {"content": "前一天"})
+        self.service.save_journal("bob", "2026-12-20", {"content": "bob 的日记"})
+        self.assertEqual(
+            [j["date"] for j in self.service.list_journals("alice")],
+            ["2026-12-20", "2026-12-19"],
+        )
+        self.assertEqual(
+            [j["content"] for j in self.service.list_journals("alice", query="公园")],
+            [],
+        )
+        self.assertEqual(len(self.service.list_journals("alice", query="改了")), 1)
+        self.assertEqual(
+            [j["date"] for j in self.service.list_journals(
+                "alice", from_date="2026-12-20", to_date="2026-12-20"
+            )],
+            ["2026-12-20"],
+        )
+        self.assertIsNone(self.service.get_journal("bob", "2026-12-19"))
+        with self.assertRaises(LookupError):
+            self.service.delete_journal("bob", "2026-12-19")
+        self.assertIsNotNone(self.service.get_journal("bob", "2026-12-20"))
+
+        with self.assertRaises(ValueError):
+            self.service.save_journal("alice", "2026-13-01", {"content": "x"})
+        with self.assertRaises(ValueError):
+            self.service.save_journal("alice", "2026-12-21", {"content": "   "})
+
+        self.service.delete_journal("alice", "2026-12-20")
+        self.assertEqual(self.broker.events[-1][2]["action"], "deleted")
+        self.assertEqual(self.broker.events[-1][2]["date"], "2026-12-20")
+        self.assertEqual(
+            [j["date"] for j in self.service.list_journals("alice")],
+            ["2026-12-19"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

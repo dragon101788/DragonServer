@@ -13,6 +13,7 @@
 - **视图与操作**：月视图 / 周视图切换、拖拽条目到某天改期（保留时间，重复系列整体平移）、搜索日程 / 待办、快速添加自然语言解析（如「明天 9:30 开会，提前 15 分钟提醒」「每天 8 点提醒我吃药」）；
 - **提醒**：可选不提醒、准时、提前 5 分钟 / 15 分钟 / 1 小时 / 1 天；全天日程可选当天 09:00 / 前一天 09:00 / 前三天 09:00；也可选「自定义时间…」任意指定提醒的日期和时间；
 - **多端同步**：服务端统一存储，所有登录同一账号的网页、桌面客户端、安卓客户端实时同步（WebSocket `cal_event`），断线重连 / 重新打开面板自动补拉。
+- **日志（日记）**：每个日期一篇，选中日期后右侧「日志」卡片可直接编辑正文，停止输入后自动保存，支持删除；日历月视图会在有日志的日期显示书本标记，多端实时同步。
 
 ## 数据与接口
 
@@ -27,14 +28,19 @@
 | PATCH | `/api/calendar/items/{id}` | 修改字段（标题、时间、提醒、状态等） |
 | DELETE | `/api/calendar/items/{id}` | 删除 |
 | POST | `/api/calendar/items/{id}/snooze` | 稍后提醒，body `{minutes}`（1 分钟 ~ 7 天） |
+| GET | `/api/calendar/journals` | 当前用户全部日志（按日期倒序），可选 `query` / `from` / `to` |
+| GET | `/api/calendar/journals/{date}` | 读取某天日志（`date` 为 `YYYY-MM-DD`） |
+| PUT | `/api/calendar/journals/{date}` | 新建或更新某天日志，body `{title, content, mood}` |
+| DELETE | `/api/calendar/journals/{date}` | 删除某天日志 |
 
 时间字段统一使用毫秒时间戳（也接受秒级时间戳或 ISO 字符串）。字段：`kind`、`title`、`notes`、`location`、`start_at`、`end_at`、`all_day`、`remind_at`、`reminded_at`、`status`、`color`、`repeat_interval_min`（仅待办；0 表示不重复，重复时 `start_at` 为开始时间、`end_at` 为可选的结束时间）、`repeat_rule`（仅日程：`daily/weekly/monthly`）、`repeat_until`（重复截止时间）、`remind_offset_ms`（重复日程的提醒相对每次开始的偏移）。
 
 AI 工具（MCP server `calendar`，SuperAdmin 与普通用户均可使用，自动免审批）：
 - `mcp__calendar__calendar_list` / `calendar_create` / `calendar_update` / `calendar_delete` / `calendar_snooze`；
+- 日志工具：`mcp__calendar__calendar_journal_list` / `calendar_journal_save` / `calendar_journal_delete`（`date` 为 `YYYY-MM-DD`）；
 - 支持以本地时间文本（如 `2026-12-20 09:00`）读写，`remind_before_min` 表示提前提醒，`repeat_interval_min` / `repeat_rule` 对应重复提醒与重复日程。
 
-- WebSocket：`AgentBroker.publish_user(username, "cal_event", {action, item|item_id})`，`action` 为 `created / updated / deleted`。
+- WebSocket：`AgentBroker.publish_user(username, "cal_event", {action, item|item_id})`，`action` 为 `created / updated / deleted`；日志使用 `cal_journal` 事件（`{action, journal|date}`）。
 
 ## 到点提醒
 

@@ -3,7 +3,7 @@ import { App as AntdApp } from 'antd'
 import { useAgentSocket } from '../chat/useAgentSocket'
 import { playTurnSound, readTurnSound } from '../chat/notify'
 import { useAuthStore } from '../stores/auth'
-import { calendarApi, type CalendarEventBody } from '../calendar/api'
+import { calendarApi, type CalendarEventBody, type CalendarJournalEventBody } from '../calendar/api'
 import { openCalendarPanel, useCalendarStore } from '../calendar/store'
 import { inboxApi, type InboxEventBody, type InboxMessage, type InboxThread } from './api'
 import { openInboxThread, useInboxStore } from './store'
@@ -174,6 +174,10 @@ export default function InboxNotifier() {
   const { connected } = useAgentSocket((tag, body) => {
     if (tag === 'cal_event') {
       useCalendarStore.getState().applyEvent(body as unknown as CalendarEventBody)
+      return
+    }
+    if (tag === 'cal_journal') {
+      useCalendarStore.getState().applyJournalEvent(body as unknown as CalendarJournalEventBody)
       return
     }
     if (tag !== 'msg_event') return

@@ -13,6 +13,9 @@ CALENDAR_MCP_TOOLS = [
     "mcp__calendar__calendar_update",
     "mcp__calendar__calendar_delete",
     "mcp__calendar__calendar_snooze",
+    "mcp__calendar__calendar_journal_list",
+    "mcp__calendar__calendar_journal_save",
+    "mcp__calendar__calendar_journal_delete",
 ]
 
 
@@ -60,6 +63,16 @@ def _parse_optional_ts(args, key):
     if raw is None or raw == "":
         return None
     return parse_ts(raw)
+
+
+def _describe_journal(journal):
+    return {
+        "date": journal.get("date"),
+        "title": journal.get("title") or "",
+        "content": journal.get("content") or "",
+        "mood": journal.get("mood") or "",
+        "updated_time": _fmt(journal.get("updated_at")),
+    }
 
 
 def build_calendar_mcp(service, username):
@@ -279,7 +292,75 @@ def build_calendar_mcp(service, username):
         except Exception as exc:
             return _text({"error": str(exc)})
 
+    @tool(
+        "calendar_journal_list",
+        "列出当前用户的日历日志（每天一篇日记）。可按日期范围（YYYY-MM-DD）或关键词筛选。",
+        {
+            "type": "object",
+            "properties": {
+                "from": {"type": "string", "description": "可选：起始日期 YYYY-MM-DD"},
+                "to": {"type": "string", "description": "可选：结束日期 YYYY-MM-DD"},
+                "query": {"type": "string", "description": "可选：按日期/标题/正文/心情关键词筛选"},
+            },
+        },
+    )
+    async def calendar_journal_list(args):
+        try:
+            journals = agenda.list_journals(
+                username,
+                query=args.get("query"),
+                from_date=args.get("from"),
+                to_date=args.get("to"),
+            )
+            return _text({"journals": [_describe_journal(j) for j in journals]}, limit)
+        except Exception as exc:
+            return _text({"error": str(exc)})
+
+    @tool(
+        "calendar_journal_save",
+        "新建或更新当前用户某一天的日志（日记）。date 为 YYYY-MM-DD；标题、正文、心情至少填一项。",
+        {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "日记日期 YYYY-MM-DD"},
+                "title": {"type": "string", "description": "标题（可选）"},
+                "content": {"type": "string", "description": "正文内容"},
+                "mood": {"type": "string", "description": "心情（可选，如 happy/calm/excited/sad/angry/tired）"},
+            },
+            "required": ["date"],
+        },
+    )
+    async def calendar_journal_save(args):
+        try:
+            body = {}
+            for key in ("title", "content", "mood"):
+                if key in args and args.get(key) is not None:
+                    body[key] = str(args[key])
+            journal = agenda.save_journal(username, str(args.get("date") or ""), body)
+            return _text({"ok": True, "journal": _describe_journal(journal)}, limit)
+        except Exception as exc:
+            return _text({"error": str(exc)})
+
+    @tool(
+        "calendar_journal_delete",
+        "删除当前用户某一天的日志。",
+        {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "日记日期 YYYY-MM-DD"},
+            },
+            "required": ["date"],
+        },
+    )
+    async def calendar_journal_delete(args):
+        try:
+            agenda.delete_journal(username, str(args.get("date") or ""))
+            return _text({"ok": True})
+        except Exception as exc:
+            return _text({"error": str(exc)})
+
     tools = [
         calendar_list, calendar_create, calendar_update, calendar_delete, calendar_snooze,
+        calendar_journal_list, calendar_journal_save, calendar_journal_delete,
     ]
     return create_sdk_mcp_server(name="calendar", version="1.0.0", tools=tools)

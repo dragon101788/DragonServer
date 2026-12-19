@@ -26,6 +26,9 @@ AUTO_TOOLS = {
     "mcp__calendar__calendar_update",
     "mcp__calendar__calendar_delete",
     "mcp__calendar__calendar_snooze",
+    "mcp__calendar__calendar_journal_list",
+    "mcp__calendar__calendar_journal_save",
+    "mcp__calendar__calendar_journal_delete",
 }
 CALENDAR_MCP = {
     "mcp__calendar__calendar_list",
@@ -33,6 +36,9 @@ CALENDAR_MCP = {
     "mcp__calendar__calendar_update",
     "mcp__calendar__calendar_delete",
     "mcp__calendar__calendar_snooze",
+    "mcp__calendar__calendar_journal_list",
+    "mcp__calendar__calendar_journal_save",
+    "mcp__calendar__calendar_journal_delete",
 }
 
 # 客户端只读诊断工具：只读取用户自己的电脑客户端，不修改任何内容。
