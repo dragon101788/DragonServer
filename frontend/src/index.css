@@ -133,6 +133,7 @@ textarea {
 .dragon-mobile-nav,
 .dragon-selection-bar,
 .dragon-clipboard-handle,
+.dragon-sidebar-handle,
 .dragon-clipboard-panel,
 .dragon-list-row,
 .dragon-file-card,
@@ -2126,6 +2127,65 @@ html[data-theme='dark'] .dragon-photo-plain.folder {
 
 .dragon-clipboard-handle-count {
   font-variant-numeric: tabular-nums;
+}
+
+/* 移动端左侧栏把手：提示可从左边缘向右滑出抽屉，也可直接点击打开。 */
+.dragon-sidebar-handle {
+  position: fixed;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 30px;
+  min-height: 72px;
+  padding: 9px 2px;
+  border: 0;
+  border-radius: 0 16px 16px 0;
+  background: linear-gradient(180deg, #165dff, #36cfc9);
+  color: #ffffff;
+  box-shadow: 4px 0 18px rgba(22, 93, 255, 0.35);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  animation: dragon-sidebar-handle-hint 6s ease-in-out infinite;
+}
+
+.dragon-sidebar-handle:hover,
+.dragon-sidebar-handle:active {
+  filter: brightness(0.92);
+}
+
+.dragon-sidebar-handle span {
+  writing-mode: vertical-rl;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  line-height: 1;
+}
+
+@keyframes dragon-sidebar-handle-hint {
+  0%,
+  86%,
+  100% {
+    transform: translateY(-50%) translateX(0);
+  }
+  90% {
+    transform: translateY(-50%) translateX(4px);
+  }
+  94% {
+    transform: translateY(-50%) translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dragon-sidebar-handle {
+    animation: none;
+  }
 }
 
 .dragon-clipboard-panel {

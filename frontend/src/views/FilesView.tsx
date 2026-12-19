@@ -48,6 +48,7 @@ import {
   MoreHorizontal,
   Moon,
   PanelLeft,
+  PanelLeftOpen,
   Music,
   Smartphone,
   RefreshCw,
@@ -4237,6 +4238,19 @@ export default function FilesView() {
         >
           <ChevronLeft size={16} aria-hidden />
           <span className="dragon-clipboard-handle-count">{clipboardEntries.length}</span>
+        </button>
+      )}
+
+      {isMobile && !embed && !moduleView && !treeOverlayOpen && (
+        <button
+          type="button"
+          className="dragon-sidebar-handle"
+          aria-label={t('打开侧边栏')}
+          title={t('打开侧边栏（也可从屏幕左边缘向右滑动）')}
+          onClick={() => setTreeOverlayOpen(true)}
+        >
+          <PanelLeftOpen size={15} aria-hidden />
+          <span>{t('侧栏')}</span>
         </button>
       )}
 

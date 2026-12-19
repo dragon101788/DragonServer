@@ -6,8 +6,8 @@ import {
 } from 'antd'
 import {
   Bell, Bot, ClipboardList, Clock, Copy, Cpu, Folder, ListCollapse, LogOut, Menu,
-  MessageSquarePlus, Monitor, Moon, Play, ScrollText, Server, Settings, ShieldCheck,
-  SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
+  MessageSquarePlus, Monitor, Moon, PanelLeftOpen, Play, ScrollText, Server, Settings,
+  ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
 import { setAndroidAiTaskActive } from '../api/androidKeepAlive'
@@ -3756,6 +3756,19 @@ export default function ChatApp({
           maxLength={100}
         />
       </Modal>
+
+      {isMobile && !sidebarOpen && !embed && (
+        <button
+          type="button"
+          className="dragon-sidebar-handle"
+          aria-label={t('打开侧边栏')}
+          title={t('打开侧边栏（也可从屏幕左边缘向右滑动）')}
+          onClick={() => setSidebarOpen(true)}
+        >
+          <PanelLeftOpen size={15} aria-hidden />
+          <span>{t('侧栏')}</span>
+        </button>
+      )}
     </div>
   )
 }
