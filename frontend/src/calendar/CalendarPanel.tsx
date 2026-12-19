@@ -128,6 +128,7 @@ const TIMED_REMIND_OPTIONS = [
   { value: '15', label: '提前 15 分钟' },
   { value: '60', label: '提前 1 小时' },
   { value: '1440', label: '提前 1 天' },
+  { value: 'custom', label: '自定义时间…' },
 ]
 
 const ALLDAY_REMIND_OPTIONS = [
@@ -135,6 +136,7 @@ const ALLDAY_REMIND_OPTIONS = [
   { value: 'at', label: '当天 09:00' },
   { value: '1440', label: '前一天 09:00' },
   { value: '4320', label: '前三天 09:00' },
+  { value: 'custom', label: '自定义时间…' },
 ]
 
 function computeRemindAt(
@@ -142,7 +144,7 @@ function computeRemindAt(
   baseStart: number | null,
   allDay: boolean,
 ): number | null {
-  if (!baseStart || mode === 'none' || mode === 'keep') return null
+  if (!baseStart || mode === 'none' || mode === 'custom') return null
   if (allDay) {
     const morning = new Date(baseStart)
     morning.setHours(9, 0, 0, 0)
@@ -158,15 +160,15 @@ function computeRemindAt(
 
 function reminderModeFor(item: CalendarItem): string {
   if (!item.remind_at) return 'none'
-  if (!item.start_at) return 'keep'
+  if (!item.start_at) return 'custom'
   const options = item.all_day ? ALLDAY_REMIND_OPTIONS : TIMED_REMIND_OPTIONS
   for (const option of options) {
-    if (option.value === 'none') continue
+    if (option.value === 'none' || option.value === 'custom') continue
     if (computeRemindAt(option.value, item.start_at, item.all_day) === item.remind_at) {
       return option.value
     }
   }
-  return 'keep'
+  return 'custom'
 }
 
 interface EditorState {
@@ -179,8 +181,20 @@ interface EditorState {
   startValue: string
   endValue: string
   remindMode: string
+  customRemindValue: string
   status: 'open' | 'done'
-  originalRemindAt: number | null
+}
+
+/** 选择「自定义时间」时的默认提醒时间：全天取当天 09:00，其余取开始/截止时间。 */
+function defaultCustomRemindValue(editor: EditorState): string {
+  if (!editor.startValue) return ''
+  if (editor.kind === 'event' && editor.allDay) {
+    const date = keyToDate(editor.startValue.slice(0, 10))
+    date.setHours(9, 0, 0, 0)
+    return formatDateInput(date.getTime(), false)
+  }
+  const base = parseLocalDateTime(editor.startValue)
+  return base != null ? formatDateInput(base, false) : ''
 }
 
 function emptyEditor(selectedKey: string): EditorState {
@@ -203,12 +217,13 @@ function emptyEditor(selectedKey: string): EditorState {
     startValue,
     endValue: formatDateInput(startTs + 3_600_000, false),
     remindMode: 'none',
+    customRemindValue: '',
     status: 'open',
-    originalRemindAt: null,
   }
 }
 
 function editorFromItem(item: CalendarItem): EditorState {
+  const mode = reminderModeFor(item)
   return {
     id: item.id,
     kind: item.kind,
@@ -221,9 +236,10 @@ function editorFromItem(item: CalendarItem): EditorState {
       item.kind === 'event'
         ? formatDateInput(item.end_at, Boolean(item.all_day))
         : '',
-    remindMode: reminderModeFor(item),
+    remindMode: mode,
+    customRemindValue:
+      mode === 'custom' ? formatDateInput(item.remind_at, false) : '',
     status: item.status,
-    originalRemindAt: item.remind_at,
   }
 }
 
@@ -420,8 +436,12 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     }
 
     let remindAt: number | null = null
-    if (editor.remindMode === 'keep' && editor.id != null) {
-      remindAt = editor.originalRemindAt
+    if (editor.remindMode === 'custom') {
+      remindAt = parseLocalDateTime(editor.customRemindValue)
+      if (remindAt == null) {
+        message.warning('请选择自定义提醒时间')
+        return
+      }
     } else if (editor.remindMode !== 'none') {
       if (startAt == null) {
         message.warning('请先设置时间再开启提醒')
@@ -508,16 +528,23 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
     )
   }
 
-  const remindOptions = editor
-    ? [
-        ...(editor.kind === 'event' && editor.allDay
-          ? ALLDAY_REMIND_OPTIONS
-          : TIMED_REMIND_OPTIONS),
-        ...(editor.id != null && editor.remindMode === 'keep'
-          ? [{ value: 'keep', label: '保持原提醒时间' }]
-          : []),
-      ]
+  const remindOptions = editor && editor.kind === 'event' && editor.allDay
+    ? ALLDAY_REMIND_OPTIONS
     : TIMED_REMIND_OPTIONS
+
+  const changeRemindMode = (value: string) => {
+    setEditor((prev) => {
+      if (!prev) return prev
+      if (value === 'custom' && !prev.customRemindValue) {
+        return {
+          ...prev,
+          remindMode: value,
+          customRemindValue: defaultCustomRemindValue(prev),
+        }
+      }
+      return { ...prev, remindMode: value }
+    })
+  }
 
   return (
     <div className="calendar-panel">
@@ -791,9 +818,9 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                 disabled={
                   editor.kind === 'todo'
                   && !editor.startValue
-                  && editor.remindMode !== 'keep'
+                  && editor.remindMode !== 'custom'
                 }
-                onChange={(event) => updateEditor({ remindMode: event.target.value })}
+                onChange={(event) => changeRemindMode(event.target.value)}
               >
                 {remindOptions.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -801,7 +828,15 @@ export default function CalendarPanel({ onBack }: CalendarPanelProps) {
                   </option>
                 ))}
               </select>
-              {editor.kind === 'todo' && !editor.startValue && editor.remindMode !== 'keep' && (
+              {editor.remindMode === 'custom' && (
+                <input
+                  className="calendar-native-input calendar-custom-remind"
+                  type="datetime-local"
+                  value={editor.customRemindValue}
+                  onChange={(event) => updateEditor({ customRemindValue: event.target.value })}
+                />
+              )}
+              {editor.kind === 'todo' && !editor.startValue && editor.remindMode !== 'custom' && (
                 <small className="calendar-hint">设置截止时间后可以选择提醒</small>
               )}
               {editor.remindMode !== 'none' && (

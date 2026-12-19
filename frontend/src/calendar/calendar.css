@@ -438,6 +438,10 @@
   opacity: 0.55;
 }
 
+.calendar-custom-remind {
+  margin-top: 2px;
+}
+
 .calendar-hint {
   font-size: 11px;
   color: var(--dragon-muted);
