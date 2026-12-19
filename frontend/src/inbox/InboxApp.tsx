@@ -643,7 +643,8 @@ export default function InboxApp() {
         </div>
       )
     }
-    const mine = item.sender_type === 'user'
+    // 私信 / 群聊里对方的 sender_type 也是 user，需要按 sender_id 区分是不是自己发的。
+    const mine = item.sender_type === 'user' && (!item.sender_id || item.sender_id === username)
     const isAlert = item.kind === 'alert'
     const isResult = item.kind === 'result'
     const payload = (item.payload || {}) as Record<string, unknown>
@@ -655,7 +656,9 @@ export default function InboxApp() {
       <div className={`inbox-msg-row${mine ? ' mine' : ' other'}${isAlert ? ' alert' : ''}`} key={item.id}>
         {!mine && (
           <div className="inbox-msg-avatar">
-            {item.sender_type === 'agent' ? <Bot size={15} /> : <Server size={15} />}
+            {item.sender_type === 'user'
+              ? <User size={15} />
+              : item.sender_type === 'agent' ? <Bot size={15} /> : <Server size={15} />}
           </div>
         )}
         <div className="inbox-msg-wrap">
