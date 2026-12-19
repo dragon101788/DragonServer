@@ -6,7 +6,7 @@ import {
 } from 'antd'
 import {
   Bell, Bot, ClipboardList, Clock, Copy, Cpu, Folder, ListCollapse, LogOut, Menu,
-  MessageSquarePlus, Monitor, Moon, PanelLeftOpen, Play, ScrollText, Server, Settings,
+  MessageSquarePlus, Monitor, Moon, Play, ScrollText, Server, Settings,
   ShieldCheck, SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
@@ -41,6 +41,7 @@ import {
 } from './notify'
 import { readFoldThinking, writeFoldThinking } from './prefs'
 import ChatTitleButton from './ScrollingTitle'
+import SidebarHandle from '../components/SidebarHandle'
 import { useTurnNoticeStore } from './turnNotice'
 import { useAgentSocket } from './useAgentSocket'
 import {
@@ -3758,20 +3759,7 @@ export default function ChatApp({
       </Modal>
 
       {isMobile && !sidebarOpen && !embed && (
-        <button
-          type="button"
-          className={`dragon-sidebar-handle${inboxUnread > 0 ? ' has-unread' : ''}`}
-          aria-label={inboxUnread > 0 ? t('打开侧边栏（{{count}} 条新消息）', { count: inboxUnread }) : t('打开侧边栏')}
-          title={inboxUnread > 0 ? t('{{count}} 条新消息', { count: inboxUnread }) : t('打开侧边栏（也可从屏幕左边缘向右滑动）')}
-          onClick={() => setSidebarOpen(true)}
-        >
-          <PanelLeftOpen size={18} aria-hidden />
-          {inboxUnread > 0 && (
-            <span className="dragon-sidebar-handle-dot">
-              {inboxUnread > 99 ? '99+' : inboxUnread}
-            </span>
-          )}
-        </button>
+        <SidebarHandle unread={inboxUnread} onOpen={() => setSidebarOpen(true)} />
       )}
     </div>
   )

@@ -48,7 +48,6 @@ import {
   MoreHorizontal,
   Moon,
   PanelLeft,
-  PanelLeftOpen,
   Music,
   Smartphone,
   RefreshCw,
@@ -175,6 +174,7 @@ import { FILE_VIEW_ORDER, VIEW_META } from '../components/layout/viewMeta'
 import ChatApp from '../chat/ChatApp'
 import InboxApp from '../inbox/InboxApp'
 import { useInboxStore } from '../inbox/store'
+import SidebarHandle from '../components/SidebarHandle'
 import type { SettingsSection } from '../components/settings/SettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
 import { DesktopDownloadPanel } from '../components/upload/DesktopDownloadPanel'
@@ -4243,20 +4243,7 @@ export default function FilesView() {
       )}
 
       {isMobile && !embed && !moduleView && !treeOverlayOpen && (
-        <button
-          type="button"
-          className={`dragon-sidebar-handle${inboxUnread > 0 ? ' has-unread' : ''}`}
-          aria-label={inboxUnread > 0 ? t('打开侧边栏（{{count}} 条新消息）', { count: inboxUnread }) : t('打开侧边栏')}
-          title={inboxUnread > 0 ? t('{{count}} 条新消息', { count: inboxUnread }) : t('打开侧边栏（也可从屏幕左边缘向右滑动）')}
-          onClick={() => setTreeOverlayOpen(true)}
-        >
-          <PanelLeftOpen size={18} aria-hidden />
-          {inboxUnread > 0 && (
-            <span className="dragon-sidebar-handle-dot">
-              {inboxUnread > 99 ? '99+' : inboxUnread}
-            </span>
-          )}
-        </button>
+        <SidebarHandle unread={inboxUnread} onOpen={() => setTreeOverlayOpen(true)} />
       )}
 
       {isMobile && (

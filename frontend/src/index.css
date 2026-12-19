@@ -2146,10 +2146,16 @@ html[data-theme='dark'] .dragon-photo-plain.folder {
   background: transparent;
   color: var(--dragon-text);
   opacity: 0.2;
-  cursor: pointer;
-  touch-action: manipulation;
+  cursor: grab;
+  touch-action: none;
   -webkit-tap-highlight-color: transparent;
   animation: dragon-sidebar-handle-hint 6s ease-in-out infinite;
+}
+
+.dragon-sidebar-handle.dragging {
+  opacity: 0.75;
+  cursor: grabbing;
+  animation: none;
 }
 
 .dragon-sidebar-handle:hover,
