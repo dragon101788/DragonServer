@@ -2125,6 +2125,57 @@ html[data-theme='dark'] ::highlight(dragon-chat-search) {
   gap: 10px;
 }
 
+.dragon-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dragon-settings-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--dragon-border);
+  border-radius: 10px;
+  background: var(--dragon-surface);
+}
+
+.dragon-settings-toggle-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dragon-settings-toggle-row strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dragon-text);
+}
+
+.dragon-settings-toggle-row span {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--dragon-muted);
+}
+
+.dragon-settings-section-title {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dragon-text);
+}
+
+.dragon-settings-hint {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--dragon-muted);
+}
+
 .dragon-settings-option {
   display: flex;
   flex-direction: column;
@@ -2547,4 +2598,31 @@ html[data-theme='dark'] ::highlight(dragon-chat-search) {
   color: var(--dragon-muted);
   font-size: 11.5px;
   line-height: 1.5;
+}
+
+/* ============================================================
+   独立对话子窗口（桌面客户端无边框窗口，自绘标题栏）
+   ============================================================ */
+html.dragon-frameless-client.dragon-chat-window .dragon-chat-header {
+  height: 36px;
+  padding-top: 0;
+  padding-right: 126px;
+  -webkit-app-region: drag;
+}
+
+html.dragon-frameless-client.dragon-chat-window .dragon-chat-header button,
+html.dragon-frameless-client.dragon-chat-window .dragon-chat-header a,
+html.dragon-frameless-client.dragon-chat-window .dragon-chat-header input,
+html.dragon-frameless-client.dragon-chat-window .dragon-chat-header .ant-btn,
+html.dragon-frameless-client.dragon-chat-window .dragon-chat-header .ant-dropdown-trigger {
+  -webkit-app-region: no-drag;
+}
+
+html.dragon-frameless-client.dragon-chat-window .dragon-chat-brand {
+  height: 36px;
+}
+
+.dragon-chat-list-tools .ant-btn-icon-only {
+  padding-inline: 0;
+  width: 32px;
 }

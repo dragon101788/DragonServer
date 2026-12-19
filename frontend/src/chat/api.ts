@@ -8,10 +8,18 @@ export const agentApi = {
     const data = await apiJson<{ conversations?: Conversation[] }>('/api/agent/conversations')
     return data.conversations ?? []
   },
-  createConversation: (title?: string, contextPath?: string | null) =>
+  createConversation: (
+    title?: string,
+    contextPath?: string | null,
+    clientTarget?: string | null,
+  ) =>
     apiJson<Conversation>('/api/agent/conversations', {
       method: 'POST',
-      body: JSON.stringify({ title, context_path: contextPath || undefined }),
+      body: JSON.stringify({
+        title,
+        context_path: contextPath || undefined,
+        client_target: clientTarget || undefined,
+      }),
     }),
   history: (id: string) =>
     apiJson<History>(`/api/agent/conversations/${encodeURIComponent(id)}/history`),
@@ -83,6 +91,26 @@ export interface AgentPreferences {
   language: 'zh' | 'en'
   /** 是否允许 AI 在自己的 WebDAV 主目录内写文件（含轻服务代码）。 */
   file_write: boolean
+  /** 是否允许 AI 使用服务器端工具。 */
+  server_ai: boolean
+  /** 本地 AI：仅允许控制当前这台电脑客户端。 */
+  local_ai: boolean
+  /** 客户端 AI（P2P）：允许经 P2P 控制同账号其他设备。 */
+  p2p_ai: boolean
+  /** SuperAdmin 在用户管理中授予的 AI 能力上限；未授权的能力开关会被禁用。 */
+  ai_permissions?: {
+    server_ai: boolean
+    local_ai: boolean
+    p2p_ai: boolean
+  }
+  /** 客户端 AI 能力分级（第一阶段仅使用 diagnose）。 */
+  client_ai_caps: {
+    diagnose: boolean
+    files: boolean
+    command: boolean
+    registry: boolean
+    admin: boolean
+  }
 }
 
 export function getAgentPreferences(): Promise<AgentPreferences> {
@@ -91,7 +119,11 @@ export function getAgentPreferences(): Promise<AgentPreferences> {
 
 export function saveAgentPreferences(
   patch: Partial<
-    Pick<AgentPreferences, 'permission_mode' | 'model' | 'effort' | 'language' | 'file_write'>
+    Pick<
+      AgentPreferences,
+      | 'permission_mode' | 'model' | 'effort' | 'language' | 'file_write'
+      | 'server_ai' | 'local_ai' | 'p2p_ai' | 'client_ai_caps'
+    >
   >,
 ): Promise<AgentPreferences> {
   return apiJson<AgentPreferences>('/api/agent/preferences', {

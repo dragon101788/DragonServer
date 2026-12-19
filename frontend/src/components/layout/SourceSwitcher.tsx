@@ -57,9 +57,13 @@ function deviceTargetPath(device: P2PDevice): string {
   return buildRemotePath(device.id)
 }
 
-function deviceSummary(device: P2PDevice, labels: { offline: string; readonly: string; readwrite: string }): string {
+function deviceSummary(
+  device: P2PDevice,
+  labels: { offline: string; readonly: string; readwrite: string; noAccess: string },
+): string {
   if (!device.online) return labels.offline
   const accesses = device.access || []
+  if (accesses.length === 0) return labels.noAccess
   if (accesses.some((item) => item.access === 'readwrite')) return labels.readwrite
   return labels.readonly
 }
@@ -152,7 +156,11 @@ export function SourceSwitcher({
 
   const remoteDevices = useMemo(() => {
     return peers
-      .filter((device) => device.id !== selfId && (device.access?.length ?? 0) > 0)
+      .filter(
+        (device) =>
+          device.id !== selfId
+          && ((device.access?.length ?? 0) > 0 || Boolean(device.is_own)),
+      )
       .sort(
         (a, b) =>
           Number(Boolean(b.online)) - Number(Boolean(a.online))
@@ -316,6 +324,7 @@ export function SourceSwitcher({
                           offline: t('离线'),
                           readonly: t('只读'),
                           readwrite: t('可读写'),
+                          noAccess: t('暂未共享目录（可用于 AI 绑定）'),
                         })}
                       </span>
                     </span>

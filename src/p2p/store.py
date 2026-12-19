@@ -593,8 +593,7 @@ def peers_for_user(username: str) -> list[dict]:
                     (device["id"],),
                 ).fetchall()
             ]
-            if not shares:
-                continue
+            # 没有共享目录的自有设备也保留在列表里：可用于按设备来源绑定 AI 会话。
             device["is_own"] = True
             device["access"] = [
                 {

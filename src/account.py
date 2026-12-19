@@ -405,23 +405,96 @@ def get_profile(username):
 
     profile_data.update(overlay_profile.instance())
 
-    # AI 对话开关：SuperAdmin 无条件开启，其他用户由 SuperAdmin 在用户管理中开关。
+    # AI 能力权限：SuperAdmin 无条件全部开启，其他用户由 SuperAdmin 在用户管理中
+    # 分别控制「服务器 AI / 本地 AI / 客户端 AI（P2P）」。
     profile_roles = profile_data.get("role") or []
     if isinstance(profile_roles, str):
         profile_roles = [profile_roles]
     if "SuperAdmin" in profile_roles:
+        profile_data["ai_server_enabled"] = True
+        profile_data["ai_local_enabled"] = True
+        profile_data["ai_p2p_enabled"] = True
         profile_data["ai_chat_enabled"] = True
     else:
-        profile_data["ai_chat_enabled"] = bool(profile_data.get("ai_chat_enabled"))
+        has_new_keys = any(key in profile_data for key in AI_PERMISSION_FIELDS)
+        if has_new_keys:
+            for key in AI_PERMISSION_FIELDS:
+                profile_data[key] = bool(profile_data.get(key))
+        else:
+            # 兼容旧资料：只有 ai_chat_enabled 时，三个能力同时继承旧开关。
+            legacy = bool(profile_data.get("ai_chat_enabled"))
+            for key in AI_PERMISSION_FIELDS:
+                profile_data[key] = legacy
+        profile_data["ai_chat_enabled"] = any(
+            bool(profile_data.get(key)) for key in AI_PERMISSION_FIELDS
+        )
     return profile_data
+
+
+AI_PERMISSION_FIELDS = ("ai_server_enabled", "ai_local_enabled", "ai_p2p_enabled")
+
+
+def get_ai_permissions(username):
+    """SuperAdmin 授予该用户的 AI 能力上限：server_ai / local_ai / p2p_ai。"""
+    try:
+        profile = get_profile(username)
+    except Exception:
+        return {"server_ai": False, "local_ai": False, "p2p_ai": False}
+    return {
+        "server_ai": bool(profile.get("ai_server_enabled")),
+        "local_ai": bool(profile.get("ai_local_enabled")),
+        "p2p_ai": bool(profile.get("ai_p2p_enabled")),
+    }
 
 
 def can_use_ai_chat(username):
     """当前用户是否允许使用 AI 对话；SuperAdmin 始终允许。"""
     try:
-        return bool(get_profile(username).get("ai_chat_enabled"))
+        if is_superadmin(username):
+            return True
+        permissions = get_ai_permissions(username)
+        return any(permissions.values())
     except Exception:
         return False
+
+
+_AI_PERMISSION_TO_PREF = {
+    "ai_server_enabled": "server_ai",
+    "ai_local_enabled": "local_ai",
+    "ai_p2p_enabled": "p2p_ai",
+}
+
+
+def _sync_user_ai_preferences(username, permissions):
+    """SuperAdmin 授权开启某能力时，同步把该用户对应的使用开关设为开启。"""
+    try:
+        username = validate_username(username)
+    except ValueError:
+        return
+    path = os.path.join(ACCOUNT_DIR, username, "agent_settings.json")
+    data = {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        if isinstance(saved, dict):
+            data = saved
+    except (OSError, ValueError):
+        data = {}
+    changed = False
+    for profile_key, pref_key in _AI_PERMISSION_TO_PREF.items():
+        if permissions.get(profile_key) and not bool(data.get(pref_key)):
+            data[pref_key] = True
+            changed = True
+    if not changed:
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def get_roles(username):
@@ -500,7 +573,7 @@ async def api_update_profile(request :Request,data: dict):
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="请求格式错误")
 
-    # 用户名和密码不能通过资料接口修改；role/type/ai_chat_enabled 只有 SuperAdmin 能改
+    # 用户名和密码不能通过资料接口修改；role/type/AI 能力权限只有 SuperAdmin 能改
     updates = {k: v for k, v in data.items() if k not in ("username", "password")}
     if "SuperAdmin" not in current_roles:
         try:
@@ -514,13 +587,44 @@ async def api_update_profile(request :Request,data: dict):
         if "ai_chat_enabled" in updates and bool(updates.get("ai_chat_enabled")) != bool(
             existing.get("ai_chat_enabled")
         ):
-            raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以修改 AI 对话开关")
+            raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以修改 AI 能力权限")
+        for key in AI_PERMISSION_FIELDS:
+            if key in updates and bool(updates.get(key)) != bool(existing.get(key)):
+                raise HTTPException(status_code=403, detail="只有 SuperAdmin 可以修改 AI 能力权限")
         updates.pop("role", None)
         updates.pop("type", None)
         updates.pop("ai_chat_enabled", None)
+        for key in AI_PERMISSION_FIELDS:
+            updates.pop(key, None)
+    else:
+        try:
+            existing = get_profile(target_user)
+        except Exception:
+            existing = {}
+        new_keys = [key for key in AI_PERMISSION_FIELDS if key in updates]
+        if new_keys:
+            perms = {
+                key: bool(updates.get(key, existing.get(key)))
+                for key in AI_PERMISSION_FIELDS
+            }
+            updates.update(perms)
+            updates["ai_chat_enabled"] = any(perms.values())
+        elif "ai_chat_enabled" in updates:
+            # 兼容旧客户端：单个 AI 对话开关同时控制三个能力。
+            legacy = bool(updates.get("ai_chat_enabled"))
+            for key in AI_PERMISSION_FIELDS:
+                updates[key] = legacy
+            updates["ai_chat_enabled"] = legacy
 
     try:
         save_profile(target_user, updates)
+        if "SuperAdmin" in current_roles and any(
+            key in updates for key in AI_PERMISSION_FIELDS
+        ):
+            _sync_user_ai_preferences(
+                target_user,
+                {key: bool(updates.get(key)) for key in AI_PERMISSION_FIELDS},
+            )
         return {"message": "更新成功"}
     except Exception as e:
         raise HTTPException(status_code=404, detail=f"无法更新用户资料:{e}")

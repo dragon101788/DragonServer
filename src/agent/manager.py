@@ -17,6 +17,7 @@ from src.account import is_superadmin
 from . import events
 from .approvals import ApprovalBroker
 from .broker import AgentBroker
+from .client_tools import CLIENT_MCP_TOOLS, ClientToolBridge, build_client_mcp
 from .config import AgentConfig, ensure_dirs
 from .file_proxy import FILE_PROXY_TOOLS
 from .risk import RiskPolicy
@@ -50,6 +51,7 @@ class AgentService:
         self.workspace = WorkspaceManager(self.config, self.storage, process_manager)
         self.broker = None
         self.approvals = None
+        self.client_tools = None
         self.semaphore = None
         self.sessions = {}
         self.active_turns = {}
@@ -68,6 +70,7 @@ class AgentService:
         self.loop = loop
         self.broker = AgentBroker(loop)
         self.approvals = ApprovalBroker(self)
+        self.client_tools = ClientToolBridge(self)
         self.workspace.broker = self.broker
         self.semaphore = asyncio.Semaphore(max(1, self.config.max_concurrent_turns))
         if self.enable_task_manager:
@@ -315,6 +318,9 @@ class AgentService:
     def build_mcp_server(self, conversation_id, username):
         return build_launcher_mcp(self, conversation_id, username)
 
+    def build_client_mcp_server(self, conversation_id, username):
+        return build_client_mcp(self, conversation_id, username)
+
     def make_can_use_tool(self, conversation_id, username=None):
         async def callback(tool_name, input_data, context=None):
             try:
@@ -327,6 +333,11 @@ class AgentService:
                     conversation_id, tool_name, input_data, context, admin=admin
                 )
             if not admin:
+                # 普通用户可使用客户端 AI 工具（能力分级由 client_ai_caps 控制）。
+                if tool_name in CLIENT_MCP_TOOLS:
+                    return await self.approvals.can_use_tool(
+                        conversation_id, tool_name, input_data, context, admin=False
+                    )
                 return PermissionResultDeny(
                     message="当前用户没有主机管理权限，只能对话和使用 WebDAV 文件工具"
                 )
@@ -356,7 +367,8 @@ class AgentService:
             if not current_admin:
                 # 普通用户只能使用 WebDAV 文件代理；真实路径和读写边界由代理内部解析。
                 # 写工具是否注册由用户级 file_write 开关决定，这里不额外放行其它工具。
-                if tool_name in FILE_PROXY_TOOLS or tool_name in SAFE_INTERNAL_TOOLS:
+                if tool_name in FILE_PROXY_TOOLS or tool_name in SAFE_INTERNAL_TOOLS or \
+                        tool_name in CLIENT_MCP_TOOLS:
                     return {}
                 return decision("deny", "普通用户只能使用 WebDAV 文件工具，请新建对话")
 
@@ -387,8 +399,21 @@ class AgentService:
             parts.append(part)
         return "/" + "/".join(parts)
 
-    def create_conversation(self, username, title=None, context_path=None):
+    @staticmethod
+    def _normalize_client_target(value):
+        """会话创建时绑定的机器：local 表示当前电脑，否则为 P2P 设备 id。"""
+        target = str(value or "").strip()
+        if not target:
+            return None
+        if target == "local":
+            return "local"
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", target):
+            raise ValueError("非法客户端目标设备")
+        return target
+
+    def create_conversation(self, username, title=None, context_path=None, client_target=None):
         context_path = self._normalize_context_path(context_path)
+        client_target = self._normalize_client_target(client_target)
         cwd = self.config.project_root
         if context_path:
             if is_superadmin(username):
@@ -408,7 +433,7 @@ class AgentService:
         conv = storage.create_conversation(
             username, title or "新对话", cwd=cwd, context_path=context_path,
             # 空值表示跟随用户默认权限（设置页里配置）。
-            model=None, permission_mode=None,
+            model=None, permission_mode=None, client_target=client_target,
         )
         self._conversation_users[conv["id"]] = username
         self._decorate_conversation(conv, storage)
@@ -507,6 +532,7 @@ class AgentService:
 
         old_mode = (conv.get("permission_mode") or "default").lower()
         old_plan = bool(conv.get("plan_mode"))
+        old_target = str(conv.get("client_target") or "local")
         updates = {}
         if "permission_mode" in fields:
             raw = fields.get("permission_mode")
@@ -521,6 +547,14 @@ class AgentService:
         if "plan_mode" in fields:
             value = fields.get("plan_mode")
             updates["plan_mode"] = 1 if value in (True, 1, "1", "true", "on") else 0
+        if "client_target" in fields:
+            value = str(fields.get("client_target") or "").strip()
+            if value in ("", "local"):
+                updates["client_target"] = "local"
+            elif re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+                updates["client_target"] = value
+            else:
+                raise ValueError("非法客户端目标设备")
         if "effort" in fields:
             value = fields.get("effort")
             if value in (None, "", "default"):
@@ -555,7 +589,16 @@ class AgentService:
                 conversation_id=conversation_id,
                 detail={"from": old_plan, "to": new_plan},
             )
+        new_target = str(conv.get("client_target") or "local")
+        if new_target != old_target:
+            storage.audit(
+                "client_target_changed", username,
+                conversation_id=conversation_id,
+                detail={"from": old_target, "to": new_target},
+            )
         session = self.sessions.get(conversation_id)
+        if session is not None and new_target != old_target:
+            session.mark_stale()
         if session is not None:
             # 权限模式由审批回调每次从 DB 读取，可立即生效；
             # 模型/推理深度需要重建 SDK client，当前回合/后台任务结束后再应用。
@@ -987,6 +1030,8 @@ class AgentService:
             await session.cancel()
         if self.approvals:
             self.approvals.deny_all(conversation_id)
+        if self.client_tools is not None:
+            self.client_tools.cancel_conversation(conversation_id)
         return True
 
     async def stop_background_task(self, username, conversation_id, task_id):

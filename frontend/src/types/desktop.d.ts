@@ -273,6 +273,8 @@ export interface DragonAuxWindowOptions {
   fullscreenable?: boolean
   skipTaskbar?: boolean
   backgroundColor?: string
+  /** 按窗口 id 记住位置/尺寸/最大化状态（多屏协同用），关闭后下次打开恢复。 */
+  rememberBounds?: boolean
 }
 
 export interface DragonAuxWindowPatch {
@@ -335,8 +337,13 @@ export interface DragonNotifyOptions {
 
 export interface DragonDesktopBridge {
   isDesktop: true
-  /** 桥接 API 版本（2 起带通用辅助窗口与系统能力）。 */
+  /** 桥接 API 版本（2 起带通用辅助窗口与系统能力；3 起多窗口子窗口支持无边框自绘标题栏/位置记忆/子窗口再开窗）。 */
   apiVersion?: number
+  /** 客户端 AI 本机工具（apiVersion 4+）：由 8805 推理经页面下发，主进程执行只读诊断等能力。 */
+  aiTool?: (
+    tool: string,
+    args?: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; result?: unknown; error?: string }>
   /** 远程设备流式预览桥：主进程通过它向渲染进程请求远程文件片段/缩略图。 */
   remoteStream?: {
     onRequest: (

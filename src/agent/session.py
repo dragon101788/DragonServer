@@ -33,6 +33,7 @@ from claude_agent_sdk import (
 from src.account import is_superadmin
 
 from . import events
+from .client_tools import client_mcp_tools_for_caps
 from .file_proxy import READ_PROXY_TOOLS, FILE_PROXY_TOOLS, build_user_file_mcp
 from .prompts import render_agent_system_prompt
 from .risk import AUTO_TOOLS
@@ -54,6 +55,74 @@ READ_ONLY_MCP = [
     "mcp__launcher__get_workspace_info",
     "mcp__launcher__get_runtime_status",
 ]
+
+HOST_NATIVE_TOOLS = [
+    "Read", "Glob", "Grep", "Bash", "Write", "Edit", "MultiEdit", "NotebookEdit",
+    "WebFetch", "WebSearch", "Task", "TaskOutput", "TaskStop", "BashOutput",
+    "KillShell", "Skill",
+]
+
+
+def _client_ai_block(conversation, caps=None):
+    caps = caps if isinstance(caps, dict) else {}
+    target = str((conversation or {}).get("client_target") or "local").strip() or "local"
+    if target == "local":
+        target_text = "当前电脑客户端（本地 AI，只能控制这台电脑）"
+    else:
+        target_text = f"P2P 设备 {target}（客户端 AI · P2P）"
+    lines = [
+        "\n\n## 客户端 AI 工具\n\n"
+        "以下工具在**用户自己的电脑客户端**（不是服务器）上执行；"
+        f"当前目标：{target_text}。\n"
+    ]
+    if caps.get("diagnose"):
+        lines.append(
+            "只读诊断：\n"
+            "- mcp__client__client_system_info()：系统/CPU/内存/显卡概览\n"
+            "- mcp__client__client_disk_usage()：各磁盘分区容量与剩余空间\n"
+            "- mcp__client__client_list_dir(path=\"C:\\\\Users\\\\name\\\\Downloads\", limit=200)：列出目录\n"
+            "- mcp__client__client_search_files(path=\"C:\\\\...\", query=\"关键字或*.ext\", max_results=50, max_depth=6)：搜索文件\n"
+            "- mcp__client__client_large_files(path=\"C:\\\\...\", min_size_mb=100, limit=50)：查找大文件（path 留空扫描所有本地磁盘）\n"
+            "- mcp__client__client_cleanup_scan()：扫描可清理项分类汇总与下载目录大文件\n"
+            "- mcp__client__client_read_file(path=\"...\", offset=0, max_bytes=32768)：读取文本文件片段\n"
+        )
+    if caps.get("files"):
+        lines.append(
+            "文件操作：\n"
+            "- mcp__client__client_write_file(path, content, append=false)：创建/覆盖/追加文本文件\n"
+            "- mcp__client__client_edit_file(path, old_text, new_text, replace_all=false)：精确文本替换\n"
+            "- mcp__client__client_move_path(source, target, overwrite=false) / client_copy_path：移动或复制\n"
+            "- mcp__client__client_delete_path(path, recursive=false, permanent=false)：默认移入回收站\n"
+            "- mcp__client__client_reveal_path(path)：在资源管理器中显示\n"
+        )
+    if caps.get("command"):
+        lines.append(
+            "命令与脚本：\n"
+            "- mcp__client__client_run_command(command, shell=\"cmd\"|\"powershell\", cwd, timeout_sec)：执行命令\n"
+            "- mcp__client__client_run_script(language=\"powershell\"|\"bat\"|\"python\", script, args, cwd, timeout_sec)：运行临时脚本\n"
+        )
+    if caps.get("registry"):
+        lines.append(
+            "注册表与系统设置：\n"
+            "- mcp__client__client_registry_read(key, value_name, view)：读取注册表\n"
+            "- mcp__client__client_registry_write(key, value_name, value_type, data, elevate)：写入（自动备份，HKLM 需 elevate=true）\n"
+            "- mcp__client__client_registry_delete(key, value_name, recursive, elevate)：删除（自动备份）\n"
+        )
+    if caps.get("admin"):
+        lines.append(
+            "管理员权限：\n"
+            "- mcp__client__client_run_elevated(command, cwd, timeout_sec)：以管理员权限（UAC 弹窗）执行 PowerShell 脚本\n"
+        )
+    lines.append(
+        "规则：\n"
+        "- 路径使用用户电脑上的 Windows 绝对路径（如 C:\\Users\\name\\Downloads）；不要使用服务器路径。\n"
+        "- 修改文件、执行命令/脚本、改注册表、提权等操作会触发用户审批；高风险或永久删除前先说明影响并征得用户确认。\n"
+        "- 删除文件默认进回收站；只有用户明确要求永久删除时才传 permanent=true。\n"
+        "- 提权操作会在目标电脑弹出 UAC 确认框，提醒用户在目标电脑上确认。\n"
+        "- 扫描类工具一次调用即可，用参数控制范围；结果被截断时向用户说明。\n"
+        "- 工具返回错误（客户端离线、未开启对应开关、未响应、UAC 被取消）时如实告知用户原因。\n"
+    )
+    return "".join(lines)
 
 
 class AgentSession:
@@ -84,6 +153,7 @@ class AgentSession:
         self._image_blocks_supported = True
         self._client_stale = False
         self.work_cwd = None
+        self._settings_sig = None
         self.last_user_uuid = None
         self._turn_prompt_text = ""
         self._checkpoint_allowed = False
@@ -97,6 +167,20 @@ class AgentSession:
         self._running_task_ids = set()
 
     # ---------- client ----------
+    @staticmethod
+    def _settings_signature(settings):
+        """影响 SDK client 工具列表与系统提示词的用户设置指纹。"""
+        return (
+            bool(settings.get("server_ai", True)),
+            bool(settings.get("local_ai")),
+            bool(settings.get("p2p_ai")),
+            bool(settings.get("file_write")),
+            dict(settings.get("client_ai_caps") or {}),
+            settings.get("model"),
+            settings.get("effort"),
+            settings.get("language"),
+        )
+
     def _options(self):
         service = self.service
         admin = is_superadmin(self.username)
@@ -104,6 +188,17 @@ class AgentSession:
         isolated = {}
         file_write = False
         context_path = str((self.conversation or {}).get("context_path") or "").strip() or None
+        defaults = self.config.user_agent_settings(self.username)
+        self._settings_sig = self._settings_signature(defaults)
+        server_ai = bool(defaults.get("server_ai", True))
+        client_caps = defaults.get("client_ai_caps") or {}
+        target = str((self.conversation or {}).get("client_target") or "local").strip() or "local"
+        client_mode_allowed = (
+            bool(defaults.get("local_ai")) if target == "local" else bool(defaults.get("p2p_ai"))
+        )
+        client_allowed = (
+            client_mcp_tools_for_caps(client_caps) if client_mode_allowed else []
+        )
 
         if admin:
             cwd = str((self.conversation or {}).get("cwd") or self.config.project_root)
@@ -118,11 +213,21 @@ class AgentSession:
                 known = {os.path.normcase(os.path.abspath(path)) for path in add_dirs}
                 if norm_cwd not in known:
                     add_dirs.append(cwd)
-            allowed = ["Read", "Glob", "Grep", *READ_ONLY_MCP]
-            mcp_servers = {
-                "launcher": service.build_mcp_server(self.conversation_id, self.username)
-            }
+            allowed = (
+                ["Read", "Glob", "Grep", *READ_ONLY_MCP] if server_ai else []
+            ) + client_allowed
+            mcp_servers = {}
+            if server_ai:
+                mcp_servers["launcher"] = service.build_mcp_server(
+                    self.conversation_id, self.username
+                )
+            if client_allowed:
+                mcp_servers["client"] = service.build_client_mcp_server(
+                    self.conversation_id, self.username
+                )
             disallowed = list(self.config.disallowed_tools)
+            if not server_ai:
+                disallowed = list(dict.fromkeys(disallowed + HOST_NATIVE_TOOLS))
             service_names = [name for name in service.process_manager.programs.keys()]
             setting_sources = ["user"]
         else:
@@ -133,16 +238,20 @@ class AgentSession:
             # 写权限是用户级开关：开启后只多出 WebDAV 主目录内的写工具，
             # 主机命令、原生 Read/Write/Bash 仍然全部禁用。
             file_write = self.config.user_write_enabled(self.username)
-            allowed = list(FILE_PROXY_TOOLS if file_write else READ_PROXY_TOOLS)
-            mcp_servers = {"files": build_user_file_mcp(
-                service, self.username, allow_write=file_write,
-                conversation_id=self.conversation_id,
-            )}
-            disallowed = list(dict.fromkeys(list(self.config.disallowed_tools) + [
-                "Read", "Glob", "Grep", "Bash", "Write", "Edit", "MultiEdit",
-                "NotebookEdit", "WebFetch", "WebSearch", "Task", "TaskOutput",
-                "TaskStop", "BashOutput", "KillShell", "Skill",
-            ]))
+            allowed = (
+                list(FILE_PROXY_TOOLS if file_write else READ_PROXY_TOOLS) if server_ai else []
+            ) + client_allowed
+            mcp_servers = {}
+            if server_ai:
+                mcp_servers["files"] = build_user_file_mcp(
+                    service, self.username, allow_write=file_write,
+                    conversation_id=self.conversation_id,
+                )
+            if client_allowed:
+                mcp_servers["client"] = service.build_client_mcp_server(
+                    self.conversation_id, self.username
+                )
+            disallowed = list(dict.fromkeys(list(self.config.disallowed_tools) + HOST_NATIVE_TOOLS))
             service_names = []
             setting_sources = []
             env = dict(self.config.claude_env())
@@ -151,7 +260,6 @@ class AgentSession:
 
         self.work_cwd = cwd
         # 会话没有显式值时，跟随用户在设置页里配置的默认值。
-        defaults = self.config.user_agent_settings(self.username)
         append = render_agent_system_prompt(
             self.config,
             service_names,
@@ -162,6 +270,8 @@ class AgentSession:
             file_write=file_write if not admin else False,
             language=defaults["language"],
         )
+        if client_allowed:
+            append = append + _client_ai_block(self.conversation, client_caps)
         model = self.model_override or defaults["model"] or self.config.model
         effort = self.effort or defaults["effort"] or self.config.effort or None
         options = ClaudeAgentOptions(
@@ -292,6 +402,13 @@ class AgentSession:
         async with self._client_lock:
             if self.client is not None:
                 ready = self._transport_ready()
+                current_sig = self._settings_signature(
+                    self.config.user_agent_settings(self.username)
+                )
+                if not self._client_stale and self._settings_sig != current_sig:
+                    # 管理员修改了该用户的 AI 能力授权，或用户设置被外部改动：
+                    # 下一回合重建 client，让工具列表和提示词立即生效。
+                    self._client_stale = True
                 if self._client_stale and not ready:
                     # 传输已失效：只能重建。
                     stale = self.client
@@ -301,6 +418,10 @@ class AgentSession:
                     # 后台任务还在跑：延迟重建，避免断开 CLI 杀掉任务；
                     # 任务结束后的下一次 ensure_client 会真正重建。
                     pass
+                elif self._client_stale:
+                    stale = self.client
+                    self.client = None
+                    self._client_stale = False
                 elif not ready:
                     stale = self.client
                     self.client = None

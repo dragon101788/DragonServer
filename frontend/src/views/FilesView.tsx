@@ -34,6 +34,7 @@ import {
 } from 'antd'
 import type { MenuProps } from 'antd'
 import {
+  AppWindow,
   Archive,
   CheckSquare,
   ChevronLeft,
@@ -148,6 +149,14 @@ import { p2pClient } from '../p2p/client'
 import type { Conversation } from '../chat/types'
 import { isLightboxMedia, isVideoPreview, previewKind } from '../utils/preview'
 import { isTouchContextMenu } from '../utils/touch'
+import {
+  canOpenMultiWindow,
+  isFolderChildWindow,
+  openChatInNewWindow,
+  openFolderInNewWindow,
+  setChildWindowTitle,
+} from '../utils/childWindows'
+import { onWindowMessage, postWindowMessage } from '../utils/windowBus'
 import { FileActions } from '../components/files/FileActions'
 import { buildFileMenu, type OpenWithChoice } from '../components/files/fileMenu'
 import { buildSelectionMenu } from '../components/files/selectionMenu'
@@ -1165,7 +1174,34 @@ export default function FilesView() {
   const refresh = useCallback(() => {
     invalidateDirs([currentPath])
     void queryClient.invalidateQueries({ queryKey: ['quota'] })
+    // 多窗口对拷：通知其它文件夹窗口刷新当前目录（对方只失效缓存，不再广播，避免回环）。
+    postWindowMessage({ type: 'fs-changed' })
   }, [currentPath, queryClient])
+
+  useEffect(() => {
+    return onWindowMessage((message) => {
+      if (message.type !== 'fs-changed') return
+      invalidateDirs([currentPath])
+      void queryClient.invalidateQueries({ queryKey: ['quota'] })
+    })
+  }, [currentPath, queryClient])
+
+  // 文件夹子窗口：标题显示当前目录名，便于在多窗口/任务栏中区分。
+  useEffect(() => {
+    if (!isFolderChildWindow()) return
+    let label = ''
+    if (currentPath === DEVICE_ROOT) label = i18n.t('此电脑')
+    else if (currentPath === REMOTE_ROOT) label = i18n.t('远程设备')
+    else if (currentPath !== '/') {
+      const raw = currentPath.split('/').filter(Boolean).pop() || ''
+      try {
+        label = decodeURIComponent(raw)
+      } catch {
+        label = raw
+      }
+    }
+    setChildWindowTitle(label ? `${label} - ${i18n.t('Dragon 云盘')}` : i18n.t('Dragon 云盘'))
+  }, [currentPath])
 
   const canUpload = data?.self ? can('upload', data.self) : false
   const selectedEntries = entries.filter((entry) => selectedRowKeys.includes(entry.path))
@@ -2785,8 +2821,37 @@ export default function FilesView() {
     setSettingsOpen(true)
   }
 
+  // 桌面客户端：在新的独立窗口中打开目录（多文件夹对拷 / 多屏协同）。
+  const openFolderWindow = (path: string) => {
+    if (!canOpenMultiWindow()) return
+    const view = viewMode === 'chat' ? 'list' : viewMode
+    void openFolderInNewWindow(path, view).then((result) => {
+      if (!result.ok) message.error(result.error || t('打开新窗口失败'))
+    })
+  }
+
+  // 桌面客户端：以该目录为工作目录，在新的独立窗口中打开 AI 对话。
+  const openChatWindow = (path: string) => {
+    if (!canOpenMultiWindow()) return
+    void openChatInNewWindow({ contextPath: path }).then((result) => {
+      if (!result.ok) message.error(result.error || t('打开新窗口失败'))
+    })
+  }
+
   const fileMenuHandlers = {
     onOpen: openEntry,
+    onOpenInNewWindow: (entry: Entry) => {
+      if (entry.type === 'directory') openFolderWindow(entry.path)
+    },
+    ...(canShowChat
+      ? {
+          onOpenChatInNewWindow: (entry: Entry) => {
+            if (entry.type === 'directory' && !isDevicePath(entry.path)) {
+              openChatWindow(entry.path)
+            }
+          },
+        }
+      : {}),
     onPreview: setPreviewEntry,
     onOpenWith: handleOpenWith,
     onEdit: openEditor,
@@ -3305,6 +3370,9 @@ export default function FilesView() {
       case 'paste':
         void pasteClipboard()
         break
+      case 'new-window':
+        openFolderWindow(currentPath)
+        break
       case 'play-music':
         useMusicStore.getState().playEntries(entries)
         break
@@ -3389,6 +3457,15 @@ export default function FilesView() {
           : t('粘贴'),
         disabled: !canUpload || clipboardEntries.length === 0,
       },
+      ...(canOpenMultiWindow() && viewMode !== 'chat'
+        ? [
+            {
+              key: 'new-window',
+              icon: <AppWindow size={14} />,
+              label: t('在新窗口打开当前目录'),
+            },
+          ]
+        : []),
       ...(audioEntries.length
         ? [
             {
@@ -3566,6 +3643,15 @@ export default function FilesView() {
         : t('粘贴'),
       disabled: !canUpload || clipboardEntries.length === 0,
     },
+    ...(canOpenMultiWindow()
+      ? [
+          {
+            key: 'new-window',
+            icon: <AppWindow size={14} />,
+            label: t('在新窗口打开当前目录'),
+          },
+        ]
+      : []),
     { type: 'divider' },
     viewSubmenu,
     { key: 'refresh', icon: <RefreshCw size={14} />, label: t('刷新') },
@@ -3577,6 +3663,7 @@ export default function FilesView() {
     else if (key === 'upload-folder') openFolderUpload()
     else if (key === 'new-folder') openNewFolder()
     else if (key === 'paste') void pasteClipboard()
+    else if (key === 'new-window') openFolderWindow(currentPath)
     else if (key === 'refresh') contentRefetch()
     else if (key === 'toggle-tree') toggleTreeVisible()
     else if (key.startsWith('view-')) changeView(key.slice(5) as ViewMode)
@@ -4018,6 +4105,9 @@ export default function FilesView() {
                 hideHeader
                 active={viewMode === 'chat'}
                 contextPath={deviceMode ? null : currentPath}
+                clientTarget={
+                  deviceMode ? 'local' : remoteMode ? remoteDeviceId || null : null
+                }
                 onOpenDirectory={goTo}
                 onShowConversation={showConversationInChat}
                 searchTerm={chatMode ? searchInput : ''}

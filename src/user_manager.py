@@ -90,6 +90,9 @@ def _summary(username: str, profile: dict = None) -> dict:
         "description": profile.get("description") or "",
         "role": roles,
         "ai_chat_enabled": bool(profile.get("ai_chat_enabled")),
+        "ai_server_enabled": bool(profile.get("ai_server_enabled")),
+        "ai_local_enabled": bool(profile.get("ai_local_enabled")),
+        "ai_p2p_enabled": bool(profile.get("ai_p2p_enabled")),
         "has_webdav": os.path.exists(os.path.join(_user_dir(username), "webdav.py")),
     }
 

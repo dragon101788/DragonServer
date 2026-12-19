@@ -18,6 +18,9 @@ class AgentConnection:
         self.subscriptions = set()
         self.alive = True
         self.last_seq = {}
+        # 页面在线画像（当前查看的会话、是否桌面客户端、平台、设备标识），
+        # 用于客户端 AI 工具选择正确的执行窗口。
+        self.presence = {}
 
     def push(self, message):
         if not self.alive:

@@ -548,11 +548,14 @@ function ProfilePanel({
   const isSuperAdmin = rolesOf(profile).includes('SuperAdmin')
 
   useEffect(() => {
+    const legacyAi = Boolean(profile.ai_chat_enabled)
     form.setFieldsValue({
       nickname: profile.nickname || username,
       description: profile.description || '',
       role: rolesOf(profile),
-      ai_chat_enabled: isSuperAdmin || Boolean(profile.ai_chat_enabled),
+      ai_server_enabled: isSuperAdmin || Boolean(profile.ai_server_enabled ?? legacyAi),
+      ai_local_enabled: isSuperAdmin || Boolean(profile.ai_local_enabled ?? legacyAi),
+      ai_p2p_enabled: isSuperAdmin || Boolean(profile.ai_p2p_enabled ?? legacyAi),
     })
   }, [form, profile, username, isSuperAdmin])
 
@@ -563,7 +566,11 @@ function ProfilePanel({
         message.error('不能移除自己的 SuperAdmin 角色')
         return
       }
-      if (isSuperAdmin) values.ai_chat_enabled = true
+      if (isSuperAdmin) {
+        values.ai_server_enabled = true
+        values.ai_local_enabled = true
+        values.ai_p2p_enabled = true
+      }
       setSaving(true)
       await updateUserProfile(username, values)
       message.success('资料已保存')
@@ -623,16 +630,32 @@ function ProfilePanel({
           <Select mode="multiple" options={ROLE_OPTIONS} />
         </Form.Item>
         <Form.Item
-          name="ai_chat_enabled"
-          label="AI 对话"
+          name="ai_server_enabled"
+          label="AI 能力 · 服务器 AI"
           valuePropName="checked"
           extra={
             isSuperAdmin
-              ? 'SuperAdmin 始终可以使用 AI 对话，无需开启。'
-              : '关闭后，该用户登录客户端将看不到 AI 对话入口，后端也会拒绝其 AI 请求。'
+              ? 'SuperAdmin 始终拥有全部 AI 能力，无需开启。'
+              : '允许该用户使用服务器端工具（服务器主机 / 云盘文件）。关闭后该用户无权让 AI 管理服务端。'
           }
         >
-          <Switch checkedChildren="开启" unCheckedChildren="关闭" disabled={isSuperAdmin} />
+          <Switch checkedChildren="允许" unCheckedChildren="关闭" disabled={isSuperAdmin} />
+        </Form.Item>
+        <Form.Item
+          name="ai_local_enabled"
+          label="AI 能力 · 本地 AI（仅当前电脑）"
+          valuePropName="checked"
+          extra="允许该用户在电脑客户端里让 AI 只操作当前这台电脑。"
+        >
+          <Switch checkedChildren="允许" unCheckedChildren="关闭" disabled={isSuperAdmin} />
+        </Form.Item>
+        <Form.Item
+          name="ai_p2p_enabled"
+          label="AI 能力 · 客户端 AI（P2P）"
+          valuePropName="checked"
+          extra="允许该用户用手机/其他设备通过 P2P 管理自己同账号的电脑（例如手机发指令让家里电脑执行）。"
+        >
+          <Switch checkedChildren="允许" unCheckedChildren="关闭" disabled={isSuperAdmin} />
         </Form.Item>
         <Button type="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>
           保存资料

@@ -39,6 +39,7 @@ import {
 } from './PersonalSettingsPanels'
 import SiteSettingsPanel from './SiteSettingsPanel'
 import CacheSettingsPanel from './CacheSettingsPanel'
+import AiCapabilityPanel from './AiCapabilityPanel'
 import DesktopClientPanel from './DesktopClientPanel'
 import ShortcutsPanel from './ShortcutsPanel'
 import ServerConnectionPanel from '../server/ServerConnectionPanel'
@@ -62,6 +63,7 @@ export type SettingsSection =
   | 'p2p'
   | 'cache'
   | 'interface'
+  | 'ai-capability'
   | 'shortcuts'
   | 'desktop'
   | 'site'
@@ -147,6 +149,7 @@ export default function SettingsDrawer({
     { key: 'p2p', icon: <Share2 size={15} />, label: t('设备互联') },
     { key: 'cache', icon: <Database size={15} />, label: t('本地缓存') },
     { key: 'interface', icon: <Languages size={15} />, label: t('界面') },
+    { key: 'ai-capability', icon: <Bot size={15} />, label: t('AI 能力') },
     ...(!isMobile
       ? [{ key: 'shortcuts', icon: <Keyboard size={15} />, label: t('快捷键') }]
       : []),
@@ -264,6 +267,13 @@ export default function SettingsDrawer({
       return (
         <div className="ss-panel">
           <InterfacePanel />
+        </div>
+      )
+    }
+    if (currentSection === 'ai-capability') {
+      return (
+        <div className="ss-panel">
+          <AiCapabilityPanel active={open} />
         </div>
       )
     }

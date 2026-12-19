@@ -6,13 +6,14 @@ import { useTranslation } from 'react-i18next'
 import { applyDocumentLanguage } from '../i18n'
 import { useUiStore } from '../stores/ui'
 import TurnNoticeToast from '../chat/TurnNoticeToast'
+import { isFramelessDesktopWindow } from '../utils/childWindows'
 
 export default function DragonProviders({ children }: { children: ReactNode }) {
   const mode = useUiStore((state) => state.theme)
   const language = useUiStore((state) => state.language)
   const { i18n } = useTranslation()
   // 桌面客户端自绘标题栏占顶部 36px：通知/提示下移，避免盖住右上角窗口按钮。
-  const frameless = typeof window !== 'undefined' && typeof window.dragonDesktop?.minimizeWindow === 'function'
+  const frameless = typeof window !== 'undefined' && isFramelessDesktopWindow()
   const android = typeof window !== 'undefined' && Boolean(window.DragonAndroid)
   let floatTop: number | undefined
   if (frameless) {

@@ -5,11 +5,15 @@ import {
   Tooltip,
 } from 'antd'
 import {
-  Bell, Bot, ClipboardList, Clock, Copy, Cpu, Folder, ListCollapse, LogOut, Menu,
+  Bell, Bot, ClipboardList, Clock, Copy, Cpu, Folder, Laptop, ListCollapse, LogOut, Menu,
   MessageSquarePlus, Moon, Play, ScrollText, Settings, ShieldCheck, SlidersHorizontal, Sun, Undo2,
   Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
+import { listP2PDevices } from '../api/p2p'
+import { isRemotePath, parseRemotePath } from '../api/remote'
+import { p2pClient } from '../p2p/client'
+import { requestP2PRemote } from '../utils/p2pRelay'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useAuthStore } from '../stores/auth'
 import { useMusicStore } from '../music/store'
@@ -33,6 +37,11 @@ import { readFoldThinking, writeFoldThinking } from './prefs'
 import ChatTitleButton from './ScrollingTitle'
 import { useTurnNoticeStore } from './turnNotice'
 import { useAgentSocket } from './useAgentSocket'
+import {
+  canOpenMultiWindow,
+  openChatInNewWindow,
+  setChildWindowTitle,
+} from '../utils/childWindows'
 import type {
   AgentInfo, Approval, Attachment, BackgroundTask, ContextUsage, Conversation,
   ConversationActivity, History, Message, QuestionAnswers, TodoItem, ToolCall, TurnUsage,
@@ -75,6 +84,24 @@ function readContextFromHash(): string | null {
 function contextTitle(path: string | null): string | undefined {
   if (!path || path === '/') return undefined
   return path.split('/').filter(Boolean).pop() || undefined
+}
+
+/** 远程设备目录自动绑定该设备；其它路径不额外绑定机器。 */
+function deriveClientTarget(path: string | null | undefined): string | null {
+  if (!path || !isRemotePath(path)) return null
+  return parseRemotePath(path)?.deviceId || null
+}
+
+/** 会话是否属于当前「目录 + 机器」来源。 */
+function matchesLocation(
+  conversation: Conversation,
+  path: string | null,
+  target: string | null,
+): boolean {
+  if ((conversation.context_path || null) !== path) return false
+  if (!target) return true
+  const conversationTarget = conversation.client_target || 'local'
+  return conversationTarget === target
 }
 
 function readHashId(): string | null {
@@ -221,6 +248,7 @@ function trimHistoryCache(cache: Map<string, CachedHistory>) {
 export default function ChatApp({
   hideHeader = false,
   contextPath: contextPathProp,
+  clientTarget: clientTargetProp,
   active = true,
   onOpenDirectory,
   onShowConversation,
@@ -230,6 +258,8 @@ export default function ChatApp({
 }: {
   hideHeader?: boolean
   contextPath?: string | null
+  /** 当前文件来源绑定的机器：'local' 表示本机，远程设备目录为设备 id，云盘为 null。 */
+  clientTarget?: string | null
   /** 嵌在主视图里时，切到其他视图会隐藏但保持挂载；重新显示时用它判断是否需要切换目录会话。 */
   active?: boolean
   /** 将当前浏览目录切换到指定 WebDAV 目录（保持当前视图）；未提供时跳转到主界面聊天视图。 */
@@ -264,6 +294,13 @@ export default function ChatApp({
   const [currentId, setCurrentId] = useState<string | null>(null)
   const currentIdRef = useRef<string | null>(null)
   const [currentConv, setCurrentConv] = useState<Conversation | null>(null)
+
+  // 独立对话窗口：标题跟随当前对话，便于任务栏/Alt+Tab 区分多个对话窗口。
+  useEffect(() => {
+    if (!manageHash) return
+    const title = currentConv?.title ? `${currentConv.title} · AI 对话` : 'AI 对话 · Dragon'
+    setChildWindowTitle(title)
+  }, [manageHash, currentConv?.title])
   const [messages, setMessages] = useState<Message[]>([])
   const messagesRef = useRef<Message[]>([])
   const seenRef = useRef<Set<number>>(new Set())
@@ -301,6 +338,34 @@ export default function ChatApp({
     if (contextPathProp === undefined) return
     setContextPath(contextPathProp)
   }, [contextPathProp])
+
+  // 会话创建时绑定的机器：优先使用文件来源传入的目标，独立窗口按远程路径推导。
+  const locationPath = contextPathProp !== undefined ? contextPathProp || null : contextPath
+  const locationTarget = useMemo(() => {
+    if (clientTargetProp !== undefined) return clientTargetProp || null
+    return deriveClientTarget(locationPath)
+  }, [clientTargetProp, locationPath])
+
+  const [deviceNames, setDeviceNames] = useState<Record<string, string>>({})
+  const displayTarget = currentConv
+    ? (currentConv.client_target || 'local')
+    : (locationTarget || 'local')
+
+  useEffect(() => {
+    if (!displayTarget || displayTarget === 'local') return
+    let cancelled = false
+    void listP2PDevices()
+      .then((result) => {
+        if (cancelled) return
+        const names: Record<string, string> = {}
+        for (const device of result.devices || []) names[device.id] = device.name
+        setDeviceNames((previous) => ({ ...previous, ...names }))
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [displayTarget])
 
   // 事件/选择逻辑里读取“当前对话”的最新值，避免闭包拿到旧会话。
   const currentConvRef = useRef<Conversation | null>(null)
@@ -794,6 +859,50 @@ export default function ChatApp({
     }
   }, [applyHistory])
 
+  /** 执行 8805 下发的客户端 AI 本机工具调用，并把结果回传。 */
+  const runClientToolCall = useCallback(async (body: Record<string, unknown>) => {
+    const callId = String(body.call_id || '')
+    if (!callId) return
+    const tool = String(body.tool || '')
+    const args = (body.args && typeof body.args === 'object' ? body.args : {}) as Record<string, unknown>
+    const target = String(body.target || 'local')
+    const timeoutMs = Math.max(30000, Number(body.timeout_ms) || 90000)
+    let payload: { ok: boolean; result?: unknown; error?: string }
+    try {
+      if (!target || target === 'local') {
+        const bridge = window.dragonDesktop
+        if (!bridge?.aiTool) {
+          throw new Error(
+            bridge?.isDesktop
+              ? '当前桌面客户端版本不支持本机 AI 工具，请更新桌面客户端'
+              : '本地 AI 只能控制当前这台电脑，请在电脑客户端中使用',
+          )
+        }
+        const response = await bridge.aiTool(tool, args)
+        payload = response && typeof response === 'object'
+          ? { ok: Boolean(response.ok), result: response.result, error: response.error }
+          : { ok: false, error: '本机工具返回异常' }
+      } else {
+        const response = await requestP2PRemote<{
+          ok?: boolean
+          result?: unknown
+          error?: string
+        }>(target, 'ai.tool', { tool, args }, timeoutMs)
+        payload = response && typeof response === 'object'
+          ? { ok: response.ok !== false, result: response.result, error: response.error }
+          : { ok: true, result: response }
+      }
+    } catch (reason) {
+      payload = { ok: false, error: reason instanceof Error ? reason.message : String(reason) }
+    }
+    sendRef.current('agent_client_tool_result', {
+      call_id: callId,
+      ok: payload.ok,
+      result: payload.result,
+      error: payload.error,
+    })
+  }, [])
+
   const handleEvent = useCallback(
     (tag: string, body: Record<string, unknown>) => {
       const activeId = currentIdRef.current
@@ -1144,6 +1253,9 @@ export default function ChatApp({
           if (!belongs) break
           setContextUsage(body as ContextUsage)
           break
+        case 'agent_client_tool_call':
+          void runClientToolCall(body)
+          break
         case 'pong':
           break
         default:
@@ -1152,8 +1264,9 @@ export default function ChatApp({
     },
     [
       applyHistory, finalizeStreaming, mergeActivity, message,
-      reconcileCurrentHistory, resetConversationState, seedStreamingFromMessage,
-      setConversationActivity, setPendingApprovals, subscribeConversation, t, upsertConversation,
+      reconcileCurrentHistory, resetConversationState, runClientToolCall,
+      seedStreamingFromMessage, setConversationActivity, setPendingApprovals,
+      subscribeConversation, t, upsertConversation,
     ],
   )
 
@@ -1161,6 +1274,21 @@ export default function ChatApp({
   useEffect(() => {
     sendRef.current = socket.send
   }, [socket.send])
+
+  // 向 8805 上报当前窗口的在线画像：正在查看的会话 + 是否桌面客户端，
+  // 客户端 AI 工具据此选择正确的执行窗口（本地 AI 只交给电脑客户端）。
+  useEffect(() => {
+    if (!socket.connected) return
+    const me = p2pClient.getMe()
+    const bridge = window.dragonDesktop
+    sendRef.current('agent_presence', {
+      conversation_id: currentIdRef.current || null,
+      has_desktop: Boolean(bridge?.aiTool),
+      platform: me?.platform || (bridge?.isDesktop ? 'desktop' : 'web'),
+      device_id: me?.id || '',
+      device_name: me?.name || bridge?.getDeviceName?.() || '',
+    })
+  }, [socket.connected, currentId])
 
   useEffect(() => {
     if (!socket.connected) {
@@ -1209,7 +1337,9 @@ export default function ChatApp({
           : 'idle',
       )
       if (knownRunning) setConversationActivity(conversation.id, { running: true })
-      const nextContext = conversation.context_path || contextPath || null
+      const nextContext = conversation.context_path
+        || (contextPathProp !== undefined ? contextPathProp || null : contextPath)
+        || null
       setContextPath(nextContext)
       syncHash(conversation.id, nextContext)
       writeLastConversation(username, {
@@ -1317,27 +1447,34 @@ export default function ChatApp({
         setConversations(list)
         mergeActivity(list)
         subscribeAll(list)
-        const hashId = readHashId()
+        const searchParams = manageHash ? new URLSearchParams(window.location.search) : null
+        const queryConv = searchParams?.get('conv') || null
+        const hashId = readHashId() || queryConv
+        // 独立对话窗口 ?chatWindow=1&new=1：停留在空白新对话，由第一次发送时创建会话。
+        const startBlank =
+          manageHash
+          && !readHashId()
+          && !queryConv
+          && searchParams?.get('new') === '1'
+        if (startBlank) return
         const stored = readLastConversation(username)
-        const browse = contextPathProp !== undefined ? contextPathProp || null : null
         let target: Conversation | null =
           (hashId && list.find((item) => item.id === hashId)) || null
-        // 从其他视图切回来时恢复上次打开的对话；但对话的工作目录必须和当前浏览目录一致。
+        // 从其他视图切回来时恢复上次打开的对话；必须和当前「目录 + 机器」来源一致。
         if (!target && stored) {
           const storedConv = list.find((item) => item.id === stored.id) || null
-          if (
-            storedConv &&
-            (contextPathProp === undefined
-              || (storedConv.context_path || null) === browse)
-          ) {
+          if (storedConv && matchesLocation(storedConv, locationPath, locationTarget)) {
             target = storedConv
           }
         }
-        if (!target && contextPath) {
+        const hasLocation = Boolean(locationPath) || Boolean(locationTarget)
+        if (!target && hasLocation) {
           target =
-            list.find((item) => (item.context_path || null) === contextPath) || null
+            list.find((item) => matchesLocation(item, locationPath, locationTarget)) || null
           if (!target) {
-            const created = await agentApi.createConversation(contextTitle(contextPath), contextPath)
+            const created = await agentApi.createConversation(
+              contextTitle(locationPath), locationPath, locationTarget,
+            )
             upsertConversation(created)
             subscribeConversation(created.id)
             target = created
@@ -1350,14 +1487,16 @@ export default function ChatApp({
       }
     })()
   }, [
-    contextPath, contextPathProp, mergeActivity, selectConversation, subscribeAll,
-    subscribeConversation, upsertConversation, username,
+    contextPath, contextPathProp, locationPath, locationTarget, manageHash, mergeActivity,
+    selectConversation, subscribeAll, subscribeConversation, upsertConversation, username,
   ])
 
-  // 进入聊天视图、或在聊天视图内切换目录时，确保当前对话的工作目录 = 当前浏览目录。
-  // 一致就保留；不一致时复用该目录已有的对话，没有则新建。这样聊天视图和其他视图的目录保持一致。
+  // 进入聊天视图、或切换目录/机器来源时，确保当前对话 = 当前「目录 + 机器」来源。
+  // 一致就保留；不一致时复用该来源已有的对话，没有则新建并绑定创建时的机器。
   const activeRef = useRef(active)
-  const browseRef = useRef<string | null>(contextPathProp ?? null)
+  const browseKeyRef = useRef<string>(
+    `${contextPathProp ?? ''}\u0000${clientTargetProp ?? ''}`,
+  )
   // 目录切换是异步的；只让最后一次切换生效。不能依赖 effect cleanup，
   // 因为上下文状态更新会重建 selectConversation，触发无关的 effect 重跑。
   const switchSeqRef = useRef(0)
@@ -1366,27 +1505,31 @@ export default function ChatApp({
     activeRef.current = active
     if (contextPathProp === undefined) return
     const browse = contextPathProp || null
-    // 本机目录没有服务端上下文，保持当前对话即可。
-    if (!browse) {
-      browseRef.current = browse
+    const bindTarget = clientTargetProp !== undefined
+      ? clientTargetProp || null
+      : deriveClientTarget(browse)
+    const key = `${browse ?? ''}\u0000${bindTarget ?? ''}`
+    // 云盘目录没有机器绑定但仍有目录上下文；两者都没有时保持当前对话。
+    if (!browse && !bindTarget) {
+      browseKeyRef.current = key
       return
     }
     if (!active) {
-      // 隐藏期间只记录目录，重新进入时再校验对话，避免后台无谓切换。
-      browseRef.current = browse
+      // 隐藏期间只记录来源，重新进入时再校验对话，避免后台无谓切换。
+      browseKeyRef.current = key
       return
     }
-    const browseChanged = browseRef.current !== browse
-    browseRef.current = browse
-    if (!becameActive && !browseChanged) return
+    const locationChanged = browseKeyRef.current !== key
+    browseKeyRef.current = key
+    if (!becameActive && !locationChanged) return
     const current = currentConvRef.current
-    // 从完成提示返回指定对话时，保留目标对话，不被当前浏览目录的自动切换覆盖。
+    // 从完成提示返回指定对话时，保留目标对话，不被当前来源的自动切换覆盖。
     const returningId = skipContextSyncRef.current
     if (returningId) {
       skipContextSyncRef.current = null
       if (current?.id === returningId) return
     }
-    if (current && (current.context_path || null) === browse) return
+    if (current && matchesLocation(current, browse, bindTarget)) return
     // 首次挂载由 boot 流程负责选择会话，这里不并发创建。
     if (!current && !currentIdRef.current) return
     const seq = ++switchSeqRef.current
@@ -1398,9 +1541,11 @@ export default function ChatApp({
         mergeActivity(list)
         subscribeAll(list)
         let target =
-          list.find((item) => (item.context_path || null) === browse) || null
+          list.find((item) => matchesLocation(item, browse, bindTarget)) || null
         if (!target) {
-          const created = await agentApi.createConversation(contextTitle(browse), browse)
+          const created = await agentApi.createConversation(
+            contextTitle(browse), browse, bindTarget,
+          )
           if (switchSeqRef.current !== seq) return
           upsertConversation(created)
           subscribeConversation(created.id)
@@ -1414,7 +1559,7 @@ export default function ChatApp({
       }
     })()
   }, [
-    active, contextPathProp, mergeActivity, selectConversation, subscribeAll,
+    active, clientTargetProp, contextPathProp, mergeActivity, selectConversation, subscribeAll,
     subscribeConversation, upsertConversation,
   ])
 
@@ -1435,7 +1580,9 @@ export default function ChatApp({
 
   const createConversation = useCallback(async () => {
     try {
-      const conversation = await agentApi.createConversation(contextTitle(contextPath), contextPath)
+      const conversation = await agentApi.createConversation(
+        contextTitle(locationPath), locationPath, locationTarget,
+      )
       upsertConversation(conversation)
       seedCachedHistory(conversation)
       await selectConversation(conversation)
@@ -1445,7 +1592,8 @@ export default function ChatApp({
       message.error(t('新建对话失败：{{message}}', { message: errorText(reason) }))
     }
   }, [
-    contextPath, message, seedCachedHistory, selectConversation, upsertConversation,
+    locationPath, locationTarget, message, seedCachedHistory, selectConversation,
+    upsertConversation,
   ])
 
   /** AI 在聊天里推送的 APK：确认后下载到手机 Download 并唤起安装器。 */
@@ -1516,14 +1664,16 @@ export default function ChatApp({
       let conversationId = currentIdRef.current
       let created: Conversation | null = null
       if (!conversationId) {
-        created = await agentApi.createConversation(contextTitle(contextPath), contextPath)
+        created = await agentApi.createConversation(
+          contextTitle(locationPath), locationPath, locationTarget,
+        )
         conversationId = created.id
         currentIdRef.current = created.id
         loadedIdRef.current = created.id
         setCurrentId(created.id)
         setCurrentConv(created)
         seedCachedHistory(created)
-        syncHash(created.id, contextPath)
+        syncHash(created.id, locationPath)
         subscribeConversation(created.id)
       }
       // 原始要求存进消息记录；当前目录上下文由服务端附加给模型。
@@ -1554,8 +1704,8 @@ export default function ChatApp({
       setSending(false)
     }
   }, [
-    attachments, contextPath, draft, message, seedCachedHistory, socket.connected,
-    subscribeConversation, syncHash, upsertConversation,
+    attachments, draft, locationPath, locationTarget, message, seedCachedHistory,
+    socket.connected, subscribeConversation, syncHash, upsertConversation,
   ])
 
   const stopTurn = useCallback(() => {
@@ -1924,6 +2074,18 @@ export default function ChatApp({
     </div>
   )
 
+  const multiWindowEnabled = canOpenMultiWindow()
+  const openConversationWindow = (conversation: Conversation) => {
+    void openChatInNewWindow({ conversationId: conversation.id }).then((result) => {
+      if (!result.ok) message.error(result.error || t('打开新窗口失败'))
+    })
+  }
+  const openNewConversationWindow = () => {
+    void openChatInNewWindow({ newConversation: true }).then((result) => {
+      if (!result.ok) message.error(result.error || t('打开新窗口失败'))
+    })
+  }
+
   const sidebarContent = (
     <>
       <ConversationList
@@ -1934,6 +2096,8 @@ export default function ChatApp({
         onCreate={() => void createConversation()}
         onRename={openRename}
         onDelete={deleteConversation}
+        onPopout={multiWindowEnabled ? openConversationWindow : undefined}
+        onCreateWindow={multiWindowEnabled ? openNewConversationWindow : undefined}
       />
       <div className="dragon-chat-sidebar-footer">
         <div className="dragon-chat-sidebar-user">
@@ -2753,6 +2917,16 @@ export default function ChatApp({
               <span className="dragon-chat-bg-chip" title={t('后台任务运行中')}>
                 <Clock size={12} />
                 {t('后台任务 {{count}}', { count: activeBackgroundCount })}
+              </span>
+            )}
+            {(currentConv || locationTarget) && (
+              <span className="dragon-chat-path-chip" title={t('此会话绑定的机器')}>
+                <Laptop size={12} />
+                <span>
+                  {displayTarget === 'local'
+                    ? t('本机')
+                    : (deviceNames[displayTarget] || displayTarget)}
+                </span>
               </span>
             )}
             {contextPath && (

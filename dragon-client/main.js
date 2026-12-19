@@ -29,6 +29,7 @@ const settingsStore = require('./settings');
 const { createOpenWith } = require('./open-with');
 const { createDragOut } = require('./drag-out');
 const { createLocalFs, SCHEME: LOCAL_SCHEME } = require('./local-fs');
+const { createAiTools } = require('./ai-tools');
 const windowState = require('./window-state');
 const { UiUpdater } = require('./ui-updater');
 const { ClientUpdater } = require('./client-updater');
@@ -165,6 +166,7 @@ let activeDownloadAbort = null;
 // 主窗口内触发的文件下载：弹出保存对话框选择位置，并把进度推送给右下角下载队列。
 const desktopDownloads = new Map(); // id -> DownloadItem
 const desktopDownloadTasks = new Map(); // id -> 最新任务快照（供界面重载后恢复）
+const desktopDownloadOwners = new Map(); // id -> 发起下载的窗口 webContents
 let desktopDownloadSeq = 0;
 const DESKTOP_DOWNLOAD_HISTORY = 20;
 
@@ -201,16 +203,25 @@ function findFinishedDownload(event, id) {
   return fs.existsSync(task.savePath) ? task : null;
 }
 
-function sendDownloadTask(task) {
+function sendDownloadTask(task, ownerWebContents) {
   desktopDownloadTasks.set(task.id, task);
+  if (ownerWebContents) desktopDownloadOwners.set(task.id, ownerWebContents);
   while (desktopDownloadTasks.size > DESKTOP_DOWNLOAD_HISTORY) {
     const oldest = desktopDownloadTasks.keys().next().value;
     if (oldest === undefined) break;
     desktopDownloadTasks.delete(oldest);
+    desktopDownloadOwners.delete(oldest);
   }
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const owner = desktopDownloadOwners.get(task.id);
+  const target =
+    owner && !owner.isDestroyed()
+      ? owner
+      : mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow.webContents
+        : null;
+  if (!target) return;
   try {
-    mainWindow.webContents.send('dragon-client:download-task', task);
+    target.send('dragon-client:download-task', task);
   } catch {
     /* 页面尚未加载完成 */
   }
@@ -233,7 +244,7 @@ let settingsWindow = null;
 let videoPipWindow = null;
 let videoPipPayload = null;
 let videoPipTopMostTimer = null;
-// 通用辅助窗口管理器（浮窗/小窗）：未预先在主进程实现的窗口类功能可只靠前端热更新接入。
+// 通用辅助窗口管理器（浮窗/小窗/多窗口子窗口）：未预先在主进程实现的窗口类功能可只靠前端热更新接入。
 const auxWindows = createAuxWindows({
   BrowserWindow,
   ipcMain,
@@ -242,6 +253,11 @@ const auxWindows = createAuxWindows({
   getAppUrl: () => APP_URL,
   getAppOrigin: () => APP_ORIGIN,
   originKey,
+  screen,
+  userData: app.getPath('userData'),
+  shell,
+  isServerFileUrl,
+  getServerOrigin: () => serverOrigin,
 });
 const activeNotifications = new Set();
 let tray = null;
@@ -697,7 +713,7 @@ ipcMain.handle('dragon-client:drag-out:start', async (event) => {
 });
 
 ipcMain.handle('dragon-client:local:drag:start', async (event, paths) => {
-  const win = mainWindowForEvent(event);
+  const win = appWindowForEvent(event);
   if (!win || !localFs) return { ok: false, error: '当前页面不允许拖出文件' };
   try {
     const files = await localFs.dragPaths(paths);
@@ -729,26 +745,26 @@ ipcMain.handle('dragon-client:drag-out:resolve', (event, paths) => {
   }
 });
 
-// 自绘标题栏的窗口按钮：只接受主窗口（dragon://ui 与 file://error.html）的请求。
+// 自绘标题栏的窗口按钮：主窗口（dragon://ui 与 file://error.html）和无边框辅助子窗口共用。
 ipcMain.on('dragon-client:window:minimize', (event) => {
-  const win = mainWindowForEvent(event);
+  const win = appWindowForEvent(event);
   if (win) win.minimize();
 });
 
 ipcMain.on('dragon-client:window:toggle-maximize', (event) => {
-  const win = mainWindowForEvent(event);
+  const win = appWindowForEvent(event);
   if (!win) return;
   if (win.isMaximized()) win.unmaximize();
   else win.maximize();
 });
 
 ipcMain.on('dragon-client:window:close', (event) => {
-  const win = mainWindowForEvent(event);
+  const win = appWindowForEvent(event);
   if (win) win.close();
 });
 
 ipcMain.on('dragon-client:window:is-maximized', (event) => {
-  const win = mainWindowForEvent(event);
+  const win = appWindowForEvent(event);
   event.returnValue = Boolean(win && win.isMaximized());
 });
 
@@ -1189,8 +1205,16 @@ ipcMain.handle('dragon-client:system:notify', (event, payload) => {
     const release = () => {
       activeNotifications.delete(notification);
     };
+    const sourceWindow = BrowserWindow.fromWebContents(event.sender);
     notification.on('click', () => {
-      showMainWindow();
+      const win = sourceWindow && !sourceWindow.isDestroyed() ? sourceWindow : null;
+      if (win) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+      } else {
+        showMainWindow();
+      }
       release();
     });
     notification.on('close', release);
@@ -1631,7 +1655,13 @@ ipcMain.on('dragon-client:quit-app', (event) => {
 
 ipcMain.handle('dragon-client:downloads:list', (event) => {
   if (!frameAllowed(event)) return [];
-  return Array.from(desktopDownloadTasks.values());
+  const sender = event.sender;
+  const isMain = Boolean(mainWindow && !mainWindow.isDestroyed() && sender === mainWindow.webContents);
+  return Array.from(desktopDownloadTasks.values()).filter((task) => {
+    const owner = desktopDownloadOwners.get(task.id);
+    if (owner) return owner === sender;
+    return isMain;
+  });
 });
 
 ipcMain.on('dragon-client:download-cancel', (event, id) => {
@@ -1799,6 +1829,16 @@ function sendWindowState() {
 function mainWindowForEvent(event) {
   if (!mainWindow || mainWindow.isDestroyed()) return null;
   return event.sender === mainWindow.webContents ? mainWindow : null;
+}
+
+// 主窗口或辅助子窗口发来的窗口控制请求，返回对应的 BrowserWindow。
+function appWindowForEvent(event) {
+  const main = mainWindowForEvent(event);
+  if (main) return main;
+  if (!frameAllowed(event)) return null;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return null;
+  return auxWindows.hasWindow(win) ? win : null;
 }
 
 function createWindow() {
@@ -2005,7 +2045,8 @@ if (!gotLock) {
     // 同时弹出系统保存对话框让用户选择位置，并把进度推送到界面右下角的下载队列。
     session.defaultSession.on('will-download', (_event, item, webContents) => {
       const win = webContents ? BrowserWindow.fromWebContents(webContents) : null;
-      if (win && win !== mainWindow && win !== settingsWindow) {
+      // 只有非应用窗口的弹窗需要下载后关闭；主窗口/设置窗口/多窗口子窗口都保留。
+      if (win && win !== mainWindow && win !== settingsWindow && !auxWindows.hasWindow(win)) {
         item.once('done', () => {
           try {
             if (!win.isDestroyed()) win.close();
@@ -2014,6 +2055,12 @@ if (!gotLock) {
           }
         });
       }
+      const ownerWebContents =
+        win && (win === mainWindow || auxWindows.hasWindow(win))
+          ? webContents
+          : mainWindow && !mainWindow.isDestroyed()
+            ? mainWindow.webContents
+            : webContents;
 
       desktopDownloadSeq += 1;
       const id = `desktop-download-${Date.now()}-${desktopDownloadSeq}`;
@@ -2051,15 +2098,18 @@ if (!gotLock) {
             : state === 'done'
               ? 100
               : 0;
-        sendDownloadTask({
-          id,
-          name,
-          savePath,
-          received,
-          total,
-          percent,
-          state,
-        });
+        sendDownloadTask(
+          {
+            id,
+            name,
+            savePath,
+            received,
+            total,
+            percent,
+            state,
+          },
+          ownerWebContents,
+        );
       };
 
       let lastSent = 0;
@@ -2123,7 +2173,33 @@ if (!gotLock) {
     });
 
     localFs = createLocalFs({
-      getWindow: () => mainWindow,
+      getWindow: () => {
+        try {
+          const focused = BrowserWindow.getFocusedWindow();
+          if (
+            focused
+            && !focused.isDestroyed()
+            && (focused === mainWindow || auxWindows.hasWindow(focused))
+          ) {
+            return focused;
+          }
+        } catch {
+          /* 回退到主窗口 */
+        }
+        return mainWindow;
+      },
+      getWindows: () => {
+        const list = [];
+        if (mainWindow && !mainWindow.isDestroyed()) list.push(mainWindow);
+        list.push(...auxWindows.windows());
+        return list;
+      },
+      isAllowedSender: (event) => frameAllowed(event) && isAppContentSender(event),
+      userData: app.getPath('userData'),
+    });
+
+    createAiTools({
+      isAllowedSender: (event) => frameAllowed(event) && isAppContentSender(event),
       userData: app.getPath('userData'),
     });
 

@@ -35,6 +35,7 @@ EV_WORKSPACE_PROGRESS = "workspace_progress"
 EV_WORKSPACE_HOSTED = "workspace_hosted"
 EV_INCIDENT_CREATED = "agent_incident_created"
 EV_INCIDENT_UPDATED = "agent_incident_updated"
+EV_CLIENT_TOOL_CALL = "agent_client_tool_call"
 
 # client -> server
 CMD_SUBSCRIBE = "agent_subscribe"
@@ -51,6 +52,8 @@ CMD_SERVICE_ACTION = "service_action"
 CMD_SERVICE_LIST = "service_list_request"
 CMD_SERVICE_SUBSCRIBE_LOGS = "service_subscribe_logs"
 CMD_SERVICE_UNSUBSCRIBE_LOGS = "service_unsubscribe_logs"
+CMD_CLIENT_TOOL_RESULT = "agent_client_tool_result"
+CMD_PRESENCE = "agent_presence"
 CMD_PING = "agent_ping"
 
 _SECRET_PATTERNS = [

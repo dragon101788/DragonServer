@@ -12,6 +12,7 @@ import {
   FolderOpen,
   Globe,
   Info,
+  MessageCircle,
   MoveRight,
   Pencil,
   Scissors,
@@ -30,6 +31,7 @@ import type { DragonOpenWithApp } from '../../types/desktop'
 import { can, canEditText } from '../../utils/permissions'
 import { isDesktopOpenWithAvailable } from '../../utils/openWith'
 import { isTextEditable } from '../../utils/preview'
+import { canOpenMultiWindow } from '../../utils/childWindows'
 
 export type OpenWithChoice =
   | { mode: 'preview' }
@@ -49,6 +51,10 @@ export interface FileMenuOptions {
 
 export interface FileMenuHandlers {
   onOpen?: (entry: Entry) => void
+  /** 桌面客户端：在新的独立文件夹窗口中打开目录。 */
+  onOpenInNewWindow?: (entry: Entry) => void
+  /** 桌面客户端：在该目录（工作目录）打开独立 AI 对话窗口。 */
+  onOpenChatInNewWindow?: (entry: Entry) => void
   onPreview?: (entry: Entry) => void
   onOpenWith?: (entry: Entry, choice: OpenWithChoice) => void
   onEdit?: (entry: Entry) => void
@@ -117,6 +123,20 @@ export function buildFileMenu(
 
   if (entry.type === 'directory') {
     items.push({ key: 'open', icon: <FolderOpen size={14} />, label: i18n.t('打开') })
+    if (canOpenMultiWindow()) {
+      items.push({
+        key: 'open-new-window',
+        icon: <AppWindow size={14} />,
+        label: i18n.t('在新窗口打开'),
+      })
+      if (handlers.onOpenChatInNewWindow && !isDevicePath(entry.path)) {
+        items.push({
+          key: 'open-chat-window',
+          icon: <MessageCircle size={14} />,
+          label: i18n.t('打开UI对话'),
+        })
+      }
+    }
   } else {
     items.push({ key: 'preview', icon: <Eye size={14} />, label: i18n.t('预览') })
     if (isTextEditable(entry) && canEditText(entry)) {
@@ -192,6 +212,12 @@ export function buildFileMenu(
     switch (key) {
       case 'open':
         handlers.onOpen?.(entry)
+        break
+      case 'open-new-window':
+        handlers.onOpenInNewWindow?.(entry)
+        break
+      case 'open-chat-window':
+        handlers.onOpenChatInNewWindow?.(entry)
         break
       case 'preview':
         handlers.onPreview?.(entry)

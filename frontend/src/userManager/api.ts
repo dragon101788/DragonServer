@@ -6,6 +6,9 @@ export interface AdminUserSummary {
   description: string
   role: string[]
   ai_chat_enabled: boolean
+  ai_server_enabled?: boolean
+  ai_local_enabled?: boolean
+  ai_p2p_enabled?: boolean
   has_webdav: boolean
 }
 
@@ -29,6 +32,9 @@ export interface AdminUserDetail {
     description?: string
     role?: string[]
     ai_chat_enabled?: boolean
+    ai_server_enabled?: boolean
+    ai_local_enabled?: boolean
+    ai_p2p_enabled?: boolean
   }
   webdav: WebdavConfig | null
 }

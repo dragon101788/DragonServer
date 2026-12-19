@@ -336,6 +336,21 @@ class P2PClient {
     return this.me
   }
 
+  /** 读取本机设备标识（即使当前窗口尚未启动 P2P 连接），用于设置页排除自身设备。 */
+  peekDeviceId(): string {
+    if (this.identity?.deviceId) return this.identity.deviceId
+    if (this.me?.id) return this.me.id
+    try {
+      const token = getStoredToken()
+      const payload = token ? parseJwt(token) : null
+      const username = payload?.username || ''
+      if (!username) return ''
+      return loadIdentity(username)?.deviceId || ''
+    } catch {
+      return ''
+    }
+  }
+
   getConfig(): P2PConfig | null {
     return this.config
   }

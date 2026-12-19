@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Copy, Minus, Square, X } from 'lucide-react'
+import { isFramelessDesktopWindow } from '../../utils/childWindows'
 
-/** 主窗口自绘标题栏按钮是否可用（旧版客户端热更新到新 UI 时不会出现）。 */
+/** 主窗口/无边框子窗口自绘标题栏按钮是否可用（旧版客户端或原生边框子窗口不显示）。 */
 export function hasDesktopWindowControls(): boolean {
   return Boolean(
     typeof window !== 'undefined'
     && window.dragonDesktop?.isDesktop
-    && typeof window.dragonDesktop?.minimizeWindow === 'function',
+    && typeof window.dragonDesktop?.minimizeWindow === 'function'
+    && isFramelessDesktopWindow(),
   )
 }
 

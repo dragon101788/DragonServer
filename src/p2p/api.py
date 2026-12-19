@@ -13,7 +13,7 @@ import src.account as account
 from src.http_security import request_origin_ok
 
 from . import store
-from .hub import hub
+from .hub import hub, user_ai_p2p_enabled
 
 router = APIRouter(prefix="/api/p2p", tags=["p2p"])
 
@@ -199,6 +199,24 @@ async def peer_access(request: Request, peer: str = ""):
             },
             "access": result["access"],
         },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/ai-permission")
+async def ai_permission(request: Request, peer: str = ""):
+    """目标设备校验：同账号设备且账号开启客户端 AI（P2P）时允许 ai.tool 调用。"""
+    device = _device(request)
+    peer = str(peer or "").strip()
+    if not peer:
+        raise HTTPException(status_code=400, detail="缺少 peer 参数")
+    peer_device = store.get_device(peer)
+    if peer_device is None:
+        raise HTTPException(status_code=404, detail="对方设备不存在")
+    same_account = peer_device["username"] == device["username"]
+    allowed = bool(same_account and user_ai_p2p_enabled(device["username"]))
+    return JSONResponse(
+        {"allowed": allowed, "same_account": same_account},
         headers={"Cache-Control": "no-store"},
     )
 

@@ -92,13 +92,27 @@ class AgentConfig:
             return {}
         return saved if isinstance(saved, dict) else {}
 
+    @staticmethod
+    def _admin_ai_permissions(username):
+        """SuperAdmin 在用户管理中授予该用户的 AI 能力上限。"""
+        try:
+            from src.account import get_ai_permissions
+            return get_ai_permissions(username)
+        except Exception:
+            return {"server_ai": False, "local_ai": False, "p2p_ai": False}
+
     def user_agent_settings(self, username):
-        """用户默认权限/模型/推理；缺省或非法时回退到全局默认。"""
+        """用户默认权限/模型/推理；缺省或非法时回退到全局默认。
+
+        server_ai / local_ai / p2p_ai 返回的是「管理员授权 且 用户自己开启」
+        后的生效值；同时附带 ai_permissions 告诉前端哪些开关被管理员限制。
+        """
         data = self._read_user_agent_settings(username)
         permission = str(data.get("permission_mode") or "").strip().lower()
         model = str(data.get("model") or "").strip()
         effort = str(data.get("effort") or "").strip().lower()
         language = str(data.get("language") or "").strip().lower()
+        limits = self._admin_ai_permissions(username)
         return {
             "permission_mode":
                 permission if permission in ("standard", "auto", "bypass") else "standard",
@@ -108,7 +122,33 @@ class AgentConfig:
             "language": language if language in ("zh", "en") else "zh",
             # 是否允许 AI 在用户自己的 WebDAV 主目录内写文件（默认关闭）。
             "file_write": self._as_bool(data.get("file_write")),
+            # 三种 AI 工作位置分别开关（生效值 = 管理员授权 且 用户偏好）：
+            # server_ai：服务器端工具；local_ai：本地 AI（仅控制当前电脑客户端）；
+            # p2p_ai：客户端 AI（P2P，经 P2P 控制同账号其他设备）。
+            "server_ai": self._as_bool(data.get("server_ai", True)) and bool(limits.get("server_ai")),
+            "local_ai": self._as_bool(data.get("local_ai", False)) and bool(limits.get("local_ai")),
+            "p2p_ai": self._as_bool(data.get("p2p_ai", False)) and bool(limits.get("p2p_ai")),
+            "ai_permissions": {
+                "server_ai": bool(limits.get("server_ai")),
+                "local_ai": bool(limits.get("local_ai")),
+                "p2p_ai": bool(limits.get("p2p_ai")),
+            },
+            "client_ai_caps": self._client_ai_caps(data),
         }
+
+    CLIENT_AI_CAPS = ("diagnose", "files", "command", "registry", "admin")
+
+    def _client_ai_caps(self, data):
+        raw = data.get("client_ai_caps")
+        caps = {}
+        raw = raw if isinstance(raw, dict) else {}
+        for name in self.CLIENT_AI_CAPS:
+            if name == "diagnose":
+                # 只读诊断默认可用；其它能力默认关闭，后续阶段按需开启。
+                caps[name] = self._as_bool(raw.get(name, True))
+            else:
+                caps[name] = self._as_bool(raw.get(name, False))
+        return caps
 
     @staticmethod
     def _as_bool(value):
@@ -153,6 +193,18 @@ class AgentConfig:
             data["language"] = value
         if "file_write" in fields:
             data["file_write"] = self._as_bool(fields.get("file_write"))
+        for key in ("server_ai", "local_ai", "p2p_ai"):
+            if key in fields:
+                data[key] = self._as_bool(fields.get(key))
+        if "client_ai_caps" in fields:
+            raw = fields.get("client_ai_caps")
+            if not isinstance(raw, dict):
+                raise ValueError("client_ai_caps 必须是对象")
+            caps = dict(data.get("client_ai_caps") if isinstance(data.get("client_ai_caps"), dict) else {})
+            for name in self.CLIENT_AI_CAPS:
+                if name in raw:
+                    caps[name] = self._as_bool(raw.get(name))
+            data["client_ai_caps"] = caps
 
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
@@ -163,6 +215,13 @@ class AgentConfig:
 
     def user_default_permission(self, username):
         return self.user_agent_settings(username)["permission_mode"]
+
+    def client_ai_capability(self, username, capability):
+        """用户是否开启了客户端 AI（本地或 P2P）并具备指定能力（如 diagnose）。"""
+        settings = self.user_agent_settings(username)
+        if not (settings.get("local_ai") or settings.get("p2p_ai")):
+            return False
+        return bool(settings.get("client_ai_caps", {}).get(capability))
 
     def user_write_enabled(self, username):
         """普通用户的 AI 是否可在自己的 WebDAV 主目录内写文件。

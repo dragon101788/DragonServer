@@ -231,6 +231,61 @@ async function assertNoSymlink(
   }
 }
 
+const AI_CLIENT_TOOLS = new Set([
+  'client_system_info',
+  'client_disk_usage',
+  'client_list_dir',
+  'client_search_files',
+  'client_large_files',
+  'client_cleanup_scan',
+  'client_read_file',
+  'client_write_file',
+  'client_edit_file',
+  'client_move_path',
+  'client_copy_path',
+  'client_delete_path',
+  'client_reveal_path',
+  'client_run_command',
+  'client_run_script',
+  'client_registry_read',
+  'client_registry_write',
+  'client_registry_delete',
+  'client_run_elevated',
+])
+
+/**
+ * 客户端 AI（P2P）：让同账号其他设备上的 AI 在本机执行工具调用。
+ * 与文件共享是两套权限：同账号 + 账号开启 p2p_ai 才允许，执行在主进程 ai-tools.js。
+ */
+async function handleAiToolRequest(
+  ctx: ProviderContext,
+  peerId: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  const response = await fetch(
+    `${ctx.baseUrl()}/api/p2p/ai-permission?peer=${encodeURIComponent(peerId)}`,
+    { headers: ctx.deviceHeaders(), cache: 'no-store' },
+  )
+  if (!response.ok) throw new Error('无法校验 AI 控制权限')
+  const permission = (await response.json()) as { allowed?: boolean }
+  if (!permission.allowed) {
+    throw new Error('未开启客户端 AI（P2P）或无权让 AI 控制此设备')
+  }
+  const tool = String(params.tool || '')
+  if (!AI_CLIENT_TOOLS.has(tool)) throw new Error(`不支持的本机工具：${tool}`)
+  const args = params.args && typeof params.args === 'object' && !Array.isArray(params.args)
+    ? (params.args as Record<string, unknown>)
+    : {}
+  const bridge = typeof window !== 'undefined' ? window.dragonDesktop : undefined
+  if (!bridge || typeof bridge.aiTool !== 'function') {
+    throw new Error('当前客户端版本不支持本机 AI 工具，请更新桌面客户端')
+  }
+  const result = await bridge.aiTool(tool, args)
+  if (!result || typeof result !== 'object') throw new Error('本机工具返回异常')
+  if (!result.ok) throw new Error(result.error || '本机工具执行失败')
+  return { ok: true, result: result.result }
+}
+
 export async function handleProviderRequest(
   ctx: ProviderContext,
   peerId: string,
@@ -240,7 +295,10 @@ export async function handleProviderRequest(
   const method = String(request.method || '')
   const params = (request.params || {}) as Record<string, unknown>
   if (method === 'ping') {
-    return { deviceId: ctx.getMe()?.id || '', ts: Date.now(), caps: ['binary'] }
+    return { deviceId: ctx.getMe()?.id || '', ts: Date.now(), caps: ['binary', 'ai'] }
+  }
+  if (method === 'ai.tool') {
+    return handleAiToolRequest(ctx, peerId, params)
   }
   const accessId = requireField(params, 'accessId')
   const access = (await fetchAccess(ctx, peerId)).find((item) => item.id === accessId)

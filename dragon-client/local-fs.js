@@ -389,7 +389,7 @@ async function buildFolderThumbnail(directory, size) {
   return null;
 }
 
-function createLocalFs({ getWindow, userData }) {
+function createLocalFs({ getWindow, getWindows, isAllowedSender, userData }) {
   const networkFile = path.join(userData, 'local-network-locations.json');
   let networkLocations = [];
   try {
@@ -421,29 +421,65 @@ function createLocalFs({ getWindow, userData }) {
     if (!message || !message.id) return;
     const pending = remotePending.get(message.id);
     if (!pending) return;
-    clearTimeout(pending.timer);
-    remotePending.delete(message.id);
-    if (message.ok) pending.resolve(message);
-    else pending.reject(new Error(message.error || '远程读取失败'));
+    if (message.ok) {
+      clearTimeout(pending.timer);
+      remotePending.delete(message.id);
+      pending.resolve(message);
+      return;
+    }
+    // 多窗口广播时，某个窗口报错不代表全部失败；等所有目标窗口都失败后再拒绝。
+    pending.remaining -= 1;
+    pending.lastError = message.error || '远程读取失败';
+    if (pending.remaining <= 0) {
+      clearTimeout(pending.timer);
+      remotePending.delete(message.id);
+      pending.reject(new Error(pending.lastError));
+    }
   });
 
   function requestRenderer(payload) {
-    const win = getWindow();
-    if (!win || win.isDestroyed()) return Promise.reject(new Error('窗口不可用'));
+    // 多窗口：同一个远程文件可能由主窗口或任意子窗口发起预览请求，向所有应用窗口广播，
+    // 谁先成功响应就用谁的结果（其余响应因 pending 已被移除而忽略）。
+    let wins = [];
+    try {
+      wins = typeof getWindows === 'function' ? getWindows() : [getWindow()];
+    } catch {
+      wins = [];
+    }
+    const targets = (Array.isArray(wins) ? wins : []).filter(
+      (win) => win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed(),
+    );
+    if (!targets.length) return Promise.reject(new Error('窗口不可用'));
     const id = `rs-${Date.now()}-${++remoteSeq}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         remotePending.delete(id);
         reject(new Error('远程读取超时'));
       }, 120000);
-      remotePending.set(id, { resolve, reject, timer });
-      try {
-        win.webContents.send('dragon-client:remote-stream:request', { id, ...payload });
-      } catch (error) {
+      remotePending.set(id, {
+        resolve,
+        reject,
+        timer,
+        remaining: targets.length,
+        lastError: '',
+      });
+      let sent = 0;
+      for (const win of targets) {
+        try {
+          win.webContents.send('dragon-client:remote-stream:request', { id, ...payload });
+          sent += 1;
+        } catch {
+          /* 窗口正在关闭，继续尝试下一个 */
+        }
+      }
+      if (!sent) {
         clearTimeout(timer);
         remotePending.delete(id);
-        reject(error);
+        reject(new Error('窗口不可用'));
+        return;
       }
+      const pending = remotePending.get(id);
+      if (pending) pending.remaining = sent;
     });
   }
 
@@ -1230,8 +1266,18 @@ function createLocalFs({ getWindow, userData }) {
 
   function handle(channel, fn) {
     ipcMain.handle(channel, async (event, ...args) => {
-      const win = getWindow();
-      if (!win || win.isDestroyed() || event.sender !== win.webContents) {
+      let allowed = false;
+      if (typeof isAllowedSender === 'function') {
+        try {
+          allowed = isAllowedSender(event) === true;
+        } catch {
+          allowed = false;
+        }
+      } else {
+        const win = getWindow();
+        allowed = Boolean(win && !win.isDestroyed() && event.sender === win.webContents);
+      }
+      if (!allowed) {
         throw new Error('未授权的调用');
       }
       try {

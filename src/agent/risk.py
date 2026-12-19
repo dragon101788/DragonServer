@@ -23,6 +23,50 @@ AUTO_TOOLS = {
     "mcp__launcher__get_task_logs",
 }
 
+# 客户端只读诊断工具：只读取用户自己的电脑客户端，不修改任何内容。
+CLIENT_READONLY_MCP = {
+    "mcp__client__client_system_info",
+    "mcp__client__client_disk_usage",
+    "mcp__client__client_list_dir",
+    "mcp__client__client_search_files",
+    "mcp__client__client_large_files",
+    "mcp__client__client_cleanup_scan",
+    "mcp__client__client_read_file",
+}
+
+# 客户端写文件操作。
+CLIENT_FILE_MCP = {
+    "mcp__client__client_write_file",
+    "mcp__client__client_edit_file",
+    "mcp__client__client_move_path",
+    "mcp__client__client_copy_path",
+    "mcp__client__client_delete_path",
+    "mcp__client__client_reveal_path",
+}
+
+# 客户端命令与脚本。
+CLIENT_COMMAND_MCP = {
+    "mcp__client__client_run_command",
+    "mcp__client__client_run_script",
+}
+
+# 客户端注册表操作。
+CLIENT_REGISTRY_MCP = {
+    "mcp__client__client_registry_read",
+    "mcp__client__client_registry_write",
+    "mcp__client__client_registry_delete",
+}
+
+# 客户端管理员提权。
+CLIENT_ADMIN_MCP = {
+    "mcp__client__client_run_elevated",
+}
+
+CLIENT_ALL_MCP = (
+    CLIENT_READONLY_MCP | CLIENT_FILE_MCP | CLIENT_COMMAND_MCP
+    | CLIENT_REGISTRY_MCP | CLIENT_ADMIN_MCP
+)
+
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 
 MUTATING_MCP = {
@@ -508,9 +552,64 @@ class RiskPolicy:
                               summary=command, category="mutating")
 
     # ---------- assessment ----------
+    def _assess_client_tool(self, tool_name, input_data):
+        """客户端 AI 非只读工具的风险分级（需要审批）。"""
+        input_data = input_data or {}
+        if tool_name in CLIENT_COMMAND_MCP or tool_name in CLIENT_ADMIN_MCP:
+            text = str(
+                input_data.get("command") or input_data.get("script") or ""
+            )
+            for pattern in DANGEROUS_COMMAND_PATTERNS:
+                if re.search(pattern, text):
+                    return RiskAssessment(
+                        level=RISK_CRITICAL, deny=True,
+                        reason="包含高危系统命令",
+                        summary=f"{tool_name}: {text[:160]}",
+                        category="dangerous",
+                    )
+            if tool_name in CLIENT_ADMIN_MCP:
+                return RiskAssessment(
+                    level=RISK_HIGH, reason="以管理员权限执行客户端 PowerShell 脚本（会弹出 UAC）",
+                    summary=f"{tool_name}: {text[:160]}",
+                    category="mutating",
+                )
+            return RiskAssessment(
+                level=RISK_HIGH, reason="在客户端执行命令/脚本",
+                summary=f"{tool_name}: {text[:160]}",
+                category="mutating",
+            )
+        if tool_name in CLIENT_REGISTRY_MCP:
+            key = str(input_data.get("key") or "")
+            if tool_name == "mcp__client__client_registry_read":
+                return RiskAssessment(
+                    level=RISK_LOW, auto_allow=True, reason="读取客户端注册表",
+                    summary=f"{tool_name}: {key}", category="read_only",
+                )
+            return RiskAssessment(
+                level=RISK_HIGH, reason="修改客户端注册表",
+                summary=f"{tool_name}: {key}", category="mutating",
+            )
+        if tool_name in CLIENT_FILE_MCP:
+            target = str(
+                input_data.get("path") or input_data.get("target")
+                or input_data.get("source") or ""
+            )
+            return RiskAssessment(
+                level=RISK_HIGH, reason="修改客户端文件",
+                summary=f"{tool_name}: {target}", category="mutating",
+            )
+        return None
+
     def assess_admin(self, tool_name, input_data):
         """SuperAdmin：全盘可访问，写操作/命令仍需审批；仅硬拦高危系统命令。"""
         input_data = input_data or {}
+        if tool_name in CLIENT_READONLY_MCP:
+            return RiskAssessment(level=RISK_LOW, auto_allow=True,
+                                  reason="客户端只读诊断", summary=tool_name,
+                                  category="read_only")
+        client_risk = self._assess_client_tool(tool_name, input_data)
+        if client_risk is not None:
+            return client_risk
         if tool_name == "Bash":
             command = str(input_data.get("command") or input_data.get("cmd") or "").strip()
             return self.classify_bash(command)
@@ -529,6 +628,13 @@ class RiskPolicy:
 
     def assess(self, tool_name, input_data):
         input_data = input_data or {}
+        if tool_name in CLIENT_READONLY_MCP:
+            return RiskAssessment(level=RISK_LOW, auto_allow=True,
+                                  reason="客户端只读诊断", summary=tool_name,
+                                  category="read_only")
+        client_risk = self._assess_client_tool(tool_name, input_data)
+        if client_risk is not None:
+            return client_risk
         paths = self._extract_paths(tool_name, input_data)
 
         for path in paths:

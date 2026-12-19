@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from collections import deque
 from typing import Optional
@@ -24,6 +25,65 @@ MAX_SEND_QUEUE_BYTES = 16 * 1024 * 1024
 RELAY_UP = 0x01
 RELAY_DOWN = 0x02
 ALLOWED_CACHE_TTL = 3.0
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _as_bool(value):
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def _account_ai_permissions(name: str) -> dict:
+    """读取账号资料里的 AI 能力授权；失败时回退到直接读 profile.json。"""
+    try:
+        from src.account import get_ai_permissions
+        return get_ai_permissions(name)
+    except Exception:
+        path = os.path.join(PROJECT_ROOT, "account", name, "profile.json")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {"server_ai": False, "local_ai": False, "p2p_ai": False}
+        if not isinstance(data, dict):
+            return {"server_ai": False, "local_ai": False, "p2p_ai": False}
+        keys = ("ai_server_enabled", "ai_local_enabled", "ai_p2p_enabled")
+        if any(key in data for key in keys):
+            return {
+                "server_ai": _as_bool(data.get("ai_server_enabled")),
+                "local_ai": _as_bool(data.get("ai_local_enabled")),
+                "p2p_ai": _as_bool(data.get("ai_p2p_enabled")),
+            }
+        legacy = _as_bool(data.get("ai_chat_enabled"))
+        return {"server_ai": legacy, "local_ai": legacy, "p2p_ai": legacy}
+
+
+def user_ai_p2p_enabled(username: str) -> bool:
+    """账号被授权并开启了「客户端 AI（P2P）」且具备只读诊断能力。"""
+    name = str(username or "")
+    if not name or name in (".", "..") or os.path.basename(name) != name:
+        return False
+    permissions = _account_ai_permissions(name)
+    if not permissions.get("p2p_ai"):
+        return False
+    path = os.path.join(PROJECT_ROOT, "account", name, "agent_settings.json")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    if not _as_bool(data.get("p2p_ai")):
+        return False
+    caps = data.get("client_ai_caps")
+    if not isinstance(caps, dict):
+        return True
+    return any(
+        _as_bool(caps.get(name))
+        for name in ("diagnose", "files", "command", "registry", "admin")
+    )
 
 
 class Connection:
@@ -174,6 +234,22 @@ class Hub:
                 allowed = True
         except Exception:
             allowed = False
+        if not allowed:
+            # 客户端 AI（P2P）：同账号设备在账号设置开启 p2p_ai 后允许建立通道，
+            # 具体 ai.tool 调用还会在目标设备上校验权限。
+            try:
+                dev_a = store.get_device(device_a)
+                dev_b = store.get_device(device_b)
+                if (
+                    dev_a
+                    and dev_b
+                    and dev_a.get("username")
+                    and dev_a.get("username") == dev_b.get("username")
+                    and user_ai_p2p_enabled(dev_a.get("username"))
+                ):
+                    allowed = True
+            except Exception:
+                pass
         if len(self._allowed_cache) > 4096:
             self._allowed_cache.clear()
         self._allowed_cache[key] = (now, allowed)

@@ -6,7 +6,10 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('dragonDesktop', {
   isDesktop: true,
   // 桥接 API 版本：前端可据此判断客户端是否具备某批通用能力（旧客户端为 undefined）。
-  apiVersion: 2,
+  // 4：新增 AI 本机工具执行通道 aiTool（只读诊断 / 后续高权限能力）。
+  apiVersion: 4,
+  // 客户端 AI 本机工具：由 8805 推理后下发，主进程执行诊断/文件/命令/注册表/提权能力。
+  aiTool: (tool, args) => ipcRenderer.invoke('dragon-client:ai-tool', tool, args),
   // 远程设备流式预览：主进程 dragon-local://remote-stream 协议请求，由渲染进程经 P2P 隧道读取。
   remoteStream: {
     onRequest: (handler) => {

@@ -6,6 +6,7 @@ import { setActiveCacheScope } from '../cache/dirCache'
 import { useClipboardStore } from './clipboard'
 import { useUploadStore } from './uploads'
 import { useDownloadStore } from './downloads'
+import { onWindowMessage, postWindowMessage } from '../utils/windowBus'
 
 // 查询缓存按“路径”而不是“用户”做 key，切换账号时必须整体丢弃，
 // 否则新用户会先看到上一个用户的目录树/配额等内容（staleTime 内还不会重新请求）。
@@ -75,6 +76,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       payload: result.payload,
       ready: true,
     })
+    // 多窗口：通知其它窗口同步登录态（它们从共享 localStorage 重新读取会话）。
+    postWindowMessage({ type: 'auth' })
   },
 
   logout: () => {
@@ -82,5 +85,25 @@ export const useAuthStore = create<AuthState>((set) => ({
     clearUserScopedCache()
     setActiveCacheScope(null)
     set({ token: null, username: null, payload: null })
+    postWindowMessage({ type: 'auth' })
   },
 }))
+
+if (typeof window !== 'undefined') {
+  onWindowMessage((message) => {
+    if (message.type !== 'auth') return
+    const current = useAuthStore.getState()
+    const session = loadSession()
+    const nextToken = session?.token ?? null
+    if (nextToken === current.token) return
+    clearUserScopedCache()
+    syncNativeAuth(nextToken)
+    setActiveCacheScope(session?.payload.username ?? null)
+    useAuthStore.setState({
+      token: session?.token ?? null,
+      username: session?.payload.username ?? null,
+      payload: session?.payload ?? null,
+      ready: true,
+    })
+  })
+}

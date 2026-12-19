@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button, Empty, Input } from 'antd'
-import { MessageSquarePlus, Search, Trash2, Pencil, Clock } from 'lucide-react'
+import { MessageSquarePlus, Search, Trash2, Pencil, Clock, AppWindow } from 'lucide-react'
 import type { Conversation, ConversationActivity } from './types'
 import { formatTokenVolume } from './usage'
 
@@ -27,6 +27,8 @@ export default function ConversationList({
   onCreate,
   onRename,
   onDelete,
+  onPopout,
+  onCreateWindow,
 }: {
   conversations: Conversation[]
   currentId: string | null
@@ -35,6 +37,10 @@ export default function ConversationList({
   onCreate: () => void
   onRename: (conversation: Conversation) => void
   onDelete: (conversation: Conversation) => void
+  /** 桌面客户端：在新的独立窗口打开该对话。 */
+  onPopout?: (conversation: Conversation) => void
+  /** 桌面客户端：在新的独立窗口新建对话。 */
+  onCreateWindow?: () => void
 }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language === 'en' ? 'en-US' : 'zh-CN'
@@ -63,6 +69,14 @@ export default function ConversationList({
         <Button type="primary" icon={<MessageSquarePlus size={16} />} onClick={onCreate}>
           {t('新对话')}
         </Button>
+        {onCreateWindow && (
+          <Button
+            icon={<AppWindow size={15} />}
+            onClick={onCreateWindow}
+            aria-label={t('在新窗口新建对话')}
+            title={t('在新窗口新建对话')}
+          />
+        )}
       </div>
 
       <div className="dragon-chat-conv-list">
@@ -119,6 +133,20 @@ export default function ConversationList({
                 </div>
               </div>
               <div className="dragon-chat-conv-actions">
+                {onPopout && (
+                  <button
+                    type="button"
+                    className="dragon-chat-conv-action"
+                    aria-label={t('在新窗口打开')}
+                    title={t('在新窗口打开')}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onPopout(conversation)
+                    }}
+                  >
+                    <AppWindow size={14} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="dragon-chat-conv-action"

@@ -10,11 +10,14 @@ import { MusicHost } from './components/music/MusicHost'
 import { AppRouter } from './router'
 import { p2pClient } from './p2p/client'
 import { stopAndroidKeepAlive } from './api/androidKeepAlive'
+import { isChildAppWindow } from './utils/childWindows'
+import { installP2PRemoteResponder } from './utils/p2pRelay'
 
 export default function App() {
   const ready = useAuthStore((state) => state.ready)
   const token = useAuthStore((state) => state.token)
   const hydrate = useAuthStore((state) => state.hydrate)
+  const childWindow = isChildAppWindow()
 
   const android = isAndroidDevice()
   // 安卓客户端直接进入文件列表：已登录进云盘根，未登录进本机根。
@@ -24,7 +27,14 @@ export default function App() {
     hydrate()
   }, [hydrate])
 
+  // 在线窗口（主窗口）代为执行其它窗口发来的 P2P 请求（例如对话子窗口调用客户端 AI）。
+  useEffect(() => {
+    if (childWindow) return
+    return installP2PRemoteResponder()
+  }, [childWindow])
+
   // 登录后自动注册本机为互联节点（在线状态 / 隧道 / 被访问端服务）。
+  // 只由主窗口自动注册；子窗口按需（访问远程设备时）再启动，避免重复注册同一设备。
   useEffect(() => {
     if (!ready) return
     if (!token) {
@@ -32,10 +42,11 @@ export default function App() {
       stopAndroidKeepAlive()
       return
     }
+    if (childWindow) return
     void p2pClient.start().catch(() => {
       /* 失败状态保存在 p2pClient，设置面板可查看并重试 */
     })
-  }, [ready, token])
+  }, [ready, token, childWindow])
 
   useEffect(() => {
     if (!android || !ready) return
@@ -48,7 +59,7 @@ export default function App() {
 
   return (
     <DragonProviders>
-      <UiUpdateNotifier />
+      {!childWindow && <UiUpdateNotifier />}
       <MusicHost />
       {!ready || !routeReady ? (
         <div className="app-boot">

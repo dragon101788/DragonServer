@@ -190,7 +190,10 @@ def create_agent_router(service):
         # 变化时让已有会话下回合重建。
         changed = any(
             before.get(key) != result.get(key)
-            for key in ("model", "effort", "language", "file_write")
+            for key in (
+                "model", "effort", "language", "file_write",
+                "server_ai", "local_ai", "p2p_ai", "client_ai_caps",
+            )
         )
         if changed:
             service.apply_user_settings(username)
@@ -207,7 +210,8 @@ def create_agent_router(service):
         body = await request.json() if await request.body() else {}
         try:
             conv = service.create_conversation(
-                username, body.get("title"), body.get("context_path")
+                username, body.get("title"), body.get("context_path"),
+                body.get("client_target"),
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -673,7 +677,8 @@ async def _dispatch(service, conn, tag, body):
     if tag == events.CMD_NEW_CONVERSATION:
         try:
             conv = service.create_conversation(
-                username, body.get("title"), body.get("context_path")
+                username, body.get("title"), body.get("context_path"),
+                body.get("client_target"),
             )
         except ValueError as e:
             _push(conn, events.EV_ERROR, {"code": "CREATE_FAILED", "message": str(e)})
@@ -729,6 +734,26 @@ async def _dispatch(service, conn, tag, body):
         if not ok:
             _push(conn, events.EV_ERROR, {"code": "APPROVAL_FAILED",
                                           "message": "审批已过期或不存在"})
+        return
+
+    if tag == events.CMD_PRESENCE:
+        presence = body if isinstance(body, dict) else {}
+        conn.presence = {
+            "conversation_id": str(presence.get("conversation_id") or "") or None,
+            "has_desktop": bool(presence.get("has_desktop")),
+            "platform": str(presence.get("platform") or "")[:40],
+            "device_id": str(presence.get("device_id") or "")[:64],
+            "device_name": str(presence.get("device_name") or "")[:120],
+            "ts": events.now_ms(),
+        }
+        return
+
+    if tag == events.CMD_CLIENT_TOOL_RESULT:
+        if service.client_tools is not None:
+            service.client_tools.resolve(
+                conn, username, str(body.get("call_id") or ""),
+                body.get("ok"), body.get("result"), body.get("error"),
+            )
         return
 
     if tag == events.CMD_STOP_TASK:

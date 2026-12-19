@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS conversations(
     last_usage_json TEXT,
     last_error TEXT,
     resume_at TEXT,
-    resume_drops_turn TEXT
+    resume_drops_turn TEXT,
+    client_target TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_conv_user ON conversations(username, updated_at DESC);
 
@@ -252,6 +253,8 @@ class AgentStorage:
             ("total_tokens", "INTEGER DEFAULT 0"),
             # 最近一轮的用量快照（JSON），用于切回会话时恢复底部用量行。
             ("last_usage_json", "TEXT"),
+            # 客户端 AI 目标设备：空/NULL 或 local 表示当前电脑客户端，否则为 P2P 设备 id。
+            ("client_target", "TEXT"),
         ):
             if name not in columns:
                 self._conn.execute(
@@ -371,16 +374,16 @@ class AgentStorage:
     # ---------- conversations ----------
     def create_conversation(self, username, title="", cwd=None, model=None,
                             effort=None, permission_mode=None,
-                            context_path=None):
+                            context_path=None, client_target=None):
         conv_id = uuid.uuid4().hex[:12]
         ts = now_ms()
         with self._lock:
             self._conn.execute(
                 "INSERT INTO conversations(id, username, title, title_auto, created_at, "
-                "updated_at, cwd, context_path, model, effort, permission_mode) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "updated_at, cwd, context_path, model, effort, permission_mode, client_target) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (conv_id, username, title or "新对话", 1, ts, ts, cwd, context_path,
-                 model, effort, permission_mode),
+                 model, effort, permission_mode, client_target),
             )
             self._conn.commit()
         return self.get_conversation(conv_id)
@@ -413,6 +416,7 @@ class AgentStorage:
             "permission_mode", "plan_mode", "total_cost_usd", "total_tokens",
             "last_usage_json", "last_error",
             "resume_at", "resume_drops_turn",
+            "client_target",
             "updated_at",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
