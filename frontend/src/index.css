@@ -2132,7 +2132,7 @@ html[data-theme='dark'] .dragon-photo-plain.folder {
 /* 移动端左侧栏把手：提示可从左边缘向右滑出抽屉，也可直接点击打开。 */
 .dragon-sidebar-handle {
   position: fixed;
-  top: 50%;
+  top: 58%;
   left: 0;
   transform: translateY(-50%);
   z-index: 60;
@@ -2140,15 +2140,16 @@ html[data-theme='dark'] .dragon-photo-plain.folder {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  width: 30px;
-  min-height: 72px;
-  padding: 9px 2px;
+  gap: 3px;
+  width: 23px;
+  min-height: 54px;
+  padding: 6px 1px;
   border: 0;
-  border-radius: 0 16px 16px 0;
-  background: linear-gradient(180deg, #165dff, #36cfc9);
+  border-radius: 0 12px 12px 0;
+  background: linear-gradient(180deg, rgba(22, 93, 255, 0.55), rgba(54, 207, 201, 0.55));
   color: #ffffff;
-  box-shadow: 4px 0 18px rgba(22, 93, 255, 0.35);
+  opacity: 0.8;
+  box-shadow: 2px 0 10px rgba(22, 93, 255, 0.2);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
@@ -2157,12 +2158,13 @@ html[data-theme='dark'] .dragon-photo-plain.folder {
 
 .dragon-sidebar-handle:hover,
 .dragon-sidebar-handle:active {
+  opacity: 1;
   filter: brightness(0.92);
 }
 
 .dragon-sidebar-handle span {
   writing-mode: vertical-rl;
-  font-size: 11px;
+  font-size: 9px;
   font-weight: 600;
   letter-spacing: 1px;
   line-height: 1;

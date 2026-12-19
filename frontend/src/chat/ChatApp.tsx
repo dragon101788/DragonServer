@@ -3765,7 +3765,7 @@ export default function ChatApp({
           title={t('打开侧边栏（也可从屏幕左边缘向右滑动）')}
           onClick={() => setSidebarOpen(true)}
         >
-          <PanelLeftOpen size={15} aria-hidden />
+          <PanelLeftOpen size={12} aria-hidden />
           <span>{t('侧栏')}</span>
         </button>
       )}
