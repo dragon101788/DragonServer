@@ -566,6 +566,8 @@ export interface AndroidBridge {
   stopKeepAlive?: () => void
   /** 远程访问/传输发生时上报，重置保活空闲计时。 */
   p2pActivity?: () => void
+  /** AI 回合运行期间开启/关闭临时后台保活（前台服务 + 唤醒锁）。 */
+  setAiTaskActive?: (active: boolean) => boolean
   /** 页面把 P2P 状态变化写入保活诊断日志。 */
   keepAliveEvent?: (name: string, detail: string) => void
   hasNotificationPermission?: () => boolean
@@ -674,6 +676,8 @@ declare global {
     __dragonKeepAliveChanged?: (reason: string) => void
     /** 原生保活服务定时触发 P2P 心跳/重连。 */
     __dragonP2pTick?: () => void
+    /** 原生保活 / AI 任务服务定时触发 AI WebSocket 心跳与重连。 */
+    __dragonAgentTick?: () => void
     /** Android 网络切换回调，触发 P2P 探测或重连。 */
     __dragonP2pNetworkChanged?: () => void
     /** 界面热更新检查结果。 */

@@ -1127,6 +1127,15 @@ public class MainActivity extends BridgeActivity {
         public boolean playNotificationSound(String preset, float volume) {
             return NotificationSoundPlayer.play(preset, volume);
         }
+
+        /**
+         * AI 回合运行期间开启/关闭临时后台保活：前台服务 + 唤醒锁 + Wi-Fi 锁，
+         * 避免息屏后进程被冻结或网络休眠导致收不到完成事件和提示音。
+         */
+        @JavascriptInterface
+        public boolean setAiTaskActive(boolean active) {
+            return AiTaskService.setActive(MainActivity.this, active);
+        }
     }
 
     @Override
@@ -1281,7 +1290,7 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
-    /** 驱动页面 P2P 心跳，并在 JS 真正执行后回调，用于诊断 WebView 是否被系统冻结。 */
+    /** 驱动页面 P2P / AI 心跳，并在 JS 真正执行后回调，用于诊断 WebView 是否被系统冻结。 */
     static void evalTick(final Runnable onAck) {
         final MainActivity activity = activeInstance;
         if (activity == null) return;
@@ -1291,8 +1300,10 @@ public class MainActivity extends BridgeActivity {
             if (webView == null) return;
             try {
                 webView.evaluateJavascript(
-                        "(function(){try{if(window.__dragonP2pTick){window.__dragonP2pTick();return 'ok'}"
-                                + "return 'missing'}catch(e){return 'error:'+e}})()",
+                        "(function(){try{"
+                                + "if(window.__dragonP2pTick){window.__dragonP2pTick();}"
+                                + "if(window.__dragonAgentTick){window.__dragonAgentTick();}"
+                                + "return 'ok'}catch(e){return 'error:'+e}})()",
                         value -> {
                             if (value != null && value.contains("ok") && onAck != null) {
                                 onAck.run();
@@ -1304,11 +1315,17 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    /** AI 任务保活服务定时调用：驱动页面 AI WebSocket 心跳、僵死检测与重连。 */
+    static void evalAgentTick() {
+        evalInPage("window.__dragonAgentTick&&window.__dragonAgentTick()");
+    }
+
     @Override
     public void onDestroy() {
         // Activity 销毁后 WebView 里的 P2P 链路随之结束，保活服务没有意义，避免留下僵尸通知。
         if (!isChangingConfigurations()) {
             KeepAliveService.stopForActivity(getApplicationContext());
+            AiTaskService.stop(getApplicationContext());
         }
         NotificationSoundPlayer.stop();
         musicHandler.removeCallbacks(musicTick);

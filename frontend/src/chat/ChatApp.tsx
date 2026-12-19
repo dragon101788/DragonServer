@@ -10,6 +10,7 @@ import {
   SlidersHorizontal, Sun, Undo2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { webdavUrl } from '../api/webdav'
+import { setAndroidAiTaskActive } from '../api/androidKeepAlive'
 import { listP2PDevices, listP2PPeers, type P2PDevice } from '../api/p2p'
 import { buildRemotePath, isRemotePath, parseRemotePath } from '../api/remote'
 import { DEVICE_ROOT, isDevicePath, toNativePath } from '../api/device'
@@ -472,6 +473,15 @@ export default function ChatApp({
   const stoppedRef = useRef<Set<string>>(new Set())
   // 已经响过的提问，避免同一审批被重复推送时反复响铃。
   const soundedQuestionsRef = useRef<Set<string>>(new Set())
+
+  // Android：只要有 AI 回合在运行或等待回答，就临时开启后台保活（前台服务 +
+  // 唤醒锁 + Wi-Fi 锁），避免息屏后进程被冻结 / 网络休眠收不到完成事件和提示音。
+  const aiTurnActive = busy
+    || Object.values(activity).some((item) => item.running || item.waiting)
+  useEffect(() => {
+    setAndroidAiTaskActive(aiTurnActive)
+  }, [aiTurnActive])
+  useEffect(() => () => setAndroidAiTaskActive(false), [])
 
   // 移动端：从屏幕左边缘向右滑动打开对话侧栏（抽屉）。
   useEffect(() => {

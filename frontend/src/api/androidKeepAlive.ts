@@ -160,6 +160,22 @@ export function notifyAndroidP2PActivity(): void {
   }
 }
 
+/**
+ * AI 回合运行期间的临时后台保活：原生端拉起前台服务并持有唤醒锁 / Wi-Fi 锁，
+ * 防止息屏后进程被冻结或网络休眠导致收不到回合完成事件与提示音。
+ */
+export function setAndroidAiTaskActive(active: boolean): void {
+  try {
+    bridge()?.setAiTaskActive?.(active)
+  } catch {
+    /* 忽略：旧版客户端没有该桥方法 */
+  }
+}
+
+export function isAndroidAiTaskKeepAliveSupported(): boolean {
+  return typeof bridge()?.setAiTaskActive === 'function'
+}
+
 /** 把页面侧 P2P 状态变化写入原生保活诊断日志。 */
 export function reportAndroidKeepAliveEvent(name: string, detail = ''): void {
   try {

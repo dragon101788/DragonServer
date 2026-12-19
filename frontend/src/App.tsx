@@ -9,7 +9,7 @@ import DesktopWindowControls from './components/layout/DesktopWindowControls'
 import { MusicHost } from './components/music/MusicHost'
 import { AppRouter } from './router'
 import { p2pClient } from './p2p/client'
-import { stopAndroidKeepAlive } from './api/androidKeepAlive'
+import { setAndroidAiTaskActive, stopAndroidKeepAlive } from './api/androidKeepAlive'
 import { isChildAppWindow } from './utils/childWindows'
 import { installP2PRemoteResponder } from './utils/p2pRelay'
 
@@ -40,6 +40,7 @@ export default function App() {
     if (!token) {
       p2pClient.stop()
       stopAndroidKeepAlive()
+      setAndroidAiTaskActive(false)
       return
     }
     if (childWindow) return
