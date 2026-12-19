@@ -8,6 +8,7 @@ import { dirname, joinPath, putFile } from '../api/webdav'
 import { queryClient } from '../queryClient'
 import { invalidateDirs } from '../cache/dirInvalidation'
 import { uniquePath } from '../utils/paths'
+import { createSpeedMeter } from '../utils/speed'
 import { getUploadConcurrency, subscribeTransferSettings } from '../p2p/transferControl'
 import {
   clearUploadFiles,
@@ -32,6 +33,10 @@ export interface UploadTask {
   type: string
   lastModified: number
   progress: number
+  /** 已上传字节数。 */
+  loaded: number
+  /** 估算速度（字节/秒）。 */
+  speed: number
   status: UploadStatus
   error?: string
   /** 断点续传时的起始百分比（>0 时界面显示续传提示）。 */
@@ -124,6 +129,8 @@ export const useUploadStore = create<UploadState>((set, get) => {
           type: file.type || '',
           lastModified: file.lastModified || Date.now(),
           progress: 0,
+          loaded: 0,
+          speed: 0,
           status: 'queued',
         })
       }
@@ -140,12 +147,21 @@ export const useUploadStore = create<UploadState>((set, get) => {
 
       const controller = new AbortController()
       controllers.set(id, controller)
+      const speedMeter = createSpeedMeter()
       let lastNativePercent = 0
       notifyAndroidUploadProgress(id, task.name, 0, true)
       set((state) => ({
         tasks: state.tasks.map((item) =>
           item.id === id
-            ? { ...item, status: 'uploading', progress: 0, error: undefined, resumedFrom: undefined }
+            ? {
+                ...item,
+                status: 'uploading',
+                progress: 0,
+                loaded: 0,
+                speed: 0,
+                error: undefined,
+                resumedFrom: undefined,
+              }
             : item,
         ),
       }))
@@ -159,12 +175,24 @@ export const useUploadStore = create<UploadState>((set, get) => {
             lastNativePercent = safePercent
             notifyAndroidUploadProgress(id, task.name, safePercent, true)
           }
+          const loaded = Math.max(
+            0,
+            Math.min(
+              task.size,
+              Number.isFinite(progress.loaded)
+                ? progress.loaded
+                : (task.size * progress.percent) / 100,
+            ),
+          )
+          const speed = speedMeter.update(loaded)
           set((state) => ({
             tasks: state.tasks.map((item) =>
               item.id === id
                 ? {
                     ...item,
                     progress: progress.percent,
+                    loaded,
+                    speed,
                     resumedFrom:
                       progress.resumed && progress.percent > 0
                         ? progress.percent
@@ -180,7 +208,14 @@ export const useUploadStore = create<UploadState>((set, get) => {
           set((state) => ({
             tasks: state.tasks.map((item) =>
               item.id === id
-                ? { ...item, status: 'done', progress: 100, error: undefined }
+                ? {
+                    ...item,
+                    status: 'done',
+                    progress: 100,
+                    loaded: task.size,
+                    speed: 0,
+                    error: undefined,
+                  }
                 : item,
             ),
           }))
@@ -210,6 +245,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
                 ? {
                     ...item,
                     status: canceled ? 'canceled' : 'error',
+                    speed: 0,
                     error: canceled ? undefined : errorMessage(error),
                   }
                 : item,
@@ -242,7 +278,7 @@ export const useUploadStore = create<UploadState>((set, get) => {
       set((state) => ({
         tasks: state.tasks.map((item) =>
           item.id === id
-            ? { ...item, status: 'queued', progress: 0, error: undefined }
+            ? { ...item, status: 'queued', progress: 0, loaded: 0, speed: 0, error: undefined }
             : item,
         ),
       }))
@@ -320,6 +356,8 @@ uploadsReady = (async () => {
         type,
         lastModified,
         progress: 100,
+        loaded: size,
+        speed: 0,
         status: 'done',
       })
       continue
@@ -333,16 +371,19 @@ uploadsReady = (async () => {
           ? 'queued'
           : status
         : 'queued'
+    const restoredSize = size || file.size
     restored.push({
       id: row.id,
       file,
       destination: row.destination || '/',
       path: row.path,
       name: row.name,
-      size: size || file.size,
+      size: restoredSize,
       type,
       lastModified,
       progress: nextStatus === 'queued' ? 0 : Math.max(0, Math.min(100, Number(row.progress) || 0)),
+      loaded: nextStatus === 'queued' ? 0 : Math.round((restoredSize * (Number(row.progress) || 0)) / 100),
+      speed: 0,
       status: nextStatus,
       error: typeof row.error === 'string' ? row.error : undefined,
     })

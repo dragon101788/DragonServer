@@ -120,6 +120,7 @@ import { useDirectoryListing } from '../hooks/useDirectoryListing'
 import { invalidateAllDirs, invalidateDirs } from '../cache/dirInvalidation'
 import { can } from '../utils/permissions'
 import { formatBytes, formatDate, typeLabel } from '../utils/format'
+import { createSpeedMeter, type SpeedMeter } from '../utils/speed'
 import { isSameOrInside, uniquePath } from '../utils/paths'
 import {
   cancelCopyToSystemClipboard,
@@ -537,6 +538,7 @@ export default function FilesView() {
   const skipAuthRedirectRef = useRef(false)
   const backgroundTaskSeqRef = useRef(0)
   const backgroundCancelersRef = useRef(new Map<string, () => void>())
+  const backgroundSpeedMetersRef = useRef(new Map<string, SpeedMeter>())
   const [backgroundTasks, setBackgroundTasks] = useState<BackgroundTask[]>([])
   const createBackgroundTask = (title: string, name = '', percent = 5): string => {
     backgroundTaskSeqRef.current += 1
@@ -545,12 +547,26 @@ export default function FilesView() {
     return id
   }
   const updateBackgroundTask = (id: string, patch: Partial<BackgroundTask>) => {
+    let next = patch
+    if (
+      typeof patch.loaded === 'number'
+      && typeof patch.total === 'number'
+      && patch.total > 0
+    ) {
+      let meter = backgroundSpeedMetersRef.current.get(id)
+      if (!meter) {
+        meter = createSpeedMeter()
+        backgroundSpeedMetersRef.current.set(id, meter)
+      }
+      next = { ...patch, speed: meter.update(patch.loaded) }
+    }
     setBackgroundTasks((tasks) =>
-      tasks.map((task) => (task.id === id ? { ...task, ...patch } : task)),
+      tasks.map((task) => (task.id === id ? { ...task, ...next } : task)),
     )
   }
   const removeBackgroundTask = (id: string) => {
     backgroundCancelersRef.current.delete(id)
+    backgroundSpeedMetersRef.current.delete(id)
     setBackgroundTasks((tasks) => tasks.filter((task) => task.id !== id))
   }
   const cancelBackgroundTask = (id: string) => {
@@ -1267,12 +1283,26 @@ export default function FilesView() {
           1,
         )
         backgroundCancelersRef.current.set(taskId, () => cancelCopyToSystemClipboard())
+        // 旧版客户端只回传百分比，文件（非目录）时用总大小估算已传字节以便显示速度。
+        const knownCopyTotal = allowed.every((entry) => entry.type !== 'directory')
+          ? allowed.reduce((sum, entry) => sum + Math.max(0, Number(entry.size) || 0), 0)
+          : 0
         void copyToSystemClipboard(allowed, (info) => {
           if (!active) return
           const percent = Math.max(0, Math.min(99, Math.round(Number(info?.percent) || 0)))
+          const loaded = Number(info?.loaded)
+          const total = Number(info?.total)
+          let bytes: Partial<BackgroundTask> = {}
+          if (Number.isFinite(loaded) && Number.isFinite(total) && total > 0) {
+            bytes = { loaded: Math.max(0, loaded), total }
+          } else if (knownCopyTotal > 0 && info?.phase === 'transfer') {
+            const ratio = Math.max(0, Math.min(1, (percent - 5) / 94))
+            bytes = { loaded: Math.round(knownCopyTotal * ratio), total: knownCopyTotal }
+          }
           updateBackgroundTask(taskId, {
             percent,
             ...(info?.name ? { name: info.name } : {}),
+            ...bytes,
           })
         })
           .then((result) => {
@@ -1312,6 +1342,8 @@ export default function FilesView() {
     let failed = 0
     let aborted = false
     let firstError = ''
+    let completedBytes = 0
+    let currentBytesTotal = 0
     try {
       for (let index = 0; index < items.length; index += 1) {
         const item = items[index]
@@ -1320,6 +1352,7 @@ export default function FilesView() {
           break
         }
         const basePercent = (index / items.length) * 100
+        currentBytesTotal = 0
         updateBackgroundTask(taskId, {
           name: item.entry.name,
           percent: Math.max(5, Math.round(basePercent)),
@@ -1336,16 +1369,26 @@ export default function FilesView() {
             (progress) => {
               if (controller.signal.aborted) return
               const withinItem = Math.max(0, Math.min(100, Number(progress.percent) || 0))
+              const itemTotal = Math.max(0, Number(progress.total) || 0)
+              const itemDone = Math.max(0, Number(progress.done) || 0)
+              currentBytesTotal = itemTotal
               updateBackgroundTask(taskId, {
                 name: item.entry.name,
                 percent: Math.max(
                   5,
                   Math.min(99, Math.round(basePercent + (withinItem / 100) * (100 / items.length))),
                 ),
+                ...(itemTotal > 0
+                  ? {
+                      loaded: completedBytes + Math.min(itemDone, itemTotal),
+                      total: completedBytes + itemTotal,
+                    }
+                  : {}),
               })
             },
             controller.signal,
           )
+          completedBytes += currentBytesTotal
           success += 1
         } catch (error) {
           if (controller.signal.aborted) {
@@ -1498,6 +1541,8 @@ export default function FilesView() {
     let failed = 0
     let noop = 0
     let canceled = false
+    let completedBytes = 0
+    let currentBytesTotal = 0
     const skipped: string[] = []
     const subsetPaths = new Set(entriesToPaste.map((entry) => entry.path))
     // 逐项粘贴时，不在本次粘贴范围内的剪贴板项先保留。
@@ -1551,6 +1596,7 @@ export default function FilesView() {
           continue
         }
         try {
+          currentBytesTotal = 0
           updateTask(index, entry.name)
           const target = await uniquePath(
             rawTarget,
@@ -1562,15 +1608,32 @@ export default function FilesView() {
             pushUnprocessed(index)
             break
           }
-          const reportItemProgress = (progress: { percent: number }) => {
+          const reportItemProgress = (progress: {
+            percent: number
+            loaded?: number
+            total?: number
+          }) => {
             if (controller.signal.aborted || !progress) return
             const within = Math.max(0, Math.min(100, Number(progress.percent) || 0))
+            const loaded = Number(progress.loaded)
+            const itemTotal = Number(progress.total)
+            const bytes =
+              Number.isFinite(loaded) && Number.isFinite(itemTotal) && itemTotal > 0
+                ? (() => {
+                    currentBytesTotal = itemTotal
+                    return {
+                      loaded: completedBytes + Math.max(0, Math.min(loaded, itemTotal)),
+                      total: completedBytes + itemTotal,
+                    }
+                  })()
+                : {}
             updateBackgroundTask(taskId, {
               name: entry.name,
               percent: Math.max(
                 5,
                 Math.min(99, Math.round(((index + within / 100) / total) * 100)),
               ),
+              ...bytes,
             })
           }
           if (clip.mode === 'cut') {
@@ -1578,10 +1641,13 @@ export default function FilesView() {
           } else {
             await copy(entry.path, target, false, 600_000, controller.signal, reportItemProgress)
           }
+          completedBytes += currentBytesTotal
+          currentBytesTotal = 0
           success += 1
           sourceDirs.add(dirname(entry.path))
           updateTask(index, entry.name, true)
         } catch (error) {
+          currentBytesTotal = 0
           if (controller.signal.aborted) {
             canceled = true
             pushUnprocessed(index)
@@ -1656,9 +1722,14 @@ export default function FilesView() {
           system = await importFromSystemClipboard(currentPath, (info) => {
             if (!active) return
             const percent = Math.max(0, Math.min(99, Math.round(Number(info?.percent) || 0)))
+            const loaded = Number(info?.loaded)
+            const total = Number(info?.total)
             updateBackgroundTask(taskId, {
               percent,
               ...(info?.name ? { name: info.name } : {}),
+              ...(Number.isFinite(loaded) && Number.isFinite(total) && total > 0
+                ? { loaded: Math.max(0, loaded), total }
+                : {}),
             })
           }).catch((error: unknown) => ({
             status: 'error' as const,
@@ -2305,6 +2376,8 @@ export default function FilesView() {
         let failed = 0
         let canceled = false
         let firstError = ''
+        let completedBytes = 0
+        let currentBytesTotal = 0
         try {
           for (let index = 0; index < valid.length; index += 1) {
             const entry = valid[index]
@@ -2312,6 +2385,7 @@ export default function FilesView() {
               canceled = true
               break
             }
+            currentBytesTotal = 0
             updateBackgroundTask(taskId, {
               name: entry.name,
               percent: Math.min(99, Math.max(5, Math.round((index / total) * 100))),
@@ -2326,15 +2400,32 @@ export default function FilesView() {
                 canceled = true
                 break
               }
-              const reportItemProgress = (progress: { percent: number }) => {
+              const reportItemProgress = (progress: {
+                percent: number
+                loaded?: number
+                total?: number
+              }) => {
                 if (controller.signal.aborted || !progress) return
                 const within = Math.max(0, Math.min(100, Number(progress.percent) || 0))
+                const loaded = Number(progress.loaded)
+                const itemTotal = Number(progress.total)
+                const bytes =
+                  Number.isFinite(loaded) && Number.isFinite(itemTotal) && itemTotal > 0
+                    ? (() => {
+                        currentBytesTotal = itemTotal
+                        return {
+                          loaded: completedBytes + Math.max(0, Math.min(loaded, itemTotal)),
+                          total: completedBytes + itemTotal,
+                        }
+                      })()
+                    : {}
                 updateBackgroundTask(taskId, {
                   name: entry.name,
                   percent: Math.max(
                     5,
                     Math.min(99, Math.round((index / total + (within / 100) / total) * 100)),
                   ),
+                  ...bytes,
                 })
               }
               if (mode === 'move') {
@@ -2342,6 +2433,8 @@ export default function FilesView() {
               } else {
                 await copy(entry.path, target, false, 600_000, controller.signal, reportItemProgress)
               }
+              completedBytes += currentBytesTotal
+              currentBytesTotal = 0
               if (mode === 'move') movedPairs.push({ entry, target })
               completedEntries.push(entry)
               success += 1
@@ -2349,6 +2442,7 @@ export default function FilesView() {
                 percent: Math.min(99, Math.max(5, Math.round(((index + 1) / total) * 100))),
               })
             } catch (error) {
+              currentBytesTotal = 0
               if (controller.signal.aborted) {
                 canceled = true
                 break

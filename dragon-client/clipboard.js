@@ -967,6 +967,8 @@ async function pastePaths({ base, token, target, sources, onProgress, signal }) 
       percent: Math.min(99, percent),
       name: currentName,
       phase: 'transfer',
+      loaded: Math.max(0, Math.min(totalBytes, doneBytes + inflightBytes)),
+      total: totalBytes,
     });
   };
 
@@ -1122,6 +1124,8 @@ async function copyEntriesToTemp({
       percent: lastPercent,
       name,
       phase: 'transfer',
+      loaded: Math.max(0, Math.min(progressBytes, totalBytes)),
+      total: totalBytes,
     });
   };
 

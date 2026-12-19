@@ -2,6 +2,7 @@ import { Button, Progress } from 'antd'
 import { RotateCcw, Trash2, X } from 'lucide-react'
 import { useUploadStore } from '../../stores/uploads'
 import { formatBytes } from '../../utils/format'
+import { formatSpeed } from '../../utils/speed'
 
 export function UploadPanel() {
   const tasks = useUploadStore((state) => state.tasks)
@@ -36,7 +37,13 @@ export function UploadPanel() {
               <span className="upload-name" title={task.path}>
                 {task.name}
               </span>
-              <span className="upload-size">{formatBytes(task.size)}</span>
+              <span className="upload-size">
+                {task.status === 'uploading' && task.size > 0
+                  ? `${formatBytes(task.loaded)} / ${formatBytes(task.size)}${
+                      task.speed ? ` · ${formatSpeed(task.speed)}` : ''
+                    }`
+                  : formatBytes(task.size)}
+              </span>
               {(task.status === 'uploading' || task.status === 'queued') && (
                 <Button
                   size="small"

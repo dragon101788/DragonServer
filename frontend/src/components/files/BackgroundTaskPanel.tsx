@@ -1,12 +1,31 @@
 import { Button, Progress } from 'antd'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { formatBytes } from '../../utils/format'
+import { formatSpeed } from '../../utils/speed'
 
 export interface BackgroundTask {
   id: string
   title: string
   name: string
   percent: number
+  /** 已传输 / 总字节数（数据来源提供时显示大小与速度）。 */
+  loaded?: number
+  total?: number
+  /** 估算速度（字节/秒）。 */
+  speed?: number
+}
+
+function sizeText(task: BackgroundTask): string {
+  if (
+    typeof task.loaded === 'number'
+    && typeof task.total === 'number'
+    && task.total > 0
+  ) {
+    const speed = task.speed ? ` · ${formatSpeed(task.speed)}` : ''
+    return `${formatBytes(Math.min(task.loaded, task.total))} / ${formatBytes(task.total)}${speed}`
+  }
+  return `${Math.round(task.percent)}%`
 }
 
 interface BackgroundTaskPanelProps {
@@ -36,7 +55,7 @@ export function BackgroundTaskPanel({ tasks, onCancel }: BackgroundTaskPanelProp
               <span className="upload-name" title={task.name || task.title}>
                 {task.name || task.title}
               </span>
-              <span className="upload-size">{Math.round(task.percent)}%</span>
+              <span className="upload-size">{sizeText(task)}</span>
               <Button
                 size="small"
                 type="text"

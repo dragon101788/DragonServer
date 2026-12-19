@@ -30,6 +30,9 @@ export interface DragonClipboardProgress {
   percent: number
   name?: string
   phase?: 'scan' | 'transfer' | 'done'
+  /** 已传输 / 总字节数（新版客户端提供，用于显示速度）。 */
+  loaded?: number
+  total?: number
 }
 
 export interface DragonOpenWithApp {

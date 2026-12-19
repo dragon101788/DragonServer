@@ -2,11 +2,7 @@ import { Button, Progress } from 'antd'
 import { RotateCcw, Trash2, X } from 'lucide-react'
 import { useDownloadStore } from '../../stores/downloads'
 import { formatBytes } from '../../utils/format'
-
-function speedText(bytesPerSecond: number): string {
-  if (!bytesPerSecond || bytesPerSecond <= 0) return ''
-  return `${formatBytes(bytesPerSecond)}/s`
-}
+import { formatSpeed } from '../../utils/speed'
 
 /** 文件下载队列：远程设备与云盘下载共用，显示进度/速度，支持取消、重试与续传。 */
 export function RemoteDownloadPanel() {
@@ -45,7 +41,7 @@ export function RemoteDownloadPanel() {
               <span className="upload-size">
                 {task.status === 'downloading' && task.total > 0
                   ? `${formatBytes(task.loaded)} / ${formatBytes(task.total)}${
-                    task.speed ? ` · ${speedText(task.speed)}` : ''
+                    task.speed ? ` · ${formatSpeed(task.speed)}` : ''
                   }`
                   : task.total > 0
                     ? formatBytes(task.total)

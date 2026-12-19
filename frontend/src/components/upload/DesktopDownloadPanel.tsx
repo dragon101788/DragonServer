@@ -1,16 +1,31 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Progress } from 'antd'
 import { X } from 'lucide-react'
 import type { DragonDesktopDownloadTask } from '../../types/desktop'
 import { formatBytes } from '../../utils/format'
+import { createSpeedMeter, formatSpeed, type SpeedMeter } from '../../utils/speed'
 
 /** 桌面客户端主窗口下载（云盘文件、聊天附件）的右下角进度条，可取消。 */
 export function DesktopDownloadPanel() {
   const [tasks, setTasks] = useState<DragonDesktopDownloadTask[]>([])
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({})
+  const [speeds, setSpeeds] = useState<Record<string, number>>({})
+  const speedMetersRef = useRef(new Map<string, SpeedMeter>())
 
   const applyTask = useCallback((task: DragonDesktopDownloadTask) => {
     if (!task || typeof task.id !== 'string') return
+    let speed = 0
+    if (task.state === 'downloading') {
+      let meter = speedMetersRef.current.get(task.id)
+      if (!meter) {
+        meter = createSpeedMeter()
+        speedMetersRef.current.set(task.id, meter)
+      }
+      speed = meter.update(task.received)
+    } else {
+      speedMetersRef.current.delete(task.id)
+    }
+    setSpeeds((previous) => (previous[task.id] === speed ? previous : { ...previous, [task.id]: speed }))
     setTasks((previous) => {
       const index = previous.findIndex((item) => item.id === task.id)
       if (index < 0) return [...previous, task]
@@ -97,7 +112,11 @@ export function DesktopDownloadPanel() {
               </span>
               <span className="upload-size">
                 {isActive(task) && task.total > 0
-                  ? `${formatBytes(task.received)} / ${formatBytes(task.total)}`
+                  ? `${formatBytes(task.received)} / ${formatBytes(task.total)}${
+                      task.state === 'downloading' && speeds[task.id]
+                        ? ` · ${formatSpeed(speeds[task.id])}`
+                        : ''
+                    }`
                   : formatBytes(task.total || task.received)}
               </span>
               {isActive(task) ? (
