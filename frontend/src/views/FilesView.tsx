@@ -36,8 +36,10 @@ import type { MenuProps } from 'antd'
 import {
   AppWindow,
   Archive,
+  Bell,
   CheckSquare,
   ChevronLeft,
+  ChevronRight,
   ClipboardPaste,
   Cloud,
   Copy,
@@ -173,7 +175,7 @@ import { MobileViewNav } from '../components/layout/MobileViewNav'
 import { FILE_VIEW_ORDER, VIEW_META } from '../components/layout/viewMeta'
 import ChatApp from '../chat/ChatApp'
 import InboxApp from '../inbox/InboxApp'
-import { useInboxStore } from '../inbox/store'
+import { openInboxThread, useInboxStore } from '../inbox/store'
 import SidebarHandle from '../components/SidebarHandle'
 import type { SettingsSection } from '../components/settings/SettingsDrawer'
 import { UploadPanel } from '../components/upload/UploadPanel'
@@ -380,6 +382,7 @@ export default function FilesView() {
   const clearClipboard = useClipboardStore((state) => state.clear)
   const username = useAuthStore((state) => state.username)
   const inboxUnread = useInboxStore((state) => state.unreadCount)
+  const inboxThreads = useInboxStore((state) => state.threads)
   const logout = useAuthStore((state) => state.logout)
   const token = useAuthStore((state) => state.token)
   const loggedIn = Boolean(token)
@@ -4002,6 +4005,23 @@ export default function FilesView() {
     )
   }
 
+  const closeTreeOverlay = () => setTreeOverlayOpen(false)
+  const openInboxFromSidebar = (threadId?: string | null) => {
+    closeTreeOverlay()
+    openInboxThread(threadId)
+  }
+  const sidebarThreadTitle = (thread: (typeof inboxThreads)[number]) => {
+    if (thread.title) return thread.title
+    if (thread.type === 'direct') {
+      const peer = (thread.participants || []).find((item) => item.username !== username)
+      if (peer) return peer.username
+    }
+    if (thread.type === 'system') return t('系统通知')
+    if (thread.type === 'assistant') return t('AI 对话')
+    if (thread.type === 'task') return t('任务')
+    return t('会话')
+  }
+
   const treeSidebar = (
     <aside className="dragon-tree">
       <div className="dragon-tree-head">
@@ -4039,6 +4059,50 @@ export default function FilesView() {
         isNativeDrag={() => nativeDragRef.current}
         onContextMenu={openTreeContextMenu}
       />
+      {loggedIn && (
+        <div className="dragon-tree-inbox">
+          <button
+            type="button"
+            className="dragon-tree-inbox-head"
+            onClick={() => openInboxFromSidebar()}
+          >
+            <Bell size={13} aria-hidden />
+            <span>{t('消息')}</span>
+            {inboxUnread > 0 && (
+              <span className="dragon-tree-inbox-count">
+                {inboxUnread > 99 ? '99+' : inboxUnread}
+              </span>
+            )}
+            <ChevronRight size={13} aria-hidden className="dragon-tree-inbox-more" />
+          </button>
+          {inboxThreads.length === 0 ? (
+            <div className="dragon-tree-inbox-empty">{t('暂无消息')}</div>
+          ) : (
+            <div className="dragon-tree-inbox-list">
+              {inboxThreads.slice(0, 5).map((thread) => (
+                <button
+                  type="button"
+                  key={thread.id}
+                  className={`dragon-tree-inbox-item${thread.unread_count > 0 ? ' unread' : ''}`}
+                  onClick={() => openInboxFromSidebar(thread.id)}
+                >
+                  <span className="dragon-tree-inbox-top">
+                    <span className="dragon-tree-inbox-title">{sidebarThreadTitle(thread)}</span>
+                    {thread.unread_count > 0 && (
+                      <span className="dragon-tree-inbox-dot">
+                        {thread.unread_count > 99 ? '99+' : thread.unread_count}
+                      </span>
+                    )}
+                  </span>
+                  <span className="dragon-tree-inbox-preview">
+                    {thread.last_message?.body || t('暂无消息')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div className="dragon-tree-foot">
         {!deviceMode && (
           <div className="dragon-tree-quota">
