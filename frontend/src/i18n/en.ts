@@ -401,6 +401,12 @@ const en: Record<string, string> = {
   '当前对话绑定的目录，AI 会把相对路径解析到这里；在文件管理器中切换目录时会自动切换到对应目录的对话。':
     'The directory bound to this conversation; the AI resolves relative paths against it. Switching folders in the file manager switches to the conversation for that folder.',
   '当前目录（WebDAV 虚拟路径）': 'Current directory (WebDAV virtual path)',
+  '当前目录（设备视图路径）': 'Current directory (device view path)',
+  '客户端目录（目标电脑上的真实路径）': 'Client directory (real path on target computer)',
+  'AI 发送消息时会收到「当前客户端目录：…」提示，客户端工具默认以该目录为工作目录。':
+    'When you send a message, the AI receives a "Current client directory: …" hint and client tools use it as the default working directory.',
+  'AI 在目标客户端上执行时使用的目录绑定；在文件管理器中切换目录会自动切换到对应对话。':
+    'Directory binding for running AI tools on the target client; switching folders in the file manager switches to the matching conversation.',
   '未指定': 'Not set',
   '复制路径': 'Copy path',
   '跳转到此目录': 'Go to this directory',
@@ -449,6 +455,13 @@ const en: Record<string, string> = {
     'The current turn is still running; switch hosts after it finishes',
   '已切换到 {{host}}': 'Switched to {{host}}',
   '切换主机失败：{{message}}': 'Failed to switch host: {{message}}',
+  '选择目录 · {{host}}': 'Select folder · {{host}}',
+  '选择此目录': 'Use this folder',
+  '点击选择目录': 'Click to select a folder',
+  '已切换目录：{{path}}': 'Switched folder: {{path}}',
+  '切换目录失败：{{message}}': 'Failed to switch folder: {{message}}',
+  '当前回合仍在进行，请结束后再切换目录':
+    'The current turn is still running; switch folders after it finishes',
   '清理离线设备': 'Clean offline devices',
   '清理离线设备？': 'Clean up offline devices?',
   '将删除当前账号下离线、使用默认名称且没有共享目录或跨用户授权的重复设备，每个平台保留最近使用的一台。':

@@ -12,6 +12,7 @@ export const agentApi = {
     title?: string,
     contextPath?: string | null,
     clientTarget?: string | null,
+    clientDir?: string | null,
   ) =>
     apiJson<Conversation>('/api/agent/conversations', {
       method: 'POST',
@@ -19,6 +20,7 @@ export const agentApi = {
         title,
         context_path: contextPath || undefined,
         client_target: clientTarget || undefined,
+        client_dir: clientDir || undefined,
       }),
     }),
   history: (id: string) =>

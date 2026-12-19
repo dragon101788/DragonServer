@@ -13,8 +13,10 @@ export interface Conversation {
   model?: string | null
   effort?: string | null
   permission_mode?: string | null
-  /** 客户端 AI 目标设备：空/local 表示当前电脑客户端，否则为 P2P 设备 id。 */
+  /** 客户端 AI 目标设备：空表示服务器，local 表示当前电脑客户端，否则为 P2P 设备 id。 */
   client_target?: string | null
+  /** 目标客户端机器上的真实目录（如 D:\IMPORTANT\结构设计）。 */
+  client_dir?: string | null
   /** 1 表示计划模式：只读规划，提交计划后才执行。 */
   plan_mode?: number | null
   total_cost_usd?: number | null

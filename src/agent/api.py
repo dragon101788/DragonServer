@@ -253,7 +253,7 @@ def create_agent_router(service):
         try:
             conv = service.create_conversation(
                 username, body.get("title"), body.get("context_path"),
-                body.get("client_target"),
+                body.get("client_target"), body.get("client_dir"),
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -720,7 +720,7 @@ async def _dispatch(service, conn, tag, body):
         try:
             conv = service.create_conversation(
                 username, body.get("title"), body.get("context_path"),
-                body.get("client_target"),
+                body.get("client_target"), body.get("client_dir"),
             )
         except ValueError as e:
             _push(conn, events.EV_ERROR, {"code": "CREATE_FAILED", "message": str(e)})

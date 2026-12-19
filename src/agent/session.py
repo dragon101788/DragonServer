@@ -78,13 +78,28 @@ def _client_ai_block(conversation, caps=None):
         target_text = "当前电脑客户端（本地 AI，只能控制这台电脑）"
     else:
         target_text = f"P2P 设备 {target}（客户端 AI · P2P）"
+    client_dir = str((conversation or {}).get("client_dir") or "").strip()
     lines = [
-        "\n\n## 客户端 AI 工具\n\n"
-        "以下工具在**用户自己的电脑客户端**（不是服务器）上执行；"
+        "\n\n## 客户端 AI 工具（当前目标：客户端，不是服务器）\n\n"
+        f"以下工具在**用户自己的电脑客户端**（不是服务器）上执行；"
         f"当前目标：{target_text}。\n"
         "当前对话目标是客户端：涉及文件、命令、系统设置的操作请使用 mcp__client__* 工具在目标客户端执行；"
         "不要用服务器端工具或服务器路径代替，除非用户明确要求操作服务器。\n"
     ]
+    if client_dir:
+        lines.append(
+            "\n### 当前客户端目录\n\n"
+            f"用户当前在目标电脑上打开的目录是：`{client_dir}`。\n"
+            "- 用户说“这里 / 这个目录 / 当前文件夹 / 这些文件”时，默认指该目录。\n"
+            "- 调用 mcp__client__* 工具时直接使用该绝对路径或其子路径。\n"
+            "- 回答与当前目录内容有关的问题前，先调用 client_list_dir 等客户端工具查看真实内容，"
+            "不要凭空猜测，也不要用服务器上的目录代替。\n"
+        )
+    else:
+        lines.append(
+            "\n没有收到目标电脑上的具体目录：如果用户指的是“当前目录/这里”而缺少路径，"
+            "先询问用户目录，或在工具允许范围内查看后再回答，不要用服务器路径猜测。\n"
+        )
     if caps.get("diagnose"):
         lines.append(
             "只读诊断：\n"
@@ -279,7 +294,8 @@ class AgentSession:
             service_names,
             is_admin=admin,
             virtual_labels=virtual_labels,
-            context_path=context_path,
+            # 客户端目标的 context_path 是虚拟设备路径，不是服务器 WebDAV 目录。
+            context_path=context_path if target == "server" else None,
             prompt_text=self.config.user_agent_prompt(self.username),
             file_write=file_write if not admin else False,
             language=defaults["language"],

@@ -87,6 +87,8 @@ export interface AccessEntry {
   prefix: string
   access: 'readonly' | 'readwrite'
   same_account?: boolean
+  /** 同账号自有设备共享根目录在目标设备上的真实路径。 */
+  root_path?: string
 }
 
 export interface RpcRequest {

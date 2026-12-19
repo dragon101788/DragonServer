@@ -390,12 +390,23 @@ class AgentService:
             raise ValueError("目录路径过长")
         if not path.startswith("/"):
             path = "/" + path
+        # 客户端来源的虚拟路径（/_device/D:/...、/_remote/...）允许盘符里的冒号；
+        # 服务器 WebDAV 路径仍然禁止冒号。
+        is_client_virtual = (
+            path == "/_device"
+            or path.startswith("/_device/")
+            or path == "/_remote"
+            or path.startswith("/_remote/")
+        )
         parts = []
         for part in path.replace("\\", "/").split("/"):
             if part in ("", "."):
                 continue
-            if part == ".." or "\x00" in part or ":" in part:
+            if part == ".." or "\x00" in part:
                 raise ValueError("非法目录路径")
+            if ":" in part:
+                if not (is_client_virtual and re.fullmatch(r"[A-Za-z]:", part)):
+                    raise ValueError("非法目录路径")
             parts.append(part)
         return "/" + "/".join(parts)
 
@@ -411,8 +422,24 @@ class AgentService:
             raise ValueError("非法客户端目标设备")
         return target
 
-    def _cwd_for_context(self, username, context_path):
+    @staticmethod
+    def _normalize_client_dir(value):
+        """目标客户端机器上的真实目录（Windows 盘符路径 / Android 路径 / UNC）。"""
+        text = str(value or "").strip()
+        if not text:
+            return None
+        if len(text) > 500:
+            raise ValueError("客户端目录路径过长")
+        if any(ord(ch) < 32 for ch in text):
+            raise ValueError("非法客户端目录路径")
+        return text
+
+    def _cwd_for_context(self, username, context_path, client_target=None):
         """按会话绑定目录解析 AI 的服务器本机工作目录。"""
+        if client_target:
+            # 客户端目标：服务器工作目录与客户端目录无关，固定落在项目根/沙箱，
+            # 避免把客户端的 D:\... 当作服务器路径。
+            return self.config.project_root if is_superadmin(username) else self.config.agent_sandbox(username)
         if is_superadmin(username):
             if context_path:
                 try:
@@ -428,15 +455,18 @@ class AgentService:
         # 普通用户的文件工具走 WebDAV 虚拟路径；不要把主机路径写进会话。
         return self.config.agent_sandbox(username)
 
-    def create_conversation(self, username, title=None, context_path=None, client_target=None):
+    def create_conversation(self, username, title=None, context_path=None, client_target=None,
+                            client_dir=None):
         context_path = self._normalize_context_path(context_path)
         client_target = self._normalize_client_target(client_target)
-        cwd = self._cwd_for_context(username, context_path)
+        client_dir = self._normalize_client_dir(client_dir) if client_target else None
+        cwd = self._cwd_for_context(username, context_path, client_target)
         storage = self.storage_for(username)
         conv = storage.create_conversation(
             username, title or "新对话", cwd=cwd, context_path=context_path,
             # 空值表示跟随用户默认权限（设置页里配置）。
             model=None, permission_mode=None, client_target=client_target,
+            client_dir=client_dir,
         )
         self._conversation_users[conv["id"]] = username
         self._decorate_conversation(conv, storage)
@@ -537,7 +567,9 @@ class AgentService:
         old_plan = bool(conv.get("plan_mode"))
         old_target = conv.get("client_target") or None
         old_context = conv.get("context_path") or None
+        old_client_dir = conv.get("client_dir") or None
         context_changed = False
+        client_dir_changed = False
         updates = {}
         if "permission_mode" in fields:
             raw = fields.get("permission_mode")
@@ -569,9 +601,28 @@ class AgentService:
             normalized = self._normalize_context_path(value)
             if normalized != old_context:
                 updates["context_path"] = normalized
-                # 绑定目录变化时同步 AI 的服务器本机工作目录。
-                updates["cwd"] = self._cwd_for_context(username, normalized)
                 context_changed = True
+        if "client_dir" in fields:
+            normalized_dir = self._normalize_client_dir(fields.get("client_dir"))
+            if normalized_dir != old_client_dir:
+                updates["client_dir"] = normalized_dir
+                client_dir_changed = True
+        final_target = updates.get("client_target", old_target)
+        final_context = updates.get("context_path", old_context)
+        if final_target is None:
+            # 服务器目标不保留客户端目录，避免切回服务器后仍把客户端路径提示给模型。
+            if old_client_dir is not None or updates.get("client_dir"):
+                updates["client_dir"] = None
+            final_client_dir = None
+        else:
+            final_client_dir = updates.get("client_dir", old_client_dir)
+        if "context_path" in fields or "client_target" in fields or "client_dir" in fields:
+            # 绑定目录/目标机器变化时同步 AI 的服务器本机工作目录。
+            new_cwd = self._cwd_for_context(username, final_context, final_target)
+            if new_cwd != (conv.get("cwd") or None):
+                updates["cwd"] = new_cwd
+        if final_client_dir != old_client_dir:
+            client_dir_changed = True
         if "effort" in fields:
             value = fields.get("effort")
             if value in (None, "", "default"):
@@ -619,8 +670,16 @@ class AgentService:
                 conversation_id=conversation_id,
                 detail={"from": old_context, "to": conv.get("context_path") or None},
             )
+        if client_dir_changed:
+            storage.audit(
+                "client_dir_changed", username,
+                conversation_id=conversation_id,
+                detail={"from": old_client_dir, "to": conv.get("client_dir") or None},
+            )
         session = self.sessions.get(conversation_id)
-        if session is not None and (new_target != old_target or context_changed):
+        if session is not None and (
+            new_target != old_target or context_changed or client_dir_changed
+        ):
             session.mark_stale()
         if session is not None:
             # 权限模式由审批回调每次从 DB 读取，可立即生效；
@@ -767,7 +826,19 @@ class AgentService:
         # 立即刷新活跃时间，避免刚拿到 session 就被空闲回收线程判定为过期。
         session.last_used = time.time()
         context_path = str(conv.get("context_path") or "").strip()
-        ai_text = f"当前目录：{context_path}\n{text}" if context_path else text
+        client_target = str(conv.get("client_target") or "").strip()
+        client_dir = str(conv.get("client_dir") or "").strip()
+        if client_target and client_target not in ("server", "none"):
+            # 客户端目标：把目标电脑上的真实目录告诉模型；没有真实目录时
+            # 退回设备视图路径（例如 P2P 共享），不要再冒充服务器 WebDAV 目录。
+            if client_dir:
+                ai_text = f"当前客户端目录：{client_dir}\n{text}"
+            elif context_path:
+                ai_text = f"当前客户端目录（设备视图路径）：{context_path}\n{text}"
+            else:
+                ai_text = text
+        else:
+            ai_text = f"当前目录：{context_path}\n{text}" if context_path else text
         task = asyncio.create_task(
             self._run_turn(session, ai_text, turn_id, normalized)
         )

@@ -643,6 +643,8 @@ def peers_for_user(username: str) -> list[dict]:
                     "label": share["label"],
                     "prefix": "",
                     "access": share["access"],
+                    # 同账号自有设备：返回共享根的真实路径，供客户端 AI 提示当前目录。
+                    "root_path": share["path"],
                 }
                 for share in shares
             ]

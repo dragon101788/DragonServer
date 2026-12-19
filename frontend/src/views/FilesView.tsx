@@ -328,6 +328,19 @@ function parentPath(path: string): string {
   return dirname(path)
 }
 
+// 把远程共享根路径 + 授权前缀 + 相对路径拼成目标设备上的原生路径。
+function joinTargetNativePath(root: string, prefix: string, rel: string): string {
+  const sep = root.includes('\\') || /^[A-Za-z]:/.test(root) ? '\\' : '/'
+  const cleanRoot = root === sep ? sep : root.replace(/[\\/]+$/, '')
+  const rest = [prefix, rel]
+    .filter(Boolean)
+    .join('/')
+    .replace(/^\/+|\/+$/g, '')
+  if (!rest) return root
+  const nativeRest = rest.split('/').filter(Boolean).join(sep)
+  return cleanRoot === sep ? `${sep}${nativeRest}` : `${cleanRoot}${sep}${nativeRest}`
+}
+
 export default function FilesView() {
   const params = useParams()
   const navigate = useNavigate()
@@ -586,6 +599,48 @@ export default function FilesView() {
   const deviceMode = isDevicePath(currentPath)
   const remoteMode = isRemotePath(currentPath)
   const remoteDeviceId = remoteMode ? parseRemotePath(currentPath)?.deviceId || '' : ''
+  // 本机目录在目标电脑上的真实路径（如 D:\IMPORTANT\结构设计），供 AI 会话作为当前目录。
+  const localClientDir = useMemo(() => {
+    if (!deviceMode) return null
+    try {
+      return toNativePath(currentPath)
+    } catch {
+      return null
+    }
+  }, [currentPath, deviceMode])
+  // 远程共享目录在目标设备上的真实路径（同账号自有设备共享根可知）。
+  const [remoteClientDir, setRemoteClientDir] = useState<string | null>(null)
+  useEffect(() => {
+    if (!remoteMode) {
+      setRemoteClientDir(null)
+      return
+    }
+    const parsed = parseRemotePath(currentPath)
+    if (!parsed?.deviceId || !parsed.accessId) {
+      setRemoteClientDir(null)
+      return
+    }
+    let cancelled = false
+    void loadRemotePeers()
+      .then((devices) => {
+        if (cancelled) return
+        const device = devices.find((item) => item.id === parsed.deviceId)
+        const access = (device?.access || []).find((item) => item.id === parsed.accessId)
+        if (!access?.root_path) {
+          setRemoteClientDir(null)
+          return
+        }
+        setRemoteClientDir(
+          joinTargetNativePath(access.root_path, access.prefix || '', parsed.rel || ''),
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteClientDir(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [currentPath, remoteMode])
   const setSourcePath = useFilesStore((state) => state.setSourcePath)
 
   // 记住每个来源最后浏览的目录，切换来源时回到原路径。
@@ -4100,14 +4155,14 @@ export default function FilesView() {
           {viewMode !== 'chat' && renderContent()}
           {loggedIn && canShowChat && chatMounted && (
             <div className="dragon-chat-keepalive" hidden={viewMode !== 'chat'}>
-              {/* 本机路径在服务器上不存在，不作为 AI 的工作目录。 */}
               <ChatApp
                 hideHeader
                 active={viewMode === 'chat'}
-                contextPath={deviceMode ? null : currentPath}
+                contextPath={currentPath}
                 clientTarget={
                   deviceMode ? 'local' : remoteMode ? remoteDeviceId || null : null
                 }
+                clientDir={deviceMode ? localClientDir : remoteMode ? remoteClientDir : null}
                 onOpenDirectory={goTo}
                 onOpenInFiles={(path) => {
                   goTo(path)

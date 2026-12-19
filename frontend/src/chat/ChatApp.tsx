@@ -12,7 +12,7 @@ import {
 import { webdavUrl } from '../api/webdav'
 import { listP2PDevices, listP2PPeers, type P2PDevice } from '../api/p2p'
 import { buildRemotePath, isRemotePath, parseRemotePath } from '../api/remote'
-import { DEVICE_ROOT } from '../api/device'
+import { DEVICE_ROOT, isDevicePath, toNativePath } from '../api/device'
 import { p2pClient } from '../p2p/client'
 import { requestP2PRemote } from '../utils/p2pRelay'
 import { useIsMobile } from '../hooks/useIsMobile'
@@ -26,6 +26,7 @@ import {
 import { isBackgroundTaskActive } from './BackgroundTaskCard'
 import { clipboardFiles } from './clipboard'
 import ConversationList from './ConversationList'
+import ChatDirectoryPicker, { type ChatDirectoryChoice } from './ChatDirectoryPicker'
 import MessageThread, {
   type ChatEnvironmentItem, type ChatHostOption, type ChatHostPicker,
 } from './MessageThread'
@@ -85,14 +86,30 @@ function readContextFromHash(): string | null {
 }
 
 function contextTitle(path: string | null): string | undefined {
-  if (!path || path === '/') return undefined
-  return path.split('/').filter(Boolean).pop() || undefined
+  if (!path || path === '/' || path === DEVICE_ROOT || path === '/_remote') return undefined
+  const parts = path.split('/').filter(Boolean)
+  const last = parts[parts.length - 1]
+  if (!last || last === '_device' || last === '_remote' || last === 'UNC') return undefined
+  return last
 }
 
 /** 远程设备目录自动绑定该设备；其它路径不额外绑定机器。 */
 function deriveClientTarget(path: string | null | undefined): string | null {
   if (!path || !isRemotePath(path)) return null
   return parseRemotePath(path)?.deviceId || null
+}
+
+/** 本机虚拟路径转成目标电脑上的真实目录（桌面端 D:\... / 安卓 /storage/...）。 */
+function deriveClientDir(
+  path: string | null | undefined,
+  target: string | null | undefined,
+): string | null {
+  if (!path || target !== 'local' || !isDevicePath(path)) return null
+  try {
+    return toNativePath(path) || null
+  } catch {
+    return null
+  }
 }
 
 /** 会话是否属于当前「目录 + 机器」来源。 */
@@ -252,6 +269,7 @@ export default function ChatApp({
   hideHeader = false,
   contextPath: contextPathProp,
   clientTarget: clientTargetProp,
+  clientDir: clientDirProp,
   active = true,
   onOpenDirectory,
   onOpenInFiles,
@@ -264,6 +282,8 @@ export default function ChatApp({
   contextPath?: string | null
   /** 当前文件来源绑定的机器：'local' 表示本机，远程设备目录为设备 id，云盘为 null。 */
   clientTarget?: string | null
+  /** 客户端目标机器上的真实目录（如 D:\IMPORTANT\结构设计）。 */
+  clientDir?: string | null
   /** 嵌在主视图里时，切到其他视图会隐藏但保持挂载；重新显示时用它判断是否需要切换目录会话。 */
   active?: boolean
   /** 将当前浏览目录切换到指定 WebDAV 目录（保持当前视图）；未提供时跳转到主界面聊天视图。 */
@@ -331,6 +351,7 @@ export default function ChatApp({
   const [hostPeers, setHostPeers] = useState<P2PDevice[]>([])
   const [hostPickerLoading, setHostPickerLoading] = useState(false)
   const [switchingHost, setSwitchingHost] = useState(false)
+  const [directoryPickerOpen, setDirectoryPickerOpen] = useState(false)
   const [status, setStatus] = useState('idle')
   const [busy, setBusy] = useState(false)
   const [draft, setDraft] = useState('')
@@ -355,6 +376,10 @@ export default function ChatApp({
     if (clientTargetProp !== undefined) return clientTargetProp || null
     return deriveClientTarget(locationPath)
   }, [clientTargetProp, locationPath])
+  const locationClientDir = useMemo(() => {
+    if (clientDirProp !== undefined) return clientDirProp || null
+    return deriveClientDir(locationPath, locationTarget)
+  }, [clientDirProp, locationPath, locationTarget])
 
   const [deviceNames, setDeviceNames] = useState<Record<string, string>>({})
   // 会话绑定的机器：null 表示服务器（云盘/服务器目录），'local' 为当前电脑，其余为 P2P 设备 id。
@@ -710,6 +735,27 @@ export default function ChatApp({
       return next
     })
   }, [])
+
+  /** 会话已绑定客户端但缺少/过期真实目录时（旧会话、P2P 异步解析），补齐到会话上。 */
+  const syncConversationClientDir = useCallback(
+    async (
+      conversation: Conversation | null,
+      target: string | null,
+      dir: string | null,
+    ): Promise<Conversation | null> => {
+      if (!conversation || !target || !dir) return conversation
+      if ((conversation.client_dir || null) === dir) return conversation
+      try {
+        const updated = await agentApi.updateSettings(conversation.id, { client_dir: dir })
+        upsertConversation(updated)
+        if (currentIdRef.current === updated.id) setCurrentConv(updated)
+        return updated
+      } catch {
+        return conversation
+      }
+    },
+    [upsertConversation],
+  )
 
   /** 历史快照的唯一落地点：缓存恢复、WS 回放、REST 兜底都走这里。 */
   const applyHistory = useCallback(
@@ -1531,7 +1577,7 @@ export default function ChatApp({
             list.find((item) => matchesLocation(item, locationPath, locationTarget)) || null
           if (!target) {
             const created = await agentApi.createConversation(
-              contextTitle(locationPath), locationPath, locationTarget,
+              contextTitle(locationPath), locationPath, locationTarget, locationClientDir,
             )
             upsertConversation(created)
             subscribeConversation(created.id)
@@ -1539,21 +1585,26 @@ export default function ChatApp({
           }
         }
         if (!target) target = list[0] || null
+        if (target && locationTarget && locationClientDir
+          && matchesLocation(target, locationPath, locationTarget)) {
+          target = await syncConversationClientDir(target, locationTarget, locationClientDir)
+        }
         if (target) await selectConversation(target)
       } catch (reason) {
         setError(t('加载对话失败：{{message}}', { message: errorText(reason) }))
       }
     })()
   }, [
-    contextPath, contextPathProp, locationPath, locationTarget, manageHash, mergeActivity,
-    selectConversation, subscribeAll, subscribeConversation, upsertConversation, username,
+    contextPath, contextPathProp, locationClientDir, locationPath, locationTarget, manageHash,
+    mergeActivity, selectConversation, subscribeAll, subscribeConversation,
+    syncConversationClientDir, upsertConversation, username,
   ])
 
   // 进入聊天视图、或切换目录/机器来源时，确保当前对话 = 当前「目录 + 机器」来源。
   // 一致就保留；不一致时复用该来源已有的对话，没有则新建并绑定创建时的机器。
   const activeRef = useRef(active)
   const browseKeyRef = useRef<string>(
-    `${contextPathProp ?? ''}\u0000${clientTargetProp ?? ''}`,
+    `${contextPathProp ?? ''}\u0000${clientTargetProp ?? ''}\u0000${clientDirProp ?? ''}`,
   )
   // 目录切换是异步的；只让最后一次切换生效。不能依赖 effect cleanup，
   // 因为上下文状态更新会重建 selectConversation，触发无关的 effect 重跑。
@@ -1566,7 +1617,10 @@ export default function ChatApp({
     const bindTarget = clientTargetProp !== undefined
       ? clientTargetProp || null
       : deriveClientTarget(browse)
-    const key = `${browse ?? ''}\u0000${bindTarget ?? ''}`
+    const browseClientDir = clientDirProp !== undefined
+      ? clientDirProp || null
+      : deriveClientDir(browse, bindTarget)
+    const key = `${browse ?? ''}\u0000${bindTarget ?? ''}\u0000${browseClientDir ?? ''}`
     // 云盘目录没有机器绑定但仍有目录上下文；两者都没有时保持当前对话。
     if (!browse && !bindTarget) {
       browseKeyRef.current = key
@@ -1587,7 +1641,12 @@ export default function ChatApp({
       skipContextSyncRef.current = null
       if (current?.id === returningId) return
     }
-    if (current && matchesLocation(current, browse, bindTarget)) return
+    if (current && matchesLocation(current, browse, bindTarget)) {
+      if (bindTarget && browseClientDir) {
+        void syncConversationClientDir(current, bindTarget, browseClientDir)
+      }
+      return
+    }
     // 首次挂载由 boot 流程负责选择会话，这里不并发创建。
     if (!current && !currentIdRef.current) return
     const seq = ++switchSeqRef.current
@@ -1602,12 +1661,15 @@ export default function ChatApp({
           list.find((item) => matchesLocation(item, browse, bindTarget)) || null
         if (!target) {
           const created = await agentApi.createConversation(
-            contextTitle(browse), browse, bindTarget,
+            contextTitle(browse), browse, bindTarget, browseClientDir,
           )
           if (switchSeqRef.current !== seq) return
           upsertConversation(created)
           subscribeConversation(created.id)
           target = created
+        } else if (bindTarget && browseClientDir) {
+          target = await syncConversationClientDir(target, bindTarget, browseClientDir)
+          if (switchSeqRef.current !== seq) return
         }
         if (target) await selectConversation(target)
       } catch (reason) {
@@ -1617,8 +1679,8 @@ export default function ChatApp({
       }
     })()
   }, [
-    active, clientTargetProp, contextPathProp, mergeActivity, selectConversation, subscribeAll,
-    subscribeConversation, upsertConversation,
+    active, clientDirProp, clientTargetProp, contextPathProp, mergeActivity, selectConversation,
+    subscribeAll, subscribeConversation, syncConversationClientDir, upsertConversation,
   ])
 
   useEffect(() => {
@@ -1639,7 +1701,7 @@ export default function ChatApp({
   const createConversation = useCallback(async () => {
     try {
       const conversation = await agentApi.createConversation(
-        contextTitle(locationPath), locationPath, locationTarget,
+        contextTitle(locationPath), locationPath, locationTarget, locationClientDir,
       )
       upsertConversation(conversation)
       seedCachedHistory(conversation)
@@ -1650,8 +1712,8 @@ export default function ChatApp({
       message.error(t('新建对话失败：{{message}}', { message: errorText(reason) }))
     }
   }, [
-    locationPath, locationTarget, message, seedCachedHistory, selectConversation,
-    upsertConversation,
+    locationClientDir, locationPath, locationTarget, message, seedCachedHistory,
+    selectConversation, upsertConversation,
   ])
 
   /** AI 在聊天里推送的 APK：确认后下载到手机 Download 并唤起安装器。 */
@@ -1723,7 +1785,7 @@ export default function ChatApp({
       let created: Conversation | null = null
       if (!conversationId) {
         created = await agentApi.createConversation(
-          contextTitle(locationPath), locationPath, locationTarget,
+          contextTitle(locationPath), locationPath, locationTarget, locationClientDir,
         )
         conversationId = created.id
         currentIdRef.current = created.id
@@ -1762,8 +1824,8 @@ export default function ChatApp({
       setSending(false)
     }
   }, [
-    attachments, draft, locationPath, locationTarget, message, seedCachedHistory,
-    socket.connected, subscribeConversation, syncHash, upsertConversation,
+    attachments, draft, locationClientDir, locationPath, locationTarget, message,
+    seedCachedHistory, socket.connected, subscribeConversation, syncHash, upsertConversation,
   ])
 
   const stopTurn = useCallback(() => {
@@ -2057,31 +2119,41 @@ export default function ChatApp({
       if (currentTarget === nextTarget) return
       const currentContext = currentConv.context_path || ''
       let nextContext: string | null
+      let nextClientDir: string | null = null
       if (nextTarget === null) {
-        const candidate = currentContext && !isRemotePath(currentContext)
-          ? currentContext
-          : (contextPath && !isRemotePath(contextPath) ? contextPath : '')
+        const candidate = [currentContext, contextPath || ''].find(
+          (path) => path && !isRemotePath(path) && !isDevicePath(path),
+        ) || ''
         nextContext = candidate || '/'
       } else if (nextTarget === 'local') {
-        nextContext = null
+        // 切到本机时优先保留当前本机目录，避免丢掉用户正在浏览的文件夹。
+        const localCandidate = [currentContext, contextPath || ''].find(
+          (path) => path && isDevicePath(path),
+        ) || DEVICE_ROOT
+        nextContext = localCandidate
+        nextClientDir = (
+          localCandidate === contextPathProp && clientDirProp !== undefined
+            ? clientDirProp || null
+            : deriveClientDir(localCandidate, 'local')
+        )
       } else {
-        nextContext = buildRemotePath(nextTarget)
+        const parsed = isRemotePath(currentContext) ? parseRemotePath(currentContext) : null
+        nextContext = parsed?.deviceId === nextTarget
+          ? currentContext
+          : buildRemotePath(nextTarget)
       }
       setSwitchingHost(true)
       try {
         const updated = await agentApi.updateSettings(currentConv.id, {
           client_target: nextTarget === null ? 'server' : nextTarget,
           context_path: nextContext,
+          client_dir: nextClientDir,
         })
         upsertConversation(updated)
         setCurrentConv((previous) => ({ ...(previous || updated), ...updated }))
         if (contextPathProp === undefined) setContextPath(nextContext)
         // 嵌入式聊天：让文件管理器来源跟随目标主机，保持「目录 + 机器」绑定一致。
-        if (onOpenDirectory) {
-          if (nextTarget === null) onOpenDirectory(nextContext || '/')
-          else if (nextTarget === 'local') onOpenDirectory(DEVICE_ROOT)
-          else onOpenDirectory(nextContext || buildRemotePath(nextTarget))
-        }
+        if (onOpenDirectory) onOpenDirectory(nextContext || '/')
         message.success(t('已切换到 {{host}}', { host: option.label }))
       } catch (reason) {
         message.error(t('切换主机失败：{{message}}', { message: errorText(reason) }))
@@ -2090,8 +2162,67 @@ export default function ChatApp({
       }
     },
     [
-      busy, contextPath, contextPathProp, currentConv, message, onOpenDirectory,
-      switchingHost, t, upsertConversation,
+      busy, clientDirProp, contextPath, contextPathProp, currentConv, message,
+      onOpenDirectory, switchingHost, t, upsertConversation,
+    ],
+  )
+
+  /** 新对话页目录选择弹窗：按当前主机切换/绑定目录。 */
+  const applyDirectoryChoice = useCallback(
+    async (choice: ChatDirectoryChoice) => {
+      setDirectoryPickerOpen(false)
+      const target = displayTarget
+      const nextContext = choice.contextPath
+      const nextClientDir = target ? choice.clientDir : null
+      if (!currentConv) {
+        try {
+          const created = await agentApi.createConversation(
+            contextTitle(nextContext), nextContext, target, nextClientDir,
+          )
+          currentIdRef.current = created.id
+          loadedIdRef.current = created.id
+          setCurrentId(created.id)
+          setCurrentConv(created)
+          currentConvRef.current = created
+          upsertConversation(created)
+          seedCachedHistory(created)
+          if (contextPathProp === undefined) {
+            setContextPath(nextContext)
+            syncHash(created.id, nextContext)
+          }
+          if (onOpenDirectory) onOpenDirectory(nextContext)
+          message.success(t('已切换目录：{{path}}', { path: nextClientDir || nextContext }))
+        } catch (reason) {
+          message.error(t('切换目录失败：{{message}}', { message: errorText(reason) }))
+        }
+        return
+      }
+      if (busy) {
+        message.info(t('当前回合仍在进行，请结束后再切换目录'))
+        return
+      }
+      try {
+        const updated = await agentApi.updateSettings(currentConv.id, {
+          context_path: nextContext,
+          client_dir: nextClientDir,
+        })
+        upsertConversation(updated)
+        setCurrentConv((previous) => ({ ...(previous || updated), ...updated }))
+        currentConvRef.current = updated
+        if (contextPathProp === undefined) {
+          setContextPath(nextContext)
+          syncHash(updated.id, nextContext)
+        }
+        // 嵌入式聊天：同步文件管理器当前目录，保持「目录 + 机器」来源一致。
+        if (onOpenDirectory) onOpenDirectory(nextContext)
+        message.success(t('已切换目录：{{path}}', { path: nextClientDir || nextContext }))
+      } catch (reason) {
+        message.error(t('切换目录失败：{{message}}', { message: errorText(reason) }))
+      }
+    },
+    [
+      busy, contextPathProp, currentConv, displayTarget, message, onOpenDirectory,
+      seedCachedHistory, syncHash, t, upsertConversation,
     ],
   )
 
@@ -2110,16 +2241,33 @@ export default function ChatApp({
     [hostOptions, hostPickerLoading, openHostPicker, refreshHostPeers, switchHost],
   )
 
-  // 新对话空状态展示的环境信息：主机 / 当前目录 / 工作空间 / 本机路径。
+  // 新对话空状态展示的环境信息：主机 / 当前目录 / 工作空间 / 物理路径。
   const environmentItems = useMemo<ChatEnvironmentItem[]>(() => {
     const conversationPath = currentConv
       ? (currentConv.context_path || '')
-      : (contextPath || '')
+      : (locationPath || contextPath || '')
+    const conversationClientDir = currentConv
+      ? (currentConv.client_dir || '')
+      : (locationClientDir || '')
+    const derivedLocalDir = displayTarget === 'local'
+      ? deriveClientDir(conversationPath, 'local')
+      : null
+    const directoryValue = targetKind === 'client'
+      ? (
+          conversationClientDir
+          || derivedLocalDir
+          || (conversationPath === DEVICE_ROOT ? t('此电脑') : conversationPath)
+          || t('未指定')
+        )
+      : (conversationPath || t('未指定'))
+    const directoryCopyable = Boolean(
+      targetKind === 'client'
+        ? (conversationClientDir || derivedLocalDir || conversationPath)
+        : conversationPath,
+    )
     const hostPath = isSuperadmin && targetKind === 'server'
       ? (currentConv?.cwd || '')
       : ''
-    const directoryValue = conversationPath
-      || (targetKind === 'client' && displayTarget === 'local' ? t('客户端本机') : t('未指定'))
     const items: ChatEnvironmentItem[] = [
       {
         key: 'host',
@@ -2134,13 +2282,9 @@ export default function ChatApp({
         label: t('当前目录'),
         value: directoryValue,
         icon: 'folder',
-        copyable: Boolean(conversationPath),
-        onActivate: conversationPath && canBrowseFiles
-          ? () => browseDirectoryInFiles(conversationPath)
-          : undefined,
-        activateTitle: conversationPath
-          ? t('在文件管理器中打开：{{path}}', { path: conversationPath })
-          : undefined,
+        copyable: directoryCopyable,
+        onActivate: () => setDirectoryPickerOpen(true),
+        activateTitle: t('点击选择目录'),
       },
     ]
     if (workspaceRoot && isSuperadmin && targetKind === 'server') {
@@ -2177,8 +2321,17 @@ export default function ChatApp({
     return items
   }, [
     browseDirectoryInFiles, canBrowseFiles, contextPath, currentConv, displayTarget,
-    isSuperadmin, t, targetKind, targetName, workspaceRoot, workspaceVirtualPath,
+    isSuperadmin, locationClientDir, locationPath, t, targetKind, targetName, workspaceRoot,
+    workspaceVirtualPath,
   ])
+
+  const contextChipLabel = contextPath
+    ? (
+        targetKind === 'client' && displayTarget === 'local'
+          ? (currentConv?.client_dir || deriveClientDir(contextPath, 'local') || contextPath)
+          : contextPath
+      )
+    : ''
 
   const savePrompt = useCallback(
     async (text: string, reset = false) => {
@@ -2839,6 +2992,10 @@ export default function ChatApp({
   const settingsPanel = (() => {
     if (settingsSection === 'directory') {
       const conversationPath = currentConv?.context_path || contextPath || ''
+      const clientDir = currentConv?.client_dir
+        || (targetKind === 'client' && displayTarget === 'local'
+          ? deriveClientDir(conversationPath, 'local') || ''
+          : '')
       const hostPath = agentInfo?.is_superadmin ? currentConv?.cwd || '' : ''
       return (
         <section className="dragon-settings-panel">
@@ -2850,9 +3007,35 @@ export default function ChatApp({
               )}
             </p>
           </header>
+          {targetKind === 'client' && (
+            <div className="dragon-settings-dir-card">
+              <span className="dragon-settings-dir-label">
+                {t('客户端目录（目标电脑上的真实路径）')}
+              </span>
+              <div className="dragon-settings-dir-row">
+                <code>{clientDir || t('未指定')}</code>
+                {clientDir && (
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<Copy size={14} />}
+                    aria-label={t('复制路径')}
+                    onClick={() => void copyDirectory(clientDir)}
+                  >
+                    {t('复制')}
+                  </Button>
+                )}
+              </div>
+              <small>
+                {t('AI 发送消息时会收到「当前客户端目录：…」提示，客户端工具默认以该目录为工作目录。')}
+              </small>
+            </div>
+          )}
           <div className="dragon-settings-dir-card">
             <span className="dragon-settings-dir-label">
-              {t('当前目录（WebDAV 虚拟路径）')}
+              {targetKind === 'client'
+                ? t('当前目录（设备视图路径）')
+                : t('当前目录（WebDAV 虚拟路径）')}
             </span>
             <div className="dragon-settings-dir-row">
               <code>{conversationPath || t('未指定')}</code>
@@ -2869,7 +3052,9 @@ export default function ChatApp({
               )}
             </div>
             <small>
-              {t('AI 发送消息时会收到「当前目录：…」提示，相对路径都以该目录为基准。')}
+              {targetKind === 'client'
+                ? t('AI 在目标客户端上执行时使用的目录绑定；在文件管理器中切换目录会自动切换到对应对话。')
+                : t('AI 发送消息时会收到「当前目录：…」提示，相对路径都以该目录为基准。')}
             </small>
           </div>
           {agentInfo?.is_superadmin && (
@@ -3249,10 +3434,10 @@ export default function ChatApp({
               {targetKind === 'client' ? <Monitor size={12} /> : <Server size={12} />}
               <span>{targetName}</span>
             </span>
-            {contextPath && (
-              <span className="dragon-chat-path-chip" title={contextPath}>
+            {contextChipLabel && (
+              <span className="dragon-chat-path-chip" title={contextChipLabel}>
                 <Folder size={12} />
-                <span>{contextPath}</span>
+                <span>{contextChipLabel}</span>
                 <button
                   type="button"
                   aria-label={t('清除上下文')}
@@ -3435,6 +3620,15 @@ export default function ChatApp({
         />
         </main>
       </div>
+
+      <ChatDirectoryPicker
+        open={directoryPickerOpen}
+        target={displayTarget}
+        hostName={targetName}
+        initialPath={currentConv?.context_path || locationPath || contextPath || ''}
+        onCancel={() => setDirectoryPickerOpen(false)}
+        onSelect={applyDirectoryChoice}
+      />
 
       <Modal
         open={settingsOpen}
