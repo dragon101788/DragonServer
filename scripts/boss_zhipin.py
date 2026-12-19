@@ -122,6 +122,7 @@ DEFAULT_CONFIG = {
     "job_apply_delay_min_sec": 8,
     "job_apply_delay_max_sec": 18,
     "report_email": True,
+    "report_inbox": True,
     "resume_urls": [
         "https://www.zhipin.com/web/geek/resume",
         "https://www.zhipin.com/web/user/",
@@ -2775,7 +2776,21 @@ def do_report(cfg: dict, state: dict) -> int:
 
     body = "\n".join(lines)
     _log("[report] 汇报内容：\n" + body)
-    if cfg.get("report_email", True) and not cfg.get("_dry_run"):
+    if cfg.get("_dry_run"):
+        return 0
+    # 优先走内部消息通道（消息页 + 手机通知）；推送失败再回退邮件。
+    published = None
+    if cfg.get("report_inbox", True):
+        published = publish_inbox(
+            cfg,
+            kind="notice",
+            body=body,
+            payload={"title": f"BOSS直聘每日汇报 {today}", "report_date": today},
+            sender_id="BOSS 助手",
+        )
+        if published:
+            _log("[report] 已通过内部消息通道发送")
+    if not published and cfg.get("report_email", True):
         send_mail(cfg, f"BOSS直聘每日汇报 {today}", body)
     return 0
 
@@ -3006,7 +3021,7 @@ def main(argv=None) -> int:
     group.add_argument("--refresh", action="store_true", help="刷新简历")
     group.add_argument("--reply", action="store_true", help="检查并自动回复 Boss 消息")
     group.add_argument("--apply", action="store_true", help="每日刷简历：搜索合适岗位并主动打招呼")
-    group.add_argument("--report", action="store_true", help="生成并发送今日工作汇报邮件")
+    group.add_argument("--report", action="store_true", help="生成今日工作汇报并发送到内部消息通道（失败回退邮件）")
     parser.add_argument("--dry-run", action="store_true", help="只读演练，不点击/不发送")
     parser.add_argument("--debug", action="store_true", help="保存页面截图与 HTML 便于排查")
     parser.add_argument("--foreground", action="store_true", help="浏览器窗口正常显示")

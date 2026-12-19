@@ -124,3 +124,8 @@ WebSocket 事件：`msg_event`，body 含 `{action: new|read|thread_update, thre
 
 - 入口从文件管理器顶栏视图切换 / 移动端底部导航，挪到 AI 对话侧栏底部操作区（设置、主题、退出登录旁边），带未读角标；桌面端与移动端一致。
 - 移除顶栏铃铛按钮与移动端底部「消息」标签；`/inbox/` 路由、通知跳转与消息页本身保留。
+
+### 2026-12-19：每日 22:00 汇报改走内部消息通道
+
+- `boss_zhipin.py --report`：先调用 `POST /api/inbox/publish` 把每日汇报以 `notice` 消息发到固定会话「BOSS 直聘助手」（配置项 `report_inbox`，默认开启）。
+- 内部消息发布失败时才回退原有邮件通道（`report_email`）；`--dry-run` 下不推送、不发邮件。
