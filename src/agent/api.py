@@ -654,6 +654,47 @@ def create_agent_router(service):
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    # ---------- 日历 · 待办 · 行程 ----------
+    @router.get("/api/calendar/items")
+    async def calendar_list(request: Request):
+        username = await _inbox_auth(request)
+        return {"items": service.agenda.list_items(username)}
+
+    @router.post("/api/calendar/items")
+    async def calendar_create(request: Request):
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+        try:
+            item = service.agenda.create_item(username, body)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"item": item}
+
+    @router.patch("/api/calendar/items/{item_id}")
+    async def calendar_update(request: Request, item_id: int):
+        username = await _inbox_auth(request)
+        body = await _json_body(request)
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+        try:
+            item = service.agenda.update_item(username, item_id, body)
+        except LookupError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"item": item}
+
+    @router.delete("/api/calendar/items/{item_id}")
+    async def calendar_delete(request: Request, item_id: int):
+        username = await _inbox_auth(request)
+        try:
+            service.agenda.delete_item(username, item_id)
+        except LookupError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        return {"ok": True}
+
     # ---------- services ----------
     @router.get("/api/services")
     async def services(request: Request):

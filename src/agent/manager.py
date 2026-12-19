@@ -15,6 +15,7 @@ from claude_agent_sdk import CLIConnectionError, HookMatcher, PermissionResultDe
 from src.account import is_superadmin
 
 from . import events
+from .agenda import AgendaService
 from .approvals import ApprovalBroker
 from .broker import AgentBroker
 from .client_tools import CLIENT_MCP_TOOLS, ClientToolBridge, build_client_mcp
@@ -46,6 +47,12 @@ class AgentService:
             self.config.cfg.get("inbox_db_path") or "log/agent/inbox.db"
         )
         self.inbox = InboxService(inbox_path, lambda: self.broker)
+        agenda_path = self.config.resolve(
+            self.config.cfg.get("agenda_db_path") or "log/agent/agenda.db"
+        )
+        self.agenda = AgendaService(
+            agenda_path, lambda: self.broker, lambda: self.inbox
+        )
         self._storages = {}
         self._storage_lock = threading.RLock()
         self._conversation_users = {}
@@ -62,6 +69,7 @@ class AgentService:
         self.active_turns = {}
         self._cancel_watchers = set()
         self._reaper = None
+        self._agenda_loop = None
         self.task_manager = None
         self._callbacks_registered = False
         self.started = False
@@ -94,7 +102,21 @@ class AgentService:
         except Exception as exc:
             print(f"[agent] 清理空会话失败: {exc}")
         self._reaper = asyncio.create_task(self._reap_sessions())
+        self._agenda_loop = asyncio.create_task(self._agenda_reminder_loop())
         self.started = True
+
+    async def _agenda_reminder_loop(self):
+        """每 15 秒检查一次日历/待办到期提醒，复用消息中心发通知。"""
+        while True:
+            try:
+                count = self.agenda.process_due_reminders()
+                if count:
+                    print(f"[agenda] 已发送 {count} 条日历提醒")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                print(f"[agenda] 日历提醒检查失败: {exc}")
+            await asyncio.sleep(15)
 
     async def shutdown(self):
         for task in list(self.active_turns.values()):
@@ -111,6 +133,8 @@ class AgentService:
                 self.approvals.deny_all(conversation_id)
         if self._reaper:
             self._reaper.cancel()
+        if self._agenda_loop:
+            self._agenda_loop.cancel()
         if self.task_manager is not None:
             try:
                 await self.task_manager.stop()
@@ -124,6 +148,10 @@ class AgentService:
         self._storages.clear()
         try:
             self.inbox.close()
+        except Exception:
+            pass
+        try:
+            self.agenda.close()
         except Exception:
             pass
         try:

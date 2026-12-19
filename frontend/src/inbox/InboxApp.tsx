@@ -3,6 +3,7 @@ import { App as AntdApp, Button, Input, Modal, Spin, Tag, Tooltip } from 'antd'
 import {
   ArrowLeft,
   Bot,
+  CalendarDays,
   CheckCircle2,
   ChevronUp,
   Inbox,
@@ -22,6 +23,9 @@ import {
 } from './api'
 import { useInboxStore } from './store'
 import { useAuthStore } from '../stores/auth'
+import CalendarPanel from '../calendar/CalendarPanel'
+import type { CalendarItem } from '../calendar/api'
+import { useCalendarStore } from '../calendar/store'
 import './inbox.css'
 
 function formatTime(ts?: number | null): string {
@@ -64,6 +68,44 @@ const THREAD_ICON: Record<string, React.ReactNode> = {
   system: <Server size={16} />,
   direct: <User size={16} />,
   group: <MessageSquareText size={16} />,
+}
+
+/** 侧栏日历入口上展示的今日数量与下一项摘要。 */
+function calendarSidebarSummary(items: CalendarItem[]) {
+  const now = Date.now()
+  const current = new Date(now)
+  const dayStart = new Date(
+    current.getFullYear(), current.getMonth(), current.getDate(),
+  ).getTime()
+  const dayEnd = dayStart + 86_400_000
+  let todayCount = 0
+  let nextItem: CalendarItem | null = null
+  let openTodos = 0
+  const two = (value: number) => String(value).padStart(2, '0')
+  for (const item of items) {
+    if (item.kind === 'todo' && item.status === 'done') continue
+    if (item.kind === 'todo') openTodos += 1
+    if (item.start_at != null && item.start_at >= dayStart && item.start_at < dayEnd) {
+      todayCount += 1
+    }
+    if (item.start_at != null && item.start_at >= now) {
+      if (!nextItem || (nextItem.start_at as number) > item.start_at) nextItem = item
+    }
+  }
+  let subtitle = '暂无日程'
+  if (nextItem && nextItem.start_at) {
+    const date = new Date(nextItem.start_at)
+    const timeText = nextItem.all_day
+      ? '全天'
+      : `${two(date.getHours())}:${two(date.getMinutes())}`
+    const datePrefix = nextItem.start_at < dayEnd
+      ? ''
+      : `${date.getMonth() + 1}/${date.getDate()} `
+    subtitle = `下一项：${nextItem.title} · ${datePrefix}${timeText}`
+  } else if (openTodos > 0) {
+    subtitle = `${openTodos} 项待办`
+  }
+  return { todayCount, subtitle }
 }
 
 interface QuestionCardProps {
@@ -193,6 +235,12 @@ export default function InboxApp() {
   const [userQuery, setUserQuery] = useState('')
   const [usersLoading, setUsersLoading] = useState(false)
   const [creatingFor, setCreatingFor] = useState<string | null>(null)
+  const [calendarView, setCalendarView] = useState(false)
+  const calendarItems = useCalendarStore((state) => state.items)
+  const calendarSummary = useMemo(
+    () => calendarSidebarSummary(calendarItems),
+    [calendarItems],
+  )
   const scrollRef = useRef<HTMLDivElement>(null)
   const activeIdRef = useRef<string | null>(null)
   const currentThread = useMemo(
@@ -283,7 +331,15 @@ export default function InboxApp() {
   useEffect(() => {
     void refresh()
     void loadUsers()
+    void useCalendarStore.getState().refresh()
   }, [refresh, loadUsers])
+
+  // 通知点击等外部请求打开消息页时，退出日历视图回到消息列表。
+  useEffect(() => {
+    const onOpenInbox = () => setCalendarView(false)
+    window.addEventListener('dragon:open-inbox', onOpenInbox)
+    return () => window.removeEventListener('dragon:open-inbox', onOpenInbox)
+  }, [])
 
   const openNewChat = () => {
     setNewChatOpen(true)
@@ -382,6 +438,7 @@ export default function InboxApp() {
   }, [activeThreadId, applyThread, composer, loadMessages, sending, toast])
 
   const openThread = (threadId: string) => {
+    setCalendarView(false)
     selectThread(threadId)
     const thread = useInboxStore.getState().threads.find((item) => item.id === threadId)
     if (thread && thread.unread_count > 0) {
@@ -390,7 +447,7 @@ export default function InboxApp() {
   }
 
   const renderThreadList = () => (
-    <aside className={`inbox-sidebar${activeThreadId ? ' has-active' : ''}`}>
+    <aside className={`inbox-sidebar${activeThreadId || calendarView ? ' has-active' : ''}`}>
       <div className="inbox-sidebar-head">
         <div className="inbox-sidebar-title">
           <Inbox size={18} />
@@ -416,6 +473,29 @@ export default function InboxApp() {
             />
           </Tooltip>
         </div>
+      </div>
+      <div className="inbox-pinned">
+        <button
+          type="button"
+          className={`inbox-thread-item inbox-pinned-item${calendarView ? ' active' : ''}`}
+          onClick={() => setCalendarView(true)}
+        >
+          <span className="inbox-thread-icon inbox-pinned-icon">
+            <CalendarDays size={16} />
+          </span>
+          <span className="inbox-thread-main">
+            <span className="inbox-thread-top">
+              <span className="inbox-thread-title">日历 · 待办 · 行程</span>
+              {calendarSummary.todayCount > 0 && (
+                <span className="inbox-pinned-badge">{calendarSummary.todayCount}</span>
+              )}
+            </span>
+            <span className="inbox-thread-bottom">
+              <span className="inbox-thread-preview">{calendarSummary.subtitle}</span>
+            </span>
+          </span>
+        </button>
+        <div className="inbox-pinned-divider" />
       </div>
       <div className="inbox-thread-list">
         {threads.length === 0 && !loading && (
@@ -494,8 +574,10 @@ export default function InboxApp() {
   return (
     <div className="dragon-inbox">
       {renderThreadList()}
-      <section className={`inbox-main${activeThreadId ? ' has-active' : ''}`}>
-        {!currentThread ? (
+      <section className={`inbox-main${activeThreadId || calendarView ? ' has-active' : ''}`}>
+        {calendarView ? (
+          <CalendarPanel onBack={() => setCalendarView(false)} />
+        ) : !currentThread ? (
           <div className="inbox-placeholder">
             <Inbox size={42} />
             <div>选择一个会话查看消息</div>

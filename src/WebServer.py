@@ -168,7 +168,7 @@ mount_agent_proxy(
     app,
     os.environ.get("DRAGON_AGENT_URL", f"http://127.0.0.1:{_AGENT_SERVICE_PORT}"),
     os.environ.get("DRAGON_AGENT_WS_URL", f"ws://127.0.0.1:{_AGENT_SERVICE_PORT}"),
-    rest_prefixes=("/api/agent", "/api/services", "/api/workspace", "/api/inbox"),
+    rest_prefixes=("/api/agent", "/api/services", "/api/workspace", "/api/inbox", "/api/calendar"),
 )
 
 app.mount("/WEBDAV", WebdavService.app)

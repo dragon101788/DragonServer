@@ -3,6 +3,8 @@ import { App as AntdApp } from 'antd'
 import { useAgentSocket } from '../chat/useAgentSocket'
 import { playTurnSound, readTurnSound } from '../chat/notify'
 import { useAuthStore } from '../stores/auth'
+import type { CalendarEventBody } from '../calendar/api'
+import { useCalendarStore } from '../calendar/store'
 import { inboxApi, type InboxEventBody, type InboxMessage, type InboxThread } from './api'
 import { openInboxThread, useInboxStore } from './store'
 
@@ -20,6 +22,7 @@ export default function InboxNotifier() {
   useEffect(() => {
     if (!token) return
     void useInboxStore.getState().refresh()
+    void useCalendarStore.getState().refresh()
   }, [token])
 
   useEffect(() => {
@@ -54,6 +57,10 @@ export default function InboxNotifier() {
   }, [])
 
   const { connected } = useAgentSocket((tag, body) => {
+    if (tag === 'cal_event') {
+      useCalendarStore.getState().applyEvent(body as unknown as CalendarEventBody)
+      return
+    }
     if (tag !== 'msg_event') return
     const event = body as unknown as InboxEventBody
     useInboxStore.getState().applyEvent(event)
@@ -104,7 +111,13 @@ export default function InboxNotifier() {
     }
   })
 
-  // 保持连接状态引用，避免未使用变量被裁剪；同时便于调试。
-  void connected
+  // WebSocket 重连后补拉一次日历数据，避免断线期间漏掉同步事件。
+  useEffect(() => {
+    if (!connected) return
+    if (useCalendarStore.getState().loaded) {
+      void useCalendarStore.getState().refresh()
+    }
+  }, [connected])
+
   return null
 }

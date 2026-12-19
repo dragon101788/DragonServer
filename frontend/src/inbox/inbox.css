@@ -84,6 +84,41 @@
   padding: 6px;
 }
 
+/* 侧栏顶部固定的日历 · 待办 · 行程入口 */
+.inbox-pinned {
+  flex: 0 0 auto;
+  padding: 6px 6px 0;
+}
+
+.inbox-pinned-item {
+  margin-bottom: 0;
+}
+
+.inbox-pinned-icon {
+  background: var(--dragon-icon-dir-bg);
+  color: var(--dragon-primary);
+}
+
+.inbox-pinned-badge {
+  flex: 0 0 auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--dragon-primary);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.inbox-pinned-divider {
+  height: 1px;
+  margin: 6px 4px 0;
+  background: var(--dragon-border);
+}
+
 .inbox-empty-list,
 .inbox-empty-messages {
   padding: 32px 12px;

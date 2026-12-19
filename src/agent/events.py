@@ -38,6 +38,8 @@ EV_INCIDENT_UPDATED = "agent_incident_updated"
 EV_CLIENT_TOOL_CALL = "agent_client_tool_call"
 # 通用消息中心的线程/消息事件（新消息、问题已回答、已读游标更新等）
 EV_MSG_EVENT = "msg_event"
+# 日历 / 待办跨端同步事件（created / updated / deleted）
+EV_CAL_EVENT = "cal_event"
 
 # client -> server
 CMD_SUBSCRIBE = "agent_subscribe"
