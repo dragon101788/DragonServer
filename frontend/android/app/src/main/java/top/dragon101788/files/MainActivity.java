@@ -1234,6 +1234,17 @@ public class MainActivity extends BridgeActivity {
             return AiTaskService.setActive(MainActivity.this, active);
         }
 
+        /** 消息守护：登录后常驻后台连接，接收息屏时的消息与提问。 */
+        @JavascriptInterface
+        public boolean setInboxGuardActive(boolean active) {
+            return InboxGuardService.setActive(MainActivity.this, active);
+        }
+
+        @JavascriptInterface
+        public boolean isInboxGuardActive() {
+            return InboxGuardService.isActive();
+        }
+
         /** 通用消息中心：弹出系统通知（question 类带通知栏直接回复）。 */
         @JavascriptInterface
         public boolean showInboxNotification(
@@ -1436,6 +1447,7 @@ public class MainActivity extends BridgeActivity {
         if (!isChangingConfigurations()) {
             KeepAliveService.stopForActivity(getApplicationContext());
             AiTaskService.stop(getApplicationContext());
+            InboxGuardService.setActive(getApplicationContext(), false);
         }
         NotificationSoundPlayer.stop();
         musicHandler.removeCallbacks(musicTick);

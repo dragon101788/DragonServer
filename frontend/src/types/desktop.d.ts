@@ -568,6 +568,9 @@ export interface AndroidBridge {
   p2pActivity?: () => void
   /** AI 回合运行期间开启/关闭临时后台保活（前台服务 + 唤醒锁）。 */
   setAiTaskActive?: (active: boolean) => boolean
+  /** 消息守护：登录后常驻后台连接，接收息屏时的消息与提问。 */
+  setInboxGuardActive?: (active: boolean) => boolean
+  isInboxGuardActive?: () => boolean
   /** 页面把 P2P 状态变化写入保活诊断日志。 */
   keepAliveEvent?: (name: string, detail: string) => void
   hasNotificationPermission?: () => boolean

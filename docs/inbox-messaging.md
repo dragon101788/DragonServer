@@ -106,3 +106,9 @@ WebSocket 事件：`msg_event`，body 含 `{action: new|read|thread_update, thre
 - 前端：`frontend/src/inbox/`（`InboxApp` 消息页、`InboxNotifier` 全局 WS 订阅与提示、`store`），文件视图新增「消息」入口（桌面顶栏 + 移动底部导航 + 未读红点），支持会话列表、历史分页、问题卡片（选项/建议/输入框）、普通回复。
 - Android：`InboxNotifier.java` 高优先级通知通道 + 通知栏直接回复（`InboxReplyReceiver` + `RemoteInput`），`MainActivity` 新增 `showInboxNotification / cancelInboxNotification` 桥方法及通知点击跳转消息页。
 - BOSS 脚本：`analyze_and_reply` 支持 `action=ask_user`；拿不准时向消息中心发 `question`（带建议与快捷选项），等待用户回答后作为回复发送，并推送 `result` 回执；登录失效/异常告警同步发 `alert` 到消息中心。
+
+### 2026-12-19：消息守护（安卓常驻保活）
+
+- 新增 `InboxGuardService`（前景服务 `connectedDevice`，低优先级常驻通知「消息守护中」+ PARTIAL_WAKE_LOCK / WifiLock，每 15 秒调用 `__dragonAgentTick` 驱动 Agent WebSocket 心跳与重连）。
+- 登录后由前端 `setAndroidInboxGuardActive(true)` 自动启动；退出登录、Activity 销毁、从最近任务划掉时停止。
+- 安卓版本升至 2.22（versionCode 33）。

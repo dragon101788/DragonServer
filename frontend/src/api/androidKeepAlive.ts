@@ -176,6 +176,27 @@ export function isAndroidAiTaskKeepAliveSupported(): boolean {
   return typeof bridge()?.setAiTaskActive === 'function'
 }
 
+/** 消息守护：登录后常驻后台连接，息屏也能收到 AI / 脚本发来的消息和提问。 */
+export function setAndroidInboxGuardActive(active: boolean): void {
+  try {
+    bridge()?.setInboxGuardActive?.(active)
+  } catch {
+    /* 忽略：旧版客户端没有该桥方法 */
+  }
+}
+
+export function isAndroidInboxGuardSupported(): boolean {
+  return typeof bridge()?.setInboxGuardActive === 'function'
+}
+
+export function isAndroidInboxGuardActive(): boolean {
+  try {
+    return Boolean(bridge()?.isInboxGuardActive?.())
+  } catch {
+    return false
+  }
+}
+
 /** 把页面侧 P2P 状态变化写入原生保活诊断日志。 */
 export function reportAndroidKeepAliveEvent(name: string, detail = ''): void {
   try {
